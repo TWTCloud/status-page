@@ -1,135 +1,139 @@
-use status_page::config::Config;
-use status_page::db::{Pg, Store};
-use status_page::error::{fail, Result};
-use status_page::{clock, files, probe, run, schedule, serve, source};
-use std::path::{Path, PathBuf};
+use status_page::crypto::Key;
+use status_page::error::{Error, Result};
+use status_page::http::{router, AppState};
+use status_page::import;
+use status_page::settings::{load_settings, Settings};
+use status_page::store::Store;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use tokio::signal::unix::{signal, SignalKind};
 
-const USAGE: &str = "usage: status-page <check-config|collect-once|collect|health|serve> \
-[--config PATH] [--health-file PATH] [--credential-file PATH] [--interval SECONDS]";
+const USAGE: &str = "Usage: status-page <server|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
+
+enum Command {
+    Server,
+    CheckSettings,
+    Migrate,
+    Backup(PathBuf),
+    Import(PathBuf),
+    Export(String),
+}
 
 struct Args {
-    command: String,
-    config: PathBuf,
-    health_file: PathBuf,
-    credential_file: Option<PathBuf>,
-    interval: Option<u64>,
+    command: Command,
+    settings: PathBuf,
 }
 
-fn parse_args() -> Result<Args> {
-    let mut items = std::env::args().skip(1);
-    let mut args = Args {
-        command: items.next().unwrap_or_default(),
-        config: PathBuf::from("/etc/status-page/config.json"),
-        health_file: PathBuf::from("/var/lib/status-page/health.json"),
-        credential_file: None,
-        interval: None,
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
+    let mut command = match args.next()?.to_str()? {
+        "server" => Command::Server,
+        "check-settings" => Command::CheckSettings,
+        "migrate" => Command::Migrate,
+        "backup" => Command::Backup(args.next()?.into()),
+        "import" => Command::Import(args.next()?.into()),
+        "export" => Command::Export("default".into()),
+        _ => return None,
     };
-    while let Some(flag) = items.next() {
-        match (flag.as_str(), items.next()) {
-            ("--config", Some(v)) => args.config = v.into(),
-            ("--health-file", Some(v)) => args.health_file = v.into(),
-            ("--credential-file", Some(v)) => args.credential_file = Some(v.into()),
-            ("--interval", Some(v)) => args.interval = Some(schedule::interval(&v)?),
-            _ => return fail("invalid arguments"),
+    let mut settings = None;
+    let mut organization = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str()? {
+            "--settings" if settings.is_none() => settings = Some(PathBuf::from(args.next()?)),
+            "--organization" if organization.is_none() && matches!(command, Command::Export(_)) => {
+                organization = Some(args.next()?.into_string().ok()?);
+            }
+            _ => return None,
         }
     }
-    Ok(args)
+    if let Some(slug) = organization {
+        command = Command::Export(slug);
+    }
+    let settings = settings.unwrap_or_else(|| PathBuf::from("/etc/status-page/settings.json"));
+    Some(Args { command, settings })
 }
 
-fn credential(args: &Args) -> Result<PathBuf> {
-    if let Some(path) = &args.credential_file {
-        return Ok(path.clone());
-    }
-    // systemd LoadCredential= exposes a private copy of the file here.
-    match std::env::var_os("CREDENTIALS_DIRECTORY") {
-        Some(dir) => Ok(PathBuf::from(dir).join("db-uri")),
-        None => fail("private credential file required"),
-    }
-}
-
-/// One pass, shared by `collect-once` and `collect` (same lock, same steps).
-fn collect_pass(config: &Config, uri: &Path) -> Result<()> {
-    let connect = |c: &Config| Pg::connect(c, uri).map(|pg| Box::new(pg) as Box<dyn Store>);
-    let deps = run::Deps {
-        probe: &probe::collect,
-        connect: &connect,
+#[tokio::main]
+async fn main() -> ExitCode {
+    let Some(args) = parse_args(std::env::args_os().skip(1)) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
     };
-    let health = run::collect_once(config, clock::now(), deps)?;
-    println!(
-        "status-page: published; {} spool entries flushed, {} pending",
-        health.flushed,
-        health.spool_files.unwrap_or_default()
-    );
-    Ok(())
-}
-
-fn execute(args: Args) -> Result<ExitCode> {
-    match args.command.as_str() {
-        "health" => {
-            let result = run::readiness(&args.health_file, clock::now());
-            println!("{}", serde_json::to_string(&result).unwrap_or_default());
-            Ok(if result.ready {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            })
-        }
-        "check-config" => {
-            let config = source::load_file(&args.config)?;
-            println!(
-                "{{\"valid\":true,\"enabled\":{},\"tenants\":{}}}",
-                config.enabled,
-                config.tenants.len()
-            );
-            Ok(ExitCode::SUCCESS)
-        }
-        "serve" => {
-            schedule::exit_on_signal();
-            serve::serve(&source::load_file(&args.config)?)?;
-            Ok(ExitCode::SUCCESS)
-        }
-        "collect-once" => {
-            let config = source::load_file(&args.config)?;
-            if !config.enabled {
-                return fail("collection disabled");
-            }
-            let uri = credential(&args)?;
-            collect_pass(&config, &uri)?;
-            Ok(ExitCode::SUCCESS)
-        }
-        "collect" => {
-            let interval = args.interval.unwrap_or(60);
-            let config = source::load_file(&args.config)?;
-            if !config.enabled {
-                return fail("collection disabled");
-            }
-            let uri = credential(&args)?;
-            let stop = schedule::stop_after_pass();
-            let mut pass = || {
-                if let Err(error) = collect_pass(&config, &uri) {
-                    eprintln!("status-page: {error}");
-                }
-            };
-            schedule::repeat(interval, stop, &schedule::now_ms, &std::thread::sleep, &mut pass);
-            eprintln!("status-page: stopped");
-            Ok(ExitCode::SUCCESS)
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            Ok(ExitCode::from(2))
-        }
-    }
-}
-
-fn main() -> ExitCode {
-    files::set_umask(0o077);
-    match parse_args().and_then(execute) {
-        Ok(code) => code,
+    let settings = match load_settings(&args.settings) {
+        Ok(settings) => settings,
         Err(error) => {
-            // A fixed code only: library messages may contain URIs or hosts.
-            eprintln!("status-page: {error}");
+            init_tracing("info");
+            tracing::error!(%error);
+            return ExitCode::FAILURE;
+        }
+    };
+    init_tracing(&settings.log_level);
+    match execute(args.command, settings).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error);
             ExitCode::FAILURE
         }
+    }
+}
+
+fn init_tracing(level: &str) {
+    tracing_subscriber::fmt()
+        .json()
+        .with_writer(std::io::stderr)
+        .with_max_level(level.parse::<tracing::Level>().expect("validated log level"))
+        .init();
+}
+
+async fn execute(command: Command, settings: Settings) -> Result<()> {
+    if matches!(command, Command::CheckSettings) {
+        println!(r#"{{"valid":true}}"#);
+        return Ok(());
+    }
+
+    let store = Store::open(&settings.data_dir).await?;
+    match command {
+        Command::Server => {
+            let mut terminate =
+                signal(SignalKind::terminate()).map_err(|_| Error::Code("cannot listen for SIGTERM"))?;
+            let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| Error::Code("cannot listen for SIGINT"))?;
+            let listener = tokio::net::TcpListener::bind(settings.listen)
+                .await
+                .map_err(|_| Error::Code("cannot bind listener"))?;
+            tracing::info!("server started");
+            let shutdown = async move {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            };
+            axum::serve(listener, router(AppState { store }))
+                .with_graceful_shutdown(shutdown)
+                .await
+                .map_err(|_| Error::Code("server failed"))?;
+            tracing::info!("server stopped");
+            Ok(())
+        }
+        Command::Backup(path) => store.backup(&path).await,
+        Command::Import(path) => {
+            let key = Key::load(&settings.secret_key_file)?;
+            let counts = import::import(&store, &key, &path).await?;
+            println!(
+                "{}",
+                serde_json::to_string(&counts).map_err(|_| Error::Code("cannot format import counts"))?
+            );
+            Ok(())
+        }
+        Command::Export(organization) => {
+            let scope = store.organization(&organization).await?;
+            let key = Key::load(&settings.secret_key_file)?;
+            let document = import::export(&scope, &store, &key).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&document).map_err(|_| Error::Code("cannot format export"))?
+            );
+            Ok(())
+        }
+        Command::Migrate | Command::CheckSettings => Ok(()),
     }
 }

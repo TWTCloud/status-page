@@ -1,0 +1,279 @@
+use super::{monitors, OrgScope, Store};
+use crate::clock;
+use crate::crypto::{open_with_aad, seal_with_aad, Key};
+use crate::error::{invalid, Context, Error, Result};
+use crate::import::{ImportCounts, ImportDocument, NotificationInput, SecretInput};
+use crate::monitor::wire::WireKind;
+use crate::monitor::{valid_web_url, Kind, Monitor};
+use aws_lc_rs::digest::{digest, SHA256};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use url::Url;
+
+pub(crate) async fn apply(store: &Store, key: &Key, doc: ImportDocument) -> Result<ImportCounts> {
+    valid_slug(&doc.organization)?;
+    unique_names(doc.notifications.iter().map(|row| row.name.as_str()), "notifications")?;
+    unique_names(doc.monitors.iter().map(|row| row.name.as_str()), "monitors")?;
+    let key = key.clone();
+    store
+        .write(move |tx| {
+            let scope = ensure_organization(tx, &doc.organization)?;
+            apply_in(&scope, tx, &key, doc)
+        })
+        .await
+}
+
+fn valid_slug(slug: &str) -> Result<()> {
+    if slug.is_empty()
+        || slug.starts_with('-')
+        || slug.ends_with('-')
+        || !slug
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err(invalid("organization"));
+    }
+    Ok(())
+}
+
+fn unique_names<'a>(names: impl Iterator<Item = &'a str>, field: &'static str) -> Result<()> {
+    let mut seen = HashSet::new();
+    if names
+        .into_iter()
+        .any(|name| name.trim().is_empty() || !seen.insert(name))
+    {
+        return Err(invalid(field));
+    }
+    Ok(())
+}
+
+fn ensure_organization(tx: &Transaction<'_>, slug: &str) -> Result<OrgScope> {
+    tx.execute(
+        "INSERT INTO organization (slug, name, created_at) VALUES (?1, ?1, ?2) ON CONFLICT(slug) DO NOTHING",
+        params![slug, clock::now()],
+    )?;
+    let org_id = tx.query_row("SELECT id FROM organization WHERE slug = ?1", [slug], |r| r.get(0))?;
+    Ok(OrgScope { org_id })
+}
+
+fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocument) -> Result<ImportCounts> {
+    let mut counts = ImportCounts::default();
+    for row in doc.notifications {
+        if save_notification(scope, tx, key, row)? {
+            counts.notifications_updated += 1;
+        } else {
+            counts.notifications_created += 1;
+        }
+    }
+    let location_id = tx.query_row(
+        "SELECT id FROM location WHERE org_id IS NULL AND kind = 'local' AND name = 'local'",
+        [],
+        |row| row.get(0),
+    )?;
+    // Detach imported children before replacing group types. All changes remain in the
+    // transaction and the final parents are attached once every name has an ID.
+    let mut previous = HashMap::new();
+    for row in &doc.monitors {
+        if let Some(id) = monitors::find_id(scope, tx, &row.name)? {
+            previous.insert(row.name.clone(), monitors::get_in(scope, tx, key, id)?);
+            monitors::set_parent(scope, tx, id, None)?;
+        }
+    }
+
+    let mut parents = Vec::new();
+    for mut row in doc.monitors {
+        let existing = previous.remove(&row.name);
+        let notifications = row
+            .notifications
+            .iter()
+            .map(|name| notification_id(scope, tx, name))
+            .collect::<Result<Vec<_>>>()?;
+        let parent = row.parent.take();
+        let token = row.token.take();
+        let monitor = row.into_monitor(scope, existing.as_ref(), location_id, notifications)?;
+        let saved = monitors::save(scope, tx, key, monitor, existing.is_some())?;
+        apply_push_token(scope, tx, &saved, token)?;
+        if let Some(parent) = parent {
+            parents.push((saved.id, parent));
+        }
+        if existing.is_some() {
+            counts.monitors_updated += 1;
+        } else {
+            counts.monitors_created += 1;
+        }
+    }
+    for (id, name) in parents {
+        let parent = monitors::find_id(scope, tx, &name)?.ok_or_else(|| invalid("parent"))?;
+        monitors::set_parent(scope, tx, id, Some(parent))?;
+    }
+    Ok(counts)
+}
+
+fn notification_id(scope: &OrgScope, conn: &Connection, name: &str) -> Result<i64> {
+    conn.query_row(
+        "SELECT id FROM notification WHERE org_id = ?1 AND name = ?2",
+        params![scope.org_id, name],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| invalid("notifications"))
+}
+
+fn save_notification(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, input: NotificationInput) -> Result<bool> {
+    let existing: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT config FROM notification WHERE org_id = ?1 AND name = ?2",
+            params![scope.org_id, input.name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let aad = scope.aad(b'n');
+    let previous = if input.url.retains_existing() {
+        existing
+            .as_ref()
+            .map(|config| open_with_aad(key, config, &aad))
+            .transpose()?
+    } else {
+        None
+    };
+    let url = input.url.resolve(previous.as_ref(), "url")?;
+    if !Url::parse(url.expose()).is_ok_and(|url| valid_web_url(&url)) {
+        return Err(invalid("url"));
+    }
+    let ciphertext = seal_with_aad(key, url.expose(), &aad)?;
+    tx.execute(
+        "INSERT INTO notification (org_id, name, kind, config, is_default) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(org_id, name) DO UPDATE SET kind = excluded.kind, config = excluded.config, is_default = excluded.is_default",
+        params![scope.org_id, input.name, input.kind.name(), ciphertext, input.is_default],
+    )?;
+    Ok(existing.is_some())
+}
+
+fn has_push_token(scope: &OrgScope, conn: &Connection, monitor_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM api_token WHERE org_id = ?1 AND monitor_id = ?2 AND scope = 'push')",
+        params![scope.org_id, monitor_id],
+        |row| row.get(0),
+    )?)
+}
+
+fn apply_push_token(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    monitor: &Monitor,
+    token: Option<SecretInput>,
+) -> Result<()> {
+    match (matches!(monitor.kind, Kind::Push), token) {
+        (false, None) => Ok(()),
+        (false, Some(_)) => Err(invalid("token")),
+        (true, Some(SecretInput::Plain(value))) => {
+            let suffix = value.expose().strip_prefix("sp_").ok_or_else(|| invalid("token"))?;
+            if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_graphic()) {
+                return Err(invalid("token"));
+            }
+            let hash = digest(&SHA256, value.expose().as_bytes());
+            let update = tx.execute(
+                "INSERT INTO api_token (org_id, monitor_id, hash, name, scope) VALUES (?1, ?2, ?3, ?4, 'push')
+                 ON CONFLICT(org_id, monitor_id) WHERE scope = 'push' DO UPDATE
+                 SET hash = excluded.hash, name = excluded.name,
+                     last_used_at = CASE WHEN api_token.hash = excluded.hash THEN api_token.last_used_at END,
+                     expires_at = CASE WHEN api_token.hash = excluded.hash THEN api_token.expires_at END",
+                params![scope.org_id, monitor.id, hash.as_ref(), monitor.name],
+            );
+            match update {
+                Err(rusqlite::Error::SqliteFailure(code, _))
+                    if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+                {
+                    Err(invalid("token"))
+                }
+                result => {
+                    result?;
+                    Ok(())
+                }
+            }
+        }
+        (true, maybe_marker) => {
+            let retains_existing = maybe_marker.as_ref().is_none_or(SecretInput::retains_existing);
+            if retains_existing && has_push_token(scope, tx, monitor.id)? {
+                Ok(())
+            } else {
+                Err(invalid("token"))
+            }
+        }
+    }
+}
+
+pub(crate) async fn export(scope: &OrgScope, store: &Store, key: &Key) -> Result<Value> {
+    let (scope, key) = (*scope, key.clone());
+    store
+        .read(move |conn| {
+            let snapshot = conn.unchecked_transaction()?;
+            export_in(&scope, &snapshot, &key)
+        })
+        .await
+}
+
+fn export_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Value> {
+    let organization: String = conn
+        .query_row("SELECT slug FROM organization WHERE id = ?1", [scope.org_id], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    let mut statement =
+        conn.prepare("SELECT id, name, kind, is_default FROM notification WHERE org_id = ?1 ORDER BY name")?;
+    let rows = statement.query_map([scope.org_id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, bool>(3)?,
+        ))
+    })?;
+    let mut notifications = Vec::new();
+    let mut notification_names = HashMap::new();
+    for row in rows {
+        let (id, name, kind, is_default) = row?;
+        notifications.push(json!({"name": name, "type": kind, "default": is_default, "url": {"set": true}}));
+        notification_names.insert(id, name);
+    }
+    let monitors = monitors::list_in(scope, conn, key)?;
+    let names = monitors
+        .iter()
+        .map(|row| (row.id, row.name.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut output = Vec::new();
+    for row in &monitors {
+        let parent = row
+            .parent
+            .map(|id| names.get(&id).ok_or_else(|| invalid("parent")))
+            .transpose()?;
+        let notifications = row
+            .notifications
+            .iter()
+            .map(|id| notification_names.get(id).ok_or_else(|| invalid("notifications")))
+            .collect::<Result<Vec<_>>>()?;
+        let kind = serde_json::to_value(WireKind::from(row.kind.clone())).or_code("cannot export monitor settings")?;
+        let mut document = json!({
+            "name": row.name,
+            "description": row.description,
+            "active": row.active,
+            "kind": kind,
+            "parent": parent,
+            "notifications": notifications,
+            "interval": row.timing.interval,
+            "retry_interval": row.timing.retry_interval,
+            "max_retries": row.timing.max_retries,
+            "timeout": row.timing.timeout,
+            "resend_interval": row.timing.resend_interval,
+            "upside_down": row.upside_down,
+            "expiry_notification": row.expiry_notification
+        });
+        if matches!(row.kind, Kind::Push) && has_push_token(scope, conn, row.id)? {
+            document["token"] = json!({"set": true});
+        }
+        output.push(document);
+    }
+    Ok(json!({"organization": organization, "notifications": notifications, "monitors": output}))
+}

@@ -1,0 +1,46 @@
+{
+  "organization": "default",
+  "notifications": [],
+  "monitors": [
+    {
+      "name": "Web services",
+      "kind": {"type": "group"}
+    },
+    {
+      "name": "Website",
+      "parent": "Web services",
+      "interval": 60,
+      "kind": {
+        "type": "http",
+        "spec": {"url": "https://example.com/", "accepted_status_codes": ["200-299"]}
+      }
+    },
+    {
+      "name": "API status",
+      "parent": "Web services",
+      "kind": {
+        "type": "json-query",
+        "spec": {
+          "http": {"url": "https://example.org/status.json"},
+          "check": {"path": "$.status", "operator": "==", "expected": "operational"}
+        }
+      }
+    },
+    {
+      "name": "DNS",
+      "kind": {
+        "type": "dns",
+        "spec": {"host": "example.net", "record_type": "A", "servers": "192.0.2.53", "port": 53}
+      }
+    },
+    {
+      "name": "HTTPS port",
+      "expiry_notification": true,
+      "kind": {"type": "port", "spec": {"host": "example.com", "port": 443, "tls": true}}
+    },
+    {
+      "name": "Reachability",
+      "kind": {"type": "ping", "spec": {"host": "example.net", "packet_count": 3}}
+    }
+  ]
+}
