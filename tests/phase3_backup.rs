@@ -514,11 +514,17 @@ async fn restore_failure_preserves_database() {
     drop(cold);
     drop(setup);
     let before = fs::read(&db).unwrap();
+    let missing_key = tmp.path().join("missing.key");
     for (file, hash, key, error) in [
         (copy.as_path(), "0".repeat(64), original_key.path(), "checksum"),
         (future.as_path(), future_checksum, original_key.path(), "schema"),
         (copy.as_path(), checksum.clone(), wrong_key.path(), "instance key"),
-        (copy.as_path(), checksum.clone(), tmp.path(), "private file"),
+        (
+            copy.as_path(),
+            checksum.clone(),
+            missing_key.as_path(),
+            "cannot open private file",
+        ),
         (invalid.path(), invalid_checksum, original_key.path(), "SQLite"),
     ] {
         let source = RestoreSource::File {
