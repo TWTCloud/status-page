@@ -1,0 +1,17 @@
+{
+  "nav.account": "Mon compte",
+  "nav.audit": "Journal",
+  "nav.maintenance": "Maintenances",
+  "nav.members": "Membres",
+  "nav.monitors": "Sondes",
+  "nav.notifications": "Notifications",
+  "nav.settings": "Réglages",
+  "nav.tokens": "Jetons d’API",
+  "shell.administration": "Administration",
+  "shell.breadcrumbs": "Fil d’Ariane",
+  "shell.menu": "Menu",
+  "shell.sign_out": "Se déconnecter",
+  "shell.skip_link": "Aller au contenu",
+  "shell.switch_organisation": "Changer d’organisation",
+  "shell.workspace": "Espace de travail"
+}

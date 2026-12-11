@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="{{ shell.page.locale.code() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ shell.page.title }} · {{ shell.page.text("shell.administration") }}</title>
+  <link rel="stylesheet" href="/assets/admin/admin.css">
+  {% if let Some(token) = shell.page.csrf_token %}
+  <meta name="csrf-token" content="{{ token }}">
+  {% endif %}
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0,"historyRestoreAsHxRequest":false}'>
+  <script defer src="/assets/admin/htmx/htmx.min.js"></script>
+  <script defer src="/assets/admin/base.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body hx-history="false">
+  <a class="skip-link" href="#content">{{ shell.page.text("shell.skip_link") }}</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>{{ shell.page.text("shell.menu") }}</button>
+      {% if !shell.breadcrumbs.is_empty() %}
+      <nav class="breadcrumbs" aria-label="{{ shell.page.text("shell.breadcrumbs") }}">
+        <ol>
+          {% for item in shell.breadcrumbs %}
+          {% if item.current %}
+          <li aria-current="page">{{ item.label }}</li>
+          {% else %}
+          <li class="crumb-parent"><a href="{{ item.href }}">{{ item.label }}</a></li>
+          {% endif %}
+          {% endfor %}
+        </ol>
+      </nav>
+      {% endif %}
+      {% if let Some(account) = shell.account %}
+      <a class="account-link" href="{{ account.href }}">{{ account.label }}</a>
+      {% endif %}
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="{{ shell.page.text("shell.workspace") }}">
+      <a class="brand" href="{{ shell.page.home_href }}"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>{{ shell.page.text("shell.administration") }}</a>
+      {% if let Some(org) = shell.organisation %}
+      <a class="org-link" href="{{ org.href }}">
+        <span><small>{{ shell.page.text("shell.switch_organisation") }}</small><strong>{{ org.label }}</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      {% endif %}
+      {% if !shell.navigation.is_empty() %}
+      <nav aria-label="{{ shell.page.text("shell.administration") }}">
+        {% for link in shell.navigation %}
+        <a href="{{ link.href }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+      {% if let Some(action) = shell.sign_out %}
+      {% if let Some(token) = shell.page.csrf_token %}
+      <footer class="rail-footer">
+        <form method="post" action="{{ action }}">
+          <input type="hidden" name="csrf_token" value="{{ token }}">
+          <button type="submit" class="btn compact">{{ shell.page.text("shell.sign_out") }}</button>
+        </form>
+      </footer>
+      {% endif %}
+      {% endif %}
+    </aside>
+    <main id="content" class="main" tabindex="-1">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

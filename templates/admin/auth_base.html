@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="{{ shell.locale.code() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ shell.title }} · {{ shell.text("shell.administration") }}</title>
+  <link rel="stylesheet" href="/assets/admin/admin.css">
+  {% if let Some(token) = shell.csrf_token %}
+  <meta name="csrf-token" content="{{ token }}">
+  {% endif %}
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0,"historyRestoreAsHxRequest":false}'>
+  <script defer src="/assets/admin/htmx/htmx.min.js"></script>
+  <script defer src="/assets/admin/base.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body hx-history="false">
+  <a class="skip-link" href="#content">{{ shell.text("shell.skip_link") }}</a>
+  <div class="simple-shell">
+    <header class="topbar simple-top">
+      <a class="brand" href="{{ shell.home_href }}"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>{{ shell.text("shell.administration") }}</a>
+    </header>
+    <main id="content" class="auth-wrap" tabindex="-1">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

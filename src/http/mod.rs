@@ -5,13 +5,24 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
+pub mod admin;
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new().route("/healthz", get(healthz)).with_state(state)
+    let admin = admin::AdminState::new(state.store.clone());
+    router_with_admin(state, admin)
+}
+
+/// Assemble the service with configured administration adapters.
+pub fn router_with_admin(state: AppState, admin: admin::AdminState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .with_state(state)
+        .merge(admin::router(admin))
 }
 
 #[derive(Serialize)]
