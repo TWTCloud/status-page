@@ -1,4 +1,5 @@
 pub mod dns;
+pub mod ping;
 pub mod port;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
