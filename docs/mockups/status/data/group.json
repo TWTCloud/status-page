@@ -1,0 +1,10 @@
+{
+  "id": "produit",
+  "name": "Services en ligne",
+  "status": "degraded_performance",
+  "data_delayed": false,
+  "label": "Performances dégradées",
+  "color": "#a76013",
+  "uptime_percent": null,
+  "response_time_ms": null
+}

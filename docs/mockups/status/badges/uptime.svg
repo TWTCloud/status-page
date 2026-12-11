@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="32" viewBox="0 0 210 32" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Disponibilité API : 99,99 %</title>
+  <rect width="210" height="32" rx="6" fill="#263651"/>
+  <path d="M120 0H204a6 6 0 0 1 6 6v20a6 6 0 0 1-6 6h-84Z" fill="#17614f"/>
+  <g fill="#fff" font-family="system-ui, sans-serif" font-size="12" font-weight="600" text-anchor="middle">
+    <text x="60" y="20">Disponibilité API</text>
+    <text x="165" y="20">99,99 %</text>
+  </g>
+</svg>

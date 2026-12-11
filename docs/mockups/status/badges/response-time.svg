@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="198" height="32" viewBox="0 0 198 32" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Temps de réponse : 428 ms</title>
+  <rect width="198" height="32" rx="6" fill="#263651"/>
+  <path d="M125 0H192a6 6 0 0 1 6 6v20a6 6 0 0 1-6 6h-67Z" fill="#254e86"/>
+  <g fill="#fff" font-family="system-ui, sans-serif" font-size="12" font-weight="600" text-anchor="middle">
+    <text x="62.5" y="20">Temps de réponse</text>
+    <text x="161.5" y="20">428 ms</text>
+  </g>
+</svg>

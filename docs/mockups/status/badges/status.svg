@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="270" height="32" viewBox="0 0 270 32" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">API publique : Performances dégradées</title>
+  <rect width="270" height="32" rx="6" fill="#263651"/>
+  <path d="M100 0H264a6 6 0 0 1 6 6v20a6 6 0 0 1-6 6h-164Z" fill="#95520d"/>
+  <g fill="#fff" font-family="system-ui, sans-serif" font-size="12" font-weight="600" text-anchor="middle">
+    <text x="50" y="20">API publique</text>
+    <text x="185" y="20">Performances dégradées</text>
+  </g>
+</svg>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Badges et widget · Exemple SAS</title>
+  <link rel="stylesheet" href="status.css">
+  <script src="widget.js" defer></script>
+</head>
+<body data-screen="embeds">
+  <a class="skip" href="#main">Aller au contenu</a>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="page.html"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13h4l3-6 4 10 3-4h4"/></svg></span><span data-brand>Exemple SAS</span></a>
+      <nav aria-label="Navigation principale"><a href="page.html">État des services</a></nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="page-heading">
+      <h1>Badges et widget</h1>
+      <p>Intégrations pour le pied de page d’un site.</p>
+    </div>
+    <section aria-labelledby="badges-title" class="showcase">
+      <h2 id="badges-title">Badges SVG</h2>
+      <ul class="badge-examples">
+        <li><a href="badges/status.svg"><img src="badges/status.svg" width="270" height="32"
+             alt="API publique : performances dégradées"></a></li>
+        <li><a href="badges/uptime.svg"><img src="badges/uptime.svg" width="210" height="32"
+             alt="Disponibilité de l’API publique sur 90 jours : 99,99 %"></a></li>
+        <li><a href="badges/response-time.svg"><img src="badges/response-time.svg" width="198" height="32"
+             alt="Temps de réponse de l’API publique : 428 ms"></a></li>
+      </ul>
+    </section>
+    <section aria-labelledby="widget-title" class="showcase">
+      <h2 id="widget-title">Widget de pied de page</h2>
+      <p>Cette intégration demande uniquement l’état du groupe publié.</p>
+      <div class="site-footer">
+        <strong>Exemple SAS</strong>
+        <a class="footer-widget" href="page.html" data-status-widget="data/group.json">
+          <span class="widget-dot" aria-hidden="true"></span>
+          <span data-widget-label>Consulter l’état des services</span>
+        </a>
+      </div>
+    </section>
+  </main>
+  <footer class="footer wrap">
+    <span>status.example.com</span>
+    <a href="index.html">Index des maquettes</a>
+  </footer>
+</body>
+</html>
