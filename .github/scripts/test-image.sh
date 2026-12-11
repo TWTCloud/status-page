@@ -26,6 +26,7 @@ echo "Image size ($arch): $((size / 1024)) KiB" >> "$GITHUB_STEP_SUMMARY"
 docker create --name status-page-files "$image" >/dev/null
 listing="$(docker export status-page-files | tar --numeric-owner -tvf -)"
 docker rm status-page-files >/dev/null
+grep -E ' (var/lib/?|var/lib/status-page/?|usr/local/bin/status-page)$' <<< "$listing"
 grep -E '^drwx------ 65532/65532 .* var/lib/status-page/?$' <<< "$listing"
 grep -E '^d[rwx-]{9} 0/0 .* var/lib/?$' <<< "$listing"
 grep -E ' usr/share/status-page/web/index.html$' <<< "$listing"
