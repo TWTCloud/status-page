@@ -13,25 +13,39 @@
 </head>
 <body data-screen="page">
   <a class="skip" href="#main">Aller au contenu</a>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
-      <a class="brand" href="page.html"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13h4l3-6 4 10 3-4h4"/></svg></span><span data-brand>Exemple SAS</span></a>
-      <nav aria-label="Navigation principale"><a href="history.html">Historique des incidents</a></nav>
+  <header class="site-header">
+    <div class="wrap site-header-inner">
+      <a class="brand" href="page.html">
+        <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="1" y="1" width="26" height="26" rx="6" fill="currentColor"/>
+          <path d="M18 8.5h-8v11h8m-8-5.5h6" fill="none" stroke="var(--brand-ink)" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span data-brand>Exemple SAS</span>
+      </a>
+      <nav class="site-actions" aria-label="Navigation principale">
+        <a class="button button-outline" href="#abonnements">S’abonner</a>
+        <a class="button button-primary" href="history.html">Historique</a>
+      </nav>
     </div>
   </header>
-  <main id="main" class="wrap">
-    <div class="page-heading">
-      <h1>État des services</h1>
-      <p data-description>Disponibilité et incidents des services Exemple SAS.</p>
-    </div>
+  <main id="main" class="wrap" tabindex="-1">
+    <h1 class="sr-only">État des services</h1>
     <div id="view" aria-busy="true">
-      <div class="notice loading"><p>Chargement des données…</p></div>
+      <div class="card loading-card" role="status">Chargement des données…</div>
     </div>
-    <noscript><p>Activez JavaScript pour consulter les données de statut.</p></noscript>
+    <noscript><p class="card loading-card">Activez JavaScript pour consulter les données de statut.</p></noscript>
   </main>
-  <footer class="footer wrap">
-    <span>status.example.com</span>
-    <a href="index.html">Index des maquettes</a>
+  <footer class="site-footer wrap">
+    <div class="footer-inner">
+      <span data-public-host>status.example.com</span>
+      <nav id="abonnements" class="footer-feeds" aria-label="Abonnement aux mises à jour" tabindex="-1">
+        <span>S’abonner aux mises à jour</span>
+        <a href="data/rss.xml" aria-label="Flux RSS">RSS</a>
+        <a href="data/atom.xml" aria-label="Flux Atom">Atom</a>
+      </nav>
+      <a href="index.html">Index des maquettes</a>
+    </div>
   </footer>
 </body>
 </html>

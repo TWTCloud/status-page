@@ -8,12 +8,12 @@ async function loadWidget(widget) {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) throw new Error("Widget state unavailable");
-    const status = await response.json();
-    if (typeof status.label !== "string" || !/^#[0-9a-f]{6}$/i.test(status.color)) {
+    const state = await response.json();
+    if (typeof state.label !== "string" || !/^#[a-f0-9]{6}$/i.test(state.color)) {
       throw new Error("Invalid widget state");
     }
-    widget.style.setProperty("--widget-color", status.color);
-    label.textContent = status.data_delayed ? `${status.label} · Données retardées` : status.label;
+    widget.style.setProperty("--widget-indicator", state.color);
+    label.textContent = state.data_delayed ? `${state.label} · Données retardées` : state.label;
   } catch {
     label.textContent = "État des services indisponible";
   }

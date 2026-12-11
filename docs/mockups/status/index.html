@@ -7,35 +7,47 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Maquettes des pages de statut · Exemple SAS</title>
   <link rel="stylesheet" href="status.css">
-
 </head>
 <body data-screen="index">
   <a class="skip" href="#main">Aller au contenu</a>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
-      <a class="brand" href="page.html"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13h4l3-6 4 10 3-4h4"/></svg></span><span data-brand>Exemple SAS</span></a>
-      <nav aria-label="Navigation principale"><a href="page.html">État des services</a></nav>
+  <header class="site-header">
+    <div class="wrap site-header-inner">
+      <a class="brand" href="page.html">
+        <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="1" y="1" width="26" height="26" rx="6" fill="currentColor"/>
+          <path d="M18 8.5h-8v11h8m-8-5.5h6" fill="none" stroke="var(--brand-ink)" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span data-brand>Exemple SAS</span>
+      </a>
+      <nav class="site-actions" aria-label="Navigation principale">
+        <a class="button button-outline" href="page.html#abonnements">S’abonner</a>
+        <a class="button button-primary" href="page.html">État des services</a>
+      </nav>
     </div>
   </header>
-  <main id="main" class="wrap">
-    <div class="page-heading">
+  <main id="main" class="wrap" tabindex="-1">
+    <div class="heading-row">
       <h1>Maquettes des pages de statut</h1>
-      <p>Exemple SAS · status.example.com</p>
     </div>
-    <nav class="preview-directory" aria-label="Écrans à examiner">
-      <a href="page.html"><strong>État des services</strong><span>Disponibilité, incident en cours et maintenance annoncée</span></a>
-      <a href="history.html"><strong>Historique des incidents</strong><span>Archives mensuelles</span></a>
-      <a href="incident.html?id=lenteurs-api"><strong>Détail d’un incident</strong><span>Chronologie et composant concerné</span></a>
-      <a href="banners.html"><strong>Variantes du bandeau</strong><span>Les cinq états de service</span></a>
-      <a href="page.html?apercu=chargement"><strong>Chargement</strong><span>En attente des données</span></a>
-      <a href="page.html?apercu=indisponible"><strong>Données indisponibles</strong><span>Message d’erreur et reprise</span></a>
-      <a href="page.html?apercu=copie"><strong>Copie de secours</strong><span>Lecture d’un état figé et daté</span></a>
-      <a href="embeds.html"><strong>Badges et widget</strong><span>Exemples pour un pied de page</span></a>
+    <nav class="card preview-directory" aria-label="Écrans à examiner">
+      <ul>
+        <li><a href="page.html">État des services</a></li>
+        <li><a href="history.html">Historique des incidents</a></li>
+        <li><a href="incident.html?id=lenteurs-api">Détail d’un incident</a></li>
+        <li><a href="banners.html">Variantes du bandeau</a></li>
+        <li><a href="page.html?apercu=chargement">Chargement</a></li>
+        <li><a href="page.html?apercu=indisponible">Données indisponibles</a></li>
+        <li><a href="page.html?apercu=copie">Copie de secours</a></li>
+        <li><a href="embeds.html">Badges et widget</a></li>
+      </ul>
     </nav>
   </main>
-  <footer class="footer wrap">
-    <span>status.example.com</span>
-    <a href="index.html" aria-current="page">Index des maquettes</a>
+  <footer class="site-footer wrap">
+    <div class="footer-inner">
+      <span data-public-host>status.example.com</span>
+      <a href="index.html" aria-current="page">Index des maquettes</a>
+    </div>
   </footer>
 </body>
 </html>

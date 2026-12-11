@@ -94,12 +94,13 @@ hosted quotas and the operator UI.
    3.3: `incident_writes_require_scope_and_csrf`; 3.4:
    `public_not_found_is_uniform`; 3.7: `revoked_snapshot_is_unreachable`;
    3.9: `anonymous_route_inventory_is_denied_by_default`]
-4. An automatic incident draft stays private until a human confirms it.
-   Retries and repeated DOWN beats do not multiply drafts. [3.3:
+4. Draft creation is enabled by default. An automatic draft stays private
+   until a human confirms it. Retries and repeated DOWN beats do not
+   multiply drafts. [3.3:
    `automatic_draft_requires_confirmation`]
-5. A frozen snapshot identifies its age. A failed backup or restore
-   preserves the last good database and copies. [3.7:
-   `fallback_only_on_origin_failure`; 3.8:
+5. A frozen snapshot shows its timestamp and expires at 24 hours. A failed
+   backup or restore preserves the last good database and copies. [3.7:
+   `fallback_only_on_origin_failure`, `snapshot_expires_at_24_hours`; 3.8:
    `failed_upload_keeps_verified_copies`, `restore_failure_preserves_database`]
 
 ## Order and parallel work
@@ -160,8 +161,9 @@ Use Statuspage names where equivalent, including `page.name`, `group`,
 Groups are flagged entries in `components`. `unknown`, freshness and
 daily history are extensions. Keep the fixture wrapper out of HTTP
 responses. Stable paging uses publication-independent event time and a
-public-ID tie breaker, with the cursor bound to page and month. Public
+public-ID tie breaker, with the cursor bound to page and month. In v1, public
 timeline bodies are plain text rendered from stored, sanitized Markdown.
+The authenticated API retains the authored Markdown for editing.
 Dates, references, ordering and publication rules also have semantic tests.
 
 - [ ] **Step 1:** implement the four assertions below in
@@ -241,17 +243,19 @@ Validate incident transitions, impact, update body and affected components.
 Support organisation-scoped reusable draft templates. Link any incident
 override to its incident and clear it atomically at resolution without
 clearing an operator override. Writes follow scoped bearer or session + CSRF,
-audit and `Idempotency-Key` conventions. A bounded observer reconciles
-committed DOWN episodes using scoped important beats, with a durable
-deduplication key per page/component/episode and no public projection until
-explicit authenticated confirmation. It does not extend Phase 1's `Sink`.
+audit and `Idempotency-Key` conventions. Automatic drafts are enabled by
+default. A bounded observer reconciles committed DOWN episodes using scoped
+important beats and a durable deduplication key per page/component/episode.
+Only explicit, authenticated human confirmation publishes a draft. The
+observer reads committed beats through the scoped repository.
 An incident publication/update invalidates and refreshes the public snapshot
 after commit.
 
 - [ ] **Step 1:** `incident_writes_require_scope_and_csrf` (anonymous,
   viewer, wrong page scope and missing CSRF leave rows unchanged);
-  `automatic_draft_requires_confirmation` (replay and restart yield one
-  invisible draft, an authorized publish makes it visible);
+  `automatic_draft_requires_confirmation` (default configuration creates
+  one invisible draft even on replay and restart, an authorized manual
+  publish makes it visible);
   `resolve_clears_only_its_override`; `incident_write_retry_is_idempotent`;
   `maintenance_occurrence_matches_phase2_window` (including recurrence
   over DST); `incident_publication_has_no_private_markdown`.
@@ -313,13 +317,15 @@ have expired but daily statistics are still available.
 **Interfaces (consumes):** only P3-A's JSON and relative route conventions.
 Resolve the self-hosted path or use same-origin host routing. Load summary
 and history together, and isolate a history-only failure from the summary.
-Use the detail route for direct links and cursor/month for archive paging.
-Show active incidents and scheduled maintenance first, collapsible
-component groups and 90 daily states with individually inspectable
-tooltips, and RSS/Atom links. Include a loading state, a retryable error
-and an explicitly dated frozen copy. Make charts keyboard and touch
-operable and convey status without relying on color. Localize the public
-interface in French and English. Use inert text insertion and safe links.
+Use the detail route for direct links. Filter the archive by UTC date and
+use month and cursor parameters for paging.
+Show the global status banner first, then active incidents and scheduled
+maintenance, then collapsible component groups with 90 UTC days and
+individually inspectable tooltips. Include RSS/Atom links, a loading state,
+a retryable error and an explicitly dated frozen copy that expires at
+24 hours. Make charts keyboard and touch operable and convey status without
+relying on color. Localize the public interface in French and English.
+Use inert text insertion and safe links.
 
 - [ ] **Step 1:** `skeleton_renders_contract_fixture_without_third_parties`;
   `daily_tooltip_is_available_by_pointer_and_keyboard`;
@@ -327,6 +333,7 @@ interface in French and English. Use inert text insertion and safe links.
   `public_copy_renders_as_text` (markup stays inert);
   `summary_survives_history_failure`;
   `loading_failure_and_frozen_copy_are_distinct`;
+  `frozen_copy_switches_to_unavailable_at_24_hours`;
   `mobile_dark_and_zoom_have_no_horizontal_overflow`.
 - [ ] **Steps 2–5:** fail, implement, pass, commit; open P3-E.
 
@@ -362,9 +369,12 @@ port. **Produces:** `publish_revision(page, revision, documents)` and
 revocable same-origin fallback reads under `/p/{slug}/snapshot/`. Optional
 `snapshot` storage writes a coherent set of public documents every minute
 and refreshes immediately after public incidents change. Write a new
-immutable generation, then atomically switch its manifest. Strip neither
-the timestamp nor tenant binding from the public resolution step. The
-visitor sees the frozen timestamp, with no claim of live status.
+immutable generation, then atomically switch its manifest. Record the UTC
+generation timestamp in the manifest and preserve the tenant binding when
+resolving it. Display the snapshot timestamp prominently. The gateway and
+the skeleton enforce a 24-hour limit from that timestamp. At expiry, the
+skeleton replaces the frozen status with the data-unavailable view, including
+on a page left open across the deadline.
 
 Keep the S3 bucket private. The fallback gateway must remain available
 independently of the live server and enforce an active publication
@@ -372,7 +382,8 @@ revision before serving any bytes, also on cache hits. Publish/visibility
 changes, removal of a component and organisation suspension fence out old
 generations before acknowledging the change. If the gateway cannot
 establish an active binding, it fails closed. Use a short-lived URL/cache
-policy behind that gate and a generic 404 for missing or revoked resources.
+policy behind that gate, capped by the remaining snapshot lifetime. Missing,
+expired or revoked fallback resources return a generic 404.
 Use fallback for a network failure or upstream 5xx, never a 404 (or other
 4xx). If no coherent copy is available, show the error view. Bound upload
 size, retries and age, and report failures through operator health.
@@ -381,8 +392,10 @@ size, retries and age, and report failures through operator health.
   document against the same schema; internal canaries absent);
   `failed_upload_keeps_complete_previous_generation`;
   `fallback_only_on_origin_failure` (origin 5xx, 404, missing snapshot and
-  age label); `revoked_snapshot_is_unreachable` (unpublish, suspend,
-  remove component, stale ETag and wrong host); `incident_refresh_uses_committed_revision`.
+  timestamp label); `snapshot_expires_at_24_hours` (display just before
+  expiry, reject at expiry, including cached generations);
+  `revoked_snapshot_is_unreachable` (unpublish, suspend, remove component,
+  stale ETag and wrong host); `incident_refresh_uses_committed_revision`.
 - [ ] **Steps 2–5:** fail, implement, pass, commit; open P3-G.
 
 ### Task 3.8: database backup and restore
@@ -444,15 +457,11 @@ ordinary origin and the independent fallback configuration explicit.
 
 ## Decisions for review
 
-- Approve public indicator precedence, the UTC 90-day axis and nulls when
-  evidence is missing. Confirm the override hierarchy and the availability
-  and response-time metric policy for groups.
-- Confirm plain-text public rendering of sanitized Markdown in v1.
-  The API retains the authored Markdown for authenticated editing.
-- Approve the proposed visual sequence (status, communications, components),
-  the history interaction and the footer integration after previewing the
-  mockups in both themes.
-- Decide whether automatic draft creation is enabled by default, how long a
-  frozen copy may remain visible, and which deployment component supplies
-  the independent, revocable fallback gateway. Confirm the S3 client after
-  measuring its static build and binary size.
+- Approve public indicator precedence and nulls when evidence is missing.
+  Confirm the override hierarchy and the availability and response-time
+  metric policy for groups.
+- Review the revised mockups, including the history interaction and footer
+  integration in both themes.
+- Choose the independent, revocable fallback gateway based on measured
+  availability and response latency. Confirm the S3 client after measuring
+  its static build and binary size.

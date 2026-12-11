@@ -4,42 +4,61 @@ const view = document.querySelector("#view");
 const screen = document.body.dataset.screen;
 const params = new URLSearchParams(location.search);
 const preview = params.get("apercu");
+const snapshotLifetime = 24 * 60 * 60 * 1000;
+let dismissDailyTooltip;
 const dateTime = new Intl.DateTimeFormat("fr-FR", {
-  dateStyle: "long", timeStyle: "short", timeZone: "UTC",
+  dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
 });
 const fullDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" });
-const axisDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
+const shortDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
+const yearDate = new Intl.DateTimeFormat("fr-FR", {
+  day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+});
 const clockTime = new Intl.DateTimeFormat("fr-FR", { timeStyle: "short", timeZone: "UTC" });
-const monthName = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" });
 const percent = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 2 });
+
 const componentStates = {
-  operational: ["green", "Opérationnel"],
-  degraded_performance: ["amber", "Performances dégradées"],
-  partial_outage: ["orange", "Panne partielle"],
-  major_outage: ["red", "Panne majeure"],
-  under_maintenance: ["blue", "En maintenance"],
-  unknown: ["gray", "Données manquantes"],
+  operational: ["ok", "check", "Opérationnel"],
+  degraded_performance: ["warn", "pulse", "Performances dégradées"],
+  partial_outage: ["partial", "minus", "Panne partielle"],
+  major_outage: ["outage", "cross", "Panne majeure"],
+  under_maintenance: ["info", "clock", "En maintenance"],
+  unknown: ["unknown", "question", "Données manquantes"],
 };
 const eventStates = {
-  investigating: ["orange", "En cours d’analyse"],
-  identified: ["amber", "Cause identifiée"],
-  monitoring: ["amber", "Sous surveillance"],
-  resolved: ["green", "Résolu"],
-  scheduled: ["blue", "Planifiée"],
-  in_progress: ["blue", "En cours"],
-  verifying: ["blue", "Vérifications en cours"],
-  completed: ["green", "Terminée"],
+  investigating: ["info", "search", "En cours d’analyse"],
+  identified: ["warn", "target", "Cause identifiée"],
+  monitoring: ["info", "pulse", "Sous surveillance"],
+  resolved: ["ok", "check", "Résolu"],
+  scheduled: ["info", "clock", "Planifiée"],
+  in_progress: ["info", "clock", "En cours"],
+  verifying: ["info", "search", "Vérifications en cours"],
+  completed: ["ok", "check", "Terminée"],
 };
 const indicators = {
-  none: ["green", "m6 12 4 4 8-8"],
-  minor: ["amber", "M4 13h4l3-6 4 10 3-4h2"],
-  major: ["orange", "M12 7v6m0 4h.01"],
-  critical: ["red", "m8 8 8 8m0-8-8 8"],
-  maintenance: ["blue", "M12 6v6l4 2"],
-  unknown: ["gray", "M9 9a3 3 0 1 1 4.7 2.5c-1.6 1-1.7 1.5-1.7 2.5m0 3h.01"],
+  none: componentStates.operational,
+  minor: componentStates.degraded_performance,
+  major: componentStates.partial_outage,
+  critical: componentStates.major_outage,
+  maintenance: componentStates.under_maintenance,
+  unknown: componentStates.unknown,
 };
 const impacts = {
   none: "Aucun impact", minor: "Impact mineur", major: "Impact majeur", critical: "Impact critique",
+};
+
+const circle = "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z";
+const paths = {
+  check: circle + " M6.5 10 9 12.5l4.8-5",
+  pulse: circle + " M5.5 10.5h2.3l1.5-3 2 5 1.2-2h2",
+  minus: circle + " M6.5 10h7",
+  cross: circle + " M7.5 7.5l5 5m0-5-5 5",
+  clock: circle + " M10 6v4.3l2.7 1.6",
+  question: circle + " M8 7.5a2 2 0 1 1 3.2 1.7c-.8.6-1.2 1.2-1.2 2m0 2.7h.01",
+  info: circle + " M10 9v4.6m0-7.2h.01",
+  search: "M13.5 8.5a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1.5 3.5 4 4",
+  target: circle + " M12.7 10a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0Z",
+  chevron: "m5.5 8 4.5 4.5L14.5 8",
 };
 
 function node(tag, className = "", content) {
@@ -49,85 +68,138 @@ function node(tag, className = "", content) {
   return element;
 }
 
-function link(href, text) {
-  const element = node("a", "", text);
-  element.href = href;
-  return element;
+function icon(name) {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(namespace, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
 }
 
 function timestamp(value, formatter = dateTime) {
-  const element = node("time", "", `${formatter.format(new Date(value))}\u00a0UTC`);
-  element.dateTime = value;
-  return element;
+  const time = node("time", "", `${formatter.format(new Date(value))}\u00a0UTC`);
+  time.dateTime = value;
+  return time;
+}
+
+function dateLabel(value, formatter) {
+  const time = node("time", "", formatter.format(new Date(value)));
+  time.dateTime = value;
+  return time;
 }
 
 function formatPercent(value) {
   return value == null ? "Non mesurée" : percent.format(value / 100);
 }
 
-function state(key, vocabulary, delayed = false) {
-  const [tone, label] = vocabulary[key];
-  const element = node("span", "state", delayed ? `${label} · Données retardées` : label);
-  element.dataset.tone = tone;
-  return element;
-}
-
-function banner(status) {
-  const [tone, path] = indicators[status.indicator];
-  const section = node("section", "banner");
-  section.dataset.tone = tone;
-  const mark = node("span", "status-mark");
-  mark.setAttribute("aria-hidden", "true");
-  const namespace = "http://www.w3.org/2000/svg";
-  const icon = document.createElementNS(namespace, "svg");
-  icon.setAttribute("viewBox", "0 0 24 24");
-  const line = document.createElementNS(namespace, "path");
-  line.setAttribute("d", path);
-  icon.append(line);
-  mark.append(icon);
-  section.append(mark, node("h2", "", status.description));
-  return section;
+function banner(status, updatedAt) {
+  const [tone, symbol] = indicators[status.indicator];
+  const box = node("div", "card status-banner");
+  box.dataset.tone = tone;
+  const message = node("p", "status-line");
+  message.append(icon(symbol), node("span", "", status.description));
+  box.append(message);
+  if (updatedAt) {
+    const meta = node("p", "meta");
+    meta.append("Mis à jour le ", timestamp(updatedAt));
+    box.append(meta);
+  }
+  return box;
 }
 
 function eventLink(event) {
-  return link(`incident.html?id=${encodeURIComponent(event.id)}`, event.name);
+  const anchor = node("a", "", event.name);
+  anchor.href = `incident.html?id=${encodeURIComponent(event.id)}`;
+  return anchor;
 }
 
 function eventWhen(event) {
-  const line = node("p", "meta");
-  if (event.scheduled_for) {
-    const sameDay = event.scheduled_for.slice(0, 10) === event.scheduled_until.slice(0, 10);
-    if (sameDay) {
-      line.append(
-        "Le ", fullDate.format(new Date(event.scheduled_for)), ", de ",
-        timestamp(event.scheduled_for, clockTime), " à ", timestamp(event.scheduled_until, clockTime),
-      );
-    } else {
-      line.append("Du ", timestamp(event.scheduled_for), " au ", timestamp(event.scheduled_until));
-    }
+  const when = node("span");
+  if (!event.scheduled_for) {
+    when.append(timestamp(event.created_at));
+  } else if (event.scheduled_for.slice(0, 10) === event.scheduled_until.slice(0, 10)) {
+    when.append(
+      dateLabel(event.scheduled_for.slice(0, 10), yearDate),
+      ", de ", timestamp(event.scheduled_for, clockTime), " à ", timestamp(event.scheduled_until, clockTime),
+    );
   } else {
-    line.append(event.resolved_at ? "Résolu le " : "Mis à jour le ", timestamp(event.updated_at));
+    when.append("Du ", timestamp(event.scheduled_for), " au ", timestamp(event.scheduled_until));
   }
-  return line;
+  return when;
 }
 
-function eventRow(event, showUpdate) {
-  const article = node("article", "event");
-  const head = node("div", "event-head");
-  const heading = node("h3");
-  heading.append(eventLink(event));
-  head.append(heading, state(event.status, eventStates));
-  article.append(head, eventWhen(event));
-  if (showUpdate) article.append(node("p", "event-update", event.incident_updates[0].body));
-  return article;
+function eventTag(status) {
+  const [tone, symbol, label] = eventStates[status];
+  const tag = node("span", "event-tag");
+  tag.dataset.tone = tone;
+  tag.append(icon(symbol), node("span", "", label));
+  return tag;
+}
+
+function eventTimeline(event, isDetail) {
+  const sequence = node("div", "event-timeline");
+  if (isDetail) sequence.append(node("h2", "", "Chronologie"));
+  const list = node("ol", "timeline");
+  list.setAttribute("role", "list");
+  list.setAttribute("aria-label", "Mises à jour, les plus récentes en premier");
+  for (const update of event.incident_updates) {
+    const [tone, symbol, label] = eventStates[update.status];
+    const marker = node("span", "timeline-marker");
+    marker.dataset.tone = tone;
+    marker.setAttribute("aria-hidden", "true");
+    marker.append(icon(symbol));
+    const time = timestamp(update.display_at);
+    time.className = "meta";
+    const step = node("li", "timeline-step");
+    step.append(marker, node(isDetail ? "h3" : "h4", "", label), time, node("p", "", update.body));
+    list.append(step);
+  }
+  sequence.append(list);
+  return sequence;
+}
+
+function eventCard(event, mode) {
+  const isDetail = mode === "detail";
+  const card = node("article", mode === "summary" ? "card event-card" : "card event-card timeline-card");
+  const heading = node("header", "event-heading");
+  const headerText = node("div");
+  const title = node(isDetail ? "h1" : "h3");
+  title.append(isDetail ? event.name : eventLink(event));
+  const when = node("p", "meta event-meta");
+  when.append(eventWhen(event));
+  if (isDetail) when.append(node("span", "", impacts[event.impact]));
+  headerText.append(title, when);
+  if (event.components.length) {
+    const affected = node("p", "meta affected");
+    const names = event.components.map((component) => component.name).join(", ");
+    affected.append(node("strong", "", "Composants concernés"), ` : ${names}`);
+    headerText.append(affected);
+  }
+  heading.append(headerText, eventTag(event.status));
+  card.append(heading);
+  if (mode === "summary") {
+    card.append(node("p", "event-excerpt", event.incident_updates[0].body));
+  } else {
+    card.append(eventTimeline(event, isDetail));
+  }
+  return card;
+}
+
+function activeSection(title, events) {
+  const section = node("section", "page-section");
+  const cards = node("div", "events");
+  cards.append(...events.map((event) => eventCard(event, "summary")));
+  section.append(node("h2", "", title), cards);
+  return section;
 }
 
 function chart(service, series) {
-  const result = node("div", "chart");
-  if (!series) {
-    result.append(node("p", "meta", "Historique de disponibilité indisponible."));
-    return result;
-  }
+  if (!series) return node("p", "meta", "Historique de disponibilité indisponible.");
 
   const scrubber = node("div", "scrubber");
   const bars = node("div", "daily-bars");
@@ -149,32 +221,36 @@ function chart(service, series) {
   const tooltip = node("div", "day-tooltip");
   tooltip.hidden = true;
   tooltip.setAttribute("aria-hidden", "true");
-  let previousBar;
+  let activeBar;
   let pointerInside = false;
+  const dismiss = () => select(control.valueAsNumber, false);
 
   function select(index, show) {
     const day = series.days[index];
-    const label = fullDate.format(new Date(day.date));
-    const status = componentStates[day.status][1];
+    const date = fullDate.format(new Date(day.date));
+    const [tone, , state] = componentStates[day.status];
     const uptime = `Disponibilité : ${formatPercent(day.uptime_percent)}`;
     const downtime = `Panne : ${day.downtime_minutes == null ? "durée inconnue" : `${day.downtime_minutes} min`}`;
-    const incidents = day.incidents.length
-      ? day.incidents.map((incident) => incident.name).join(", ")
-      : "Aucun événement publié";
+    const incidents = day.incidents.map((incident) => incident.name).join(", ") || "Aucun événement publié";
     control.value = String(index);
-    control.setAttribute("aria-valuetext", `${label}. ${status}. ${uptime}. ${downtime}. ${incidents}.`);
-    previousBar?.classList.remove("is-selected");
+    control.setAttribute("aria-valuetext", `${date}. ${state}. ${uptime}. ${downtime}. ${incidents}.`);
+    activeBar?.classList.remove("is-selected");
     tooltip.hidden = !show;
     if (show) {
-      previousBar = days[index];
-      previousBar.classList.add("is-selected");
+      if (dismissDailyTooltip !== dismiss) dismissDailyTooltip?.();
+      dismissDailyTooltip = dismiss;
+      activeBar = days[index];
+      activeBar.classList.add("is-selected");
+      tooltip.dataset.tone = tone;
       tooltip.style.setProperty("--bar-position", `${100 * (index + 0.5) / days.length}%`);
       tooltip.replaceChildren(
-        node("strong", "", label),
-        node("span", "", status),
+        node("strong", "", date),
+        node("span", "day-state", state),
         node("span", "", `${uptime} · ${downtime}`),
         node("span", "", incidents),
       );
+    } else if (dismissDailyTooltip === dismiss) {
+      dismissDailyTooltip = undefined;
     }
   }
 
@@ -189,63 +265,99 @@ function chart(service, series) {
     const relative = Math.floor((event.clientX - rect.left) / rect.width * days.length);
     select(Math.max(0, Math.min(relative, days.length - 1)), true);
   });
-  control.addEventListener("pointerleave", () => {
+  control.addEventListener("pointerup", (event) => {
+    if (event.pointerType !== "mouse") showSelected();
+  });
+  scrubber.addEventListener("pointerleave", (event) => {
+    if (event.pointerType !== "mouse") return;
     pointerInside = false;
     select(control.valueAsNumber, control.matches(":focus-visible"));
   });
-  control.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") select(control.valueAsNumber, false);
-  });
   select(days.length - 1, false);
   scrubber.append(bars, control, tooltip);
-
-  const caption = node("div", "chart-caption");
-  caption.append(
-    node("span", "", axisDate.format(new Date(series.days[0].date))),
-    node("strong", "", series.uptime_percent == null ? "Disponibilité non mesurée" : `${formatPercent(series.uptime_percent)} de disponibilité`),
-    node("span", "", axisDate.format(new Date(series.days.at(-1).date))),
-  );
-  result.append(scrubber, caption);
-  return result;
+  return scrubber;
 }
 
 function componentRow(component, series) {
-  const row = node("article", "component");
-  const top = node("div", "component-head");
-  top.append(node("h3", "", component.name), state(component.status, componentStates, component.data_delayed));
-  row.append(top);
-  if (component.description) row.append(node("p", "meta", component.description));
-  row.append(chart(component, series));
+  const [tone, symbol, label] = componentStates[component.status];
+  const status = component.data_delayed ? `${label} · Données retardées` : label;
+  const row = node("article", "component-row");
+  const heading = node("div", "component-heading");
+  const name = node("div", "component-label");
+  name.dataset.tone = tone;
+  const title = node("h3", "", component.name);
+  title.append(node("span", "sr-only", ` · ${status}`));
+
+  const info = node("details", "component-info");
+  info.setAttribute("name", "component-information");
+  const trigger = node("summary");
+  trigger.append(icon("info"), node("span", "sr-only", `Informations sur ${component.name}`));
+  const popover = node("div", "component-popover");
+  popover.append(node("strong", "", status));
+  if (component.description) popover.append(node("p", "", component.description));
+  info.append(trigger, popover);
+  info.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") info.open = false;
+  });
+  name.append(icon(symbol), title, info);
+  const availability = series?.uptime_percent == null ? "Disponibilité non mesurée" : `${formatPercent(series.uptime_percent)} de disponibilité`;
+  heading.append(name, node("p", "availability", availability));
+  row.append(heading, chart(component, series));
   return row;
 }
 
-function uptimeSection(summary, history) {
-  const section = node("section", "section");
-  section.append(node("h2", "", "Disponibilité sur 90 jours"));
-  const list = node("div", "component-list");
+function systemPanel(summary, history) {
+  const section = node("section", "system-panel");
+  section.setAttribute("aria-labelledby", "system-title");
+  const panel = node("div", "card");
+  const header = node("div", "system-heading");
+  const heading = node("h2", "", "État du système");
+  heading.id = "system-title";
+  header.append(heading);
+  const historyDays = history?.components[0]?.days;
+  if (historyDays?.length) {
+    const from = historyDays[0].date;
+    const to = historyDays.at(-1).date;
+    const date = node("p", "period");
+    date.append(
+      node("span", "sr-only", "Période en UTC : "),
+      dateLabel(from, from.slice(0, 4) === to.slice(0, 4) ? shortDate : yearDate), " – ", dateLabel(to, yearDate),
+    );
+    header.append(date);
+  }
+  panel.append(header);
+
   const seriesById = new Map((history?.components ?? []).map((series) => [series.id, series]));
   const components = [...summary.components].sort((a, b) => a.position - b.position);
-  for (const component of components.filter((item) => item.group_id === null)) {
-    if (!component.group) {
-      list.append(componentRow(component, seriesById.get(component.id)));
+  for (const entry of components.filter((item) => item.group_id === null)) {
+    if (!entry.group) {
+      panel.append(componentRow(entry, seriesById.get(entry.id)));
       continue;
     }
+    const children = components.filter((item) => item.group_id === entry.id);
     const group = node("details", "component-group");
     group.open = true;
-    const heading = node("summary", "", component.name);
-    heading.append(state(component.status, componentStates, component.data_delayed));
-    group.append(heading);
-    for (const child of components.filter((item) => item.group_id === component.id)) {
-      group.append(componentRow(child, seriesById.get(child.id)));
-    }
-    list.append(group);
+    const label = node("summary");
+    label.append(
+      node("strong", "", entry.name), icon("chevron"),
+      node("span", "meta", `${children.length} composant${children.length === 1 ? "" : "s"}`),
+    );
+    group.append(label, ...children.map((child) => componentRow(child, seriesById.get(child.id))));
+    panel.append(group);
   }
-  section.append(list);
-  const legend = node("div", "legend");
-  legend.setAttribute("role", "group");
+
+  const legend = node("ul", "legend");
+  legend.setAttribute("role", "list");
   legend.setAttribute("aria-label", "Légende des états quotidiens");
-  legend.append(...Object.keys(componentStates).map((key) => state(key, componentStates)));
-  section.append(legend);
+  for (const [tone, , label] of Object.values(componentStates)) {
+    const entry = node("li");
+    entry.dataset.tone = tone;
+    const bar = node("i");
+    bar.setAttribute("aria-hidden", "true");
+    entry.append(bar, label);
+    legend.append(entry);
+  }
+  section.append(panel, legend);
   return section;
 }
 
@@ -253,134 +365,145 @@ function mainPage(data) {
   const { summary, history } = data;
   const frozen = preview === "copie";
   if (frozen) {
-    const notice = node("p", "notice frozen");
-    notice.append("Copie de secours · données figées depuis le ", timestamp(summary.page.updated_at), ".");
+    const snapshotTimestamp = Date.parse(summary.page.updated_at);
+    const simulatedNow = params.has("heure") ? Date.parse(params.get("heure")) : snapshotTimestamp + 60 * 60 * 1000;
+    const age = simulatedNow - snapshotTimestamp;
+    if (!Number.isFinite(age) || age < 0 || age >= snapshotLifetime) {
+      unavailable();
+      return;
+    }
+    const notice = node("div", "frozen");
+    const text = node("p");
+    text.append(node("strong", "", "Copie de secours"), " · figée le ", timestamp(summary.page.updated_at));
+    notice.append(icon("clock"), text);
     view.append(notice);
+    setTimeout(unavailable, snapshotLifetime - age);
   }
-  const last = node("p", "updated");
-  last.append(frozen ? "Dernier relevé disponible le " : "Dernière mise à jour le ", timestamp(summary.page.updated_at));
-  view.append(banner(summary.status), last);
-
-  const active = summary.incidents.map((event) => eventRow(event, true));
-  const maintenance = summary.scheduled_maintenances.map((event) => eventRow(event, true));
-  for (const [title, rows] of [["Incidents en cours", active], ["Maintenances annoncées", maintenance]]) {
-    if (!rows.length) continue;
-    const section = node("section", "section");
-    const list = node("div", "event-list");
-    list.append(...rows);
-    section.append(node("h2", "", title), list);
-    view.append(section);
+  view.append(banner(summary.status, frozen ? null : summary.page.updated_at));
+  if (summary.incidents.length) view.append(activeSection("Incidents en cours", summary.incidents));
+  if (summary.scheduled_maintenances.length) {
+    view.append(activeSection("Maintenances annoncées", summary.scheduled_maintenances));
   }
+  view.append(systemPanel(summary, history));
+}
 
-  view.append(uptimeSection(summary, history));
-  const feeds = node("nav", "subscriptions");
-  feeds.setAttribute("aria-label", "Abonnement aux mises à jour");
-  feeds.append(node("span", "", "S’abonner aux mises à jour"), link("data/rss.xml", "RSS"), link("data/atom.xml", "Atom"));
-  view.append(feeds);
+function dateField(text, value) {
+  const label = node("label", "", text);
+  const input = node("input");
+  input.type = "date";
+  input.value = value;
+  label.append(input);
+  return { label, input };
 }
 
 function archive(list) {
-  const bundles = new Map();
+  const byDay = new Map();
   const events = [...list.incidents, ...list.scheduled_maintenances]
     .sort((a, b) => (b.scheduled_for ?? b.created_at).localeCompare(a.scheduled_for ?? a.created_at));
   for (const event of events) {
-    const month = (event.scheduled_for ?? event.created_at).slice(0, 7);
-    if (!bundles.has(month)) bundles.set(month, []);
-    bundles.get(month).push(event);
+    const day = (event.scheduled_for ?? event.created_at).slice(0, 10);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(event);
   }
 
-  const toolbar = node("div", "archive-toolbar");
-  const label = node("label", "", "Mois");
-  label.htmlFor = "archive-filter";
-  const filter = node("select");
-  filter.id = label.htmlFor;
-  filter.append(new Option("Tous les mois", ""));
-  const results = [];
-  for (const [month, entries] of bundles) {
-    const title = monthName.format(new Date(`${month}-01T00:00:00Z`));
-    filter.append(new Option(title, month));
-    const group = node("section", "archive-month");
-    const rows = node("div", "event-list");
-    rows.append(...entries.map((event) => eventRow(event, false)));
-    group.append(node("h2", "", title), rows);
-    results.push([month, group]);
-  }
-  toolbar.append(label, filter);
-  if (!results.length) {
-    view.append(node("p", "notice", "Aucun incident ni maintenance dans les archives."));
+  const feedback = node("p", "card message", "Aucun incident ni maintenance dans les archives.");
+  feedback.setAttribute("role", "status");
+  if (!byDay.size) {
+    view.append(feedback);
     return;
   }
-  view.append(toolbar, ...results.map(([, group]) => group));
-  filter.addEventListener("change", () => {
-    for (const [month, group] of results) group.hidden = !!filter.value && filter.value !== month;
-  });
+
+  const days = [...byDay.keys()];
+  const from = dateField("Du", days.at(-1));
+  const to = dateField("Au", days[0]);
+  const filter = document.querySelector("#history-controls");
+  filter.className = "history-filter";
+  filter.setAttribute("role", "group");
+  filter.setAttribute("aria-label", "Filtrer par date en UTC");
+  filter.append(from.label, to.label);
+  filter.hidden = false;
+
+  const sections = [];
+  for (const [day, entries] of byDay) {
+    const section = node("section", "day-group");
+    const heading = node("h2", "day-heading");
+    heading.append(dateLabel(day, yearDate));
+    const cards = node("div", "events");
+    cards.append(...entries.map((event) => eventCard(event, "history")));
+    section.append(heading, cards);
+    sections.push([day, section]);
+    view.append(section);
+  }
+  feedback.hidden = true;
+  view.append(feedback);
+
+  function applyDateFilter() {
+    const start = from.input.value;
+    const end = to.input.value;
+    const invalid = !!start && !!end && start > end;
+    let visible = 0;
+    for (const [day, section] of sections) {
+      section.hidden = invalid || (!!start && day < start) || (!!end && day > end);
+      if (!section.hidden) visible += 1;
+    }
+    feedback.textContent = invalid
+      ? "La date de début doit précéder la date de fin."
+      : "Aucun incident ni maintenance sur cette période.";
+    feedback.hidden = visible > 0;
+  }
+  from.input.addEventListener("change", applyDateFilter);
+  to.input.addEventListener("change", applyDateFilter);
 }
 
-function incidentDetail(event) {
+function incidentDetail(event, name) {
   if (!event) {
-    view.append(node("p", "notice", "Cet incident est introuvable."));
+    view.append(node("p", "card message", "Cet incident est introuvable."));
     return;
   }
-  document.querySelector("#incident-title").textContent = event.name;
-  document.title = `${event.name} · ${document.querySelector("[data-brand]").textContent}`;
-  const meta = node("div", "event-summary");
-  meta.append(state(event.status, eventStates), node("span", "meta", impacts[event.impact]));
-  view.append(meta, eventWhen(event));
-  if (event.components.length) {
-    const names = event.components.map((component) => component.name).join(", ");
-    const affected = node("p", "incident-components");
-    affected.append(node("strong", "", "Services concernés"), ` · ${names}`);
-    view.append(affected);
-  }
-
-  const section = node("section", "section");
-  const list = node("ol", "timeline");
-  for (const update of event.incident_updates) {
-    const entry = node("li");
-    const when = timestamp(update.display_at);
-    when.className = "meta";
-    entry.append(node("h3", "", eventStates[update.status][1]), when, node("p", "", update.body));
-    list.append(entry);
-  }
-  section.append(node("h2", "", "Chronologie"), list);
-  view.append(section);
+  document.querySelector("#detail-placeholder-title").hidden = true;
+  document.title = `${event.name} · ${name}`;
+  view.append(eventCard(event, "detail"));
 }
 
 function unavailable() {
-  const notice = node("div", "notice");
-  notice.setAttribute("role", "status");
-  notice.append(node("p", "", "Données indisponibles"), node("p", "muted", "Impossible de récupérer l’état des services."));
-  const retry = node("button", "", "Réessayer");
+  const box = node("div", "card message");
+  const detail = node("p", "", "Impossible de récupérer l’état des services.");
+  detail.setAttribute("role", "status");
+  const retry = node("button", "button button-outline", "Réessayer");
   retry.type = "button";
   retry.addEventListener("click", () => {
-    if (preview === "indisponible") location.href = "page.html";
+    if (preview) location.href = "page.html";
     else location.reload();
   });
-  notice.append(retry);
-  view.replaceChildren(notice);
+  box.append(node("h2", "", "Données indisponibles"), detail, retry);
+  view.replaceChildren(box);
 }
 
 async function start() {
   if (preview === "chargement") return;
   try {
-    if (preview === "indisponible") throw new Error("Preview");
+    if (preview === "indisponible") {
+      unavailable();
+      return;
+    }
     const response = await fetch("data/example.json", { credentials: "omit", signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error("Status data unavailable");
     const data = await response.json();
-    document.querySelector("[data-brand]").textContent = data.summary.page.name;
-    document.querySelector("[data-description]")?.replaceChildren(data.summary.page.description);
+    const page = data.summary.page;
+    document.querySelector("[data-brand]").textContent = page.name;
+    document.querySelector("[data-public-host]").textContent = new URL(page.url).host;
     view.replaceChildren();
 
     if (screen === "page") mainPage(data);
     if (screen === "history") archive(data.incidents);
     if (screen === "incident") {
       const events = [data.summary, data.incidents].flatMap((set) => [...set.incidents, ...set.scheduled_maintenances]);
-      incidentDetail(events.find((event) => event.id === params.get("id")));
+      incidentDetail(events.find((event) => event.id === params.get("id")), page.name);
     }
     if (screen === "banners") {
-      const grid = node("div", "banner-grid");
-      grid.append(...data.banner_variants.map(banner));
-      view.append(grid);
+      const list = node("div", "banner-list");
+      list.append(...data.banner_variants.map((status) => banner(status)));
+      view.append(list);
     }
   } catch {
     unavailable();
@@ -389,4 +512,7 @@ async function start() {
   }
 }
 
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") dismissDailyTooltip?.();
+});
 start();

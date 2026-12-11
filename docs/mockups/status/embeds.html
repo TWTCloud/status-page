@@ -11,43 +11,59 @@
 </head>
 <body data-screen="embeds">
   <a class="skip" href="#main">Aller au contenu</a>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
-      <a class="brand" href="page.html"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13h4l3-6 4 10 3-4h4"/></svg></span><span data-brand>Exemple SAS</span></a>
-      <nav aria-label="Navigation principale"><a href="page.html">État des services</a></nav>
+  <header class="site-header">
+    <div class="wrap site-header-inner">
+      <a class="brand" href="page.html">
+        <svg class="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="1" y="1" width="26" height="26" rx="6" fill="currentColor"/>
+          <path d="M18 8.5h-8v11h8m-8-5.5h6" fill="none" stroke="var(--brand-ink)" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span data-brand>Exemple SAS</span>
+      </a>
+      <nav class="site-actions" aria-label="Navigation principale">
+        <a class="button button-outline" href="page.html#abonnements">S’abonner</a>
+        <a class="button button-primary" href="page.html">État des services</a>
+      </nav>
     </div>
   </header>
-  <main id="main" class="wrap">
-    <div class="page-heading">
+  <main id="main" class="wrap" tabindex="-1">
+    <div class="heading-row">
       <h1>Badges et widget</h1>
-      <p>Intégrations pour le pied de page d’un site.</p>
     </div>
-    <section aria-labelledby="badges-title" class="showcase">
+    <section class="demo-section" aria-labelledby="badges-title">
       <h2 id="badges-title">Badges SVG</h2>
-      <ul class="badge-examples">
-        <li><a href="badges/status.svg"><img src="badges/status.svg" width="270" height="32"
-             alt="API publique : performances dégradées"></a></li>
-        <li><a href="badges/uptime.svg"><img src="badges/uptime.svg" width="210" height="32"
-             alt="Disponibilité de l’API publique sur 90 jours : 99,99 %"></a></li>
-        <li><a href="badges/response-time.svg"><img src="badges/response-time.svg" width="198" height="32"
-             alt="Temps de réponse de l’API publique : 428 ms"></a></li>
+      <ul class="card badge-examples">
+        <li>
+          <a href="badges/status.svg"><img src="badges/status.svg" width="264" height="32"
+             alt="API publique : performances dégradées"></a>
+        </li>
+        <li>
+          <a href="badges/uptime.svg"><img src="badges/uptime.svg" width="192" height="32"
+             alt="Disponibilité de l’API publique sur 90 jours : 99,99 %"></a>
+        </li>
+        <li>
+          <a href="badges/response-time.svg"><img src="badges/response-time.svg" width="180" height="32"
+             alt="Temps de réponse de l’API publique : 428 ms"></a>
+        </li>
       </ul>
     </section>
-    <section aria-labelledby="widget-title" class="showcase">
+    <section class="demo-section" aria-labelledby="widget-title">
       <h2 id="widget-title">Widget de pied de page</h2>
-      <p>Cette intégration demande uniquement l’état du groupe publié.</p>
-      <div class="site-footer">
+      <div class="card footer-example">
         <strong>Exemple SAS</strong>
         <a class="footer-widget" href="page.html" data-status-widget="data/group.json">
           <span class="widget-dot" aria-hidden="true"></span>
-          <span data-widget-label>Consulter l’état des services</span>
+          <span data-widget-label aria-live="polite">Consulter l’état des services</span>
         </a>
       </div>
     </section>
   </main>
-  <footer class="footer wrap">
-    <span>status.example.com</span>
-    <a href="index.html">Index des maquettes</a>
+  <footer class="site-footer wrap">
+    <div class="footer-inner">
+      <span data-public-host>status.example.com</span>
+      <a href="index.html">Index des maquettes</a>
+    </div>
   </footer>
 </body>
 </html>
