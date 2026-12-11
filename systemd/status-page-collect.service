@@ -1,0 +1,37 @@
+# One collection pass. Started every minute by status-page-collect.timer.
+[Unit]
+Description=status-page collection pass
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/status-page/config.json
+ConditionPathExists=/etc/status-page/db-uri
+
+[Service]
+Type=oneshot
+User=status-page
+Group=status-page
+# Private copy of the database URI, readable by this unit only.
+LoadCredential=db-uri:/etc/status-page/db-uri
+ExecStart=/usr/local/bin/status-page collect-once --config /etc/status-page/config.json
+StateDirectory=status-page
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=45
+TimeoutStopSec=5
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=32
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
