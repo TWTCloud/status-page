@@ -1,19 +1,24 @@
 mod beat;
+pub(crate) mod group;
+pub mod push;
 pub mod retention;
 pub mod stats;
 
 pub use beat::{apply, Beat, MonitorState, Notify, Status};
 
 use crate::clock;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::monitor::{Kind, Monitor};
 use crate::probe::{self, HttpCheck, ProbeCtx, ProbeResult, TlsInfo};
 use async_trait::async_trait;
+use group::Groups;
+use push::{PushError, PushGrant, PushRequest};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::{Duration, SystemTime};
-use tokio::sync::{oneshot, watch, Mutex, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, Semaphore};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -21,6 +26,8 @@ pub struct Checkpoint {
     pub state: MonitorState,
     /// Last observed status, including PENDING.
     pub observed: Option<Status>,
+    last_beat_at: Option<i64>,
+    last_push: Option<Instant>,
 }
 
 impl Checkpoint {
@@ -33,6 +40,8 @@ impl Checkpoint {
                 last_important_at: beat.important.then_some(beat.time),
             },
             observed: Some(beat.status),
+            last_beat_at: Some(beat.time),
+            last_push: None,
         }
     }
 }
@@ -58,6 +67,15 @@ pub trait Sink: Send + Sync + 'static {
         self.record(beat, notify).await
     }
 
+    async fn record_push(
+        &self,
+        beat: Beat,
+        notify: Option<Notify>,
+        _grant: PushGrant,
+    ) -> std::result::Result<(), PushError> {
+        self.record(beat, notify).await.map_err(PushError::Storage)
+    }
+
     /// Delete one bounded batch on servers that retain results.
     async fn prune_batch(&self, _cutoff: retention::Cutoff) -> Result<usize> {
         Ok(0)
@@ -69,6 +87,7 @@ pub struct Registry<S: Sink> {
     ctx: ProbeCtx,
     checks: Arc<Semaphore>,
     tasks: Mutex<HashMap<i64, Running>>,
+    groups: Arc<SyncMutex<Groups>>,
     clock_changes: watch::Receiver<()>,
     clock_task: JoinHandle<()>,
 }
@@ -77,6 +96,13 @@ struct Running {
     org_id: i64,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<Checkpoint>,
+    pushes: Option<mpsc::Sender<PushRequest>>,
+}
+
+enum Input {
+    Probe,
+    Push(mpsc::Receiver<PushRequest>),
+    Group(mpsc::UnboundedReceiver<Status>),
 }
 
 impl Running {
@@ -106,6 +132,7 @@ impl<S: Sink> Registry<S> {
             ctx,
             checks: Arc::new(Semaphore::new(cap.clamp(1, 512))),
             tasks: Mutex::new(HashMap::new()),
+            groups: Arc::default(),
             clock_changes,
             clock_task: tokio::spawn(watch_clock(clock)),
         }
@@ -115,51 +142,106 @@ impl<S: Sink> Registry<S> {
         self.restart(monitor).await
     }
 
+    pub async fn start_all(&self, mut monitors: Vec<Monitor>) -> Result<()> {
+        group::children_first(&mut monitors);
+        for monitor in monitors {
+            self.start(monitor).await?;
+        }
+        Ok(())
+    }
+
     pub async fn restart(&self, monitor: Monitor) -> Result<()> {
         // Keep the handle in the map while joining, even if a caller cancels a
         // restart mid-write. The replacement can only begin after that write.
         let mut tasks = self.tasks.lock().await;
+        self.groups.lock().expect("group index mutex").validate(&monitor)?;
         let mut checkpoint = None;
         if let Some(running) = tasks.get_mut(&monitor.id) {
             if running.org_id != monitor.org_id {
-                return Err(crate::error::Error::NotFound);
+                return Err(Error::NotFound);
             }
             checkpoint = running.finish().await;
             tasks.remove(&monitor.id);
         }
-        if monitor.active {
-            let checkpoint = match checkpoint {
-                Some(checkpoint) => checkpoint,
-                None => self.sink.restore(&monitor).await?,
-            };
-            let (stop, receiver) = oneshot::channel();
-            let id = monitor.id;
-            let org_id = monitor.org_id;
-            let task = Task {
-                monitor,
-                checkpoint,
-                sink: self.sink.clone(),
-                ctx: self.ctx.for_monitor(),
-                checks: self.checks.clone(),
-                stop: receiver,
-                clock_changes: self.clock_changes.clone(),
-            };
-            tasks.insert(
-                id,
-                Running {
-                    org_id,
-                    stop: Some(stop),
-                    task: tokio::spawn(task.run()),
-                },
-            );
+        let (org_id, id) = (monitor.org_id, monitor.id);
+        if !monitor.active {
+            self.groups.lock().expect("group index mutex").remove(org_id, id);
+            return Ok(());
         }
+        let checkpoint = match checkpoint {
+            Some(checkpoint) => checkpoint,
+            None => self.sink.restore(&monitor).await?,
+        };
+        let (input, pushes, events) = match monitor.kind {
+            Kind::Push => {
+                let (send, receive) = mpsc::channel(1);
+                (Input::Push(receive), Some(send), None)
+            }
+            Kind::Group => {
+                let (send, receive) = mpsc::unbounded_channel();
+                (Input::Group(receive), None, Some(send))
+            }
+            _ => (Input::Probe, None, None),
+        };
+        self.groups
+            .lock()
+            .expect("group index mutex")
+            .insert(&monitor, checkpoint.observed, events);
+        let (stop, receiver) = oneshot::channel();
+        let task = Task {
+            monitor,
+            checkpoint,
+            sink: self.sink.clone(),
+            ctx: self.ctx.for_monitor(),
+            checks: self.checks.clone(),
+            stop: receiver,
+            groups: self.groups.clone(),
+            clock_changes: self.clock_changes.clone(),
+        };
+        tasks.insert(
+            id,
+            Running {
+                org_id,
+                stop: Some(stop),
+                task: tokio::spawn(task.run(input)),
+                pushes,
+            },
+        );
         Ok(())
+    }
+
+    pub async fn push(&self, grant: PushGrant, result: ProbeResult) -> std::result::Result<(), PushError> {
+        let (reply, receive) = oneshot::channel();
+        {
+            let tasks = self.tasks.lock().await;
+            let sender = tasks
+                .get(&grant.monitor_id)
+                .filter(|running| running.org_id == grant.org_id)
+                .and_then(|running| running.pushes.as_ref())
+                .ok_or(PushError::NotFound)?;
+            sender
+                .try_send(PushRequest {
+                    grant,
+                    result,
+                    reply,
+                    received_at: Instant::now(),
+                })
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => PushError::RateLimited,
+                    mpsc::error::TrySendError::Closed(_) => PushError::NotFound,
+                })?;
+        }
+        receive.await.unwrap_or(Err(PushError::NotFound))
     }
 
     pub async fn stop(&self, id: i64) {
         let mut tasks = self.tasks.lock().await;
         if let Some(running) = tasks.get_mut(&id) {
             running.finish().await;
+            self.groups
+                .lock()
+                .expect("group index mutex")
+                .remove(running.org_id, id);
             tasks.remove(&id);
         }
     }
@@ -175,6 +257,7 @@ impl<S: Sink> Registry<S> {
                 tasks.remove(&id);
             }
         }
+        *self.groups.lock().expect("group index mutex") = Groups::default();
     }
 }
 
@@ -194,11 +277,21 @@ struct Task<S> {
     ctx: ProbeCtx,
     checks: Arc<Semaphore>,
     stop: oneshot::Receiver<()>,
+    groups: Arc<SyncMutex<Groups>>,
     clock_changes: watch::Receiver<()>,
 }
 
 impl<S: Sink> Task<S> {
-    async fn run(mut self) -> Checkpoint {
+    async fn run(mut self, input: Input) -> Checkpoint {
+        match input {
+            Input::Probe => self.run_probe().await,
+            Input::Push(pushes) => self.run_push(pushes).await,
+            Input::Group(events) => self.run_group(events).await,
+        }
+        self.checkpoint
+    }
+
+    async fn run_probe(&mut self) {
         loop {
             let mut result = tokio::select! {
                 biased;
@@ -206,18 +299,14 @@ impl<S: Sink> Task<S> {
                 result = check(&self.monitor, &self.ctx, &self.checks) => result,
             };
             let tls = result.tls.take();
-            let (mut beat, notify, delay) = apply(
+            let (beat, notify, delay) = apply(
                 &mut self.checkpoint.state,
                 &self.monitor,
                 Some(result),
                 false,
                 clock::now(),
             );
-            beat.uuid = Uuid::new_v4();
-            self.checkpoint.observed = Some(beat.status);
-            if let Err(error) = self.sink.record_with_tls(beat, notify, tls).await {
-                tracing::warn!(monitor_id = self.monitor.id, %error, "heartbeat write failed");
-            }
+            self.record(beat, notify, tls).await;
 
             // After a check, wait a full delay from here. A late wakeup never
             // creates a backlog of checks or repeats a jump seen in flight.
@@ -229,7 +318,24 @@ impl<S: Sink> Task<S> {
                 _ = self.clock_changes.changed() => {},
             }
         }
-        self.checkpoint
+    }
+
+    async fn record(&mut self, mut beat: Beat, notify: Option<Notify>, tls: Option<TlsInfo>) {
+        beat.uuid = Uuid::new_v4();
+        let (status, time) = (beat.status, beat.time);
+        if let Err(error) = self.sink.record_with_tls(beat, notify, tls).await {
+            tracing::warn!(monitor_id = self.monitor.id, %error, "heartbeat write failed");
+        }
+        self.publish(status, time);
+    }
+
+    fn publish(&mut self, status: Status, time: i64) {
+        self.checkpoint.observed = Some(status);
+        self.checkpoint.last_beat_at = Some(time);
+        self.groups
+            .lock()
+            .expect("group index mutex")
+            .record(self.monitor.org_id, self.monitor.id, status);
     }
 }
 

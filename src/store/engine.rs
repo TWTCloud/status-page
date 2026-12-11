@@ -1,5 +1,6 @@
 use super::{monitors, OrgScope, Store};
 use crate::crypto::Key;
+use crate::engine::push::{PushError, PushGrant};
 use crate::engine::retention::{Cutoff, BATCH_SIZE};
 use crate::engine::stats::{Bucket, Stats};
 use crate::engine::{Beat, Checkpoint, Notify, Sink, Status};
@@ -80,6 +81,15 @@ impl StoreSink {
         Self { store }
     }
 
+    fn track_write(&self, scope: &OrgScope, id: i64, failed: bool) {
+        let mut errors = self.store.failed_heartbeats.lock().expect("heartbeat health mutex");
+        if failed {
+            errors.insert((scope.org_id, id));
+        } else {
+            errors.remove(&(scope.org_id, id));
+        }
+    }
+
     pub async fn stats(&self, scope: &OrgScope, id: i64, bucket: Bucket, time: i64) -> Result<Stats> {
         let scope = *scope;
         self.store
@@ -118,16 +128,49 @@ impl Sink for StoreSink {
         let scope = OrgScope { org_id: beat.org_id };
         let id = beat.monitor_id;
         let result = self.store.write(move |tx| record_in(&scope, tx, beat, notify)).await;
-        let mut failed = self.store.failed_heartbeats.lock().expect("heartbeat health mutex");
-        match &result {
-            Ok(()) | Err(Error::NotFound) => {
-                failed.remove(&(scope.org_id, id));
+        self.track_write(&scope, id, !matches!(result, Ok(()) | Err(Error::NotFound)));
+        result
+    }
+
+    async fn record_push(
+        &self,
+        beat: Beat,
+        notify: Option<Notify>,
+        grant: PushGrant,
+    ) -> std::result::Result<(), PushError> {
+        let scope = OrgScope { org_id: grant.org_id };
+        let id = grant.monitor_id;
+        if beat.org_id != scope.org_id || beat.monitor_id != id {
+            return Err(PushError::NotFound);
+        }
+        let recorded = self
+            .store
+            .write(move |tx| {
+                // A revoked token or a paused monitor may have changed while the push was queued.
+                match super::push::authorize(tx, grant.fingerprint, id)? {
+                    Ok(current) if current.org_id == scope.org_id => {}
+                    Ok(_) => return Ok(Err(PushError::NotFound)),
+                    Err(error) => return Ok(Err(error)),
+                }
+                tx.execute(
+                    "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3",
+                    params![scope.org_id, id, grant.fingerprint.as_slice(), beat.time],
+                )?;
+                record_in(&scope, tx, beat, notify)?;
+                Ok(Ok(()))
+            })
+            .await;
+        match recorded {
+            Ok(Ok(())) => {
+                self.track_write(&scope, id, false);
+                Ok(())
             }
-            Err(_) => {
-                failed.insert((scope.org_id, id));
+            Ok(Err(error)) => Err(error),
+            Err(error) => {
+                self.track_write(&scope, id, true);
+                Err(PushError::Storage(error))
             }
         }
-        result
     }
 
     async fn last_beats(&self, monitor_ids: &[i64]) -> Result<Vec<Beat>> {

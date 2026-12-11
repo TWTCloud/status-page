@@ -1,4 +1,4 @@
-use crate::monitor::Monitor;
+use crate::monitor::{Kind, Monitor};
 use crate::probe::{ProbeResult, Verdict};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -70,6 +70,9 @@ pub fn apply(
     let (status, msg, ping_ms) = if in_maintenance {
         state.retries = 0;
         (Status::Maintenance, "Maintenance".into(), None)
+    } else if matches!(monitor.kind, Kind::Push) && result.is_none() {
+        state.retries = monitor.timing.max_retries;
+        (Status::Down, "No heartbeat in the time window".into(), None)
     } else {
         let result = result.unwrap_or_else(|| ProbeResult {
             verdict: Verdict::Down,
@@ -90,6 +93,38 @@ pub fn apply(
         (status, result.msg, result.ping_ms)
     };
 
+    finish(state, monitor, status, msg, ping_ms, now)
+}
+
+pub(super) fn apply_group(
+    state: &mut MonitorState,
+    monitor: &Monitor,
+    status: Status,
+    now: i64,
+) -> (Beat, Option<Notify>, Duration) {
+    state.retries = 0;
+    let msg = match status {
+        Status::Up => "Child monitors are up",
+        Status::Down => "A child monitor is down",
+        Status::Pending => "A child monitor is pending",
+        Status::Maintenance => "All child monitors are in maintenance",
+    };
+    let status = match (status, monitor.upside_down) {
+        (Status::Down, true) => Status::Up,
+        (Status::Up, true) => Status::Down,
+        _ => status,
+    };
+    finish(state, monitor, status, msg.into(), None, now)
+}
+
+fn finish(
+    state: &mut MonitorState,
+    monitor: &Monitor,
+    status: Status,
+    msg: String,
+    ping_ms: Option<u32>,
+    now: i64,
+) -> (Beat, Option<Notify>, Duration) {
     let previous = state.status;
     let important = status != Status::Pending && previous != Some(status);
     let duration_s = state
@@ -111,7 +146,7 @@ pub fn apply(
     let notify = match status {
         Status::Up if important && previous.is_some() => Some(Notify::Up),
         Status::Down if important => Some(Notify::Down),
-        Status::Down if resend != 0 && state.down_count > 1 && (state.down_count - 1) % resend == 0 => {
+        Status::Down if resend != 0 && state.down_count > 1 && (state.down_count - 1).is_multiple_of(resend) => {
             Some(Notify::Reminder {
                 count: state.down_count,
             })

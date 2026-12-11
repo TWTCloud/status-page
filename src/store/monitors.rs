@@ -1,10 +1,12 @@
 use super::{OrgScope, Store};
 use crate::crypto::{open_with_aad, seal_with_aad, Key, Secret};
+use crate::engine::group::validate_groups;
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::monitor::wire::WireKind;
 use crate::monitor::{validate, Kind, Monitor, Timing};
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row};
 use serde::{Serialize, Serializer};
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 const SELECT: &str = "SELECT m.id, m.name, m.description, m.active, m.location_id, m.kind, m.spec,
@@ -129,11 +131,27 @@ fn parent_is_group(scope: &OrgScope, conn: &Connection, id: i64, parent: i64) ->
     )
 }
 
+fn validate_group_parent(scope: &OrgScope, conn: &Connection, id: i64, parent: i64) -> Result<()> {
+    let mut statement = conn.prepare("SELECT id, parent FROM monitor WHERE org_id = ?1 AND kind = 'group'")?;
+    let mut groups = statement
+        .query_map([scope.org_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    groups.insert(id, Some(parent));
+    validate_groups(&groups)
+}
+
 pub(super) fn set_parent(scope: &OrgScope, tx: &rusqlite::Transaction<'_>, id: i64, parent: Option<i64>) -> Result<()> {
     require_monitor(scope, tx, id)?;
     if let Some(parent) = parent {
         if !parent_is_group(scope, tx, id, parent)? {
             return Err(invalid("parent"));
+        }
+        if exists(
+            tx,
+            "SELECT EXISTS(SELECT 1 FROM monitor WHERE org_id = ?1 AND id = ?2 AND kind = 'group')",
+            params![scope.org_id, id],
+        )? {
+            validate_group_parent(scope, tx, id, parent)?;
         }
     }
     tx.execute(
@@ -229,6 +247,8 @@ fn validate_references(scope: &OrgScope, conn: &Connection, monitor: &Monitor) -
     if let Some(parent) = monitor.parent {
         if !parent_is_group(scope, conn, monitor.id, parent)? {
             errors.push(FieldError::invalid("parent"));
+        } else if matches!(monitor.kind, Kind::Group) {
+            validate_group_parent(scope, conn, monitor.id, parent)?;
         }
     }
     for notification in &monitor.notifications {

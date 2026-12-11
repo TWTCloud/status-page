@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 
 const USAGE: &str = "Usage: status-page <server|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
@@ -108,10 +109,8 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             let limits = store.engine_settings().await?;
             let sink = StoreSink::new(store.clone());
             let ctx = status_page::probe::ProbeCtx::new(key).map_err(|_| Error::Code("cannot initialize probes"))?;
-            let registry = Registry::new(sink.clone(), limits.max_concurrent_checks, ctx);
-            for monitor in monitors {
-                registry.start(monitor).await?;
-            }
+            let registry = Arc::new(Registry::new(sink.clone(), limits.max_concurrent_checks, ctx));
+            registry.start_all(monitors).await?;
             let cleanup = tokio::spawn(retention::run(sink, limits.keep_data_days));
             tracing::info!("server started");
             let shutdown = async move {
@@ -120,9 +119,8 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                     _ = interrupt.recv() => {}
                 }
             };
-            let served = axum::serve(listener, router(AppState { store }))
-                .with_graceful_shutdown(shutdown)
-                .await;
+            let app = router(AppState { store }).layer(axum::Extension(registry.clone()));
+            let served = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
             cleanup.abort();
             registry.stop_all().await;
             served.map_err(|_| Error::Code("server failed"))?;
