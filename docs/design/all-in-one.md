@@ -33,8 +33,8 @@ providers (they are added later as new variants, see "Phases").
                      │                     └─ important beat ─► notification outbox     │
                      │ axum HTTP server                                                  │
                      │   /admin/…   administration UI (sessions, CSRF, TOTP)             │
-                     │   /api/admin/v1/…  administration API (session or API key)        │
-                     │   /api/push/v1/…   push monitors (bearer token)                   │
+                     │   /api/v1/…  the API: interface, scripts, agents, probes          │
+                     │              (session, or bearer token with scopes)               │
                      │   /api/v2/…  public status API (Atlassian Statuspage shape)       │
                      │   /          public status pages (host → page)                    │
                      └──────────────────────────────────────────────────────────────────┘
@@ -70,9 +70,12 @@ locations".
 
 - **Locations.** The server knows locations: `local` (itself) and one per
   agent. Every monitor has exactly one location. An administrator creates an
-  agent in the interface, gets a token shown once (`spa_…`, stored as
-  SHA-256), and assigns monitors to it.
-- **Configuration (agent → server).** `GET /api/agent/v1/config` with
+  agent in the interface, which issues an API token with the `agent` scope
+  bound to it (see "API"), and assigns monitors to it.
+- **An agent is an API client like any other.** It uses only public
+  endpoints of `/api/v1`, so anyone can write their own probe or collector
+  the same way.
+- **Configuration (agent → server).** `GET /api/v1/agents/self/monitors` with
   `Authorization: Bearer <token>` returns the monitors of that agent only,
   with the secrets they need (sent over TLS, kept in memory by the agent,
   never written to its disk). The request is a long poll: the server answers
@@ -81,7 +84,7 @@ locations".
   reaches the agent within a second.
 - **Results (agent → server).** The agent runs the same engine as the server
   (same probes, same beat rules, same timers) and sends its heartbeats in
-  batches: `POST /api/agent/v1/heartbeats`, every 5 seconds or 100 beats.
+  batches: `POST /api/v1/agents/self/heartbeats`, every 5 seconds or 100 beats.
   Each beat has a UUID, so a batch sent twice is stored once. The server
   stores them, updates statistics and sends the notifications: agents never
   notify by themselves.
@@ -157,7 +160,7 @@ channels, `expiry_notification` (TLS types).
 | `dns` | DNS | `hostname`, `dns_resolve_type` (A, AAAA, CAA, CNAME, MX, NS, PTR, SOA, SRV, TXT), `dns_resolve_server` (default `1.1.1.1`), `port` (53), conditions |
 | `port` | TCP Port | `hostname`, `port`, optional TLS handshake |
 | `ping` | Ping | `hostname`, `packet_count` (default 1), per-packet timeout |
-| `push` | Push | token (bearer header), the monitor is down when no push arrives within `interval` |
+| `push` | Push | results posted to the API with a token of scope `push` for this monitor; down when nothing arrives within `interval` |
 | `group` | Group | children through `parent`; down when a child is down |
 
 JSON queries use the RFC 9535 standard instead of Kuma's JSONata: a
@@ -238,14 +241,47 @@ maintenance.
   responses carry `Cache-Control` for browsers and `CDN-Cache-Control:
   max-age=60` so that a CDN absorbs the load.
 
+## API
+
+One versioned REST API, `/api/v1`, in JSON, described by an OpenAPI 3.1
+document served at `/api/v1/openapi.json`. Everything the interface does goes
+through it: the interface itself (session cookie and CSRF token), scripts and
+CI jobs, collection agents and custom probes (bearer tokens).
+
+- **Resources**: `monitors`, `monitors/{id}/heartbeats`, `notifications`,
+  `maintenances`, `pages`, `pages/{id}/components`, `pages/{id}/groups`,
+  `incidents`, `incidents/{id}/updates`, `agents`, `tokens`, `users`,
+  `settings`, `audit`.
+- **Tokens**: prefix `sp_`, shown once, stored as SHA-256, with a name, an
+  optional expiry date, the date of last use, and one scope:
+
+  | Scope | Allows |
+  |---|---|
+  | `read` | Reading everything except secrets |
+  | `write` | `read` + creating, changing and deleting monitors, notifications, maintenances, pages and incidents |
+  | `admin` | Everything, users and tokens included |
+  | `pages` | Incidents and maintenances of the listed pages only (for a CI job or an on-call tool) |
+  | `agent` | Bound to one agent: reading the monitors assigned to it, with their secrets, and posting their heartbeats |
+  | `push` | Bound to one monitor: posting its heartbeats |
+
+- **Posting results.** `POST /api/v1/monitors/{id}/heartbeats` takes one
+  result (`status`, `msg`, `ping_ms`) to which the server applies the beat
+  rules: push monitors, scripts, custom probes.
+  `POST /api/v1/agents/self/heartbeats` takes batches of beats already
+  computed by an agent's engine.
+- **Conventions**: errors as RFC 9457 `application/problem+json`; cursor
+  pagination; `Idempotency-Key` accepted on every `POST`; rate limit per token
+  with `RateLimit` headers; secrets write-only (`{"set": true}` on read).
+- Uptime Kuma push URLs carry their token in the path; ours never do. The
+  migration guide shows how to replace them.
+
 ## Administration
 
 - **Users**: instance administrators (phase 2); per-page editors later.
   Passwords with Argon2id; optional TOTP; login rate-limited.
 - **Sessions**: server-side, cookie `HttpOnly; Secure; SameSite=Strict`,
   CSRF token on every state-changing request.
-- **API keys**: prefix `sp_`, shown once, stored as SHA-256; scoped
-  read-only or read-write.
+- **API tokens**: see "API".
 - **Audit log** of every change (who, what, when), never with secret values.
 - **Interface**: server-rendered HTML (askama templates) with htmx and
   server-sent events for live status, assets embedded in the binary. No
@@ -269,7 +305,7 @@ public names). Logs never contain secrets, bodies or personal data.
 | Phase | Delivers | Production ready? |
 |---|---|---|
 | 1 Engine | Daemon, SQLite, scheduler, beat rules, the 8 types, heartbeats and statistics, webhook and Discord notifications, certificate expiry, `import` of monitors from a JSON file, single-container image with Litestream | No (no interface) |
-| 2 Administration | Users, sessions, TOTP, API keys, administration API, web interface for everything above, maintenance windows, audit log | Monitoring only |
+| 2 Administration | Users, sessions, TOTP, API tokens and scopes, the API (`/api/v1`, OpenAPI), web interface for everything above, maintenance windows, audit log | Monitoring only |
 | 3 Status pages | Pages, components, groups, incidents, scheduled maintenances, Statuspage-compatible API, page design (Statuspage structure, Cachet 3 look), custom domains, static export for a CDN | **Yes: version 1.0** |
 | 4 Agents | `status-page agent`, locations, enrolment and revocation in the interface, configuration long poll, heartbeat batches, offline queue, agent-offline alerts | — |
 | 5 Extensions | More monitor types and notification providers, badges, Prometheus metrics, CDN integration (cache purge on incident), import from an Uptime Kuma database | — |
