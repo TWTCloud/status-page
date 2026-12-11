@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="32" viewBox="0 0 192 32" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Disponibilité API : 99,99 %</title>
+  <style>
+    .outline { fill: #fff; stroke: #dadeda; }
+    .divider { stroke: #e4e6e3; }
+    .label { fill: #494f4a; }
+    .value { fill: #286448; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .outline { fill: #1e1e1e; stroke: #4c4c4c; }
+      .divider { stroke: #383b38; }
+      .label { fill: #c4c9c4; }
+      .value { fill: #a9d8b8; }
+    }
+  </style>
+  <rect class="outline" x=".5" y=".5" width="191" height="31" rx="6"/>
+  <path class="divider" d="M106.5 7v18"/>
+  <g font-family="-apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="12">
+    <text class="label" x="11" y="20">Disponibilité API</text>
+    <text class="value" x="117" y="20">99,99 %</text>
+  </g>
+</svg>
