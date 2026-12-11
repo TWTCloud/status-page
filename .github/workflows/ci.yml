@@ -28,7 +28,7 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests (the real PostgreSQL test stays ignored)
+      - name: Tests
         run: cargo test --locked
 
   musl:
@@ -53,7 +53,7 @@ jobs:
           binary=target/x86_64-unknown-linux-musl/release/status-page
           file "$binary"
           file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
-          "$binary" check-config --config examples/config.example.json
+          "$binary" check-settings --settings examples/settings.example.json
 
   page:
     runs-on: ubuntu-latest

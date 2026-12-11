@@ -1,0 +1,193 @@
+use crate::error::{Context, Error, Result};
+use crate::files;
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite_migration::{Migrations, M};
+use std::fs::File;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot, Semaphore};
+
+const MIGRATION_STEPS: &[M<'_>] = &[M::up(include_str!("migrations/0001_init.sql"))];
+const MIGRATIONS: Migrations<'_> = Migrations::from_slice(MIGRATION_STEPS);
+const READERS: usize = 4;
+const DB_WAIT: Duration = Duration::from_secs(3);
+
+type WriteJob = Box<dyn FnOnce(&mut Connection) + Send>;
+
+#[derive(Clone)]
+pub struct Store {
+    writer: mpsc::Sender<WriteJob>,
+    readers: Arc<ReadPool>,
+}
+
+struct ReadPool {
+    permits: Arc<Semaphore>,
+    connections: Mutex<Vec<Connection>>,
+}
+
+impl Store {
+    pub async fn open(data_dir: &Path) -> Result<Self> {
+        let data_dir = data_dir.to_owned();
+        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir))
+            .await
+            .or_code("database startup task failed")?
+    }
+
+    fn open_blocking(data_dir: &Path) -> Result<Self> {
+        files::private_dir(data_dir)?;
+        let migration_lock = files::open_private(&data_dir.join(".migration-lock"), true)?;
+        migration_lock.lock().or_code("cannot lock database for migration")?;
+
+        let path = data_dir.join("status-page.sqlite3");
+        files::open_private(&path, true)?;
+        let mut writer = Connection::open(&path)?;
+        writer.busy_timeout(DB_WAIT)?;
+        writer.pragma_update(None, "journal_mode", "WAL")?;
+        writer.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut writer, data_dir)?;
+
+        let mut connections = Vec::with_capacity(READERS);
+        for _ in 0..READERS {
+            let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            reader.busy_timeout(DB_WAIT)?;
+            reader.pragma_update(None, "foreign_keys", true)?;
+            connections.push(reader);
+        }
+        let (sender, mut receiver) = mpsc::channel::<WriteJob>(64);
+        std::thread::Builder::new()
+            .name("sqlite-writer".into())
+            .spawn(move || {
+                while let Some(job) = receiver.blocking_recv() {
+                    job(&mut writer);
+                }
+            })
+            .or_code("cannot start database writer")?;
+        Ok(Self {
+            writer: sender,
+            readers: Arc::new(ReadPool {
+                permits: Arc::new(Semaphore::new(READERS)),
+                connections: Mutex::new(connections),
+            }),
+        })
+    }
+
+    pub async fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (send, receive) = oneshot::channel();
+        self.writer
+            .send(Box::new(move |conn| {
+                let result = (|| {
+                    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    let value = f(&mut tx)?;
+                    tx.commit()?;
+                    Ok(value)
+                })();
+                let _ = send.send(result);
+            }))
+            .await
+            .or_code("database writer stopped")?;
+        receive.await.or_code("database writer stopped")?
+    }
+
+    pub async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        // Reserve a reader before taking a blocking worker, so queued requests
+        // do not occupy blocking threads. The worker holds it even if the caller cancels.
+        let pool = self.readers.clone();
+        let permit = pool
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .or_code("database reader stopped")?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let conn = pool
+                .connections
+                .lock()
+                .or_code("database reader stopped")?
+                .pop()
+                .ok_or(Error::Code("database reader unavailable"))?;
+            let result = f(&conn);
+            pool.connections.lock().or_code("database reader stopped")?.push(conn);
+            result
+        })
+        .await
+        .or_code("database read task failed")?
+    }
+
+    pub async fn check(&self) -> Result<()> {
+        self.read(|conn| {
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM setting)", [], |_| Ok(()))?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn backup(&self, path: &Path) -> Result<()> {
+        let path = path.to_owned();
+        self.read(move |conn| backup_to(conn, &path, false)).await
+    }
+}
+
+fn migrate(conn: &mut Connection, data_dir: &Path) -> Result<()> {
+    let current = MIGRATIONS.current_version(conn).or_code("cannot read schema version")?;
+    let current = usize::from(current);
+    if current > MIGRATION_STEPS.len() {
+        return Err(Error::Code("database schema is newer than this binary"));
+    }
+    for next in current + 1..=MIGRATION_STEPS.len() {
+        let snapshot = data_dir.join(format!("before-{next:04}.sqlite3"));
+        backup_to(conn, &snapshot, true)?;
+        MIGRATIONS.to_version(conn, next).or_code("database migration failed")?;
+    }
+    Ok(())
+}
+
+fn backup_to(source: &Connection, path: &Path, replace: bool) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temporary = tempfile::NamedTempFile::new_in(parent).or_code("cannot create backup file")?;
+    let mut target = Connection::open(temporary.path())?;
+    {
+        let snapshot = source.unchecked_transaction()?;
+        snapshot.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+        let backup = Backup::new(&snapshot, &mut target)?;
+        let mut last_attempt = Instant::now() + DB_WAIT;
+        loop {
+            match backup.step(256)? {
+                StepResult::Done => break,
+                StepResult::More => {
+                    last_attempt = Instant::now() + DB_WAIT;
+                }
+                StepResult::Busy | StepResult::Locked if Instant::now() < last_attempt => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => return Err(Error::Code("database backup did not finish")),
+            }
+        }
+    }
+    // A standalone copy should never depend on sidecar files.
+    target.pragma_update(None, "journal_mode", "DELETE")?;
+    target.close().map_err(|(_, error)| error)?;
+    temporary.as_file().sync_all().or_code("cannot sync backup")?;
+    if replace {
+        temporary.persist(path).or_code("cannot save migration snapshot")?;
+    } else {
+        temporary
+            .persist_noclobber(path)
+            .or_code("cannot save backup to a new file")?;
+    }
+    File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .or_code("cannot sync backup directory")?;
+    Ok(())
+}

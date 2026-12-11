@@ -1,0 +1,8 @@
+{
+  "listen": "0.0.0.0:8787",
+  "data_dir": "/var/lib/status-page",
+  "public_url": "https://status.example.com",
+  "secret_key_file": "/var/lib/status-page/instance.key",
+  "trusted_proxies": [],
+  "log_level": "info"
+}

@@ -1,45 +1,19 @@
-# Example: the collector and the read-only server, one image, one volume.
-#
-# Before `docker compose up -d`, next to this file:
-#   config.json  copy of config.container.json, edited (tenants, probes,
-#                database_cert_sha256, "enabled": true); no secret inside.
-#   db-uri       one line: postgresql://user:password@db.example.com:5432/dbname
-#                The image runs as uid 65532 and only reads a private file:
-#                  chmod 600 db-uri && sudo chown 65532:65532 db-uri
-#
-# Pin the image to a version tag, or better to a digest, in production.
-
+# Copy settings.example.json to settings.json and edit public_url.
 name: status-page
 
-x-hardening: &hardening
-  image: ghcr.io/example/status-page:1
-  read_only: true
-  cap_drop: [ALL]
-  security_opt: ["no-new-privileges:true"]
-  restart: unless-stopped
-  volumes:
-    - ./config.json:/etc/status-page/config.json:ro
-    - status-data:/var/lib/status-page
-
 services:
-  collect:
-    <<: *hardening
-    command: ["collect", "--interval", "60", "--credential-file", "/run/secrets/db-uri"]
-    secrets: [db-uri]
-    # SIGTERM lets the current pass finish; a pass lasts at most ~45 s.
-    stop_grace_period: 60s
-
-  serve:
-    <<: *hardening
-    command: ["serve"]
-    depends_on: [collect]
-    # Keep it on the loopback; publish it through a reverse proxy or tunnel.
+  server:
+    build: ..
+    command: ["server"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8787:8787"
+    volumes:
+      - ./settings.json:/etc/status-page/settings.json:ro
+      - status-data:/var/lib/status-page
 
 volumes:
   status-data:
-
-secrets:
-  db-uri:
-    file: ./db-uri
