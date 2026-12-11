@@ -5,7 +5,7 @@
 > (the specification) and the "Global constraints" section first: every task
 > includes them.
 
-**Goal:** `status-page run` monitors services exactly like Uptime Kuma
+**Goal:** `status-page server` monitors services exactly like Uptime Kuma
 (own timer per monitor, heartbeats, retries, pending, upside down, resend,
 certificate expiry, statistics) and notifies through webhook and Discord,
 with monitors loaded from a JSON file until the phase 2 interface exists.
@@ -38,6 +38,9 @@ local axum servers.
   `resend_interval` 0–1000; `max_concurrent_checks` 1–512, default 64;
   `keep_data_days` 0–3650, default 180.
 - Times are stored as Unix seconds (UTC) in `INTEGER` columns.
+- `src/probe/` and `src/engine/` never import `src/store/` or `src/http/`:
+  the collection agent of phase 4 reuses them as they are. The engine talks
+  to the outside only through the `Sink` trait (task 1.4).
 - One responsibility per commit, message explaining why; `cargo fmt`,
   `cargo clippy -D warnings`, `cargo test`, the musl build and the image test
   green before a merge.
@@ -95,11 +98,12 @@ impl Store {
 pub fn router(state: AppState) -> axum::Router;                 // GET /healthz for now
 ```
 
-Migration `0001_init.sql` creates `setting`, `monitor`, `monitor_notification`,
-`heartbeat` (index `(monitor_id, time)`), `stat_minutely`, `stat_hourly`,
+Migration `0001_init.sql` creates `setting`, `monitor`, `monitor_notification`, `location` (`id`, `name`, `kind` `local`|`agent`;
+the row `local` is created by the migration; agents come in phase 4),
+`heartbeat` (`uuid` unique, so that a beat delivered twice by an agent is stored once; index `(monitor_id, time)`), `stat_minutely`, `stat_hourly`,
 `stat_daily` (primary key `(monitor_id, timestamp)`; columns `up`, `down`,
 `maintenance`, `ping_avg`, `ping_min`, `ping_max`), `notification`,
-`notification_outbox`. Commands: `run`, `check-settings`, `migrate`,
+`notification_outbox`. Commands: `server`, `check-settings`, `migrate`,
 `backup <path>` (SQLite online backup).
 
 - [ ] **Step 1: failing tests:** `settings_refuse_unknown_fields`;
@@ -123,6 +127,7 @@ Migration `0001_init.sql` creates `setting`, `monitor`, `monitor_notification`,
 pub enum Kind { Http(HttpSpec), Keyword(HttpSpec, KeywordSpec), JsonQuery(HttpSpec, JsonSpec),
                 Dns(DnsSpec), Port(PortSpec), Ping(PingSpec), Push, Group }
 pub struct Monitor { pub id: i64, pub name: String, pub description: Option<String>, pub active: bool,
+                     pub location_id: i64,                    // `local` until phase 4
                      pub kind: Kind, pub timing: Timing, pub parent: Option<i64>,
                      pub upside_down: bool, pub expiry_notification: bool, pub notifications: Vec<i64> }
 pub struct Timing { pub interval: u32, pub retry_interval: u32, pub max_retries: u8,
@@ -236,17 +241,25 @@ When the host refuses the socket (`EPERM`, `EACCES`): `Down` with
 pub enum Status { Down = 0, Up = 1, Pending = 2, Maintenance = 3 }   // Kuma's numbering
 pub struct MonitorState { pub status: Option<Status>, pub retries: u8, pub down_count: u32,
                           pub last_important_at: Option<i64> }
-pub struct Beat { pub monitor_id: i64, pub time: i64, pub status: Status, pub msg: String,
+pub struct Beat { pub uuid: Uuid, pub monitor_id: i64, pub time: i64, pub status: Status, pub msg: String,
                   pub ping_ms: Option<u32>, pub important: bool, pub duration_s: i64, pub retries: u8 }
 pub enum Notify { Down, Up, Reminder { count: u32 } }
 /// Pure: design rules 1–6. `next_in` is the delay before the next check.
 pub fn apply(state: &mut MonitorState, monitor: &Monitor, result: Option<ProbeResult>,
              in_maintenance: bool, now: i64) -> (Beat, Option<Notify>, Duration /* next_in */);
-pub struct Registry;  // start(monitor), restart(monitor), stop(id), stop_all()
+#[async_trait::async_trait]
+pub trait Sink: Send + Sync + 'static {
+    /// Stores the beat (and statistics) and queues the notification, if any.
+    async fn record(&self, beat: Beat, notify: Option<Notify>) -> Result<()>;
+    /// Last heartbeat per monitor, to rebuild `MonitorState` after a restart.
+    async fn last_beats(&self, monitor_ids: &[i64]) -> Result<Vec<Beat>>;
+}
+pub struct Registry<S: Sink>;  // new(sink, cap), start(monitor), restart(monitor), stop(id), stop_all()
 ```
 
 `apply` is pure and carries every rule; the task loop only probes, calls
-`apply`, writes the beat and the statistics in one transaction, queues the
+`apply`, hands the beat to the `Sink` (the server's `StoreSink` writes the
+beat and the statistics in one transaction), queues the
 notification, sleeps `next_in`. `in_maintenance` is always `false` until
 phase 2. The status of a restarted process is rebuilt from the last
 heartbeat of each monitor (`status`, `retries`). Retention runs hourly:
@@ -335,7 +348,7 @@ fingerprint, one notification per threshold of `tls_expiry_notify_days`
 `docs/migrating-from-uptime-kuma.md` (field mapping, JSONata → JSONPath
 examples).
 
-The image runs `run` by default, keeps `/var/lib/status-page` as its only
+The image runs `server` by default, keeps `/var/lib/status-page` as its only
 writable path, and its test imports two monitors (an HTTP one against a
 local server, a ping to `127.0.0.1`), waits for two heartbeats each and
 checks `/healthz`.

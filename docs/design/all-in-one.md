@@ -19,14 +19,15 @@ One self-hosted Rust service that:
 
 ## Non-goals (for now)
 
-Multi-region probing; per-page editor roles; email subscriptions for page
+Monitors checked from several locations at once with a consensus between
+them (each monitor runs in exactly one location); per-page editor roles; email subscriptions for page
 visitors; the long tail of Uptime Kuma monitor types and notification
 providers (they are added later as new variants, see "Phases").
 
 ## Architecture
 
 ```
-                     ┌──────────────────────── status-page run ────────────────────────┐
+                     ┌──────────────────────── status-page server ─────────────────────┐
   monitors (DB) ───► │ scheduler: one tokio task per active monitor                     │
                      │   └─ probe ─► beat state machine ─► heartbeat + stats (SQLite)   │
                      │                     └─ important beat ─► notification outbox     │
@@ -40,8 +41,12 @@ providers (they are added later as new variants, see "Phases").
                           │ SQLite (WAL) in data_dir ── Litestream ──► S3-compatible storage
 ```
 
-- **One process, one container**: `status-page run`. The other commands are
-  tools: `check-settings`, `migrate`, `backup <path>`, `create-admin`,
+- **Two roles, one binary, one repository.** `status-page server` is the
+  central service described here: storage, administration, pages, and its
+  own collection (the built-in location `local`). `status-page agent` is a
+  collection-only process deployed in another network (see "Collection
+  agents"). Each runs as one process in one container. The other commands
+  are tools: `check-settings`, `migrate`, `backup <path>`, `create-admin`,
   `import <file>`, `export`.
 - **Async runtime**: tokio. HTTP server: axum. Outgoing HTTP: reqwest with
   rustls (aws-lc-rs), no system proxy. Everything stays statically linkable
@@ -50,6 +55,53 @@ providers (they are added later as new variants, see "Phases").
   needs before it can open the database: `listen`, `data_dir`, `public_url`,
   `secret_key_file`, `trusted_proxies`, `log_level`. Everything else lives in
   the database and is edited in the interface.
+
+## Collection agents
+
+Some targets are not reachable from the server (a private network, another
+site, another region). An **agent** runs there and checks them on the
+server's behalf.
+
+**Direction: the agent always calls the server, never the reverse.** The
+server already exposes HTTPS for its pages; the agent only needs outbound
+HTTPS. No port is opened in the private network, and none is added on the
+server. This is how commercial monitoring services run their "private
+locations".
+
+- **Locations.** The server knows locations: `local` (itself) and one per
+  agent. Every monitor has exactly one location. An administrator creates an
+  agent in the interface, gets a token shown once (`spa_…`, stored as
+  SHA-256), and assigns monitors to it.
+- **Configuration (agent → server).** `GET /api/agent/v1/config` with
+  `Authorization: Bearer <token>` returns the monitors of that agent only,
+  with the secrets they need (sent over TLS, kept in memory by the agent,
+  never written to its disk). The request is a long poll: the server answers
+  at once when the configuration changed since the `ETag` the agent sent,
+  otherwise after 30 seconds with `304`. A change made in the interface thus
+  reaches the agent within a second.
+- **Results (agent → server).** The agent runs the same engine as the server
+  (same probes, same beat rules, same timers) and sends its heartbeats in
+  batches: `POST /api/agent/v1/heartbeats`, every 5 seconds or 100 beats.
+  Each beat has a UUID, so a batch sent twice is stored once. The server
+  stores them, updates statistics and sends the notifications: agents never
+  notify by themselves.
+- **Network cut.** The agent keeps checking and queues its beats on its disk
+  (bounded: 7 days or 100 MB, oldest dropped first). On reconnection it sends
+  the backlog in order. The server stores late beats with their real time but
+  notifies only beats less than 10 minutes old, and sends one summary
+  ("agent X delivered N delayed results") instead of a flood.
+- **Agent offline.** No contact for 90 seconds: the agent is marked offline,
+  administrators get an "agent offline" notification, and its monitors show
+  "no data" in the interface. Public components keep their last state with
+  the mention "data delayed", and switch to "unknown" after 10 minutes.
+- **Clock.** The agent sends its clock with every request; beyond 60 seconds
+  of difference the server refuses the batch and reports the drift.
+- **Footprint.** The agent has no web interface, no public route and no
+  database server: one binary, a settings file (`server_url`, `token_file`,
+  `data_dir`, optional `ca_file` and `proxy`), and its queue on disk.
+- **Security.** A token only reads its own monitors and only writes beats for
+  them. A revoked token stops the agent at its next request. Every field of a
+  batch is validated by the server as if it came from the Internet.
 
 ## Storage
 
@@ -219,7 +271,12 @@ public names). Logs never contain secrets, bodies or personal data.
 | 1 Engine | Daemon, SQLite, scheduler, beat rules, the 8 types, heartbeats and statistics, webhook and Discord notifications, certificate expiry, `import` of monitors from a JSON file, single-container image with Litestream | No (no interface) |
 | 2 Administration | Users, sessions, TOTP, API keys, administration API, web interface for everything above, maintenance windows, audit log | Monitoring only |
 | 3 Status pages | Pages, components, groups, incidents, scheduled maintenances, Statuspage-compatible API, page design (Statuspage structure, Cachet 3 look), custom domains, static export for a CDN | **Yes: version 1.0** |
-| 4 Extensions | More monitor types and notification providers, badges, Prometheus metrics, CDN integration (cache purge on incident), import from an Uptime Kuma database | — |
+| 4 Agents | `status-page agent`, locations, enrolment and revocation in the interface, configuration long poll, heartbeat batches, offline queue, agent-offline alerts | — |
+| 5 Extensions | More monitor types and notification providers, badges, Prometheus metrics, CDN integration (cache purge on incident), import from an Uptime Kuma database | — |
+
+Phase 1 already keeps the engine and the probes independent of the
+database and of the HTTP server, so that phase 4 reuses them unchanged in the
+agent.
 
 Each phase has its own implementation plan in `docs/plans/`, written when
 the phase starts. Phase 1: `docs/plans/2026-12-11-phase-1-engine.md`.
