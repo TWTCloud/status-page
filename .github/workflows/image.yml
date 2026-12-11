@@ -2,8 +2,8 @@ name: image
 
 # Pull requests: build and test the image on both architectures, publish
 # nothing. main: publish the `main` tag. v* tags: semver tags and `latest`.
-# Registries: GHCR always, Docker Hub when DOCKERHUB_NAMESPACE (variable),
-# DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (secrets) are all set.
+# Registries: GHCR always, Docker Hub when DOCKERHUB_NAMESPACE and
+# DOCKERHUB_USERNAME (variables) and DOCKERHUB_TOKEN (secret) are all set.
 
 on:
   pull_request:
@@ -87,7 +87,7 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
           DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: bash .github/scripts/registries.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -99,7 +99,7 @@ jobs:
       - if: steps.registries.outputs.dockerhub == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -149,7 +149,7 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
           DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: bash .github/scripts/registries.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -166,7 +166,7 @@ jobs:
       - if: steps.registries.outputs.dockerhub == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0

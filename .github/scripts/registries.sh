@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Image names to publish. GHCR always; Docker Hub only when its namespace
-# variable and both secrets exist, otherwise a warning and no failure.
+# and user name variables and its token secret exist, otherwise a warning
+# and no failure.
 set -euo pipefail
 
 ghcr="ghcr.io/${OWNER,,}/status-page"
@@ -15,7 +16,7 @@ if [[ -n "${DOCKERHUB_NAMESPACE:-}" && -n "${DOCKERHUB_USERNAME:-}" && -n "${DOC
   names+=("docker.io/$namespace/status-page")
   dockerhub=true
 else
-  echo "::warning title=Docker Hub skipped::Set the DOCKERHUB_NAMESPACE variable and the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets to publish to Docker Hub. Publishing to GHCR only."
+  echo "::warning title=Docker Hub skipped::Set the DOCKERHUB_NAMESPACE and DOCKERHUB_USERNAME variables and the DOCKERHUB_TOKEN secret to publish to Docker Hub. Publishing to GHCR only."
 fi
 
 {

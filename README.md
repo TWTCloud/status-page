@@ -415,7 +415,13 @@ cargo test
 
 The image is built and tested by `.github/workflows/image.yml` on both
 architectures (`.github/scripts/test-image.sh`) before anything is
-published; pull requests never publish.
+published; pull requests never publish. Images go to GHCR with the workflow
+token. Docker Hub is used only when the repository variables
+`DOCKERHUB_NAMESPACE` and `DOCKERHUB_USERNAME` and the secret
+`DOCKERHUB_TOKEN` (an access token with write access) are all set;
+otherwise that step is skipped with a warning. The user name is a variable,
+not a secret: GitHub masks secret values in every log, which would also
+hide the image names when the user name equals the namespace.
 
 The test against a real PostgreSQL is ignored by default. Point it at a
 disposable database; it creates a uniquely named schema and drops it at the
