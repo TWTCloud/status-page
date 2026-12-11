@@ -268,7 +268,7 @@ scheduled or in progress.
   (French, English), footer links, visibility (public, or unlisted: reachable
   by its address but not indexed). Self-hosted: any number of pages and
   domains (behind the operator's reverse proxy). Hosted: a sub-domain
-  `{slug}.{hosted_domain}`; custom domains later (phase 7).
+  `{slug}.{hosted_domain}`, and custom domains through a CNAME (9.3).
 - **Components:** a monitor or a group published under a public name and
   description, inside collapsible component groups. Component state as in
   Statuspage: operational, degraded performance, partial outage, major
@@ -313,7 +313,42 @@ scheduled or in progress.
   (`snapshot` setting, optional). When the server does not answer, the
   skeleton reads the snapshot and shows "data delayed since …".
 
-### 9.3 Public surface security
+### 9.3 Custom domains (CNAME, the Shopify way)
+
+An organisation serves its page on its own name, for example
+`status.example.com`, with one DNS record and no server of its own.
+
+1. In the page settings, the organisation adds `status.example.com`. The
+   tool shows two records to create at its DNS provider: a `CNAME` to the
+   instance's target (`pages.{hosted_domain}`) and a `TXT`
+   `_status-page.status.example.com` holding a random token that ties the
+   domain to this organisation.
+2. The tool checks the `TXT` record, then registers the host name with the
+   **domain provider** of the instance and waits until the provider reports
+   the name and its TLS certificate as active. Until then the domain shows
+   "pending" in the interface and serves nothing.
+3. Requests arriving with that host name are mapped to the page; any host
+   name not active for a page gets the same generic `404`.
+4. Removing the domain, deleting the page or suspending the organisation
+   unregisters the host name at once, so a forgotten `CNAME` never serves
+   anything (no dangling-domain takeover).
+
+Domain providers (one per instance, an interface in the code):
+
+- **`cloudflare-saas`** (hosted mode): Cloudflare for SaaS custom
+  hostnames, created and deleted through the Cloudflare API with a token
+  limited to that zone. Free, Pro and Business plans include 100 host names,
+  then USD 0.10 per host name per month (Cloudflare documentation,
+  December 2026). The origin behind the fallback host name is either the
+  status-page server itself (through a tunnel, with the skeleton cached at
+  the edge) or a Worker serving the skeleton as static assets; a spike in
+  phase 6 chooses, the goal being no per-request cost.
+- **`reverse-proxy`** (self-hosted): the operator's reverse proxy terminates
+  TLS; the tool exposes an "is this host allowed?" endpoint for on-demand
+  certificate issuance (Caddy's `ask`), answering yes only for active
+  domains.
+
+### 9.4 Public surface security
 
 - A separate router, `GET` and `HEAD` only, never reads cookies, sends
   `Access-Control-Allow-Origin: *` without credentials, `Content-Security-Policy`
@@ -395,8 +430,8 @@ lengths, collectors).
 | 3 Status pages | Pages, components, incidents, public JSON, skeleton, badges and widget, feeds, snapshot fallback | **1.0**, self-hosted |
 | 4 Collectors | Agents, private and shared collectors, pairing, offline queue | Private networks |
 | 5 More monitors | SNMP, databases, SMTP, gRPC, MQTT, RabbitMQ, Kafka, RADIUS, SIP, WebSocket | Enterprise coverage |
-| 6 Hosted mode | Sign-up, plans and quotas, platform interface, shared collector policy, abuse handling, privacy tools | Free hosted service |
-| 7 Extensions | Custom domains (hosted), more channels, Docker, game servers, Tailscale, Globalping, OIDC, import from a Kuma database | — |
+| 6 Hosted mode | Sign-up, plans and quotas, platform interface, shared collector policy, abuse handling, privacy tools, custom domains by CNAME (9.3) | Free hosted service |
+| 7 Extensions | More channels, Docker, game servers, Tailscale, Globalping, OIDC, import from a Kuma database | — |
 
 Phases 1–3 can overlap once phase 1's data model is merged. Each phase gets
 its implementation plan before it starts; interface phases (2, 3) start with
@@ -418,6 +453,8 @@ These were not decided by William; each can be changed before the plans:
 - Phase order: collectors (4) before the extra monitor types (5), which
   mostly need private collectors; hosted mode (6) after both.
 - SQLite only; a PostgreSQL backend decided later on measurements.
+- Custom domains: CNAME plus a `TXT` ownership record, Cloudflare for SaaS
+  as the hosted provider, in phase 6.
 - Server-rendered interface (askama, htmx, small JS modules) rather than a
   single-page application with a JavaScript build chain.
 
