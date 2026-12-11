@@ -9,6 +9,8 @@
 (own timer per monitor, heartbeats, retries, pending, upside down, resend,
 certificate expiry, statistics) and notifies through webhook and Discord,
 with monitors loaded from a JSON file until the phase 2 interface exists.
+The data model is multi-organisation from this phase (design, section 4,
+approach A): every owned row belongs to one organisation.
 
 **Architecture:** one tokio process. A registry owns one task per active
 monitor; each task probes, applies the beat rules, writes the heartbeat and
@@ -41,6 +43,12 @@ local axum servers.
 - `src/probe/` and `src/engine/` never import `src/store/` or `src/http/`:
   the collection agent of phase 4 reuses them as they are. The engine talks
   to the outside only through the `Sink` trait (task 1.4).
+- **Organisations:** every table holding organisation data has
+  `org_id INTEGER NOT NULL REFERENCES organization(id)` and an index
+  starting with `org_id`. Code outside `src/store/` reads or writes such
+  rows only through repository functions that take an `&OrgScope`; no other
+  module builds SQL. A row of another organisation is reported as
+  `NotFound`, exactly like a missing row.
 - One responsibility per commit, message explaining why; `cargo fmt`,
   `cargo clippy -D warnings`, `cargo test`, the musl build and the image test
   green before a merge.
@@ -58,6 +66,11 @@ local axum servers.
    resolution and body reading included. [1.3a: `slow_body_hits_the_timeout`]
 5. A failing notification never leaks its URL (reqwest errors include it).
    [1.6: `delivery_error_never_contains_the_url`]
+6. Nothing crosses organisations: a monitor, a parent group, a notification
+   channel or a push token of organisation A is never usable from
+   organisation B. [1.2: `repo_is_scoped_to_one_organisation`,
+   `references_stay_inside_the_organisation`; 1.5:
+   `token_of_another_organisation_is_404`]
 
 ## Order and parallel work
 
@@ -98,14 +111,20 @@ impl Store {
 pub fn router(state: AppState) -> axum::Router;                 // GET /healthz for now
 ```
 
-Migration `0001_init.sql` creates `setting`, `monitor`, `monitor_notification`, `location` (`id`, `name`, `kind` `local`|`agent`;
-the row `local` is created by the migration; agents come in phase 4),
+Migration `0001_init.sql` creates `organization` (`id`, `slug` unique,
+`name`, `created_at`, `suspended_at`; the migration inserts the
+organisation `default`), `setting`, `monitor`, `monitor_notification`, `location` (`id`, `org_id` nullable: `NULL` means owned by the platform,
+`name`, `kind` `local`|`agent`; the migration creates the platform row
+`local`; agents come in phase 4),
 `heartbeat` (`uuid` unique, so that a beat delivered twice by an agent is stored once; index `(monitor_id, time)`), `stat_minutely`, `stat_hourly`,
 `stat_daily` (primary key `(monitor_id, timestamp)`; columns `up`, `down`,
 `maintenance`, `ping_avg`, `ping_min`, `ping_max`), `notification`,
 `notification_outbox`, `api_token` (`hash`, `name`, `scope`, `monitor_id`,
 `agent_id`, `expires_at`, `last_used_at`; phase 1 only issues `push`
-tokens, the other scopes come with phase 2). Commands: `server`, `check-settings`, `migrate`,
+tokens, the other scopes come with phase 2). Every table above except
+`organization`, `setting` and `location` carries `org_id` (see "Global
+constraints"); `heartbeat` and the statistics tables carry it too, so that
+retention and future per-plan limits work per organisation. Commands: `server`, `check-settings`, `migrate`,
 `backup <path>` (SQLite online backup).
 
 - [ ] **Step 1: failing tests:** `settings_refuse_unknown_fields`;
@@ -128,7 +147,8 @@ tokens, the other scopes come with phase 2). Commands: `server`, `check-settings
 ```rust
 pub enum Kind { Http(HttpSpec), Keyword(HttpSpec, KeywordSpec), JsonQuery(HttpSpec, JsonSpec),
                 Dns(DnsSpec), Port(PortSpec), Ping(PingSpec), Push, Group }
-pub struct Monitor { pub id: i64, pub name: String, pub description: Option<String>, pub active: bool,
+pub struct OrgScope { pub org_id: i64 }                       // built only by src/store and src/http
+pub struct Monitor { pub id: i64, pub org_id: i64, pub name: String, pub description: Option<String>, pub active: bool,
                      pub location_id: i64,                    // `local` until phase 4
                      pub kind: Kind, pub timing: Timing, pub parent: Option<i64>,
                      pub upside_down: bool, pub expiry_notification: bool, pub notifications: Vec<i64> }
@@ -137,15 +157,19 @@ pub struct Timing { pub interval: u32, pub retry_interval: u32, pub max_retries:
 pub fn validate(m: &Monitor) -> Result<(), Vec<FieldError>>;   // FieldError { field, code }
 pub struct Secret(String);                                    // Debug and Display print "***"
 pub fn seal(key: &Key, plain: &str) -> Vec<u8>;  pub fn open(key: &Key, sealed: &[u8]) -> Result<Secret>;
-// repo: create, update, get, list, set_active, delete (cascade heartbeats and stats)
+// repo (every function takes `scope: &OrgScope` first): create, update, get, list,
+// set_active, delete (cascade heartbeats and stats); get/update/delete of another
+// organisation's id return Error::NotFound
 ```
 
 Type-specific fields follow the design's table; secrets (basic-auth
 password, secret headers) are `Secret` and stored sealed. The token of a
 push monitor is given in the import file, stored only as a SHA-256 hash in
 `api_token` with the scope `push` bound to that monitor.
-`import <file>` reads `{"notifications": […], "monitors": […]}`, refuses a
-file readable by others, matches existing rows by unique `name` (update) or
+`import <file>` reads `{"organization": "<slug>", "notifications": […],
+"monitors": […]}` (the organisation is created when missing; default
+`default`), refuses a
+file readable by others, matches existing rows by `name`, unique per organisation (update) or
 creates them, and prints counts only. `export` prints the same shape with
 every secret replaced by `{"set": true}`.
 
@@ -155,7 +179,13 @@ every secret replaced by `{"set": true}`.
   `json_path_must_parse`; `secrets_are_sealed_at_rest` (raw column bytes do
   not contain the plain value); `secret_debug_is_masked`;
   `import_twice_updates_instead_of_duplicating`;
-  `export_never_contains_secrets`; `import_refuses_a_world_readable_file`.
+  `export_never_contains_secrets`; `import_refuses_a_world_readable_file`;
+  `repo_is_scoped_to_one_organisation` (two organisations: `list` with A's
+  scope never returns B's monitors; `get`, `update`, `delete` of B's id with
+  A's scope → `NotFound`, and B's row is unchanged);
+  `references_stay_inside_the_organisation` (a parent group or a
+  notification channel of B named in A's monitor → field error);
+  `same_name_allowed_in_two_organisations`.
 - [ ] **Step 2–4:** fail, implement, pass.
 - [ ] **Step 5:** commit; open pull request G1.
 
@@ -245,7 +275,7 @@ When the host refuses the socket (`EPERM`, `EACCES`): `Down` with
 pub enum Status { Down = 0, Up = 1, Pending = 2, Maintenance = 3 }   // Kuma's numbering
 pub struct MonitorState { pub status: Option<Status>, pub retries: u8, pub down_count: u32,
                           pub last_important_at: Option<i64> }
-pub struct Beat { pub uuid: Uuid, pub monitor_id: i64, pub time: i64, pub status: Status, pub msg: String,
+pub struct Beat { pub uuid: Uuid, pub org_id: i64, pub monitor_id: i64, pub time: i64, pub status: Status, pub msg: String,
                   pub ping_ms: Option<u32>, pub important: bool, pub duration_s: i64, pub retries: u8 }
 pub enum Notify { Down, Up, Reminder { count: u32 } }
 /// Pure: design rules 1–6. `next_in` is the delay before the next check.
@@ -301,7 +331,8 @@ Before writing `stats.rs`, read Uptime Kuma's `server/uptime-calculator.js`
   JSON body `{"status": "up"|"down", "msg": "<≤ 200>", "ping_ms": <u32>}`
   (every field optional, `status` defaults to `up`). Errors are
   `application/problem+json`. The token is looked up by its hash; `401` for a
-  wrong or missing token, `404` for an unknown or inactive monitor, `429`
+  wrong or missing token, `404` for an unknown or inactive monitor or one
+  that belongs to another organisation than the token, `429`
   beyond one push per second per monitor. Each accepted push becomes a beat
   through `apply`. The monitor's task, instead of probing, records a DOWN
   beat (`No heartbeat in the time window`) when no push arrived during
@@ -313,7 +344,8 @@ Before writing `stats.rs`, read Uptime Kuma's `server/uptime-calculator.js`
 
 - [ ] **Step 1–5:** `push_with_token_records_up_beat`,
   `wrong_token_401_and_no_beat`, `silence_records_down_beat`,
-  `token_never_in_logs`, `group_down_when_child_down`,
+  `token_never_in_logs`, `token_of_another_organisation_is_404`,
+  `group_down_when_child_down`,
   `group_cycle_refused`; implement; pass; commit; open pull request G3.
 
 ### Task 1.6: notifications and certificate expiry
@@ -333,8 +365,8 @@ Webhook body: `{"version": 1, "event": "down|up|reminder|certificate",
 "monitor": {"id", "name"}, "status", "msg", "time", "text", "days"?}`.
 Discord: `{"content": text}`. `2xx` sent; `429` retried after
 `Retry-After`; other `4xx` dropped; `5xx` and network errors retried after
-1, 2, 4 … 60 min, dropped after 24 h. A channel marked `default` is attached
-to monitors created afterwards. Certificate: per monitor and certificate
+1, 2, 4 … 60 min, dropped after 24 h. A channel marked `default` is attached to the monitors its
+organisation creates afterwards; channels and outbox rows carry `org_id`. Certificate: per monitor and certificate
 fingerprint, one notification per threshold of `tls_expiry_notify_days`
 (setting, default `[7, 14, 21]`), remembered in a new table
 `cert_notice (monitor_id, fingerprint, days)` (migration `0002_cert_notice.sql`).
