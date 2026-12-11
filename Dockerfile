@@ -15,7 +15,8 @@ RUN touch src/main.rs src/lib.rs \
     && test -x ./target/release/status-page
 # The data directory must exist in the image, private to the runtime
 # account, so that a new named volume inherits its owner and mode.
-RUN install -d -m 0755 /rootfs/tmp /rootfs/home/nonroot /rootfs/var/lib \
+# Restrict the directories distroless otherwise makes writable.
+RUN install -d -m 0755 /rootfs/home/nonroot /rootfs/tmp /rootfs/var/lib /rootfs/var/lock /rootfs/var/tmp \
     && install -d -m 0700 -o 65532 -g 65532 /rootfs/var/lib/status-page
 
 # gcr.io/distroless/static-debian13:nonroot (uid and gid 65532), no shell.
