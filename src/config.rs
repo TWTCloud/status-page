@@ -387,6 +387,18 @@ pub mod tests {
     }
 
     #[test]
+    fn container_example_matches_the_image_layout() {
+        let config: Config = serde_json::from_str(include_str!("../examples/config.container.json")).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.serve.listen, "0.0.0.0:8787");
+        assert_eq!(config.state_dir, std::path::Path::new("/var/lib/status-page"));
+        let page = config.serve.page.as_ref().unwrap();
+        assert_eq!(page.dir, std::path::Path::new("/usr/share/status-page/web"));
+        assert_eq!(page.hosts["status.example.com"], "acme");
+        assert_eq!(config.tenants.len(), example().tenants.len());
+    }
+
+    #[test]
     fn example_is_valid_and_disabled() {
         let config = example();
         config.validate().unwrap();

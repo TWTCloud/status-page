@@ -1,0 +1,12 @@
+# Only what the image needs; never local configuration or credentials.
+*
+!Cargo.toml
+!Cargo.lock
+!src/
+!web/index.html
+!web/status.js
+!web/status-config.js
+!web/style.css
+!web/fonts/
+!LICENSE-MIT
+!LICENSE-APACHE

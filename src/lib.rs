@@ -1,4 +1,4 @@
-//! Multi-tenant status page: a collector (`collect-once`), a read-only JSON
+//! Multi-tenant status page: a collector (`collect-once`, `collect`), a read-only JSON
 //! server (`serve`) and PostgreSQL storage for history.
 
 pub mod clock;
@@ -9,6 +9,7 @@ pub mod files;
 pub mod probe;
 pub mod publish;
 pub mod run;
+pub mod schedule;
 pub mod serve;
 pub mod source;
 pub mod spool;
