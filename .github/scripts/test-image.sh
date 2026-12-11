@@ -93,7 +93,7 @@ curl -fsS "http://localhost:$port/api/v1/status.json" \
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: unknown.example.com' "http://127.0.0.1:$port/")" == 404 ]]
 docker exec status-page-serve /usr/local/bin/status-page health
 
-uids="$(docker top status-page-serve -o uid | tail -n +2 | sort -u)"
+uids="$(docker top status-page-serve -o pid,uid | awk 'NR > 1 { print $2 }' | sort -u)"
 echo "serve runs as uid: $uids"
 [[ "$uids" == 65532 ]]
 echo "Image test passed ($arch)."
