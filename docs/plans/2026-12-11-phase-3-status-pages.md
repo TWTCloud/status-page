@@ -142,9 +142,7 @@ is derived from an event). Add `tests/public_contract.rs` and update
 repository's Rust 1.89 minimum. The fixture uses local fragment references
 and standard formats. Disabling default features keeps HTTP and file
 resolution and their TLS dependencies out of the validator. Use the
-existing `cargo test --locked` CI step and verify the test on the Linux
-musl runner with
-`cargo test --locked --target x86_64-unknown-linux-musl --test public_contract`.
+existing `cargo test --locked` CI step for this test-only validator.
 
 **Interfaces (produces):**
 
@@ -189,9 +187,9 @@ Dates, references, ordering and publication rules also have semantic tests.
     per published leaf. Check 90 consecutive UTC dates ending on the date
     of the history timestamp. Each daily event resolves by ID and name
     to an event in the summary or archive and affects the series component.
-- [ ] **Step 2:** run the Rust tests in CI and confirm the musl check.
-  Approve field names and documented extensions. Keep the
-  checked-in fixtures as the examples for producer and consumer tests.
+- [ ] **Step 2:** run the Rust tests in CI. Approve field names and
+  documented extensions. Keep the checked-in fixtures as the examples
+  for producer and consumer tests.
 
 ### Task 3.2: pages, groups and components
 
