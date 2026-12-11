@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f9f7">
+  <meta name="description" content="Current status of the services and incident history.">
+  <title>Service status</title>
+  <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="status-config.js" defer></script>
+  <script src="status.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner wrap">
+      <span class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span id="brand-name">Service status</span>
+      </span>
+    </div>
+  </header>
+
+  <main class="wrap main-content">
+    <div class="page-heading">
+      <div>
+        <h1 id="page-title">Service status</h1>
+        <p>Latest checks and published incidents.</p>
+      </div>
+      <button id="refresh" class="refresh-button" type="button" aria-label="Refresh the data">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 8a7 7 0 0 1 11.8-1L20 12M4 12l2.6 5a7 7 0 0 0 11.8-1"/></svg>
+        <span>Refresh</span>
+      </button>
+    </div>
+
+    <section id="overall" class="overview is-unknown" aria-labelledby="overall-title" aria-live="polite">
+      <span class="overview-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v4m0 4h.01"/><circle cx="12" cy="12" r="9"/></svg></span>
+      <div class="overview-copy">
+        <h2 id="overall-title">Loading</h2>
+        <p id="overall-detail">Fetching the latest checks.</p>
+      </div>
+      <span id="overall-indicator" class="overview-indicator">Waiting</span>
+    </section>
+
+    <div class="status-meta" role="status" aria-live="polite">
+      <span id="freshness">Last check: waiting</span>
+      <span class="meta-separator" aria-hidden="true"></span>
+      <span>The page refreshes every minute</span>
+    </div>
+
+    <section class="section" aria-labelledby="services-title">
+      <div class="section-heading">
+        <div><h2 id="services-title">Services</h2><p>Current state and availability over the last 90 days.</p></div>
+        <span id="service-count" class="section-count">—</span>
+      </div>
+      <div class="service-list" id="services" aria-live="polite"><p class="list-message">Loading services…</p></div>
+    </section>
+
+    <section class="section history" aria-labelledby="history-title">
+      <div class="section-heading"><div><h2 id="history-title">Incidents and maintenance</h2><p>Published events of the last 90 days and their updates.</p></div></div>
+      <div id="events" class="event-list" aria-live="polite"><p class="list-message">Loading events…</p></div>
+    </section>
+  </main>
+
+  <footer class="footer wrap"><span id="footer-name">Service status</span><span>Powered by status-page</span></footer>
+</body>
+</html>

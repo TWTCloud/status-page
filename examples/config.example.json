@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "enabled": false,
+  "schema": "status",
+  "database_cert_sha256": "REPLACE_WITH_THE_SHA256_OF_THE_DATABASE_SERVER_CERTIFICATE",
+  "state_dir": "/var/lib/status-page",
+  "public_dir": "/var/lib/status-page/public",
+  "timeout_seconds": 8,
+  "kuma_max_age_seconds": 300,
+  "stale_after_seconds": 300,
+  "spool_files": 1440,
+  "spool_bytes": 16777216,
+  "spool_age_seconds": 86400,
+  "flush_per_run": 16,
+  "retention_days": 90,
+  "purge_batch": 128,
+  "serve": {
+    "listen": "127.0.0.1:8787",
+    "max_connections": 16
+  },
+  "tenants": [
+    {
+      "slug": "acme",
+      "name": "Acme",
+      "origin": "https://status.example.com",
+      "probes": [
+        { "type": "http", "id": "website", "name": "Website", "url": "https://www.example.com/" },
+        { "type": "http", "id": "api", "name": "Public API", "url": "https://api.example.com/health" },
+        {
+          "type": "kuma",
+          "status_url": "https://kuma.example.org/status/acme",
+          "monitors": [
+            { "id": "mail", "name": "Mail", "monitor_id": 1 },
+            { "id": "dns", "name": "DNS", "monitor_id": 2 }
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "demo",
+      "name": "Demo",
+      "origin": "https://status.example.org",
+      "probes": [
+        { "type": "http", "id": "website", "name": "Website", "url": "https://www.example.org/" }
+      ]
+    }
+  ]
+}
