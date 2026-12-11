@@ -20,6 +20,7 @@ const SIDECARS: [&str; 3] = [
 
 /// Keep this guard alive while any Store user from this entry point can access the database.
 /// Every server and database-opening CLI command takes it before calling Store::open.
+#[must_use = "keep the database guard for the lifetime of the database users"]
 pub struct DatabaseGuard {
     _lock: File,
 }

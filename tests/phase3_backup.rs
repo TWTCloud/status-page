@@ -422,8 +422,10 @@ async fn failed_upload_keeps_verified_copies() {
     assert!(job.run_once(&store, &key, CAPTURE).await.is_err());
     let health = serde_json::to_string(&job.report()).unwrap();
     assert!(job.report().last_error.is_some());
+    let settings_debug = format!("{settings:?}");
     for private in [ACCESS, SECRET, TOKEN, fake.endpoint.as_str(), BUCKET, PREFIX] {
         assert!(!health.contains(private));
+        assert!(!settings_debug.contains(private));
     }
     {
         let mut bucket = fake.bucket.lock().unwrap();

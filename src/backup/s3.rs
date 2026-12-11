@@ -9,6 +9,7 @@ use rusty_s3::actions::ListObjectsV2;
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use serde::Deserialize;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,7 +26,7 @@ const REQUEST_ATTEMPTS: u32 = 3;
 const PAGE_LIMIT: usize = 2 * 1024 * 1024;
 const MAX_PAGES: usize = 100;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct S3Settings {
     pub endpoint: Url,
@@ -33,6 +34,12 @@ pub struct S3Settings {
     pub region: String,
     pub instance: String,
     pub credentials_file: Option<PathBuf>,
+}
+
+impl fmt::Debug for S3Settings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("S3Settings").finish_non_exhaustive()
+    }
 }
 
 /// Private backup storage. Signed requests and endpoint details stay internal.
