@@ -1,13 +1,29 @@
 use crate::error::{Context, Error, Result};
 use crate::files;
 use rusqlite::backup::{Backup, StepResult};
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use rusqlite_migration::{Migrations, M};
 use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Semaphore};
+
+pub(crate) mod configuration;
+pub(crate) mod monitors;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrgScope {
+    pub org_id: i64,
+}
+
+impl OrgScope {
+    fn aad(&self, purpose: u8) -> [u8; 9] {
+        let mut context = [purpose; 9];
+        context[1..].copy_from_slice(&self.org_id.to_be_bytes());
+        context
+    }
+}
 
 const MIGRATION_STEPS: &[M<'_>] = &[M::up(include_str!("migrations/0001_init.sql"))];
 const MIGRATIONS: Migrations<'_> = Migrations::from_slice(MIGRATION_STEPS);
@@ -126,6 +142,18 @@ impl Store {
         self.read(|conn| {
             conn.query_row("SELECT EXISTS(SELECT 1 FROM setting)", [], |_| Ok(()))?;
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn organization(&self, slug: &str) -> Result<OrgScope> {
+        let slug = slug.to_owned();
+        self.read(move |conn| {
+            conn.query_row("SELECT id FROM organization WHERE slug = ?1", [slug], |row| {
+                Ok(OrgScope { org_id: row.get(0)? })
+            })
+            .optional()?
+            .ok_or(Error::NotFound)
         })
         .await
     }

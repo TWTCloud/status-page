@@ -1,5 +1,7 @@
+use status_page::crypto::Key;
 use status_page::error::{Error, Result};
 use status_page::http::{router, AppState};
+use status_page::import;
 use status_page::settings::{load_settings, Settings};
 use status_page::store::Store;
 use std::ffi::OsString;
@@ -7,13 +9,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use tokio::signal::unix::{signal, SignalKind};
 
-const USAGE: &str = "Usage: status-page <server|check-settings|migrate|backup PATH> [--settings PATH]";
+const USAGE: &str = "Usage: status-page <server|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
 
 enum Command {
     Server,
     CheckSettings,
     Migrate,
     Backup(PathBuf),
+    Import(PathBuf),
+    Export(String),
 }
 
 struct Args {
@@ -22,21 +26,30 @@ struct Args {
 }
 
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
-    let command = match args.next()?.to_str()? {
+    let mut command = match args.next()?.to_str()? {
         "server" => Command::Server,
         "check-settings" => Command::CheckSettings,
         "migrate" => Command::Migrate,
         "backup" => Command::Backup(args.next()?.into()),
+        "import" => Command::Import(args.next()?.into()),
+        "export" => Command::Export("default".into()),
         _ => return None,
     };
-    let settings = match args.next() {
-        None => PathBuf::from("/etc/status-page/settings.json"),
-        Some(flag) if flag == "--settings" => args.next()?.into(),
-        _ => return None,
-    };
-    if args.next().is_some() {
-        return None;
+    let mut settings = None;
+    let mut organization = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str()? {
+            "--settings" if settings.is_none() => settings = Some(PathBuf::from(args.next()?)),
+            "--organization" if organization.is_none() && matches!(command, Command::Export(_)) => {
+                organization = Some(args.next()?.into_string().ok()?);
+            }
+            _ => return None,
+        }
     }
+    if let Some(slug) = organization {
+        command = Command::Export(slug);
+    }
+    let settings = settings.unwrap_or_else(|| PathBuf::from("/etc/status-page/settings.json"));
     Some(Args { command, settings })
 }
 
@@ -102,6 +115,25 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             Ok(())
         }
         Command::Backup(path) => store.backup(&path).await,
+        Command::Import(path) => {
+            let key = Key::load(&settings.secret_key_file)?;
+            let counts = import::import(&store, &key, &path).await?;
+            println!(
+                "{}",
+                serde_json::to_string(&counts).map_err(|_| Error::Code("cannot format import counts"))?
+            );
+            Ok(())
+        }
+        Command::Export(organization) => {
+            let scope = store.organization(&organization).await?;
+            let key = Key::load(&settings.secret_key_file)?;
+            let document = import::export(&scope, &store, &key).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&document).map_err(|_| Error::Code("cannot format export"))?
+            );
+            Ok(())
+        }
         Command::Migrate | Command::CheckSettings => Ok(()),
     }
 }
