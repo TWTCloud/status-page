@@ -63,6 +63,40 @@ if [[ "$code" != "200" ]]; then
 fi
 python3 -c 'import json, sys; assert json.load(sys.stdin)["database"] == "ok"' < "$work/health.json"
 
+# Build a test entry point against the library in the same static musl stage.
+# Run it as the image user in the server container's network namespace.
+{
+  cat Dockerfile
+  cat <<'DOCKERFILE'
+
+FROM build AS ping-build
+RUN <<'BUILD'
+set -eu
+mkdir -p src/bin
+cat > src/bin/ping-loopback.rs <<'RUST'
+use status_page::monitor::PingSpec;
+use status_page::probe::{ping::ping, Verdict};
+use std::time::Duration;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let spec = PingSpec { host: "127.0.0.1".into(), packet_count: 3 };
+    let result = ping(&spec, Duration::from_secs(2)).await;
+    assert_eq!(result.verdict, Verdict::Up, "{}", result.msg);
+    println!("ICMP loopback is Up");
+}
+RUST
+cargo build --release --locked --bin ping-loopback
+BUILD
+
+FROM scratch AS ping-fixture
+COPY --from=ping-build /src/target/release/ping-loopback /ping-loopback
+DOCKERFILE
+} | docker buildx build --platform "linux/$arch" --file - --target ping-fixture \
+  --output "type=local,dest=$work" .
+docker cp "$work/ping-loopback" "$container:/var/lib/status-page/ping-loopback"
+docker exec "$container" /var/lib/status-page/ping-loopback
+
 exit_code="$(timeout 10s bash -c 'docker kill --signal TERM "$1" >/dev/null && docker wait "$1"' _ "$container")"
 [[ "$exit_code" == "0" ]]
 echo "Image test passed ($arch)."
