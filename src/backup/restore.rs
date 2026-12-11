@@ -151,17 +151,17 @@ struct OfflineDatabase {
 fn lock_live_database(path: &Path) -> Result<Connection> {
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     connection.busy_timeout(Duration::ZERO)?;
-    connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
-    // SQLite needs exclusive access to leave WAL mode and recovers any committed WAL pages first.
-    let mode: String = connection
-        .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))
+    // Let SQLite recover committed WAL pages and remove the transition journal in normal locking mode.
+    connection
+        .query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))
         .or_code("database is in use or its WAL cannot be checkpointed")?;
-    if mode != "delete" {
-        return Err(Error::Code("database is in use or its WAL cannot be checkpointed"));
-    }
     connection
         .execute_batch("BEGIN EXCLUSIVE")
         .or_code("database is in use")?;
+    let mode: String = connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    if mode != "delete" {
+        return Err(Error::Code("database is in use or its WAL cannot be checkpointed"));
+    }
     Ok(connection)
 }
 
