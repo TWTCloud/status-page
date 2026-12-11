@@ -2,7 +2,10 @@
 *
 !Cargo.toml
 !Cargo.lock
+!build.rs
 !src/
+!templates/admin/
+!assets/admin/
 !web/index.html
 !web/status.js
 !web/status-config.js
