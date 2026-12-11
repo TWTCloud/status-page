@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss version="2.0">
+  <channel>
+    <title>État des services · Exemple SAS</title>
+    <link>https://status.example.com</link>
+    <description>Disponibilité et incidents des services Exemple SAS.</description>
+    <language>fr</language>
+    <item>
+      <title>Temps de réponse élevés sur l’API</title>
+      <link>https://status.example.com/incidents/lenteurs-api</link>
+      <guid isPermaLink="true">https://status.example.com/incidents/lenteurs-api</guid>
+      <pubDate>Fri, 11 Dec 2026 09:35:00 GMT</pubDate>
+      <description>Les temps de réponse diminuent depuis l’ajustement des limites de traitement. Nous surveillons le retour à la normale.</description>
+    </item>
+    <item>
+      <title>Renouvellement des certificats de connexion</title>
+      <link>https://status.example.com/incidents/rotation-certificats</link>
+      <guid isPermaLink="true">https://status.example.com/incidents/rotation-certificats</guid>
+      <pubDate>Wed, 09 Dec 2026 15:00:00 GMT</pubDate>
+      <description>De brèves interruptions de connexion sont possibles pendant cette intervention.</description>
+    </item>
+    <item>
+      <title>Connexion indisponible par intermittence</title>
+      <link>https://status.example.com/incidents/interruption-connexion</link>
+      <guid isPermaLink="true">https://status.example.com/incidents/interruption-connexion</guid>
+      <pubDate>Fri, 04 Dec 2026 17:10:00 GMT</pubDate>
+      <description>La connexion est rétablie. Nous avons vérifié l’ouverture et le renouvellement des sessions.</description>
+    </item>
+    <item>
+      <title>Retard sur les courriels transactionnels</title>
+      <link>https://status.example.com/incidents/retard-courriels</link>
+      <guid isPermaLink="true">https://status.example.com/incidents/retard-courriels</guid>
+      <pubDate>Wed, 25 Nov 2026 10:14:00 GMT</pubDate>
+      <description>Les courriels en attente ont été envoyés. Les délais de livraison sont revenus à la normale.</description>
+    </item>
+    <item>
+      <title>Mise à jour de l’application web</title>
+      <link>https://status.example.com/incidents/maintenance-application</link>
+      <guid isPermaLink="true">https://status.example.com/incidents/maintenance-application</guid>
+      <pubDate>Thu, 19 Nov 2026 02:25:00 GMT</pubDate>
+      <description>La mise à jour est terminée et l’application est accessible.</description>
+    </item>
+  </channel>
+</rss>

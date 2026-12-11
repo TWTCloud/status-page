@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Public status page payloads",
+  "description": "The root validates the combined mockup fixture. HTTP responses use the named definitions for each route.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "history", "incidents", "banner_variants"],
+  "properties": {
+    "summary": { "$ref": "#/$defs/summary" },
+    "history": { "$ref": "#/$defs/history" },
+    "incidents": { "$ref": "#/$defs/incident_list" },
+    "banner_variants": {
+      "type": "array", "minItems": 5, "maxItems": 5,
+      "items": { "$ref": "#/$defs/overall_status" }
+    }
+  },
+  "$defs": {
+    "public_id": {
+      "description": "Stable, page-scoped public identifier supplied independently of storage keys.",
+      "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "percent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+    "component_status": {
+      "enum": ["operational", "degraded_performance", "partial_outage", "major_outage", "under_maintenance", "unknown"]
+    },
+    "incident_status": { "enum": ["investigating", "identified", "monitoring", "resolved"] },
+    "maintenance_status": { "enum": ["scheduled", "in_progress", "verifying", "completed"] },
+    "overall_status": {
+      "type": "object", "additionalProperties": false,
+      "required": ["indicator", "description"],
+      "properties": {
+        "indicator": { "enum": ["none", "minor", "major", "critical", "maintenance", "unknown"] },
+        "description": { "type": "string", "minLength": 1 }
+      }
+    },
+    "page": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "url", "description", "updated_at", "time_zone", "locale"],
+      "properties": {
+        "id": { "$ref": "#/$defs/public_id" },
+        "name": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "format": "uri", "pattern": "^https?://" },
+        "description": { "type": "string" },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "time_zone": { "const": "Etc/UTC" },
+        "locale": { "enum": ["en", "fr"] },
+        "logo_url": { "type": "string", "pattern": "^/(?!/)[A-Za-z0-9._/-]+$" },
+        "favicon_url": { "type": "string", "pattern": "^/(?!/)[A-Za-z0-9._/-]+$" },
+        "accent_color": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" },
+        "footer_links": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["label", "url"],
+            "properties": {
+              "label": { "type": "string" },
+              "url": { "type": "string", "format": "uri", "pattern": "^https?://" }
+            }
+          }
+        }
+      }
+    },
+    "component": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "description", "status", "group", "group_id", "position", "updated_at", "data_delayed"],
+      "properties": {
+        "id": { "$ref": "#/$defs/public_id" },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "status": { "$ref": "#/$defs/component_status" },
+        "group": { "type": "boolean" },
+        "group_id": { "anyOf": [{ "$ref": "#/$defs/public_id" }, { "type": "null" }] },
+        "position": { "type": "integer", "minimum": 0 },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "data_delayed": { "type": "boolean" }
+      }
+    },
+    "affected_component": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/public_id" },
+        "name": { "type": "string" },
+        "status": { "$ref": "#/$defs/component_status" }
+      }
+    },
+    "event_update": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "body", "status", "display_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/public_id" },
+        "body": { "type": "string", "description": "Public plain-text rendering of the stored, sanitised Markdown." },
+        "status": {
+          "anyOf": [{ "$ref": "#/$defs/incident_status" }, { "$ref": "#/$defs/maintenance_status" }]
+        },
+        "display_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "event": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "status", "impact", "created_at", "updated_at", "components", "incident_updates"],
+      "properties": {
+        "id": { "$ref": "#/$defs/public_id" },
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "anyOf": [{ "$ref": "#/$defs/incident_status" }, { "$ref": "#/$defs/maintenance_status" }] },
+        "impact": { "enum": ["none", "minor", "major", "critical"] },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "resolved_at": { "$ref": "#/$defs/timestamp" },
+        "scheduled_for": { "$ref": "#/$defs/timestamp" },
+        "scheduled_until": { "$ref": "#/$defs/timestamp" },
+        "components": { "type": "array", "items": { "$ref": "#/$defs/affected_component" } },
+        "incident_updates": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/event_update" } }
+      },
+      "if": { "properties": { "status": { "$ref": "#/$defs/maintenance_status" } } },
+      "then": {
+        "required": ["scheduled_for", "scheduled_until"],
+        "properties": { "incident_updates": { "items": { "properties": { "status": { "$ref": "#/$defs/maintenance_status" } } } } },
+        "not": { "required": ["resolved_at"] }
+      },
+      "else": {
+        "properties": {
+          "scheduled_for": false, "scheduled_until": false,
+          "incident_updates": { "items": { "properties": { "status": { "$ref": "#/$defs/incident_status" } } } }
+        },
+        "if": { "properties": { "status": { "const": "resolved" } } },
+        "then": { "required": ["resolved_at"] },
+        "else": { "properties": { "resolved_at": false } }
+      }
+    },
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["page", "status", "components", "incidents", "scheduled_maintenances"],
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "status": { "$ref": "#/$defs/overall_status" },
+        "components": { "type": "array", "items": { "$ref": "#/$defs/component" } },
+        "incidents": {
+          "type": "array", "items": {
+            "allOf": [{ "$ref": "#/$defs/event" }, { "properties": { "status": { "enum": ["investigating", "identified", "monitoring"] } } }]
+          }
+        },
+        "scheduled_maintenances": {
+          "type": "array", "items": {
+            "allOf": [{ "$ref": "#/$defs/event" }, { "properties": { "status": { "enum": ["scheduled", "in_progress", "verifying"] } } }]
+          }
+        }
+      }
+    },
+    "history_day": {
+      "type": "object", "additionalProperties": false,
+      "required": ["date", "status", "uptime_percent", "downtime_minutes", "incidents"],
+      "properties": {
+        "date": { "type": "string", "format": "date" },
+        "status": { "$ref": "#/$defs/component_status" },
+        "uptime_percent": { "$ref": "#/$defs/percent" },
+        "downtime_minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440 },
+        "incidents": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "name"],
+            "properties": { "id": { "$ref": "#/$defs/public_id" }, "name": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "history": {
+      "type": "object", "additionalProperties": false,
+      "required": ["page", "components"],
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "uptime_percent", "days"],
+            "properties": {
+              "id": { "$ref": "#/$defs/public_id" },
+              "uptime_percent": { "$ref": "#/$defs/percent" },
+              "days": {
+                "type": "array", "minItems": 90, "maxItems": 90,
+                "items": { "$ref": "#/$defs/history_day" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "incident_list": {
+      "type": "object", "additionalProperties": false,
+      "required": ["page", "incidents", "scheduled_maintenances", "next_cursor"],
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "incidents": {
+          "type": "array", "items": {
+            "allOf": [{ "$ref": "#/$defs/event" }, { "properties": { "status": { "const": "resolved" } } }]
+          }
+        },
+        "scheduled_maintenances": {
+          "type": "array", "items": {
+            "allOf": [{ "$ref": "#/$defs/event" }, { "properties": { "status": { "const": "completed" } } }]
+          }
+        },
+        "next_cursor": { "type": ["string", "null"] }
+      }
+    },
+    "incident_detail": {
+      "type": "object", "additionalProperties": false,
+      "required": ["page", "incident"],
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "incident": { "$ref": "#/$defs/event" }
+      }
+    },
+    "embed_state": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "status", "label", "color", "uptime_percent", "response_time_ms", "data_delayed"],
+      "properties": {
+        "id": { "$ref": "#/$defs/public_id" },
+        "name": { "type": "string" },
+        "status": { "$ref": "#/$defs/component_status" },
+        "label": { "type": "string" },
+        "color": { "type": "string", "pattern": "^#[A-Fa-f0-9]{6}$" },
+        "uptime_percent": { "$ref": "#/$defs/percent" },
+        "response_time_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "data_delayed": { "type": "boolean" }
+      }
+    }
+  }
+}

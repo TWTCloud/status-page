@@ -1,0 +1,10 @@
+{
+  "id": "api",
+  "name": "API publique",
+  "status": "degraded_performance",
+  "data_delayed": false,
+  "label": "Performances dégradées",
+  "color": "#a76013",
+  "uptime_percent": 99.99,
+  "response_time_ms": 428
+}
