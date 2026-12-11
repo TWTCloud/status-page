@@ -1,18 +1,19 @@
 use status_page::config::Config;
 use status_page::db::{Pg, Store};
 use status_page::error::{fail, Result};
-use status_page::{clock, files, probe, run, serve, source};
-use std::path::PathBuf;
+use status_page::{clock, files, probe, run, schedule, serve, source};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: status-page <check-config|collect-once|health|serve> \
-[--config PATH] [--health-file PATH] [--credential-file PATH]";
+const USAGE: &str = "usage: status-page <check-config|collect-once|collect|health|serve> \
+[--config PATH] [--health-file PATH] [--credential-file PATH] [--interval SECONDS]";
 
 struct Args {
     command: String,
     config: PathBuf,
     health_file: PathBuf,
     credential_file: Option<PathBuf>,
+    interval: Option<u64>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -22,12 +23,14 @@ fn parse_args() -> Result<Args> {
         config: PathBuf::from("/etc/status-page/config.json"),
         health_file: PathBuf::from("/var/lib/status-page/health.json"),
         credential_file: None,
+        interval: None,
     };
     while let Some(flag) = items.next() {
-        match (flag.as_str(), items.next().map(PathBuf::from)) {
-            ("--config", Some(v)) => args.config = v,
-            ("--health-file", Some(v)) => args.health_file = v,
-            ("--credential-file", Some(v)) => args.credential_file = Some(v),
+        match (flag.as_str(), items.next()) {
+            ("--config", Some(v)) => args.config = v.into(),
+            ("--health-file", Some(v)) => args.health_file = v.into(),
+            ("--credential-file", Some(v)) => args.credential_file = Some(v.into()),
+            ("--interval", Some(v)) => args.interval = Some(schedule::interval(&v)?),
             _ => return fail("invalid arguments"),
         }
     }
@@ -43,6 +46,22 @@ fn credential(args: &Args) -> Result<PathBuf> {
         Some(dir) => Ok(PathBuf::from(dir).join("db-uri")),
         None => fail("private credential file required"),
     }
+}
+
+/// One pass, shared by `collect-once` and `collect` (same lock, same steps).
+fn collect_pass(config: &Config, uri: &Path) -> Result<()> {
+    let connect = |c: &Config| Pg::connect(c, uri).map(|pg| Box::new(pg) as Box<dyn Store>);
+    let deps = run::Deps {
+        probe: &probe::collect,
+        connect: &connect,
+    };
+    let health = run::collect_once(config, clock::now(), deps)?;
+    println!(
+        "status-page: published; {} spool entries flushed, {} pending",
+        health.flushed,
+        health.spool_files.unwrap_or_default()
+    );
+    Ok(())
 }
 
 fn execute(args: Args) -> Result<ExitCode> {
@@ -66,6 +85,7 @@ fn execute(args: Args) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         "serve" => {
+            schedule::exit_on_signal();
             serve::serve(&source::load_file(&args.config)?)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -75,17 +95,24 @@ fn execute(args: Args) -> Result<ExitCode> {
                 return fail("collection disabled");
             }
             let uri = credential(&args)?;
-            let connect = |c: &Config| Pg::connect(c, &uri).map(|pg| Box::new(pg) as Box<dyn Store>);
-            let deps = run::Deps {
-                probe: &probe::collect,
-                connect: &connect,
+            collect_pass(&config, &uri)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "collect" => {
+            let interval = args.interval.unwrap_or(60);
+            let config = source::load_file(&args.config)?;
+            if !config.enabled {
+                return fail("collection disabled");
+            }
+            let uri = credential(&args)?;
+            let stop = schedule::stop_after_pass();
+            let mut pass = || {
+                if let Err(error) = collect_pass(&config, &uri) {
+                    eprintln!("status-page: {error}");
+                }
             };
-            let health = run::collect_once(&config, clock::now(), deps)?;
-            println!(
-                "status-page: published; {} spool entries flushed, {} pending",
-                health.flushed,
-                health.spool_files.unwrap_or_default()
-            );
+            schedule::repeat(interval, stop, &schedule::now_ms, &std::thread::sleep, &mut pass);
+            eprintln!("status-page: stopped");
             Ok(ExitCode::SUCCESS)
         }
         _ => {
