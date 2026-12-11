@@ -206,6 +206,9 @@ async fn foreign_page_references_are_404() {
         .await;
     let own_other = format!("{PAGES}/{}", id(&f.page(f.first, "third").await));
     let other_page_group = f.group(f.first, &own_other, "Other page group").await;
+    let foreign_before = f
+        .call(f.second, Method::GET, &foreign, Value::Null, StatusCode::OK)
+        .await;
     let before = f.audit_count().await;
 
     for (method, suffix, body) in [
@@ -323,7 +326,7 @@ async fn foreign_page_references_are_404() {
     assert_eq!(
         f.call(f.second, Method::GET, &foreign, Value::Null, StatusCode::OK)
             .await,
-        foreign_page
+        foreign_before
     );
     assert_eq!(
         f.call(f.first, Method::GET, &own, Value::Null, StatusCode::OK).await,
