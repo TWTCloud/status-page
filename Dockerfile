@@ -32,7 +32,9 @@ COPY --from=build /src/target/release/status-page /usr/local/bin/status-page
 COPY web/index.html web/status.js web/status-config.js web/style.css /usr/share/status-page/web/
 COPY web/fonts /usr/share/status-page/web/fonts/
 COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/status-page/
-COPY --from=build --chown=65532:65532 /rootfs/var/lib/status-page /var/lib/status-page
+# Copy the parent: a copied directory keeps its mode, while a destination
+# created by COPY would get 0755.
+COPY --from=build --chown=65532:65532 /rootfs/var/lib/ /var/lib/
 USER 65532:65532
 VOLUME ["/var/lib/status-page"]
 EXPOSE 8787

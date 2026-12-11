@@ -16,16 +16,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-size="$(docker image inspect --format '{{.Size}}' "$image")"
 user="$(docker image inspect --format '{{.Config.User}}' "$image")"
-echo "Image size ($arch): $size bytes ($((size / 1024 / 1024)) MiB), user $user"
-echo "Image size ($arch): $((size / 1024)) KiB" >> "$GITHUB_STEP_SUMMARY"
 [[ "$user" == "65532:65532" ]]
 
 # Files: binary, page, and a data directory private to the runtime account.
 docker create --name status-page-files "$image" >/dev/null
 listing="$(docker export status-page-files | tar --numeric-owner -tvf -)"
+# Uncompressed file system size, comparable across architectures and
+# image stores (`docker image inspect` reports different things).
+rootfs="$(docker export status-page-files | wc -c)"
 docker rm status-page-files >/dev/null
+reported="$(docker image inspect --format '{{.Size}}' "$image")"
+echo "Image size ($arch): $rootfs bytes uncompressed ($((rootfs / 1024)) KiB); docker reports $reported bytes"
+echo "Image size ($arch): $((rootfs / 1024)) KiB uncompressed" >> "$GITHUB_STEP_SUMMARY"
 grep -E ' (var/lib/?|var/lib/status-page/?|usr/local/bin/status-page)$' <<< "$listing"
 grep -E '^drwx------ 65532/65532 .* var/lib/status-page/?$' <<< "$listing"
 grep -E '^d[rwx-]{9} 0/0 .* var/lib/?$' <<< "$listing"
