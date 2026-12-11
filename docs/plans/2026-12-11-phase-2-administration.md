@@ -45,7 +45,8 @@ engine interfaces and its migration numbers.
   seconds UTC and display them in the user's IANA zone.
 - Organisation roles follow design section 6. `owner` can delete the
   organisation. `admin` can otherwise administer it, including members and
-  tokens. `editor` manages maintenance and pauses or resumes monitors.
+  tokens. `editor` manages maintenance, pauses or resumes monitors and groups,
+  and manages incidents when phase 3 exposes them.
   `viewer` reads. Preserve at least one owner transactionally. For requests
   with resource IDs, do scoped lookup before returning a role denial so a
   foreign ID and a missing ID have the same generic 404, including nested
@@ -75,8 +76,11 @@ engine interfaces and its migration numbers.
   invitation acceptance, sign-out and organisation switching. Use a hidden
   form field or a header, an origin check and session binding. Cookie flags
   are `HttpOnly; Secure; SameSite=Lax`. Rotate sessions after authentication
-  and privilege changes. Use `Cache-Control: no-store` on authenticated and
-  credential pages and apply a same-origin content policy to HTML and assets.
+  and privilege changes. Expire sessions after 12 hours of inactivity or seven
+  days from initial sign-in, whichever comes first. Require fresh password
+  and 2FA verification before organisation deletion, changes to 2FA or API
+  token creation. Use `Cache-Control: no-store` on authenticated and credential
+  pages and apply a same-origin content policy to HTML and assets.
 - Embed assets in the binary. Copy the approved
   [admin.css](../mockups/admin/admin.css) unchanged initially. Askama escapes
   untrusted content. Ordinary navigation and forms work without JS. htmx
@@ -99,13 +103,15 @@ engine interfaces and its migration numbers.
    `foreign_resource_is_indistinguishable_from_missing`;
    2.4 `stream_stops_after_membership_is_revoked`]
 2. Passwords are Argon2id hashes and TOTP/recovery challenges are single use.
-   Login is throttled per account key and trusted client address with uniform
-   outward errors for existing and absent accounts. [2.2 `passwords_are_salted_argon2id`,
+   Login delays increase after five failures per account in 15 minutes.
+   Also limit by trusted client address and give the same failure message
+   for existing and absent accounts. [2.2 `passwords_are_salted_argon2id`,
    `login_throttle_covers_unknown_accounts`, `totp_and_recovery_cannot_replay`]
 3. CSRF covers normal forms, htmx, pre-authentication flows and cookie API
-   writes. Check cookie flags, origin, rotation and revoked sessions.
-   [2.2 `session_rotation_and_cookie_flags`;
-   2.8 `all_cookie_mutations_require_csrf`]
+   writes. Check cookie flags, origin, rotation, both session expiry limits
+   and password plus 2FA before sensitive actions.
+   [2.2 `session_rotation_and_cookie_flags`, `session_idle_and_absolute_expiry`;
+   2.8 `all_cookie_mutations_require_csrf`, `sensitive_actions_require_reauthentication`]
 4. Bearers have one organisation and one scope. Store only digests, show new
    secrets once, refuse credentials in URLs and deny immediately after revoke
    or expiry. [2.3 `bearer_scope_and_binding_are_enforced`,
@@ -202,15 +208,26 @@ authentication and its response contract.
 **Interfaces (produces).** Account bootstrap behind `status-page create-admin`
 (command wired by A7), account preferences, password verification/reset, email
 verification, authenticated session lookup and revocation, short-lived MFA
-challenge, TOTP enrollment/disablement and hashed recovery codes. First
-self-hosted bootstrap atomically makes the account platform administrator and
-owner of `default`. Take the password from a hidden prompt or protected input
+and email sign-in challenges, TOTP enrollment/disablement and hashed backup
+codes. First self-hosted bootstrap atomically makes the account platform
+administrator and owner of `default`. Take the password from a hidden prompt or protected input
 file. Invitation acceptance supports new accounts and existing accounts with a
 verified matching address. Password reset restores password access and preserves
 MFA. Successful password reset invalidates existing sessions and old reset
-codes. Session identity contains account ID, locale and zone. Role resolution
-stays live through A2. Public auth forms use generic messages and bounded
-per-account and per-address throttles with a trusted-proxy policy.
+codes. Account recovery and email sign-in codes expire 15 minutes after
+issuance and are single-use. Session identity contains account ID, locale and
+zone. The session lookup enforces both expiry limits even after session ID
+rotation. Role resolution stays live through A2.
+
+After five failed sign-ins for an account in 15 minutes, apply progressively
+longer delays. Use the same rule and the same outward failure message on
+unknown account keys. Also limit attempts by trusted client address. Resolve
+forwarded addresses only through configured trusted proxies.
+
+Expose a password-and-2FA reauthentication guard for sensitive actions.
+Verify the existing factor before disabling or replacing it. On first
+enrolment, verify the password and a valid code from the factor being enrolled
+before saving it.
 
 **Interfaces (consumes).** A0 schema, auth form shell, `IdentityLookup`,
 `MailQueue` and CSRF. A2 supplies the invitation transaction through its
@@ -222,11 +239,16 @@ contract. [Sign in](../mockups/admin/connexion.html),
 
 - [ ] **Step 1: failing tests.** `passwords_are_salted_argon2id` (equal
   passwords yield different hashes, both verify),
-  `login_throttle_covers_unknown_accounts` (same response and equal hash-work
-  path for unknown/wrong credentials; rate limit before more work),
+  `login_throttle_covers_unknown_accounts` (five failures in 15 minutes trigger
+  increasing delays with the same response and equal hash-work path for
+  absent and existing accounts, and the trusted address limiter applies),
   `session_rotation_and_cookie_flags` (old cookies fail and only secure flags
-  appear), `totp_and_recovery_cannot_replay` (repeat and concurrent reuse fail;
-  pending MFA cannot open the organisation), `reset_is_generic_and_revokes_sessions`
+  appear), `session_idle_and_absolute_expiry` (12 hours without activity or
+  seven days from authentication, even on an active or rotated session),
+  `totp_and_recovery_cannot_replay` (repeat and concurrent reuse fail;
+  pending MFA cannot open the organisation),
+  `email_codes_expire_and_are_single_use` (recovery and sign-in codes expire
+  after 15 minutes and fail on repeat use), `reset_is_generic_and_revokes_sessions`
   (uniform response, expiry, no autologin, MFA still required),
   `enrolment_requires_password_and_valid_totp` (seed sealed, recovery list
   returned once), `bootstrap_is_atomic_and_refuses_a_second_first_admin`.
@@ -238,9 +260,13 @@ contract. [Sign in](../mockups/admin/connexion.html),
 
 **Interfaces (produces).** Scoped organisation read/update/delete,
 member/invitation CRUD, invitation acceptance transaction, active organisation
-chooser and scoped audit view. Owner-only organisation deletion atomically
-removes owned operational data and pending deliveries, and leaves global
-accounts and other memberships available. An administrator can manage other
+chooser and scoped audit view. Invitations expire seven days after issuance
+and are single-use. Keep audit events for 365 days by default, with a
+configurable retention period and scheduled expiry per organisation.
+Require the A1 reauthentication guard for deletion and token creation.
+Owner-only organisation deletion atomically removes owned operational data
+and pending deliveries, and leaves global accounts and other memberships
+available. An administrator can manage other
 members, but granting or removing `owner` also requires an owner. Re-check the
 last-owner invariant in the writer transaction. The chooser is a CSRF
 protected GET list + POST selection; explicit organisation URLs avoid a switch
@@ -249,10 +275,12 @@ in one tab changing the targets of another tab's forms.
 API uses `/organisation`, `/members`, `/invitations`, `/tokens` and `/audit`
 under `/api/v1`. Token creation returns one secret with prefix `sp_` and
 `no-store`. Persist only the SHA-256 digest of a random 256-bit secret;
-list and revoke use only metadata. `read` grants operational
-read access, `write` adds monitor/notification and maintenance changes,
-`admin` adds organisation administration within the issuer's current
-permissions, and `push` is bound to one push monitor and its ingest route.
+list and revoke use only metadata. `read` grants operational read access.
+`write` grants the same permissions as `editor` for monitors, groups,
+maintenances and, in phase 3, incidents. It cannot access members, token
+management or organisation settings. `admin` adds organisation
+administration within the issuer's current permissions, and `push` is bound to
+one push monitor and its ingest route.
 `admin` bearers cannot issue bearers or delete the organisation. Reserve `pages`
 and `agent` scope values for the phase 3/4 resource bindings. Existing imported
 push tokens keep the phase 1 path. New tokens receive an optional expiry and
@@ -268,11 +296,15 @@ monitor repo and push handler. [Members and invitations](../mockups/admin/membre
 
 - [ ] **Step 1: failing tests.** `cannot_drop_last_owner_concurrently`
   (exactly one owner remains), `invite_requires_matching_verified_address`
-  (wrong account, expired code and replay fail),
+  (wrong account and replay fail, and the code expires after seven days),
   `org_selection_is_membership_scoped` (foreign slug and missing slug both
   404; two tabs keep distinct scope), `bearer_scope_and_binding_are_enforced`
   (including revocation, expiry, issuer role changes, push binding and all
-  role ceilings), `issued_secret_is_only_returned_once` (hash in storage,
+  role ceilings), `write_scope_matches_editor` (same permitted operations on
+  monitors, groups, maintenances and incidents, with members, tokens and
+  settings denied), `audit_retention_is_configurable` (default 365 days,
+  scoped cleanup honours a changed setting),
+  `issued_secret_is_only_returned_once` (hash in storage,
   no value in subsequent GET or replay), `query_credentials_are_refused`,
   `deleting_org_preserves_other_memberships` (no owned jobs remain).
 - [ ] **Steps 2–5.** Fail, implement, pass, commit A2.
@@ -301,9 +333,11 @@ TCP has host, port and optional TLS. Ping has host, IP family and packet count.
 Push shows authenticated ingest instructions. Group manages child membership.
 Create/update reconcile the scheduler after commit and use phase 1 validation.
 Test-now uses the existing probe validators, timeout and a bounded runtime
-adapter, returns a safe summary and writes no beat or outbox event. Push and
-group have no network test. Clone copies the safe configuration and requires
-explicit re-entry of credentials.
+adapter, returns a safe summary and writes no beat or outbox event. Enforce
+both limits before dispatch across all callers: one test per monitor in
+30 seconds and ten tests per organisation in one minute. Push and group have
+no network test. Clone copies the safe configuration and requires explicit
+re-entry of credentials.
 
 **Interfaces (consumes).** Phase 1 `Monitor`, `Kind`, `Timing`, `validate`,
 `create`, `update`, `get`, `list`, `set_active`, `delete`, phase 1 probe result
@@ -314,7 +348,10 @@ and [edit](../mockups/admin/sonde-modifier.html).
 - [ ] **Step 1: failing tests.** `all_eight_kinds_use_phase_one_validation`
   (invalid timings and kind settings are field errors),
   `batch_rejects_foreign_ids_atomically`, `clone_never_copies_credentials`,
-  `test_now_obeys_timeout_without_persisting`, `detail_uses_phase_one_uptime`
+  `test_now_obeys_timeout_without_persisting`,
+  `test_now_enforces_monitor_and_organisation_limits` (second test in 30 s
+  or eleventh organisational test in one minute is rejected before probing),
+  `detail_uses_phase_one_uptime`
   (aggregates and empty buckets), `stream_stops_after_membership_is_revoked`
   (drop queued events and close within one revalidation period),
   `monitor_forms_work_with_and_without_javascript` (type selection round-trip,
@@ -330,7 +367,8 @@ and [edit](../mockups/admin/sonde-modifier.html).
 coverage of a monitor and its ancestors. Manual start/end are idempotent.
 "Now" creates a bounded window on a monitor or group. Single, recurring
 interval, recurring weekdays, recurring days of month, and cron with duration
-support an IANA zone. Evaluate intervals as elapsed time from their anchor.
+follow the organisation's configurable IANA zone, which defaults to UTC.
+Evaluate intervals as elapsed time from their anchor.
 Evaluate calendar occurrences in local wall time, skip nonexistent times and
 choose the earlier instance of an ambiguous time. Use half-open UTC windows
 and combine overlaps as a union. Bound recurrence expansion. Rebuild the
@@ -346,7 +384,9 @@ phase 1 monitored groups and `apply(in_maintenance, ...)` via A7.
 [Maintenance calendar and editor](../mockups/admin/maintenances.html).
 
 - [ ] **Step 1: failing tests.** `six_strategies_resolve_in_iana_zone`
-  (one fixture each), `recurrence_handles_clock_changes` (gap, fold and
+  (one fixture each), `maintenance_follows_the_organisation_zone` (UTC
+  default, configured zone used for calendar occurrences),
+  `recurrence_handles_clock_changes` (gap, fold and
   interval anchor), `overlapping_windows_survive_restart` (one window ending
   keeps the other active), `manual_start_and_end_are_idempotent`,
   `group_maintenance_applies_to_descendants`,
@@ -434,6 +474,9 @@ as page, collector and platform routes land in their phases.
   no foreign mutations across child IDs, references and cursors),
   `all_cookie_mutations_require_csrf` (missing, invalid, foreign-session and
   foreign-origin requests fail on API, forms and pre-session flows),
+  `sensitive_actions_require_reauthentication` (organisation deletion, 2FA
+  change and token creation require both a fresh password and a 2FA code
+  before side effects),
   `logs_and_audit_exclude_sensitive_fields` (capture normal and failure paths),
   `maintenance_reaches_every_beat_path` (MAINTENANCE beats, no probe or alert),
   `committed_monitor_changes_converge` (concurrent edits, pause and restart),
@@ -449,14 +492,7 @@ as page, collector and platform routes land in their phases.
 - Use an explicit organisation URL and a master–detail probe workflow. Review
   the narrow layout, filters, keyboard traversal and how the detail is reached
   from the [mockup index](../mockups/admin/index.html).
-- Use emailed codes with a stable form URL, plus TOTP and single-use recovery
-  codes. Confirm preferred session, invitation and reset lifetimes and login
-  limit values before the authentication PR is ready.
-- Confirm the proposed administrator/owner boundary for grants and the `write`
-  scope matrix. Confirm whether organisation deletion should require recent
-  authentication and how audit event retention should work.
-- Confirm the default maintenance time zone and the daylight-saving behavior
-  specified in task 2.5. Decide the `Test now` limits and available time-series
-  point count during engine integration.
+- Confirm the proposed administrator/owner boundary for grants.
+- Decide the available time-series point count during engine integration.
 - Coordinate exact settings names, table definitions and phase 1 migration
   activation with G1/G4 when their owning pull requests are visible.

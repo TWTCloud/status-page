@@ -10,11 +10,20 @@
 <body>
   <a class="skip-link" href="#contenu">Aller au contenu</a>
   <div class="shell">
-    <aside class="rail" aria-label="Espace de travail">
-      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li aria-current="page">Notifications</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
       <a class="org-link" href="organisations.html">
-        <span class="avatar" aria-hidden="true">A</span>
-        <span><strong>Atelier</strong><small>Changer d’organisation</small></span>
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
         <span class="org-arrow" aria-hidden="true"></span>
       </a>
       <nav aria-label="Administration">
@@ -26,84 +35,80 @@
         <a href="reglages.html">Réglages</a>
         <a href="journal.html">Journal</a>
       </nav>
-      <footer class="rail-footer"><a href="securite-compte.html">Sécurité du compte</a><a href="connexion.html">Se déconnecter</a></footer>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
     </aside>
-    <div class="workspace">
-      <header class="topbar">
-        <span class="small muted">Atelier / Notifications</span>
-        <div class="cluster"><a href="securite-compte.html">Mon compte</a>
-        <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></div>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Notifications</h1><p>Gérez les canaux de livraison et testez leur configuration.</p></div>
+        <div class="cluster"><a class="btn primary" href="#nouveau-canal">Nouveau canal</a></div>
       </header>
-      <main id="contenu" class="main" tabindex="-1">
-        <header class="page-head">
-          <div><h1>Notifications</h1><p>Gérez les canaux de livraison et testez leur configuration.</p></div>
-          <div class="cluster"><a class="btn primary" href="#nouveau-canal">+ Nouveau canal</a></div>
-        </header>
-        <div class="stack-lg">
-          <section class="panel">
-            <header class="panel-head"><h2>Canaux</h2><p class="muted small">État de la dernière livraison.</p></header>
-            <div class="table-scroll" role="region" aria-label="Canaux de notification" tabindex="0">
-          <table class="data-table">
-            <caption class="sr-only">Canaux de notification</caption>
-            <thead><tr><th scope="col">Nom</th><th scope="col">Type</th><th scope="col">Affectation</th><th scope="col">Dernière livraison</th><th scope="col">Action</th></tr></thead>
-            <tbody>
-              <tr><td>Courriel d’astreinte</td><td>E-mail</td><td>Par défaut</td><td><span class="status up">Livré</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Courriel d’astreinte » ajouté à la file.">Tester</button></td></tr>
-              <tr><td>Équipe exploitation</td><td>Slack</td><td>2 sondes</td><td><span class="status up">Livré</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Équipe exploitation » ajouté à la file.">Tester</button></td></tr>
-              <tr><td>Alertes du matin</td><td>Microsoft Teams</td><td>1 sonde</td><td><span class="status pending">Nouvelle tentative</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Alertes du matin » ajouté à la file.">Tester</button></td></tr>
-              <tr><td>Relais exploitation</td><td>Telegram</td><td>1 sonde</td><td><span class="status up">Livré</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Relais exploitation » ajouté à la file.">Tester</button></td></tr>
-              <tr><td>Alertes mobiles</td><td>ntfy</td><td>0 sonde</td><td><span class="status paused">Pas de livraison</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Alertes mobiles » ajouté à la file.">Tester</button></td></tr>
-              <tr><td>Intégration interne</td><td>Webhook</td><td>1 sonde</td><td><span class="status up">Livré</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Intégration interne » ajouté à la file.">Tester</button></td></tr>
-              <tr><td>Canal de veille</td><td>Discord</td><td>1 sonde</td><td><span class="status up">Livré</span></td><td><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Canal de veille » ajouté à la file.">Tester</button></td></tr>
-            </tbody>
-          </table>
+      <div class="stack-lg">
+        <section class="panel">
+          <header class="panel-head"><h2>Canaux</h2><p class="muted small">État de la dernière livraison.</p></header>
+          <div class="table-scroll" role="region" aria-label="Canaux de notification" tabindex="0">
+        <table class="data-table" role="table">
+          <caption class="sr-only">Canaux de notification</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Nom</th><th scope="col" role="columnheader">Type</th><th scope="col" role="columnheader">Affectation</th><th scope="col" role="columnheader">Dernière livraison</th><th scope="col" role="columnheader">Action</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row"><td role="cell">Courriel d’astreinte</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>E-mail</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>Par défaut</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status up">Livré</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Courriel d’astreinte » ajouté à la file.">Tester</button></td></tr>
+            <tr role="row"><td role="cell">Équipe exploitation</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>Slack</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>2 sondes</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status up">Livré</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Équipe exploitation » ajouté à la file.">Tester</button></td></tr>
+            <tr role="row"><td role="cell">Alertes du matin</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>Microsoft Teams</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>1 sonde</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status pending">Nouvelle tentative</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Alertes du matin » ajouté à la file.">Tester</button></td></tr>
+            <tr role="row"><td role="cell">Relais exploitation</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>Telegram</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>1 sonde</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status up">Livré</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Relais exploitation » ajouté à la file.">Tester</button></td></tr>
+            <tr role="row"><td role="cell">Alertes mobiles</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>ntfy</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>0 sonde</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status paused">Pas de livraison</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Alertes mobiles » ajouté à la file.">Tester</button></td></tr>
+            <tr role="row"><td role="cell">Intégration interne</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>Webhook</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>1 sonde</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status up">Livré</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Intégration interne » ajouté à la file.">Tester</button></td></tr>
+            <tr role="row"><td role="cell">Canal de veille</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>Discord</td><td role="cell"><span class="mobile-label" aria-hidden="true">Affectation</span>1 sonde</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière livraison</span><span class="status up">Livré</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact" data-feedback="channel-feedback" data-message="Test simulé du canal « Canal de veille » ajouté à la file.">Tester</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+          <p class="callout table-feedback" role="status" id="channel-feedback"></p>
+        </section>
+        <section class="panel pad stack content-narrow" id="nouveau-canal"><h2>Nouveau canal</h2><form class="stack" method="post" data-demo="Canal ajouté dans la maquette.">
+        <div class="form-grid">
+          <div class="field"><label for="channel-name">Nom du canal</label><input id="channel-name" type="text" required></div>
+          <div class="field"><label for="channel-type">Type</label>
+            <select id="channel-type" data-variants><option value="email">E-mail</option>
+              <option value="slack">Slack</option>
+              <option value="teams">Microsoft Teams</option>
+              <option value="telegram">Telegram</option>
+              <option value="ntfy">ntfy</option>
+              <option value="webhook">Webhook</option>
+              <option value="discord">Discord</option></select></div>
         </div>
-            <div class="pad"><p class="callout" role="status" id="channel-feedback"></p></div>
-          </section>
-          <section class="panel pad stack content-narrow" id="nouveau-canal"><h2>Nouveau canal</h2><form class="stack" method="post" data-demo="Canal ajouté dans la maquette.">
-          <div class="form-grid">
-            <div class="field"><label for="channel-name">Nom du canal</label><input id="channel-name" type="text" required></div>
-            <div class="field"><label for="channel-type">Type</label>
-              <select id="channel-type" data-variants><option value="email">E-mail</option>
-                <option value="slack">Slack</option>
-                <option value="teams">Microsoft Teams</option>
-                <option value="telegram">Telegram</option>
-                <option value="ntfy">ntfy</option>
-                <option value="webhook">Webhook</option>
-                <option value="discord">Discord</option></select></div>
-          </div>
-          <fieldset class="stack" data-when="email">
-            <legend>Adresse de livraison</legend>
-            <div class="form-grid"><div class="field"><label for="recipient">Destinataire</label>
-              <input id="recipient" type="email" placeholder="astreinte@example.com"></div></div>
-          </fieldset>
-          <fieldset class="stack" data-when="slack teams webhook discord">
-            <legend>Destination</legend>
-            <div class="form-grid"><div class="field"><label for="destination">URL de notification</label>
-              <input id="destination" type="password" aria-describedby="destination-aide" autocomplete="off"><small id="destination-aide">Cette valeur ne sera pas affichée après enregistrement.</small></div></div>
-          </fieldset>
-          <fieldset class="stack" data-when="telegram">
-            <legend>Paramètres Telegram</legend>
-            <div class="form-grid"><div class="field"><label for="bot">Jeton du robot</label>
-              <input id="bot" type="password" autocomplete="off"></div>
-            <div class="field"><label for="chat">Conversation de destination</label>
-              <input id="chat" type="text"></div></div>
-          </fieldset>
-          <fieldset class="stack" data-when="ntfy">
-            <legend>Paramètres ntfy</legend>
-            <div class="form-grid"><div class="field"><label for="server">Serveur</label>
-              <input id="server" type="url" placeholder="https://alertes.example.org"></div>
-            <div class="field"><label for="topic">Sujet</label>
-              <input id="topic" type="text"></div>
-            <div class="field"><label for="ntfy-token">Jeton (facultatif)</label>
-              <input id="ntfy-token" type="password" autocomplete="off"></div></div>
-          </fieldset>
-          <label class="check"><input type="checkbox"> <span>Associer par défaut aux prochaines sondes</span></label>
-          <button type="submit" class="btn primary">Ajouter le canal</button>
-          <p class="callout" role="status"></p>
-        </form></section>
-        </div>
-      </main>
-    </div>
+        <fieldset class="stack" data-when="email">
+          <legend>Adresse de livraison</legend>
+          <div class="form-grid"><div class="field"><label for="recipient">Destinataire</label>
+            <input id="recipient" type="email" placeholder="astreinte@example.com"></div></div>
+        </fieldset>
+        <fieldset class="stack" data-when="slack teams webhook discord">
+          <legend>Destination</legend>
+          <div class="form-grid"><div class="field"><label for="destination">URL de notification</label>
+            <input id="destination" type="password" aria-describedby="destination-aide" autocomplete="off"><small id="destination-aide">Cette valeur ne sera pas affichée après enregistrement.</small></div></div>
+        </fieldset>
+        <fieldset class="stack" data-when="telegram">
+          <legend>Paramètres Telegram</legend>
+          <div class="form-grid"><div class="field"><label for="bot">Jeton du robot</label>
+            <input id="bot" type="password" autocomplete="off"></div>
+          <div class="field"><label for="chat">Conversation de destination</label>
+            <input id="chat" type="text"></div></div>
+        </fieldset>
+        <fieldset class="stack" data-when="ntfy">
+          <legend>Paramètres ntfy</legend>
+          <div class="form-grid"><div class="field"><label for="server">Serveur</label>
+            <input id="server" type="url" placeholder="https://alertes.example.org"></div>
+          <div class="field"><label for="topic">Sujet</label>
+            <input id="topic" type="text"></div>
+          <div class="field"><label for="ntfy-token">Jeton (facultatif)</label>
+            <input id="ntfy-token" type="password" autocomplete="off"></div></div>
+        </fieldset>
+        <label class="check"><input type="checkbox"> <span>Associer par défaut aux prochaines sondes</span></label>
+        <button type="submit" class="btn primary">Ajouter le canal</button>
+        <p class="callout" role="status"></p>
+      </form></section>
+      </div>
+    </main>
   </div>
 </body>
 </html>

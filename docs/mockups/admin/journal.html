@@ -10,11 +10,20 @@
 <body>
   <a class="skip-link" href="#contenu">Aller au contenu</a>
   <div class="shell">
-    <aside class="rail" aria-label="Espace de travail">
-      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li aria-current="page">Journal</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
       <a class="org-link" href="organisations.html">
-        <span class="avatar" aria-hidden="true">A</span>
-        <span><strong>Atelier</strong><small>Changer d’organisation</small></span>
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
         <span class="org-arrow" aria-hidden="true"></span>
       </a>
       <nav aria-label="Administration">
@@ -26,36 +35,31 @@
         <a href="reglages.html">Réglages</a>
         <a href="journal.html" aria-current="page">Journal</a>
       </nav>
-      <footer class="rail-footer"><a href="securite-compte.html">Sécurité du compte</a><a href="connexion.html">Se déconnecter</a></footer>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
     </aside>
-    <div class="workspace">
-      <header class="topbar">
-        <span class="small muted">Atelier / Journal</span>
-        <div class="cluster"><a href="securite-compte.html">Mon compte</a>
-        <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></div>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Journal d’audit</h1><p>Consultez les modifications réalisées dans l’organisation.</p></div>
       </header>
-      <main id="contenu" class="main" tabindex="-1">
-        <header class="page-head">
-          <div><h1>Journal d’audit</h1><p>Consultez les modifications réalisées dans l’organisation.</p></div>
-          <div class="cluster"></div>
-        </header>
-        <section class="panel">
-          <header class="panel-head"><h2>Activité récente</h2><p class="muted small">Heures affichées dans votre fuseau horaire.</p></header>
-          <div class="table-scroll" role="region" aria-label="Activité récente" tabindex="0">
-          <table class="data-table">
-            <caption class="sr-only">Activité récente</caption>
-            <thead><tr><th scope="col">Date et heure</th><th scope="col">Action</th><th scope="col">Type de ressource</th><th scope="col">Résultat</th></tr></thead>
-            <tbody>
-              <tr><td>11 déc. 2026 · 13:45</td><td>Maintenance démarrée</td><td>Maintenance</td><td>Réussite</td></tr>
-              <tr><td>11 déc. 2026 · 10:28</td><td>Sonde modifiée</td><td>Sonde</td><td>Réussite</td></tr>
-              <tr><td>11 déc. 2026 · 09:31</td><td>Canal de notification testé</td><td>Notification</td><td>Mis en file</td></tr>
-              <tr><td>10 déc. 2026 · 17:20</td><td>Invitation créée</td><td>Membre</td><td>Réussite</td></tr>
-            </tbody>
-          </table>
-        </div>
-        </section>
-      </main>
-    </div>
+      <section class="panel">
+        <header class="panel-head"><h2>Activité récente</h2><p class="muted small">Heures affichées dans votre fuseau horaire.</p></header>
+        <div class="table-scroll" role="region" aria-label="Activité récente" tabindex="0">
+        <table class="data-table" role="table">
+          <caption class="sr-only">Activité récente</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Date et heure</th><th scope="col" role="columnheader">Action</th><th scope="col" role="columnheader">Type de ressource</th><th scope="col" role="columnheader">Résultat</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row"><td role="cell">11 déc. 2026 · 13:45</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span>Maintenance démarrée</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type de ressource</span>Maintenance</td><td role="cell"><span class="mobile-label" aria-hidden="true">Résultat</span>Réussite</td></tr>
+            <tr role="row"><td role="cell">11 déc. 2026 · 10:28</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span>Sonde modifiée</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type de ressource</span>Sonde</td><td role="cell"><span class="mobile-label" aria-hidden="true">Résultat</span>Réussite</td></tr>
+            <tr role="row"><td role="cell">11 déc. 2026 · 09:31</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span>Canal de notification testé</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type de ressource</span>Notification</td><td role="cell"><span class="mobile-label" aria-hidden="true">Résultat</span>Mis en file</td></tr>
+            <tr role="row"><td role="cell">10 déc. 2026 · 17:20</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span>Invitation créée</td><td role="cell"><span class="mobile-label" aria-hidden="true">Type de ressource</span>Membre</td><td role="cell"><span class="mobile-label" aria-hidden="true">Résultat</span>Réussite</td></tr>
+          </tbody>
+        </table>
+      </div>
+      </section>
+    </main>
   </div>
 </body>
 </html>

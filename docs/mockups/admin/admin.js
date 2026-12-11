@@ -1,29 +1,25 @@
 (() => {
   const root = document.documentElement;
   const preference = matchMedia('(prefers-color-scheme: dark)');
-  const theme = document.querySelector('[data-theme-toggle]');
-  try {
-    const saved = localStorage.getItem('admin-theme');
-    if (saved === 'dark' || saved === 'light') root.dataset.theme = saved;
-  } catch { /* Local files may lack persistent storage. */ }
-
-  function updateThemeLabel() {
-    if (!theme) return;
-    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : preference.matches;
-    theme.textContent = dark ? 'Passer en mode clair' : 'Passer en mode sombre';
+  const navToggle = document.querySelector('[data-nav-toggle]');
+  if (navToggle) {
+    const sidebar = document.getElementById(navToggle.getAttribute('aria-controls'));
+    const setExpanded = expanded => {
+      sidebar.dataset.expanded = String(expanded);
+      navToggle.setAttribute('aria-expanded', String(expanded));
+    };
+    setExpanded(false);
+    navToggle.hidden = false;
+    navToggle.addEventListener('click', () => {
+      setExpanded(navToggle.getAttribute('aria-expanded') === 'false');
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || navToggle.getAttribute('aria-expanded') !== 'true') return;
+      if (!navToggle.getClientRects().length || (event.target !== navToggle && !sidebar.contains(event.target))) return;
+      setExpanded(false);
+      navToggle.focus();
+    });
   }
-  theme?.addEventListener('click', () => {
-    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : preference.matches;
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('admin-theme', root.dataset.theme); } catch { /* Apply for this page. */ }
-    updateThemeLabel();
-    redrawCharts();
-  });
-  preference.addEventListener('change', () => {
-    updateThemeLabel();
-    redrawCharts();
-  });
-  updateThemeLabel();
 
   document.querySelectorAll('form[data-demo]').forEach(form => {
     form.addEventListener('submit', event => {
@@ -100,7 +96,6 @@
         row.dataset.status = next;
         row.querySelector('.dot').className = `dot ${next}`;
         row.querySelector('[data-status-name]').textContent = labels[next];
-        row.querySelectorAll('.monitor-mini i').forEach(bar => bar.classList.toggle('paused', paused));
         const preview = document.getElementById('preview-status');
         if (preview && row.dataset.name === document.getElementById('preview-name').textContent) {
           preview.textContent = labels[next];
@@ -133,6 +128,7 @@
         preview.className = `status ${row.dataset.status}`;
         document.getElementById('preview-default').hidden = row.dataset.primary !== 'true';
         document.getElementById('preview-other').hidden = row.dataset.primary === 'true';
+        document.getElementById('preview-url').hidden = row.dataset.primary !== 'true';
         document.getElementById('preview-target').textContent = row.dataset.target;
         document.getElementById('preview-name').focus();
         redrawCharts();
@@ -188,7 +184,7 @@
       const bottom = height - 23;
       const x = fraction => left + fraction * (right - left);
       const y = ms => bottom - ms / 250 * (bottom - top);
-      ctx.font = '11px system-ui';
+      ctx.font = '12px -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
       ctx.strokeStyle = css.getPropertyValue('--line').trim();
       ctx.fillStyle = css.getPropertyValue('--muted').trim();
       [0, 60, 120, 180, 240].forEach(ms => {
@@ -204,21 +200,16 @@
         const offset = ctx.measureText(label).width / 2;
         ctx.fillText(label, Math.min(Math.max(0, location - offset), width - 2 * offset), height - 5);
       });
-      const points = values.map((value, index) => [x(index / (values.length - 1)), y(value * period.factor)]);
-      const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-      gradient.addColorStop(0, css.getPropertyValue('--chart-fill').trim());
-      gradient.addColorStop(1, 'transparent');
+      ctx.strokeStyle = css.getPropertyValue('--muted').trim();
+      ctx.lineWidth = 1.5;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(left, bottom);
-      points.forEach(([px, py]) => ctx.lineTo(px, py));
-      ctx.lineTo(right, bottom);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
-      ctx.fill();
-      ctx.beginPath();
-      points.forEach(([px, py], index) => index ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
-      ctx.strokeStyle = css.getPropertyValue('--chart').trim();
-      ctx.lineWidth = 2;
+      values.forEach((value, index) => {
+        const px = x(index / (values.length - 1));
+        const py = y(value * period.factor);
+        if (index === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
       ctx.stroke();
     });
   }
@@ -236,6 +227,7 @@
   if (charts.length) {
     const observer = new ResizeObserver(redrawCharts);
     charts.forEach(chart => observer.observe(chart));
+    preference.addEventListener('change', redrawCharts);
     redrawCharts();
   }
 })();

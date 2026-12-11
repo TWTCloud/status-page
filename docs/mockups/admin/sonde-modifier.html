@@ -10,15 +10,26 @@
 <body>
   <a class="skip-link" href="#contenu">Aller au contenu</a>
   <div class="shell">
-    <aside class="rail" aria-label="Espace de travail">
-      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li class="crumb-parent"><a href="sondes.html">Sondes</a></li>
+          <li class="crumb-parent"><a href="sonde.html">Site vitrine</a></li>
+          <li aria-current="page">Modifier</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
       <a class="org-link" href="organisations.html">
-        <span class="avatar" aria-hidden="true">A</span>
-        <span><strong>Atelier</strong><small>Changer d’organisation</small></span>
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
         <span class="org-arrow" aria-hidden="true"></span>
       </a>
       <nav aria-label="Administration">
-        <a href="sondes.html" aria-current="page">Sondes</a>
+        <a href="sondes.html" aria-current="location">Sondes</a>
         <a href="notifications.html">Notifications</a>
         <a href="maintenances.html">Maintenances</a>
         <a href="membres.html">Membres</a>
@@ -26,178 +37,173 @@
         <a href="reglages.html">Réglages</a>
         <a href="journal.html">Journal</a>
       </nav>
-      <footer class="rail-footer"><a href="securite-compte.html">Sécurité du compte</a><a href="connexion.html">Se déconnecter</a></footer>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
     </aside>
-    <div class="workspace">
-      <header class="topbar">
-        <span class="small muted">Atelier / Sondes</span>
-        <div class="cluster"><a href="securite-compte.html">Mon compte</a>
-        <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></div>
-      </header>
-      <main id="contenu" class="main" tabindex="-1">
-        <a class="back" href="sonde.html">← Site vitrine</a>
-        <header class="page-head">
-          <div><h1>Modifier la sonde</h1><p>Réglez la cible, la fréquence et les notifications.</p></div>
-          <div class="cluster"></div>
-        </header><form class="stack" method="post" data-demo="Modifications enregistrées dans la maquette.">
-          <div class="columns">
-            <div class="stack">
-              <section class="panel pad stack">
-                <h2>Identification</h2>
-                <div class="form-grid">
-                  <div class="field"><label for="nom">Nom de la sonde</label>
-                    <input id="nom" type="text" value="Site vitrine" required placeholder="Site vitrine"></div>
-                  <div class="field"><label for="type">Type de sonde</label>
-                    <select id="type" data-variants><option value="http">HTTP</option>
-                      <option value="keyword">HTTP avec mot-clé</option>
-                      <option value="json-query">Requête JSONPath</option>
-                      <option value="dns">DNS</option>
-                      <option value="port">Port TCP</option>
-                      <option value="ping">Ping</option>
-                      <option value="push">Push</option>
-                      <option value="group">Groupe</option></select></div>
-                  <div class="field full"><label for="description">Description</label>
-                    <textarea id="description">Page d’accueil et certificat du site public.</textarea></div>
-                  <div class="field"><label for="location">Emplacement</label>
-                    <select id="location"><option value="local">Collecteur local</option></select></div>
-                  <div class="field"><label for="parent">Groupe parent</label>
-                    <select id="parent"><option value="">Aucun</option>
-                      <option value="group">Services publics</option></select></div>
-                  <div class="field"><label for="tags">Étiquettes</label>
-                    <input id="tags" type="text" value="Web" aria-describedby="tags-aide"><small id="tags-aide">Séparez les étiquettes par des virgules.</small></div>
-                  <label class="check"><input type="checkbox" checked> <span>Sonde active</span></label>
-                </div>
-              </section>
-              <section class="panel pad stack"><h2>Paramètres du contrôle</h2><fieldset class="stack" data-when="http keyword json-query">
-            <legend>Requête HTTP</legend>
-            <div class="form-grid"><div class="field full"><label for="url">URL</label>
-              <input id="url" type="url" value="https://www.example.com" placeholder="https://www.example.com"></div>
-            <div class="field"><label for="methode">Méthode</label>
-              <select id="methode"><option value="GET">GET</option>
-                <option value="HEAD">HEAD</option>
-                <option value="POST">POST</option>
-                <option value="PUT">PUT</option>
-                <option value="PATCH">PATCH</option>
-                <option value="DELETE">DELETE</option>
-                <option value="OPTIONS">OPTIONS</option></select></div>
-            <div class="field"><label for="codes">Codes HTTP acceptés</label>
-              <input id="codes" type="text" value="200-299"></div>
-            <div class="field"><label for="redirections">Nombre maximal de redirections</label>
-              <input id="redirections" type="number" value="5" min="0"></div>
-            <label class="check"><input type="checkbox"> <span>Ignorer les erreurs de certificat TLS</span></label><div class="field full"><label for="headers">En-têtes HTTP</label>
-              <textarea id="headers" placeholder="Accept: application/json"></textarea></div>
-            <div class="field full"><label for="body">Corps de la requête</label>
-              <textarea id="body"></textarea></div>
-            <div class="field"><label for="basic-user">Identifiant d’authentification HTTP</label>
-              <input id="basic-user" type="text"></div>
-            <div class="field"><label for="basic-password">Mot de passe HTTP</label>
-              <input id="basic-password" type="password" aria-describedby="basic-password-aide" autocomplete="off"><small id="basic-password-aide">Laissez vide pour conserver le secret enregistré.</small></div></div>
-          </fieldset><fieldset class="stack" data-when="keyword">
-            <legend>Mot-clé</legend>
-            <div class="form-grid"><div class="field"><label for="keyword">Texte recherché</label>
-              <input id="keyword" type="text" placeholder="Service disponible"></div>
-            <label class="check"><input type="checkbox"> <span>Réussir si le texte est absent</span></label></div>
-          </fieldset><fieldset class="stack" data-when="json-query">
-            <legend>Condition JSON</legend>
-            <div class="form-grid"><div class="field full"><label for="jsonpath">Expression JSONPath</label>
-              <input id="jsonpath" type="text" placeholder="$.statut"></div>
-            <div class="field"><label for="json-op">Opérateur</label>
-              <select id="json-op"><option value="==">==</option>
-                <option value="!=">!=</option>
-                <option value="&lt;"><</option>
-                <option value="&lt;="><=</option>
-                <option value="&gt;">></option>
-                <option value="&gt;=">>=</option></select></div>
-            <div class="field"><label for="json-value">Valeur attendue</label>
-              <input id="json-value" type="text" placeholder="disponible"></div></div>
-          </fieldset><fieldset class="stack" data-when="dns">
-            <legend>Résolution DNS</legend>
-            <div class="form-grid"><div class="field"><label for="dns-host">Nom à résoudre</label>
-              <input id="dns-host" type="text" placeholder="example.com"></div>
-            <div class="field"><label for="dns-record">Type d’enregistrement</label>
-              <select id="dns-record"><option value="A">A</option>
-                <option value="AAAA">AAAA</option>
-                <option value="CAA">CAA</option>
-                <option value="CNAME">CNAME</option>
-                <option value="MX">MX</option>
-                <option value="NS">NS</option>
-                <option value="PTR">PTR</option>
-                <option value="SOA">SOA</option>
-                <option value="SRV">SRV</option>
-                <option value="TXT">TXT</option></select></div>
-            <div class="field"><label for="dns-resolver">Résolveurs DNS</label>
-              <input id="dns-resolver" type="text" aria-describedby="dns-resolver-aide" placeholder="ns.example.org"><small id="dns-resolver-aide">Séparez les adresses par des virgules.</small></div>
-            <div class="field"><label for="dns-port">Port du résolveur</label>
-              <input id="dns-port" type="number" value="53" min="1" max="65535"></div>
-            <div class="field full"><label for="dns-conditions">Conditions sur les réponses (une par ligne)</label>
-              <textarea id="dns-conditions" placeholder="contient example.com"></textarea></div></div>
-          </fieldset><fieldset class="stack" data-when="port">
-            <legend>Connexion TCP</legend>
-            <div class="form-grid"><div class="field"><label for="tcp-host">Hôte</label>
-              <input id="tcp-host" type="text" placeholder="mail.example.com"></div>
-            <div class="field"><label for="tcp-port">Port</label>
-              <input id="tcp-port" type="number" value="443" min="1" max="65535"></div>
-            <label class="check"><input type="checkbox"> <span>Effectuer une négociation TLS</span></label></div>
-          </fieldset><fieldset class="stack" data-when="ping">
-            <legend>Contrôle ICMP</legend>
-            <div class="form-grid"><div class="field"><label for="icmp-host">Hôte</label>
-              <input id="icmp-host" type="text" placeholder="example.net"></div>
-            <div class="field"><label for="ip-family">Famille IP</label>
-              <select id="ip-family"><option value="auto">Automatique</option>
-                <option value="v4">IPv4</option>
-                <option value="v6">IPv6</option></select></div>
-            <div class="field"><label for="packets">Nombre de paquets</label>
-              <input id="packets" type="number" value="3" min="1"></div></div>
-          </fieldset><fieldset class="stack" data-when="push">
-            <legend>Réception de battements</legend>
-            <div class="form-grid"><div class="full stack"><p class="muted">Enregistrez la sonde, puis créez son jeton Push dans les réglages des jetons.</p>
-            <p><code>POST /api/v1/monitors/{sonde}/heartbeats</code></p>
-            <p class="small muted">Transmettez le jeton dans l’en-tête <code>Authorization</code>.</p>
-            <a href="jetons.html">Gérer les jetons d’API</a></div></div>
-          </fieldset><fieldset class="stack" data-when="group">
-            <legend>Sondes du groupe</legend>
-            <div class="form-grid"><label class="check"><input type="checkbox"> <span>Site vitrine</span></label><label class="check"><input type="checkbox"> <span>API publique</span></label><label class="check"><input type="checkbox"> <span>Résolution du domaine</span></label><p class="small muted full">L’état du groupe dépend de ses sondes. Une sonde ne peut appartenir qu’à un groupe parent.</p></div>
-          </fieldset><fieldset class="stack" data-when="http keyword json-query port">
-            <legend>Expiration du certificat</legend>
-            <div class="form-grid"><label class="check"><input type="checkbox" checked> <span>Notifier avant expiration</span></label></div>
-          </fieldset></section>
-            </div>
-            <div class="stack">
-              <section class="panel pad stack">
-                <h2>Fréquence et alertes</h2>
-                <div class="form-grid">
-                  <div class="field"><label for="interval">Intervalle (s)</label>
-                    <input id="interval" type="number" value="60" min="20" max="86400" required></div>
-                  <div class="field"><label for="timeout">Délai maximal (s)</label>
-                    <input id="timeout" type="number" value="48" aria-describedby="timeout-aide" min="1" required><small id="timeout-aide">Au plus 80 % de l’intervalle.</small></div>
-                  <div class="field"><label for="retry-interval">Intervalle de reprise (s)</label>
-                    <input id="retry-interval" type="number" value="60" min="20" max="86400"></div>
-                  <div class="field"><label for="max-retries">Tentatives avant alerte</label>
-                    <input id="max-retries" type="number" value="0" min="0" max="10"></div>
-                  <div class="field"><label for="resend">Rappel après N échecs</label>
-                    <input id="resend" type="number" value="0" aria-describedby="resend-aide" min="0" max="1000"><small id="resend-aide">0 désactive les rappels.</small></div>
-                </div>
-                <label class="check"><input type="checkbox"> <span>Inverser le résultat du contrôle</span></label>
-              </section>
-              <fieldset class="panel pad stack">
-                <legend class="sr-only">Canaux sélectionnés</legend><h2>Notifications</h2>
-                <label class="check"><input type="checkbox" checked> <span>Courriel d’astreinte</span></label>
-                <label class="check"><input type="checkbox" checked> <span>Équipe exploitation · Slack</span></label>
-                <a class="small" href="notifications.html">Gérer les canaux</a>
-              </fieldset>
-            </div>
+    <main id="contenu" class="main" tabindex="-1">
+      <a class="back" href="sonde.html">Site vitrine</a>
+      <header class="page-head">
+        <div><h1>Modifier la sonde</h1><p>Réglez la cible, la fréquence et les notifications.</p></div>
+      </header><form class="stack" method="post" data-demo="Modifications enregistrées dans la maquette.">
+        <div class="columns">
+          <div class="stack">
+            <section class="panel pad stack">
+              <h2>Identification</h2>
+              <div class="form-grid">
+                <div class="field"><label for="nom">Nom de la sonde</label>
+                  <input id="nom" type="text" value="Site vitrine" required placeholder="Site vitrine"></div>
+                <div class="field"><label for="type">Type de sonde</label>
+                  <select id="type" data-variants><option value="http">HTTP</option>
+                    <option value="keyword">HTTP avec mot-clé</option>
+                    <option value="json-query">Requête JSONPath</option>
+                    <option value="dns">DNS</option>
+                    <option value="port">Port TCP</option>
+                    <option value="ping">Ping</option>
+                    <option value="push">Push</option>
+                    <option value="group">Groupe</option></select></div>
+                <div class="field full"><label for="description">Description</label>
+                  <textarea id="description">Page d’accueil et certificat du site public.</textarea></div>
+                <div class="field"><label for="location">Emplacement</label>
+                  <select id="location"><option value="local">Collecteur local</option></select></div>
+                <div class="field"><label for="parent">Groupe parent</label>
+                  <select id="parent"><option value="">Aucun</option>
+                    <option value="group">Services publics</option></select></div>
+                <div class="field"><label for="tags">Étiquettes</label>
+                  <input id="tags" type="text" value="Web" aria-describedby="tags-aide"><small id="tags-aide">Séparez les étiquettes par des virgules.</small></div>
+                <label class="check"><input type="checkbox" checked> <span>Sonde active</span></label>
+              </div>
+            </section>
+            <section class="panel pad stack"><h2>Paramètres du contrôle</h2><fieldset class="stack" data-when="http keyword json-query">
+          <legend>Requête HTTP</legend>
+          <div class="form-grid"><div class="field full"><label for="url">URL</label>
+            <input id="url" type="url" value="https://www.example.com" placeholder="https://www.example.com"></div>
+          <div class="field"><label for="methode">Méthode</label>
+            <select id="methode"><option value="GET">GET</option>
+              <option value="HEAD">HEAD</option>
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option>
+              <option value="DELETE">DELETE</option>
+              <option value="OPTIONS">OPTIONS</option></select></div>
+          <div class="field"><label for="codes">Codes HTTP acceptés</label>
+            <input id="codes" type="text" value="200-299"></div>
+          <div class="field"><label for="redirections">Nombre maximal de redirections</label>
+            <input id="redirections" type="number" value="5" min="0"></div>
+          <label class="check"><input type="checkbox"> <span>Ignorer les erreurs de certificat TLS</span></label><div class="field full"><label for="headers">En-têtes HTTP</label>
+            <textarea id="headers" placeholder="Accept: application/json"></textarea></div>
+          <div class="field full"><label for="body">Corps de la requête</label>
+            <textarea id="body"></textarea></div>
+          <div class="field"><label for="basic-user">Identifiant d’authentification HTTP</label>
+            <input id="basic-user" type="text"></div>
+          <div class="field"><label for="basic-password">Mot de passe HTTP</label>
+            <input id="basic-password" type="password" aria-describedby="basic-password-aide" autocomplete="off"><small id="basic-password-aide">Laissez vide pour conserver le secret enregistré.</small></div></div>
+        </fieldset><fieldset class="stack" data-when="keyword">
+          <legend>Mot-clé</legend>
+          <div class="form-grid"><div class="field"><label for="keyword">Texte recherché</label>
+            <input id="keyword" type="text" placeholder="Service disponible"></div>
+          <label class="check"><input type="checkbox"> <span>Réussir si le texte est absent</span></label></div>
+        </fieldset><fieldset class="stack" data-when="json-query">
+          <legend>Condition JSON</legend>
+          <div class="form-grid"><div class="field full"><label for="jsonpath">Expression JSONPath</label>
+            <input id="jsonpath" type="text" placeholder="$.statut"></div>
+          <div class="field"><label for="json-op">Opérateur</label>
+            <select id="json-op"><option value="==">==</option>
+              <option value="!=">!=</option>
+              <option value="&lt;"><</option>
+              <option value="&lt;="><=</option>
+              <option value="&gt;">></option>
+              <option value="&gt;=">>=</option></select></div>
+          <div class="field"><label for="json-value">Valeur attendue</label>
+            <input id="json-value" type="text" placeholder="disponible"></div></div>
+        </fieldset><fieldset class="stack" data-when="dns">
+          <legend>Résolution DNS</legend>
+          <div class="form-grid"><div class="field"><label for="dns-host">Nom à résoudre</label>
+            <input id="dns-host" type="text" placeholder="example.com"></div>
+          <div class="field"><label for="dns-record">Type d’enregistrement</label>
+            <select id="dns-record"><option value="A">A</option>
+              <option value="AAAA">AAAA</option>
+              <option value="CAA">CAA</option>
+              <option value="CNAME">CNAME</option>
+              <option value="MX">MX</option>
+              <option value="NS">NS</option>
+              <option value="PTR">PTR</option>
+              <option value="SOA">SOA</option>
+              <option value="SRV">SRV</option>
+              <option value="TXT">TXT</option></select></div>
+          <div class="field"><label for="dns-resolver">Résolveurs DNS</label>
+            <input id="dns-resolver" type="text" aria-describedby="dns-resolver-aide" placeholder="ns.example.org"><small id="dns-resolver-aide">Séparez les adresses par des virgules.</small></div>
+          <div class="field"><label for="dns-port">Port du résolveur</label>
+            <input id="dns-port" type="number" value="53" min="1" max="65535"></div>
+          <div class="field full"><label for="dns-conditions">Conditions sur les réponses (une par ligne)</label>
+            <textarea id="dns-conditions" placeholder="contient example.com"></textarea></div></div>
+        </fieldset><fieldset class="stack" data-when="port">
+          <legend>Connexion TCP</legend>
+          <div class="form-grid"><div class="field"><label for="tcp-host">Hôte</label>
+            <input id="tcp-host" type="text" placeholder="mail.example.com"></div>
+          <div class="field"><label for="tcp-port">Port</label>
+            <input id="tcp-port" type="number" value="443" min="1" max="65535"></div>
+          <label class="check"><input type="checkbox"> <span>Effectuer une négociation TLS</span></label></div>
+        </fieldset><fieldset class="stack" data-when="ping">
+          <legend>Contrôle ICMP</legend>
+          <div class="form-grid"><div class="field"><label for="icmp-host">Hôte</label>
+            <input id="icmp-host" type="text" placeholder="example.net"></div>
+          <div class="field"><label for="ip-family">Famille IP</label>
+            <select id="ip-family"><option value="auto">Automatique</option>
+              <option value="v4">IPv4</option>
+              <option value="v6">IPv6</option></select></div>
+          <div class="field"><label for="packets">Nombre de paquets</label>
+            <input id="packets" type="number" value="3" min="1"></div></div>
+        </fieldset><fieldset class="stack" data-when="push">
+          <legend>Réception de battements</legend>
+          <div class="form-grid"><div class="full stack"><p class="muted">Enregistrez la sonde, puis créez son jeton Push dans les réglages des jetons.</p>
+          <p><code>POST /api/v1/monitors/{sonde}/heartbeats</code></p>
+          <p class="small muted">Transmettez le jeton dans l’en-tête <code>Authorization</code>.</p>
+          <a href="jetons.html">Gérer les jetons d’API</a></div></div>
+        </fieldset><fieldset class="stack" data-when="group">
+          <legend>Sondes du groupe</legend>
+          <div class="form-grid"><label class="check"><input type="checkbox"> <span>Site vitrine</span></label><label class="check"><input type="checkbox"> <span>API publique</span></label><label class="check"><input type="checkbox"> <span>Résolution du domaine</span></label><p class="small muted full">L’état du groupe dépend de ses sondes. Une sonde ne peut appartenir qu’à un groupe parent.</p></div>
+        </fieldset><fieldset class="stack" data-when="http keyword json-query port">
+          <legend>Expiration du certificat</legend>
+          <div class="form-grid"><label class="check"><input type="checkbox" checked> <span>Notifier avant expiration</span></label></div>
+        </fieldset></section>
           </div>
-          <noscript><p class="callout">Les champs de tous les types sont affichés. Activez JavaScript pour voir la sélection dynamique.</p></noscript>
-          <div class="cluster form-actions">
-            <button type="submit" class="btn primary">Enregistrer les modifications</button>
-            <button type="button" class="btn" data-probe-test data-feedback="probe-feedback" data-message="Contrôle simulé terminé. Aucun battement ni notification enregistré.">Tester maintenant</button>
-            <a href="sonde.html">Annuler</a>
+          <div class="stack">
+            <section class="panel pad stack">
+              <h2>Fréquence et alertes</h2>
+              <div class="form-grid">
+                <div class="field"><label for="interval">Intervalle (s)</label>
+                  <input id="interval" type="number" value="60" min="20" max="86400" required></div>
+                <div class="field"><label for="timeout">Délai maximal (s)</label>
+                  <input id="timeout" type="number" value="48" aria-describedby="timeout-aide" min="1" required><small id="timeout-aide">Au plus 80 % de l’intervalle.</small></div>
+                <div class="field"><label for="retry-interval">Intervalle de reprise (s)</label>
+                  <input id="retry-interval" type="number" value="60" min="20" max="86400"></div>
+                <div class="field"><label for="max-retries">Tentatives avant alerte</label>
+                  <input id="max-retries" type="number" value="0" min="0" max="10"></div>
+                <div class="field"><label for="resend">Rappel après N échecs</label>
+                  <input id="resend" type="number" value="0" aria-describedby="resend-aide" min="0" max="1000"><small id="resend-aide">0 désactive les rappels.</small></div>
+              </div>
+              <label class="check"><input type="checkbox"> <span>Inverser le résultat du contrôle</span></label>
+            </section>
+            <fieldset class="panel pad stack">
+              <legend class="sr-only">Canaux sélectionnés</legend><h2>Notifications</h2>
+              <label class="check"><input type="checkbox" checked> <span>Courriel d’astreinte</span></label>
+              <label class="check"><input type="checkbox" checked> <span>Équipe exploitation · Slack</span></label>
+              <a class="small" href="notifications.html">Gérer les canaux</a>
+            </fieldset>
           </div>
-          <p class="callout" role="status" id="probe-feedback"></p>
-          <p class="callout" role="status"></p>
-        </form>
-      </main>
-    </div>
+        </div>
+        <noscript><p class="callout">Les champs de tous les types sont affichés. Activez JavaScript pour voir la sélection dynamique.</p></noscript>
+        <div class="cluster form-actions">
+          <button type="submit" class="btn primary">Enregistrer les modifications</button>
+          <button type="button" class="btn" data-probe-test data-feedback="probe-feedback" data-message="Contrôle simulé terminé. Aucun battement ni notification enregistré.">Tester maintenant</button>
+          <a href="sonde.html">Annuler</a>
+        </div>
+        <p class="callout" role="status" id="probe-feedback"></p>
+        <p class="callout" role="status"></p>
+      </form>
+    </main>
   </div>
 </body>
 </html>
