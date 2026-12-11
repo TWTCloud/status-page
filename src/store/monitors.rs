@@ -96,6 +96,15 @@ pub(super) fn list_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<
     rows.map(|row| row?.open(scope, key)).collect()
 }
 
+pub(super) fn list_active_local_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Vec<Monitor>> {
+    let mut statement = conn.prepare(&format!(
+        "{SELECT} AND m.active = 1 AND m.location_id IN (SELECT id FROM location WHERE org_id IS NULL AND kind = 'local')
+         ORDER BY m.id"
+    ))?;
+    let rows = statement.query_map([scope.org_id], |row| decode_row(scope, row))?;
+    rows.map(|row| row?.open(scope, key)).collect()
+}
+
 fn exists(conn: &Connection, sql: &str, params: impl Params) -> Result<bool> {
     Ok(conn.query_row(sql, params, |row| row.get(0))?)
 }

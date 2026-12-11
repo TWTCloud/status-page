@@ -1,11 +1,13 @@
 use status_page::crypto::Key;
+use status_page::engine::{retention, Registry};
 use status_page::error::{Error, Result};
 use status_page::http::{router, AppState};
 use status_page::import;
 use status_page::settings::{load_settings, Settings};
-use status_page::store::Store;
+use status_page::store::{Store, StoreSink};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tokio::signal::unix::{signal, SignalKind};
 
@@ -100,6 +102,17 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             let listener = tokio::net::TcpListener::bind(settings.listen)
                 .await
                 .map_err(|_| Error::Code("cannot bind listener"))?;
+            status_page::probe::ping::warn_if_icmp_not_permitted();
+            let key = engine_key(&store, &settings.secret_key_file).await?;
+            let monitors = store.local_monitors(&key).await?;
+            let limits = store.engine_settings().await?;
+            let sink = StoreSink::new(store.clone());
+            let ctx = status_page::probe::ProbeCtx::new(key).map_err(|_| Error::Code("cannot initialize probes"))?;
+            let registry = Registry::new(sink.clone(), limits.max_concurrent_checks, ctx);
+            for monitor in monitors {
+                registry.start(monitor).await?;
+            }
+            let cleanup = tokio::spawn(retention::run(sink, limits.keep_data_days));
             tracing::info!("server started");
             let shutdown = async move {
                 tokio::select! {
@@ -107,10 +120,12 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                     _ = interrupt.recv() => {}
                 }
             };
-            axum::serve(listener, router(AppState { store }))
+            let served = axum::serve(listener, router(AppState { store }))
                 .with_graceful_shutdown(shutdown)
-                .await
-                .map_err(|_| Error::Code("server failed"))?;
+                .await;
+            cleanup.abort();
+            registry.stop_all().await;
+            served.map_err(|_| Error::Code("server failed"))?;
             tracing::info!("server stopped");
             Ok(())
         }
@@ -136,4 +151,32 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
         }
         Command::Migrate | Command::CheckSettings => Ok(()),
     }
+}
+
+async fn engine_key(store: &Store, path: &Path) -> Result<Key> {
+    if !matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == ErrorKind::NotFound) {
+        return Key::load(path);
+    }
+    if store.has_encrypted_configuration().await? {
+        return Err(Error::Code("instance key is missing for existing configuration"));
+    }
+
+    // The image starts with an empty volume. Publish a complete, private key
+    // without replacing one provisioned by another process.
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| Error::Code("cannot create instance key"))?;
+    let mut bytes = zeroize::Zeroizing::new([0; 32]);
+    aws_lc_rs::rand::fill(&mut bytes[..]).map_err(|_| Error::Code("cannot generate instance key"))?;
+    file.write_all(&bytes[..])
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|_| Error::Code("cannot write instance key"))?;
+    if let Err(error) = file.persist_noclobber(path) {
+        if error.error.kind() != ErrorKind::AlreadyExists {
+            return Err(Error::Code("cannot save instance key"));
+        }
+    }
+    Key::load(path)
 }
