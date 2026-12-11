@@ -4,7 +4,8 @@ A small, self-hosted status page for one or many tenants (sites, customers,
 products). One static binary does three things:
 
 - `collect-once` probes your services, writes one public JSON file per tenant
-  and records outages and daily availability in PostgreSQL;
+  and records outages and daily availability in PostgreSQL; `collect`
+  repeats it on a fixed interval where no timer exists (containers);
 - `serve` is a read-only HTTP server for those JSON files and, optionally,
   for the status page itself;
 - `check-config` and `health` help you operate it.
@@ -24,7 +25,7 @@ maintenance with their updates.
                                            ▼
                                   public directory: <tenant>.json, <tenant>-history.json
                                            ▲ writes (atomic)
-   systemd timer, every minute ──► status-page collect-once ──► probes (HTTP, Uptime Kuma)
+   timer or `collect` loop, every minute ──► status-page collect-once ──► probes (HTTP, Uptime Kuma)
                                            │  local state + bounded spool
                                            ▼
                                       PostgreSQL (history only)
@@ -108,6 +109,86 @@ If you serve the page with `serve`, copy `web/` to a directory such as
 `/usr/share/status-page/web` (owned by root, not writable by others) and set
 `serve.page.dir` to it. The page files are indexed when `serve` starts:
 restart it after changing them.
+
+## Docker
+
+Images for `linux/amd64` and `linux/arm64` are published on GitHub
+Container Registry (`ghcr.io/<owner>/status-page`) and on Docker Hub
+(`<namespace>/status-page`).
+
+| Tag | Content |
+|---|---|
+| `1.2.3`, `1.2`, `1`, `latest` | releases, from `v*` Git tags (a `0.x` release gets no major tag; a pre-release gets only its full version) |
+| `main` | latest commit on the main branch, for testing |
+
+The image is distroless (no shell, no package manager) and runs as the
+unprivileged uid and gid 65532. Paths inside the image:
+
+| Path | Use |
+|---|---|
+| `/usr/local/bin/status-page` | entrypoint; the default command is `serve` |
+| `/etc/status-page/config.json` | configuration, mount it read-only (start from `examples/config.container.json`) |
+| `/var/lib/status-page` | volume: state, spool, health file and public JSON, shared by both containers |
+| `/usr/share/status-page/web` | the page, for `serve.page.dir` |
+
+In a container, run `collect --interval 60` instead of a systemd timer. The
+interval is 10 to 3600 seconds; passes start on interval boundaries of the
+clock, a pass that overruns skips the missed slots, and an error is logged
+without stopping the loop. `SIGTERM` or `SIGINT` lets the current pass
+finish, then the loop exits: give it a stop timeout of about 60 seconds.
+`collect` reads the configuration once: restart it after a change. `serve`
+exits at once on `SIGTERM`.
+
+The database URI is a file, read only if it is private to the reading
+account. Since the image runs as uid 65532:
+
+```bash
+install -m 0600 /dev/null db-uri
+$EDITOR db-uri                  # one line: postgresql://user:password@db.example.com:5432/dbname
+sudo chown 65532:65532 db-uri
+```
+
+The configuration file has no secret; it must be owned by root or by uid
+65532 and writable by nobody else (for example root, mode 0644).
+
+With `docker run`:
+
+```bash
+docker volume create status-data
+docker run -d --name status-collect --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true --stop-timeout 60 \
+  -v "$PWD/config.json:/etc/status-page/config.json:ro" \
+  -v "$PWD/db-uri:/run/secrets/db-uri:ro" \
+  -v status-data:/var/lib/status-page \
+  ghcr.io/example/status-page:1 collect --interval 60 --credential-file /run/secrets/db-uri
+docker run -d --name status-serve --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  -v "$PWD/config.json:/etc/status-page/config.json:ro" \
+  -v status-data:/var/lib/status-page \
+  -p 127.0.0.1:8787:8787 \
+  ghcr.io/example/status-page:1
+```
+
+With Docker Compose, see [`examples/compose.yaml`](examples/compose.yaml):
+two services on the same image and volume, the configuration mounted
+read-only and the URI passed as a Compose secret (a file).
+
+Inside a container, `serve.listen` must be `0.0.0.0:8787` (as in
+`examples/config.container.json`); publish the port on the loopback only and
+put a reverse proxy or tunnel in front of it. The image health check runs
+`status-page health`, which reads the health file in the shared volume: a
+container is healthy when a pass ran in the last two minutes and the current
+JSON is fresh. With an interval above 60 seconds, override or disable it.
+
+Every image carries build provenance (`mode=max`) and an SBOM. To inspect
+them:
+
+```bash
+docker buildx imagetools inspect ghcr.io/example/status-page:1 --format '{{ json .Provenance }}'
+docker buildx imagetools inspect ghcr.io/example/status-page:1 --format '{{ json .SBOM }}'
+```
+
+Pin a digest (`image@sha256:…`) in production rather than a moving tag.
 
 ## Configuration
 
@@ -331,6 +412,10 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 (cd web && node --test)
 ```
+
+The image is built and tested by `.github/workflows/image.yml` on both
+architectures (`.github/scripts/test-image.sh`) before anything is
+published; pull requests never publish.
 
 The test against a real PostgreSQL is ignored by default. Point it at a
 disposable database; it creates a uniquely named schema and drops it at the
