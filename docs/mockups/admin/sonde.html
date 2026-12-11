@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Site vitrine · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li class="crumb-parent"><a href="sondes.html">Sondes</a></li>
+          <li aria-current="page">Site vitrine</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html" aria-current="location">Sondes</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <a class="back" href="sondes.html">Toutes les sondes</a>
+      <header class="page-head">
+        <div><h1>Site vitrine</h1><p>https://www.example.com · HTTP · Collecteur local</p></div>
+        <div class="cluster"><a class="btn" href="sonde-creer.html#nom">Cloner</a><a class="btn primary" href="sonde-modifier.html">Modifier</a></div>
+      </header>
+      <div class="columns">
+        <section class="panel pad stack">
+          <div class="cluster spread"><div class="cluster"><span class="status up">Disponible</span><span class="small muted">Dernier contrôle à <time datetime="2026-12-11T14:02:00+01:00">14:02:00</time></span></div>
+          <button type="button" class="btn compact" data-feedback="detail-feedback" data-message="Sonde mise en pause dans la maquette.">Mettre en pause</button></div>
+          <p class="callout" role="status" id="detail-feedback"></p>
+          <dl class="metric-line" aria-label="Disponibilité">
+        <div><dt>Disponibilité · 24 h</dt><dd>99,93 %</dd></div>
+        <div><dt>Disponibilité · 30 j</dt><dd>99,98 %</dd></div>
+        <div><dt>Disponibilité · 1 an</dt><dd>99,96 %</dd></div>
+      </dl>
+          <div class="cluster spread"><h2>Temps de réponse</h2><div class="periods" role="group" aria-label="Période du graphique" data-periods="detail-chart">
+        <button type="button" class="btn compact" aria-pressed="true">24 h</button>
+        <button type="button" class="btn compact" aria-pressed="false">7 j</button>
+        <button type="button" class="btn compact" aria-pressed="false">30 j</button>
+        <button type="button" class="btn compact" aria-pressed="false">1 an</button>
+      </div></div>
+      <figure class="chart detail-chart">
+        <canvas id="detail-chart" data-chart role="img" aria-describedby="detail-chart-resume" aria-label="Évolution du temps de réponse en millisecondes">Exemple de série en millisecondes avec un pic à 170 ms sur 24 heures.</canvas>
+        <figcaption><span>En millisecondes</span><span id="detail-chart-resume" data-chart-summary aria-live="polite">24 h · pic de 170 ms</span></figcaption>
+      </figure>
+          <details class="inline-rule"><summary>Consulter les mesures en tableau</summary><div class="">
+        <table class="data-table">
+          <caption class="sr-only">Résumé des mesures par période</caption>
+          <thead><tr><th scope="col">Période</th><th scope="col">Réponse moyenne</th><th scope="col">Pic</th></tr></thead>
+          <tbody>
+            <tr><td>24 h</td><td>113 ms</td><td>170 ms</td></tr>
+            <tr><td>7 j</td><td>131 ms</td><td>197 ms</td></tr>
+            <tr><td>30 j</td><td>147 ms</td><td>221 ms</td></tr>
+            <tr><td>1 an</td><td>162 ms</td><td>243 ms</td></tr>
+          </tbody>
+        </table>
+      </div></details>
+          <section class="stack inline-rule">
+            <div class="cluster spread"><h3>Battements récents</h3><span class="small muted">13:23–14:02</span></div>
+            <div class="beat-strip" role="img" aria-label="40 derniers battements, du plus ancien au plus récent : 39 disponibles et une panne."><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="down"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></div>
+            <p class="small muted">39 réponses normales · 1 panne</p>
+          </section>
+        </section>
+        <div class="stack">
+          <section class="panel pad stack">
+            <div class="cluster spread"><h2>Certificat TLS</h2><span class="status up">Valide</span></div>
+            <dl class="list-detail"><div><dt>Titulaire</dt><dd>www.example.com</dd></div>
+            <div><dt>Émetteur</dt><dd>Autorité de démonstration</dd></div>
+            <div><dt>Expiration</dt><dd><time datetime="2027-01-23">23 janvier 2027</time></dd></div></dl>
+          </section>
+          <section class="panel pad stack"><h2>Événements importants</h2><ul class="list-detail">
+        <li><span class="event-entry"><span class="status up">Rétabli</span>Le site répond de nouveau</span><time datetime="2026-12-11T08:42:00+01:00">11 déc. · 08:42</time></li>
+        <li><span class="event-entry"><span class="status down">Panne</span>Délai de réponse dépassé</span><time datetime="2026-12-11T08:41:00+01:00">11 déc. · 08:41</time></li>
+        <li><span class="event-entry"><span class="status maintenance">Fin de maintenance</span>Maintenance du site</span><time datetime="2026-12-10T23:35:00+01:00">10 déc. · 23:35</time></li>
+      </ul></section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

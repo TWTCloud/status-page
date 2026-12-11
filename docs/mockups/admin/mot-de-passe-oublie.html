@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mot de passe oublié · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="simple-shell">
+    <header class="topbar simple-top"><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a></header>
+    <main id="contenu" class="auth-wrap" tabindex="-1">
+      <section class="panel auth-form stack">
+        <header class="stack"><h1>Mot de passe oublié</h1><p class="muted">Demandez un code à usage unique pour choisir un nouveau mot de passe. Il est valable 15 minutes.</p></header>
+        <form class="stack" method="post" data-demo="Si un compte correspond à cette adresse, un code de réinitialisation lui sera envoyé.">
+          <div class="field"><label for="reset-email">Adresse e-mail</label>
+            <input id="reset-email" type="email" autocomplete="email" required placeholder="prenom@example.com"></div>
+          <button type="submit" class="btn primary">Envoyer le code</button>
+          <p class="callout" role="status"></p>
+        </form>
+
+      <details class="inline-rule">
+        <summary>J’ai reçu un code</summary>
+        <form class="stack" method="post" data-demo="Mot de passe réinitialisé dans la maquette. Vous pouvez revenir à la connexion.">
+        <div class="field"><label for="reset-code">Code reçu</label>
+          <input id="reset-code" type="text" required autocomplete="one-time-code"></div>
+        <div class="field"><label for="new-password">Nouveau mot de passe</label>
+          <input id="new-password" type="password" required autocomplete="new-password"></div>
+        <button type="submit" class="btn primary">Réinitialiser le mot de passe</button>
+        <p class="callout" role="status"></p>
+      </form>
+      </details>
+      <a href="connexion.html">Retour à la connexion</a>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
