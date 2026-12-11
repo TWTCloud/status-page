@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 
 pub(crate) mod configuration;
 pub(crate) mod monitors;
+pub mod pages;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgScope {
