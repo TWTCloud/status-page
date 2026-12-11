@@ -113,8 +113,9 @@ the phase 1 engine, phase 2 forms and API, and phase 4 collector contracts.
 
 Versions and SPDX declarations below were checked against the public Cargo
 registry on 2026-12-11. The feature selections and API symbols were checked
-against the versioned documentation or published crate source. `Dual` means
-`MIT OR Apache-2.0`. Estimates are incremental MiB in a stripped
+against the versioned documentation or published crate source. The upstream
+repositories were active and unarchived, with activity since May 2026.
+`Dual` means `MIT OR Apache-2.0`. Estimates are incremental MiB in a stripped
 `x86_64-unknown-linux-musl` release binary, above the phase 4 baseline with
 Tokio, rustls/aws-lc-rs and the HTTP stack already present. They are planning
 ranges. Measure each build because Cargo features can share dependencies.
@@ -142,18 +143,21 @@ Dependency gates for implementation:
 - SQL Server: verify the static Rustls TDS build and authorised use of
   the Linux x86-64 Developer fixture. `ApplicationIntent=ReadOnly` is a
   routing hint. A restricted database role is required independently.
-- MongoDB: `3.10.2` declares Rust 1.88 and has security fixes for its
-  series. `3.11.0` raises the floor to 1.94.1. Check the resolved BSON and
-  TLS graph on the supported toolchain. The driver documents inconsistent
-  state if an operation future is dropped. Qualify an explicit shutdown
-  path before making the kind available. See task 5.6.
+- The `mongodb 3.10.2` published manifest declares Rust 1.88 and that release
+  contains security fixes. Its packaged README already says 1.94.1, which
+  matches the `3.11.0` manifest. Resolve `3.10.2` with its BSON and TLS graph
+  and prove the locked build on the supported toolchain before claiming 1.89
+  compatibility. The driver documents inconsistent state if an operation
+  future is dropped. Qualify explicit shutdown before making the kind
+  available. See task 5.6.
 - Kafka: the candidate declares Rust 1.95 and includes several codecs even
   with default features off. The current manifest declares Rust 1.89. Keep
   the minimal build at its supported floor and obtain a decision on a higher
   floor for the Kafka feature. The reference `rdkafka 0.40.0` (MIT) can
   statically build librdkafka, but its documented TLS path uses OpenSSL.
   `rskafka 0.6.0` (Dual) forces `ring` in its published TLS feature. Keep
-  the phase 1 TLS backend and qualify `krafka` cleanup and size first.
+  the phase 1 TLS backend and qualify `krafka` cleanup and size first. Use
+  the musl C toolchain and CMake in CI if the resolved aws-lc build needs them.
 - Check the linked code and transitive licences, especially the young
   RADIUS codec, the SIP parser when built without its full stack, and
   the complete Kafka feature graph. Rust crate metadata alone does not
