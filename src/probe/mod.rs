@@ -1,7 +1,10 @@
 use crate::crypto::Key;
 use crate::monitor::{JsonSpec, KeywordSpec};
 
+pub mod dns;
 pub mod http;
+pub mod ping;
+pub mod port;
 pub mod tls;
 
 pub use self::http::http;
