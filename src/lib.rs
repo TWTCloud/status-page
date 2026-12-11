@@ -1,5 +1,6 @@
 //! Multi-organisation monitoring and status pages.
 
+pub mod backup;
 pub mod clock;
 pub mod crypto;
 pub mod error;
