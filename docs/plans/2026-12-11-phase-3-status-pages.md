@@ -23,8 +23,8 @@ separate storage and access policies.
 HTML/CSS/JavaScript with browser APIs, and the existing reqwest/rustls
 stack. Reuse the Phase 2 API types and middleware. Choose maintained
 Markdown, XML, compression and S3 signing support within the dependency
-policy and verify the static musl build. Contract validation uses JSON
-Schema Draft 2020-12 as a development tool.
+policy and verify the static musl build. A Rust integration test validates
+the public contract against JSON Schema Draft 2020-12.
 
 **Spec:** [all-in-one design](../design/all-in-one.md), sections 5, 6, 8.4,
 9, 10, 12–14. Phase 6 owns custom-domain registration, DNS verification,
@@ -106,7 +106,7 @@ hosted quotas and the operator UI.
 
 | Group (pull request) | Tasks | After | Owns (paths and responsibility) |
 |---|---|---|---|
-| P3-A | 3.1 | — | `docs/mockups/status/data/{status.schema,example,component,group}.json`, `test_contract.py`; wire contract and fixtures |
+| P3-A | 3.1 | — | `docs/mockups/status/data/{status.schema,example,component,group}.json`, `tests/public_contract.rs`, `Cargo.toml` and `Cargo.lock` for the dev-dependency; wire contract and fixtures |
 | P3-B | 3.2 | Phase 1 G1 | `src/store/pages/`, `src/http/manage_pages.rs`, `tests/phase3_pages.rs`; page and component management |
 | P3-C | 3.3 | Phase 1 G1 | `src/store/incidents/`, `src/http/manage_incidents.rs`, `tests/phase3_incidents.rs`; incidents and maintenance publication |
 | P3-D | 3.4 | Phase 1 G1, P3-A | `src/public_json/`, `src/store/public_status.rs`, `tests/phase3_public_json.rs`; publication gate and JSON projection |
@@ -116,7 +116,8 @@ hosted quotas and the operator UI.
 | P3-H | 3.8 | Phase 1 G1 | `src/backup/`, `tests/phase3_backup.rs`, `docs/operations/phase3-backups.md`; private copies and restore |
 | P3-I | 3.9 | P3-B–H, Phase 1 G3, Phase 2 auth + maintenance | `src/{main,lib,settings}.rs`, module registration, numbered migrations, OpenAPI registration, `tests/phase3_acceptance.rs`; wiring and acceptance |
 
-P3-A's proposed schema and contract tests are supplied with these mockups.
+The mockups supply P3-A's proposed schema and fixtures. P3-A adds the
+Rust contract test.
 Once the contract is agreed, P3-E, P3-F and P3-G can develop against its
 fixtures without waiting for G1 or a running server. P3-B, P3-C and P3-D can
 start from G1 while Phase 2 is in progress. P3-C uses a fake maintenance
@@ -131,8 +132,18 @@ real Phase 2 middleware and verifies Phase 1 data has the planned shape.
 
 **Files:** `docs/mockups/status/data/status.schema.json`, the combined
 fixture and two standalone embed fixtures in `data/` (the detail example
-is derived from an event), and
-`docs/mockups/status/test_contract.py`.
+is derived from an event). Add `tests/public_contract.rs` and update
+`Cargo.toml` and `Cargo.lock` for the validator.
+
+**Test dependency:** add
+`jsonschema = { version = "0.65.0", default-features = false }` under
+`[dev-dependencies]`. Its declared MSRV is Rust 1.85.0, within the
+repository's Rust 1.89 minimum. The fixture uses local fragment references
+and standard formats. Disabling default features keeps HTTP and file
+resolution and their TLS dependencies out of the validator. Use the
+existing `cargo test --locked` CI step and verify the test on the Linux
+musl runner with
+`cargo test --locked --target x86_64-unknown-linux-musl --test public_contract`.
 
 **Interfaces (produces):**
 
@@ -153,11 +164,31 @@ public-ID tie breaker, with the cursor bound to page and month. Public
 timeline bodies are plain text rendered from stored, sanitized Markdown.
 Dates, references, ordering and publication rules also have semantic tests.
 
-- [ ] **Step 1:** run `test_example_matches_public_schema`,
-  `test_endpoint_examples_match_their_definitions`,
-  `test_internal_fields_are_rejected` and
-  `test_history_has_90_consecutive_days_and_public_references`.
-- [ ] **Step 2:** approve field names and documented extensions. Keep the
+- [ ] **Step 1:** implement the four assertions below in
+  `tests/public_contract.rs`. Select Draft 2020-12 and enable format
+  validation explicitly for dates, timestamps and URIs.
+  - `test_example_matches_public_schema`: validate the schema against
+    its meta-schema and validate the combined example. Check that the
+    banner variants cover the five specified indicators.
+  - `test_endpoint_examples_match_their_definitions`: validate summary,
+    history, archive, each event detail and both embeds against their
+    respective definitions. Check that page metadata agrees across
+    documents, the embeds match the summary's component and group
+    identities, names, states and freshness, and each incident or
+    maintenance points to published components by ID and name. Verify
+    that each timeline is newest first and its latest update matches
+    the event status.
+  - `test_internal_fields_are_rejected`: add an internal target, tenant
+    ID, monitor ID, monitor name, beat message or tag field to a component
+    and an internal author ID to an update. Each mutated payload fails
+    validation.
+  - `test_history_has_90_consecutive_days_and_public_references`: assert
+    unique component IDs, valid parent group references, and one series
+    per published leaf. Check 90 consecutive UTC dates ending on the date
+    of the history timestamp. Each daily event resolves by ID and name
+    to an event in the summary or archive and affects the series component.
+- [ ] **Step 2:** run the Rust tests in CI and confirm the musl check.
+  Approve field names and documented extensions. Keep the
   checked-in fixtures as the examples for producer and consumer tests.
 
 ### Task 3.2: pages, groups and components

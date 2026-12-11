@@ -25,10 +25,3 @@ The SVG files illustrate generated badges. The widget loads only
 [group.json](data/group.json), an actual `embed_state` example; the API
 component example is [component.json](data/component.json). The RSS and Atom
 links open static feed samples describing the same fictional events.
-
-To validate the fixtures, install the development-only
-`jsonschema[format]>=4,<5` package in a Python environment, then run:
-
-```sh
-python3 docs/mockups/status/test_contract.py
-```
