@@ -1,0 +1,46 @@
+<?xml version='1.0' encoding='utf-8'?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="fr">
+  <title>État des services · Exemple SAS</title>
+  <id>https://status.example.com/atom.xml</id>
+  <link href="https://status.example.com" />
+  <link href="https://status.example.com/atom.xml" rel="self" />
+  <updated>2026-12-11T09:35:00Z</updated>
+  <author>
+    <name>Exemple SAS</name>
+  </author>
+  <entry>
+    <title>Temps de réponse élevés sur l’API</title>
+    <id>https://status.example.com/incidents/lenteurs-api</id>
+    <link href="https://status.example.com/incidents/lenteurs-api" />
+    <updated>2026-12-11T09:35:00Z</updated>
+    <summary>Les temps de réponse diminuent depuis l’ajustement des limites de traitement. Nous surveillons le retour à la normale.</summary>
+  </entry>
+  <entry>
+    <title>Renouvellement des certificats de connexion</title>
+    <id>https://status.example.com/incidents/rotation-certificats</id>
+    <link href="https://status.example.com/incidents/rotation-certificats" />
+    <updated>2026-12-09T15:00:00Z</updated>
+    <summary>De brèves interruptions de connexion sont possibles pendant cette intervention.</summary>
+  </entry>
+  <entry>
+    <title>Connexion indisponible par intermittence</title>
+    <id>https://status.example.com/incidents/interruption-connexion</id>
+    <link href="https://status.example.com/incidents/interruption-connexion" />
+    <updated>2026-12-04T17:10:00Z</updated>
+    <summary>La connexion est rétablie. Nous avons vérifié l’ouverture et le renouvellement des sessions.</summary>
+  </entry>
+  <entry>
+    <title>Retard sur les courriels transactionnels</title>
+    <id>https://status.example.com/incidents/retard-courriels</id>
+    <link href="https://status.example.com/incidents/retard-courriels" />
+    <updated>2026-11-25T10:14:00Z</updated>
+    <summary>Les courriels en attente ont été envoyés. Les délais de livraison sont revenus à la normale.</summary>
+  </entry>
+  <entry>
+    <title>Mise à jour de l’application web</title>
+    <id>https://status.example.com/incidents/maintenance-application</id>
+    <link href="https://status.example.com/incidents/maintenance-application" />
+    <updated>2026-11-19T02:25:00Z</updated>
+    <summary>La mise à jour est terminée et l’application est accessible.</summary>
+  </entry>
+</feed>

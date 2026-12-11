@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="32" viewBox="0 0 180 32" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Temps de réponse : 428 ms</title>
+  <style>
+    .outline { fill: #fff; stroke: #dadeda; }
+    .divider { stroke: #e4e6e3; }
+    .label { fill: #494f4a; }
+    .value { fill: #424942; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .outline { fill: #1e1e1e; stroke: #4c4c4c; }
+      .divider { stroke: #383b38; }
+      .label { fill: #c4c9c4; }
+      .value { fill: #d9ded9; }
+    }
+  </style>
+  <rect class="outline" x=".5" y=".5" width="179" height="31" rx="6"/>
+  <path class="divider" d="M118.5 7v18"/>
+  <g font-family="-apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif" font-size="12">
+    <text class="label" x="11" y="20">Temps de réponse</text>
+    <text class="value" x="129" y="20">428 ms</text>
+  </g>
+</svg>

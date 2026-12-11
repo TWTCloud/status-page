@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sondes · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li aria-current="page">Sondes</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html" aria-current="page">Sondes</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <h1>Sondes</h1>
+        <div class="cluster"><a class="btn primary" href="sonde-creer.html">Nouvelle sonde</a></div>
+      </header>
+      <section class="overview" aria-labelledby="etat-global">
+        <h2 id="etat-global">État global</h2>
+        <ul>
+          <li><span class="dot up" aria-hidden="true"></span><strong data-count="up">3</strong> disponibles</li>
+          <li><span class="dot down" aria-hidden="true"></span><strong data-count="down">1</strong> en panne</li>
+          <li><span class="dot pending" aria-hidden="true"></span><strong data-count="pending">1</strong> en attente</li>
+          <li><span class="dot maintenance" aria-hidden="true"></span><strong data-count="maintenance">1</strong> en maintenance</li>
+          <li><span class="dot paused" aria-hidden="true"></span><strong data-count="paused">1</strong> en pause</li>
+        </ul>
+        <span class="small muted total">7 sondes</span>
+      </section>
+      <div class="split">
+        <section class="panel" aria-labelledby="monitor-title">
+          <header class="panel-head">
+            <div class="cluster spread"><h2 id="monitor-title">Liste des sondes</h2><span id="monitor-count" class="small muted" aria-live="polite">7 sur 7</span></div>
+            <div class="filters">
+              <div class="field search"><label for="monitor-search">Rechercher</label>
+                <input id="monitor-search" type="search" placeholder="Nom ou type de sonde"></div>
+              <div class="field"><label for="monitor-status">État</label>
+                <select id="monitor-status"><option value="">Tous les états</option>
+                  <option value="up">Disponible</option>
+                  <option value="down">En panne</option>
+                  <option value="pending">En attente</option>
+                  <option value="maintenance">En maintenance</option>
+                  <option value="paused">En pause</option></select></div>
+              <div class="field"><label for="monitor-tag">Étiquette</label>
+                <select id="monitor-tag"><option value="">Toutes</option>
+                  <option value="Web">Web</option>
+                  <option value="Réseau">Réseau</option>
+                  <option value="Exploitation">Exploitation</option></select></div>
+            </div>
+          <div class="cluster">
+              <button type="button" class="btn compact" id="bulk-pause" disabled>Mettre en pause</button>
+              <button type="button" class="btn compact" id="bulk-resume" disabled>Réactiver</button>
+            </div>
+            <p class="callout" role="status" id="monitor-feedback"></p>
+          </header>
+          <ul class="monitor-list" data-monitor-list>
+          <li class="monitor-row selected" data-monitor data-status="up" data-original="up" data-tag="Web" data-name="Site vitrine" data-type="HTTP" data-target="https://www.example.com" data-primary="true">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner Site vitrine"></label>
+            <a href="sonde.html" class="monitor-link" data-preview aria-current="true">
+              <span class="dot up" aria-hidden="true"></span>
+              <span class="monitor-label"><b>Site vitrine</b><span class="monitor-meta">HTTP · <span data-status-name>Disponible</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Disponibilité sur 24 heures : </span>99,93 %</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="pending"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></span>
+              </span>
+            </a>
+          </li>
+          <li class="monitor-row" data-monitor data-status="down" data-original="down" data-tag="Web" data-name="API publique" data-type="JSONPath" data-target="https://api.example.com/health" data-primary="false">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner API publique"></label>
+            <a href="#preview-name" class="monitor-link" data-preview>
+              <span class="dot down" aria-hidden="true"></span>
+              <span class="monitor-label"><b>API publique</b><span class="monitor-meta">JSONPath · <span data-status-name>En panne</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Disponibilité sur 24 heures : </span>98,47 %</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="pending"></span><span class="up"></span><span class="down"></span><span class="down"></span><span class="down"></span><span class="down"></span></span>
+              </span>
+            </a>
+          </li>
+          <li class="monitor-row" data-monitor data-status="up" data-original="up" data-tag="Réseau" data-name="Résolution du domaine" data-type="DNS" data-target="example.com" data-primary="false">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner Résolution du domaine"></label>
+            <a href="#preview-name" class="monitor-link" data-preview>
+              <span class="dot up" aria-hidden="true"></span>
+              <span class="monitor-label"><b>Résolution du domaine</b><span class="monitor-meta">DNS · <span data-status-name>Disponible</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Disponibilité sur 24 heures : </span>100 %</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></span>
+              </span>
+            </a>
+          </li>
+          <li class="monitor-row" data-monitor data-status="pending" data-original="pending" data-tag="Réseau" data-name="Passerelle courriel" data-type="Port TCP" data-target="mail.example.com" data-primary="false">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner Passerelle courriel"></label>
+            <a href="#preview-name" class="monitor-link" data-preview>
+              <span class="dot pending" aria-hidden="true"></span>
+              <span class="monitor-label"><b>Passerelle courriel</b><span class="monitor-meta">Port TCP · <span data-status-name>En attente</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Disponibilité sur 24 heures : </span>99,84 %</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="pending"></span></span>
+              </span>
+            </a>
+          </li>
+          <li class="monitor-row" data-monitor data-status="up" data-original="up" data-tag="Exploitation" data-name="Sauvegarde quotidienne" data-type="Push" data-target="Dernier battement à 06 h 00" data-primary="false">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner Sauvegarde quotidienne"></label>
+            <a href="#preview-name" class="monitor-link" data-preview>
+              <span class="dot up" aria-hidden="true"></span>
+              <span class="monitor-label"><b>Sauvegarde quotidienne</b><span class="monitor-meta">Push · <span data-status-name>Disponible</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Disponibilité sur 24 heures : </span>100 %</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></span>
+              </span>
+            </a>
+          </li>
+          <li class="monitor-row" data-monitor data-status="maintenance" data-original="maintenance" data-tag="Web" data-name="Services publics" data-type="Groupe" data-target="2 sondes" data-primary="false">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner Services publics"></label>
+            <a href="#preview-name" class="monitor-link" data-preview>
+              <span class="dot maintenance" aria-hidden="true"></span>
+              <span class="monitor-label"><b>Services publics</b><span class="monitor-meta">Groupe · <span data-status-name>En maintenance</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Disponibilité sur 24 heures : </span>99,71 %</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="maintenance"></span><span class="maintenance"></span><span class="maintenance"></span></span>
+              </span>
+            </a>
+          </li>
+          <li class="monitor-row" data-monitor data-status="paused" data-original="up" data-tag="Réseau" data-name="Test de disponibilité" data-type="Ping" data-target="test.example.net" data-primary="false">
+            <label class="monitor-check"><input type="checkbox" aria-label="Sélectionner Test de disponibilité"></label>
+            <a href="#preview-name" class="monitor-link" data-preview>
+              <span class="dot paused" aria-hidden="true"></span>
+              <span class="monitor-label"><b>Test de disponibilité</b><span class="monitor-meta">Ping · <span data-status-name>En pause</span></span></span>
+              <span class="monitor-samples">
+                <span class="monitor-uptime"><span class="sr-only">Aucune mesure sur 24 heures</span>—</span>
+                <span class="monitor-mini" aria-hidden="true"><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span><span class="paused"></span></span>
+              </span>
+            </a>
+          </li>
+        </ul>
+          <p id="monitor-empty" class="pad muted" hidden>Aucune sonde ne correspond aux filtres.</p>
+        </section>
+        <section class="panel pad stack" aria-labelledby="preview-name">
+          <header class="probe-heading">
+            <div><h2 id="preview-name" tabindex="-1">Site vitrine</h2><p class="muted small"><span id="preview-type">HTTP</span><span id="preview-url"> · https://www.example.com</span></p></div>
+            <span class="status up" id="preview-status">Disponible</span>
+          </header>
+          <div id="preview-default" class="stack">
+            <dl class="metric-line" aria-label="Disponibilité">
+        <div><dt>Disponibilité · 24 h</dt><dd>99,93 %</dd></div>
+        <div><dt>Disponibilité · 30 j</dt><dd>99,98 %</dd></div>
+        <div><dt>Disponibilité · 1 an</dt><dd>99,96 %</dd></div>
+      </dl>
+            <div class="cluster spread"><h2>Temps de réponse</h2><span class="muted small">24 dernières heures</span></div>
+      <figure class="chart">
+        <canvas id="mini-chart" data-chart role="img" aria-describedby="mini-chart-resume" aria-label="Évolution du temps de réponse en millisecondes">Exemple de série en millisecondes avec un pic à 170 ms sur 24 heures.</canvas>
+        <figcaption><span>En millisecondes</span><span id="mini-chart-resume" data-chart-summary aria-live="polite">24 h · pic de 170 ms</span></figcaption>
+      </figure>
+            <section class="stack inline-rule"><h3>Battements récents</h3><div class="beat-strip" role="img" aria-label="40 derniers battements, du plus ancien au plus récent : 39 disponibles et une panne."><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="down"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></div>
+            <p class="small muted">39 réponses normales · 1 panne</p></section>
+            <a class="btn" href="sonde.html">Ouvrir la fiche de la sonde</a>
+          </div>
+          <div id="preview-other" class="stack" hidden><p><code id="preview-target"></code></p>
+          <p class="muted">L’historique détaillé est illustré dans la fiche de « Site vitrine ».</p>
+          <a class="btn" href="sonde.html">Voir la fiche illustrée</a></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

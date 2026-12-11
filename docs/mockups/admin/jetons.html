@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jetons d’API · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li aria-current="page">Jetons d’API</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html" aria-current="page">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Jetons d’API</h1><p>Autorisez un script ou une sonde Push à accéder à cette organisation.</p></div>
+        <div class="cluster"><a class="btn primary" href="#nouveau-jeton">Nouveau jeton</a></div>
+      </header>
+      <div class="stack-lg">
+        <section class="panel">
+          <header class="panel-head"><h2>Jetons actifs</h2></header>
+          <div class="table-scroll" role="region" aria-label="Jetons actifs" tabindex="0">
+        <table class="data-table" role="table">
+          <caption class="sr-only">Jetons actifs</caption>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Nom</th><th scope="col" role="columnheader">Portée</th><th scope="col" role="columnheader">Expiration</th><th scope="col" role="columnheader">Dernière utilisation</th><th scope="col" role="columnheader">Action</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr role="row"><td role="cell">Rapport de disponibilité</td><td role="cell"><span class="mobile-label" aria-hidden="true">Portée</span>Lecture</td><td role="cell"><span class="mobile-label" aria-hidden="true">Expiration</span>31 janvier 2027</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière utilisation</span>Aujourd’hui à 13:15</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact danger" data-feedback="revoke-feedback" data-message="Révocation simulée du jeton « Rapport de disponibilité ».">Révoquer</button></td></tr>
+            <tr role="row"><td role="cell">Maintenance du site</td><td role="cell"><span class="mobile-label" aria-hidden="true">Portée</span>Écriture</td><td role="cell"><span class="mobile-label" aria-hidden="true">Expiration</span>Aucune</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière utilisation</span>10 décembre à 22:04</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact danger" data-feedback="revoke-feedback" data-message="Révocation simulée du jeton « Maintenance du site ».">Révoquer</button></td></tr>
+            <tr role="row"><td role="cell">Sauvegarde quotidienne</td><td role="cell"><span class="mobile-label" aria-hidden="true">Portée</span>Push · Sauvegarde quotidienne</td><td role="cell"><span class="mobile-label" aria-hidden="true">Expiration</span>31 mars 2027</td><td role="cell"><span class="mobile-label" aria-hidden="true">Dernière utilisation</span>Aujourd’hui à 06:00</td><td role="cell"><span class="mobile-label" aria-hidden="true">Action</span><button type="button" class="btn compact danger" data-feedback="revoke-feedback" data-message="Révocation simulée du jeton « Sauvegarde quotidienne ».">Révoquer</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+          <p class="callout table-feedback" role="status" id="revoke-feedback"></p>
+        </section>
+        <section class="panel pad stack content-narrow" id="nouveau-jeton">
+          <h2>Nouveau jeton</h2><form class="stack" method="post" data-token-form>
+        <div class="form-grid">
+          <div class="field"><label for="token-name">Nom du jeton</label>
+            <input id="token-name" type="text" required placeholder="Rapport de disponibilité"></div>
+          <div class="field"><label for="scope">Portée</label>
+            <select id="scope" data-variants><option value="read">Lecture</option>
+              <option value="write">Écriture</option>
+              <option value="admin">Administration</option>
+              <option value="push">Push</option></select></div>
+          <div class="field"><label for="expiry">Expiration (facultative)</label><input id="expiry" type="date"></div>
+          <fieldset class="stack" data-when="push">
+        <legend>Sonde Push</legend>
+        <div class="form-grid"><div class="field"><label for="push-monitor">Sonde autorisée</label>
+          <select id="push-monitor"><option value="backups">Sauvegarde quotidienne</option></select></div></div>
+      </fieldset>
+        </div>
+        <fieldset class="inline-rule">
+            <legend>Vérifiez votre identité</legend>
+            <div class="form-grid">
+              <div class="field"><label for="token-password">Mot de passe actuel</label>
+                <input id="token-password" type="password" autocomplete="current-password" required></div>
+              <div class="field"><label for="token-2fa">Code de vérification en deux étapes</label>
+                <input id="token-2fa" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+            </div>
+          </fieldset>
+          <button type="submit" class="btn primary">Générer le jeton</button>
+      </form>
+          <section class="callout stack" tabindex="-1" data-token-result hidden aria-labelledby="token-result-heading">
+            <h3 id="token-result-heading">Jeton créé</h3>
+            <p>Copiez le secret maintenant. Il ne sera plus affiché après fermeture.</p>
+            <p><code data-token-value></code></p>
+            <button type="button" class="btn" data-token-close>J’ai terminé</button>
+          </section>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
