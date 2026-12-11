@@ -14,7 +14,8 @@ beat rules, notification outbox and agent heartbeat transport are reused.
 The proxy is an optional transport setting for the HTTP family.
 
 **Tech stack:** Tokio and rustls with aws-lc-rs, with the protocol crates
-listed below. The server and agent remain roles of the same static binary.
+listed below. Task 5.1 sets Rust 1.95 as the minimum supported version.
+The server and agent remain roles of the same static binary.
 
 **Spec:** [Design, §§5, 7, 8 and 13](../design/all-in-one.md) and
 [Phase 1 plan](2026-12-11-phase-1-engine.md). Implementation starts from
@@ -92,9 +93,10 @@ the phase 1 engine, phase 2 forms and API, and phase 4 collector contracts.
    [5.1: `phase5_secrets_are_sealed_and_write_only`,
    `driver_diagnostics_are_redacted`, `foreign_config_is_404`]
 2. A database monitor can perform only the generated read operation. On
-   SQL servers verify a dedicated read-only principal and exercise a denied
-   write in the CI fixture using that principal. A read-only session or
-   transaction is an additional guard where the engine supports it.
+   SQL servers use bound parameters for the read and verify a dedicated
+   read-only principal by exercising a denied write in the CI fixture.
+   A read-only session or transaction is an additional guard where the
+   engine supports it.
    [5.3–5.7: `read_shape_rejects_writes`, `probe_principal_cannot_write`]
 3. Every probe has exactly one deadline from lookup through reply, including
    a stalled authentication, retry, partial response and shutdown. Test that
@@ -140,24 +142,23 @@ ranges. Measure each build because Cargo features can share dependencies.
 
 Dependency gates for implementation:
 
-- SQL Server: verify the static Rustls TDS build and authorised use of
-  the Linux x86-64 Developer fixture. `ApplicationIntent=ReadOnly` is a
-  routing hint. A restricted database role is required independently.
+- Verify the static rustls TDS build for SQL Server. Use the approved
+  Linux x86-64 Developer container with `ACCEPT_EULA=Y` in CI tests only.
+  Exclude the fixture from every published image. `ApplicationIntent=ReadOnly`
+  is a routing hint. Use a restricted database role to enforce read-only access.
 - The `mongodb 3.10.2` published manifest declares Rust 1.88 and that release
   contains security fixes. Its packaged README already says 1.94.1, which
-  matches the `3.11.0` manifest. Resolve `3.10.2` with its BSON and TLS graph
-  and prove the locked build on the supported toolchain before claiming 1.89
-  compatibility. The driver documents inconsistent state if an operation
-  future is dropped. Qualify explicit shutdown before making the kind
-  available. See task 5.6.
-- Kafka: the candidate declares Rust 1.95 and includes several codecs even
-  with default features off. The current manifest declares Rust 1.89. Keep
-  the minimal build at its supported floor and obtain a decision on a higher
-  floor for the Kafka feature. The reference `rdkafka 0.40.0` (MIT) can
-  statically build librdkafka, but its documented TLS path uses OpenSSL.
-  `rskafka 0.6.0` (Dual) forces `ring` in its published TLS feature. Keep
-  the phase 1 TLS backend and qualify `krafka` cleanup and size first. Use
-  the musl C toolchain and CMake in CI if the resolved aws-lc build needs them.
+  matches the `3.11.0` manifest. Qualify the locked BSON and TLS graph with
+  `probe-mongodb` and prove that connections close by the deadline before
+  making the kind available. The driver documents inconsistent state if an
+  operation future is dropped. See task 5.6.
+- `probe-kafka-producer` uses `krafka 0.33.1` with rustls and AWS-LC.
+  It requires Rust 1.95 and includes several codecs with default features
+  off. The reference `rdkafka 0.40.0` (MIT) can statically build librdkafka
+  and uses OpenSSL for TLS. `rskafka 0.6.0` (Dual) activates `ring` in its
+  published TLS feature. Measure `krafka` and keep it out of published
+  images until the shutdown-by-deadline test passes. Use the musl C toolchain
+  and CMake in CI if the resolved aws-lc build needs them.
 - Check the linked code and transitive licences, especially the young
   RADIUS codec, the SIP parser when built without its full stack, and
   the complete Kafka feature graph. Rust crate metadata alone does not
@@ -179,12 +180,12 @@ Dependency gates for implementation:
 | G2h | 5.9 gRPC keyword | G1 | `src/probe/grpc_keyword.rs`, `tests/phase5_grpc_keyword.rs` |
 | G2i | 5.10 MQTT | G1 | `src/probe/mqtt.rs`, `tests/phase5_mqtt.rs` |
 | G2j | 5.11 RabbitMQ | G1 | `src/probe/rabbitmq.rs`, `tests/phase5_rabbitmq.rs` |
-| G2k | 5.12 Kafka producer | G1, Kafka toolchain decision | `src/probe/kafka_producer.rs`, `tests/phase5_kafka_producer.rs` |
+| G2k | 5.12 Kafka producer | G1 | `src/probe/kafka_producer.rs`, `tests/phase5_kafka_producer.rs` |
 | G2l | 5.13 RADIUS | G1 | `src/probe/radius.rs`, `tests/phase5_radius.rs` |
 | G2m | 5.14 SIP OPTIONS | G1 | `src/probe/sip_options.rs`, `tests/phase5_sip_options.rs` |
 | G2n | 5.15a WebSocket upgrade | G1 | `src/probe/websocket_upgrade.rs`, `tests/phase5_websocket_upgrade.rs` |
 | G2o | 5.15b Per-monitor proxies | G1 | `src/probe/proxy.rs`, `tests/phase5_proxy.rs` |
-| G3 | 5.16 CI and image qualification | G2 results and release feature decision | Shared CI entry point, image, feature documentation, acceptance tests. |
+| G3 | 5.16 CI and image qualification | G2 qualification results | Shared CI entry point, image, feature documentation, acceptance tests. |
 
 G2 branches start from the same merged G1, one owner per row. Wire shared
 files once in G1. Assign each G2 row its own fixture directory
@@ -206,6 +207,9 @@ Create the `src/probe/` shells listed above, `tests/phase5_common.rs` and
 fixture scripts. Add the common TLS certificate extraction adapter in
 `src/probe/tls.rs` if phase 1's helper needs to accept an already verified DER leaf.
 
+Set `rust-version = "1.95"` in `Cargo.toml` as part of this task. The image
+builder already uses Rust 1.99.1 and the main CI uses stable.
+
 **Interfaces (extends):** Add `Snmp(SnmpSpec)`, `Mysql(MysqlSpec)`,
 `Postgres(PostgresSpec)`, `SqlServer(SqlServerSpec)`, `Mongodb(MongodbSpec)`,
 `Redis(RedisSpec)`, `Smtp(SmtpSpec)`, `GrpcKeyword(GrpcKeywordSpec)`,
@@ -213,9 +217,9 @@ fixture scripts. Add the common TLS certificate extraction adapter in
 `KafkaProducer(KafkaProducerSpec)`, `Radius(RadiusSpec)`,
 `SipOptions(SipOptionsSpec)` and `WebSocketUpgrade(WebSocketUpgradeSpec)`.
 Bind their serialized names to design §8.2. Add optional `proxy` metadata
-to the common monitor configuration with default absence, and a
-proxy-aware dispatch branch for HTTP, keyword and JSON query. Store the
-proxy alongside `Kind` so it can configure the existing HTTP-family checks.
+to the common monitor configuration with default absence. Route only
+`http`, `keyword` and `json-query` through the proxy-aware dispatch branch.
+Store the proxy alongside `Kind` so it can configure those checks.
 
 Keep decoding and validating stored kinds with or without their Cargo
 feature. Dispatch and advertise only capabilities with a compiled and
@@ -228,8 +232,8 @@ The shared SQL read shape is `relation`, `column` and optional single
 `where_equal` column and scalar. Limit identifiers to simple ASCII names,
 quote each component per dialect, and bind the scalar. Match row presence
 in the probe, never return the row. For all drivers require accounts with
-only the specific rights exercised by the probe. Imports using raw query
-strings must be migrated explicitly to the supported read shape.
+only the specific rights exercised by the probe. Reject unsupported raw
+query imports with a field error that points to the parameterised read shape.
 
 - [ ] **Step 1: failing tests:** `phase5_secrets_are_sealed_and_write_only`,
   `foreign_config_is_404`, `shared_rejection_precedes_resolution`,
@@ -239,8 +243,9 @@ strings must be migrated explicitly to the supported read shape.
 - [ ] **Step 2:** confirm failures and type-check the feature combinations used by CI.
 - [ ] **Step 3:** wire model, form descriptors, sealed fields, validation,
   dispatcher and capability checks. Leave probe bodies to the assigned owners.
-- [ ] **Step 4:** pass common tests, check existing phase 1 kinds on the normal
-  paths, and build the minimal image and binary.
+- [ ] **Step 4:** pass common tests and check existing phase 1 kinds on the
+  normal paths. Build the minimal image and verify the locked binary build
+  with Rust 1.95.
 - [ ] **Step 5:** commit and open pull request G1.
 
 ### Task 5.2: SNMP
@@ -317,10 +322,10 @@ dedicated login granted `SELECT` on the configured relation. Enforce
 read-only access through database grants and the generated statement.
 
 - [ ] **Steps 1–5:** fail tests on invalid shape and fake TDS pre-login
-  stalling. On public CI x86-64 use upstream `mssql/server:2022-latest`
-  from the SQL Server vendor registry, pinned by digest. After approval
-  for Developer edition terms, use `ACCEPT_EULA`, `MSSQL_PID=Developer`,
-  and a generated `MSSQL_SA_PASSWORD` for bootstrap only. Use `sqlcmd`
+  stalling. In public CI tests on x86-64, use the approved SQL Server
+  Developer fixture `mssql/server:2022-latest` from the vendor registry,
+  pinned by digest. Set `ACCEPT_EULA=Y` and `MSSQL_PID=Developer`, and use
+  a generated `MSSQL_SA_PASSWORD` for bootstrap only. Use `sqlcmd`
   with a bounded `SELECT 1` readiness loop. Mount a runner-generated
   certificate, configure forced encryption and grant the probe login
   limited reads. Verify incorrect CA, wrong auth, bounded stall and a
@@ -330,10 +335,11 @@ read-only access through database grants and the generated statement.
 
 **Files:** `src/probe/mongodb.rs`, `tests/phase5_mongodb.rs`, MongoDB fixture.
 
-Use one explicit host/port (27017), database, authentication database,
-TLS and sealed SCRAM credentials. Use direct connection, a one-connection
-pool, bounded server selection and connect, polling monitoring mode and
-read retries disabled. `Up` after an authenticated `ping`, with optional
+Implement this probe behind `probe-mongodb`. Use one explicit host/port
+(27017), database, authentication database, TLS and sealed SCRAM credentials.
+Use direct connection, a one-connection pool, bounded server selection
+and connect, polling monitoring mode and read retries disabled. `Up` after
+an authenticated `ping`, with optional
 `find_one` on a named collection, one scalar equality filter and a minimal
 projection. Reject BSON operators in field names and accept scalar values
 only. Pass `max_time` for the find, within the remaining budget. No user
@@ -341,14 +347,15 @@ commands, aggregation or URI options. Expect a database or collection
 read role provisioned on the server.
 
 - [ ] **Steps 1–2:** fail malformed read shape, connection stall and
-  cancellation tests. Simulate a peer stalling after authentication and
-  a response stalling after the command reaches the peer.
+  `mongodb_connections_close_by_deadline` tests. Simulate a peer stalling
+  after authentication and a response stalling after the command reaches
+  the peer. Assert that the operation task stops and its sockets close by
+  the attempt deadline.
 - [ ] **Steps 3–4:** qualify a disposable client per attempt. Drive the
   operation in a scoped task with driver timeouts and reserve time for
-  `Client::shutdown().immediate(true)` on a cloned handle. Prove that the
-  operation task and its client sockets stop by the deadline on these
-  peers. A dropped future or server-side `max_time` alone is insufficient.
-  If the supported API cannot meet this, keep the kind unavailable and
+  `Client::shutdown().immediate(true)` on a cloned handle. Pass the
+  deadline test for both stall scenarios. If the supported API cannot
+  pass this check, keep the kind unavailable and
   report the blocker. Verify interoperable behaviour in CI with `mongo:8.0`,
   a fixture CA, SCRAM and one seeded collection. Run with auth and required
   TLS, bootstrap a temporary admin, grant the probe `read` on the fixture
@@ -412,7 +419,7 @@ the decoded message. Treat trailers, status details and output as private.
 
 **Files:** `src/probe/mqtt.rs`, `tests/phase5_mqtt.rs`.
 
-Use MQTT 3.1.1 TCP/TLS, optional sealed credentials, and optional exact
+Use MQTT 3.1.1 over TCP/TLS, optional sealed credentials, and optional exact
 topic and expected UTF-8 payload. For a connection check, `Up` requires
 successful CONNACK. For a topic check, use a unique clean-session client,
 subscribe at QoS 0, require successful SUBACK and match one bounded message
@@ -446,6 +453,10 @@ fixture virtual host.
 
 **Files:** `src/probe/kafka_producer.rs`, `tests/phase5_kafka_producer.rs`, Kafka fixture.
 
+Use `krafka` behind `probe-kafka-producer`. The feature may run in CI
+while qualification is in progress. Enable it in a published image only
+after `kafka_producer_stops_by_deadline` passes on the release revision.
+
 Use explicit bootstrap addresses, a pre-created monitoring topic and
 partition, TLS and optional sealed SCRAM credentials. Publish one small
 synthetic record of bounded size. `Up` requires `Acks::All` and an
@@ -458,8 +469,9 @@ sending. Prove that timeout does not leave reconnects or sends running.
 Require an ACL scoped to the dedicated topic and idempotent write when
 the broker requires it. Document a short topic retention period.
 
-- [ ] **Steps 1–5:** fake a stalled broker at metadata and produce stages,
-  and check attempt and cleanup deadlines. In public CI run
+- [ ] **Steps 1–5:** for `kafka_producer_stops_by_deadline`, fake a stalled
+  broker at metadata and produce stages and check that reconnects and sends
+  stop by the attempt deadline. In public CI run
   `apache/kafka:4.1.2` as one KRaft broker/controller, with an internal
   controller listener and a `SASL_SSL` SCRAM-SHA-256 client listener
   advertised to the runner through its mapped port. Use a generated CA
@@ -524,9 +536,8 @@ follow redirects or start a WebSocket message exchange.
 
 **Files:** `src/probe/proxy.rs`, `tests/phase5_proxy.rs`.
 
-Expose none, HTTP, HTTPS, SOCKS4/4a and SOCKS5/5h for HTTP, keyword and
-JSON query monitors, matching the HTTP-family integration of the reference
-proxy setting. Normalise the `socks` import alias to SOCKS5 with proxy DNS
+Expose none, HTTP, HTTPS, SOCKS4/4a and SOCKS5/5h for `http`, `keyword`
+and `json-query`. Normalise the `socks` import alias to SOCKS5 with proxy DNS
 (`socks5h`). Configure host, port and sealed auth separately. Allow HTTP
 Basic and SOCKS5 username/password. Reject credentials for SOCKS4/4a.
 Reject a configured proxy on unsupported kinds. Disable environment/system
@@ -582,27 +593,19 @@ services only for interoperability and backend access-control assertions.
   Inspect `file` and `readelf` for static linking (no interpreter or
   `DT_NEEDED`), inspect `cargo tree -e features` and check transitive licences
   and advisories. Smoke-test both roles in the non-root image.
-- [ ] **Step 3:** use the measured image/RSS and the design's 40 MB image
-  and 100 MB RAM targets to decide release features. Keep the optional
-  features off by default until the release selection is approved. Gate
-  further growth if a built-in dependency proves substantial. Document
-  capabilities by build, flags, TLS caveats and supported migration fields.
-- [ ] **Step 4:** rerun the released combination and sparse agent build.
+- [ ] **Step 3:** choose release features from the measured image size and
+  RSS, with the design's 40 MB and 100 MB targets. If the candidate image
+  exceeds 40 MB, publish two variants. The default contains the lightweight
+  probes and `full` adds the qualified optional probes. Both variants
+  exclude the SQL Server Developer fixture, and either can include Kafka
+  only after its shutdown-by-deadline test passes. Document capabilities
+  by build, flags, TLS caveats and supported migration fields.
+- [ ] **Step 4:** rerun each selected release build and the sparse agent build.
   Confirm each kind can be authored, assigned and exercised from its normal
   entry point, with public results constrained by the existing allow-list.
 - [ ] **Step 5:** commit and open pull request G3.
 
 ## Open decisions
 
-- Whether to support Rust 1.95 and above for the optional Kafka build, or
-  require the whole feature matrix to keep the repository's Rust 1.89 floor.
-- Which measured optional features the published image enables, including
-  whether built-in SIP, WebSocket or RADIUS need size gates after measurement.
-- Approval for the SQL Server Developer image terms in public CI. Keep the
-  SQL Server interoperability gate pending until the fixture can run.
 - Certificate expiry coverage for drivers that hide the peer leaf. Review
   each adapter against the same-session rule before publishing the flag.
-- Confirm the migration scope for arbitrary database queries, MQTT over
-  WebSocket or MQTT v5, and proxying non-HTTP kinds. The plan proposes the
-  bounded read form, MQTT 3.1.1 TCP/TLS and HTTP-family proxies. Keep the
-  affected import cases explicit until the behaviour is agreed.
