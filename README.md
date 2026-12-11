@@ -435,6 +435,10 @@ cargo test --test postgres -- --ignored
 
 ## Roadmap
 
+The next versions turn the tool into an all-in-one service: monitoring the
+way Uptime Kuma does, a web administration interface and professional status
+pages. See `docs/design/all-in-one.md` and the plans in `docs/plans/`.
+
 - Administration UI for incidents, maintenance and pages.
 - An API to manage tenants, probes and pages, with the configuration stored
   in the database (the configuration model is already separate from its
