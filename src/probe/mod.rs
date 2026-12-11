@@ -1,3 +1,5 @@
+pub mod dns;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Up,
