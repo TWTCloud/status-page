@@ -382,7 +382,7 @@ fingerprint, one notification per threshold of `tls_expiry_notify_days`
 
 **Files:** Modify `Dockerfile`, `.github/scripts/test-image.sh`,
 `.github/workflows/*.yml`, `README.md`; create `examples/compose.yaml`
-(service `status-page` + Litestream to S3-compatible storage),
+(one service `status-page`; no second process),
 `docs/migrating-from-uptime-kuma.md` (field mapping, JSONata → JSONPath
 examples).
 

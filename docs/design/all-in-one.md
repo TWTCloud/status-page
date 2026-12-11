@@ -83,7 +83,7 @@ roles; email subscriptions for page visitors (RSS and Atom are in).
  │ engine: one task per monitor of the built-in collector                  │
  │ ingestion of results from collectors (agents)                           │
  │ notification outbox, mailer, maintenance scheduler, retention           │
- │ SQLite (WAL) ── Litestream ──► S3-compatible storage                    │
+ │ SQLite (WAL) ── scheduled copy ──► S3-compatible storage (optional)     │
  └────────────────────────────────────────────────────────────────────────┘
         ▲ outbound HTTPS only (configuration long poll, result batches)
  status-page agent (shared collector run by the operator, or private
@@ -98,6 +98,18 @@ roles; email subscriptions for page visitors (RSS and Atom are in).
   rusqlite (bundled) with numbered embedded migrations, askama templates,
   htmx and small vanilla JavaScript modules, uPlot for charts, assets
   embedded in the binary; no JavaScript build chain.
+- **Dependency policy.** The goal is a light, fast, maintainable tool, not
+  Rust for its own sake:
+  - accepted: Rust crates, and C libraries compiled into the binary (SQLite
+    through rusqlite, a C client such as librdkafka when it is the reference
+    one), provided they are maintained and keep the static musl build;
+  - in the browser only: HTML, CSS, htmx, uPlot and small JavaScript modules
+    of our own, embedded in the binary;
+  - refused: any language runtime in the image (PHP, Node.js, Python, JVM),
+    a second process in the container, a JavaScript build chain;
+  - a monitor type whose dependency noticeably grows the binary sits behind
+    a Cargo feature; whether the published image enables it is decided on
+    measured size in phase 5.
 - **Settings file** (read before the database opens): `listen`, `data_dir`,
   `public_url`, `secret_key_file`, `trusted_proxies`, `mode`, `log_level`,
   SMTP settings (password from a file). Everything else is stored in the
@@ -226,7 +238,7 @@ hosted from the plan), deleted in batches.
 | `push` | Push | 1 | results posted to the API with a `push` token |
 | `group` | Group | 1 | see rule 10 |
 | `snmp` | SNMP | 5 | v1, v2c, v3 (auth and privacy); OID value with a condition |
-| `mysql`, `postgres`, `sqlserver`, `mongodb`, `redis` | MySQL/MariaDB, PostgreSQL, SQL Server, MongoDB, Redis | 5 | connect, authenticate, optional read-only query; pure-Rust drivers |
+| `mysql`, `postgres`, `sqlserver`, `mongodb`, `redis` | MySQL/MariaDB, PostgreSQL, SQL Server, MongoDB, Redis | 5 | connect, authenticate, optional read-only query; drivers per the dependency policy (section 5) |
 | `smtp` | SMTP | 5 | banner, optional STARTTLS and certificate |
 | `grpc-keyword` | gRPC(s) - Keyword | 5 | |
 | `mqtt`, `rabbitmq`, `kafka-producer` | MQTT, RabbitMQ, Kafka Producer | 5 | |
@@ -413,7 +425,12 @@ lengths, collectors).
   except platform ones carries `org_id`. Expected to serve a hosted instance
   of several thousand monitors; a PostgreSQL backend is not planned and
   would be decided on measurements.
-- Litestream to S3-compatible storage; `status-page backup <path>`.
+- Backups built in, no Litestream: `status-page backup <path>` (SQLite
+  online backup) and, when S3-compatible storage is configured, a copy of
+  the database taken on a schedule (default every hour), compressed and
+  uploaded, keeping a configurable number of copies (default 48), with
+  `status-page restore` to bring one back. Credentials come from files or
+  the environment, never from the database. Arrives in phase 3 with 1.0.
 - Secrets in the database sealed with AES-256-GCM (instance key from a
   file).
 - `/healthz`, structured logs without secrets or personal data, optional
@@ -427,7 +444,7 @@ lengths, collectors).
 |---|---|---|
 | 1 Engine | Data model with organisations, built-in collector, beat rules, phase 1 types, heartbeats and statistics, webhook and Discord, certificate expiry, push endpoint, import from a file | Headless monitoring |
 | 2 Administration | Accounts, organisations, roles, tokens, the API, the interface (organisation side), maintenances, mailer, more channels | Replaces Kuma for monitoring |
-| 3 Status pages | Pages, components, incidents, public JSON, skeleton, badges and widget, feeds, snapshot fallback | **1.0**, self-hosted |
+| 3 Status pages | Pages, components, incidents, public JSON, skeleton, badges and widget, feeds, snapshot fallback, scheduled copy of the database to S3 | **1.0**, self-hosted |
 | 4 Collectors | Agents, private and shared collectors, pairing, offline queue | Private networks |
 | 5 More monitors | SNMP, databases, SMTP, gRPC, MQTT, RabbitMQ, Kafka, RADIUS, SIP, WebSocket | Enterprise coverage |
 | 6 Hosted mode | Sign-up, plans and quotas, platform interface, shared collector policy, abuse handling, privacy tools, custom domains by CNAME (9.3) | Free hosted service |
