@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maintenances · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <aside class="rail" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span class="avatar" aria-hidden="true">A</span>
+        <span><strong>Atelier</strong><small>Changer d’organisation</small></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="maintenances.html" aria-current="page">Maintenances</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer"><a href="securite-compte.html">Sécurité du compte</a><a href="connexion.html">Se déconnecter</a></footer>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <span class="small muted">Atelier / Maintenances</span>
+        <div class="cluster"><a href="securite-compte.html">Mon compte</a>
+        <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></div>
+      </header>
+      <main id="contenu" class="main" tabindex="-1">
+        <header class="page-head">
+          <div><h1>Maintenances</h1><p>Planifiez les interventions pendant lesquelles les sondes passent en maintenance.</p></div>
+          <div class="cluster"><a class="btn primary" href="#planifier">+ Planifier</a></div>
+        </header>
+        <div class="stack-lg">
+          <section class="panel pad stack">
+            <div class="cluster spread"><h2>7–13 décembre 2026</h2><span class="muted small">Europe/Paris</span></div>
+            <dl class="calendar" aria-label="Semaine du 7 au 13 décembre 2026">
+          <dt>Lun.</dt><dd>7</dd>
+          <dt>Mar.</dt><dd>8</dd>
+          <dt>Mer.</dt><dd>9</dd>
+          <dt>Jeu.</dt><dd>10</dd>
+          <dt>Ven.</dt><dd>11 <span class="status maintenance">En cours</span></dd>
+          <dt>Sam.</dt><dd>12 <span class="status pending">Prévue</span></dd>
+          <dt>Dim.</dt><dd>13</dd>
+        </dl>
+            <ul class="list-detail">
+              <li><div><span class="status maintenance">En cours</span> <strong>Maintenance des services publics</strong><p class="muted small">Services publics · démarrage manuel à 13:45</p></div>
+              <button type="button" class="btn" data-feedback="maintenance-feedback" data-message="Maintenance terminée dans la maquette.">Terminer</button></li>
+              <li><div><span class="status pending">Prévue</span> <strong>Déploiement du site</strong><p class="muted small">Site vitrine · 12 décembre, 22:00–22:30</p></div></li>
+              <li><div><span class="status paused">Prête</span> <strong>Intervention sur le DNS</strong><p class="muted small">Résolution du domaine · démarrage manuel</p></div>
+              <button type="button" class="btn" data-feedback="maintenance-feedback" data-message="Maintenance démarrée dans la maquette.">Démarrer</button></li>
+            </ul>
+            <p class="callout" role="status" id="maintenance-feedback"></p>
+          </section>
+          <div class="columns">
+            <section class="panel pad stack" id="planifier"><h2>Planifier une maintenance</h2><form class="stack" method="post" data-demo="Maintenance enregistrée dans la maquette.">
+          <div class="form-grid">
+            <div class="field"><label for="maintenance-name">Nom de la maintenance</label>
+              <input id="maintenance-name" type="text" required placeholder="Mise à jour des services publics"></div>
+            <div class="field"><label for="maintenance-type">Planification</label>
+              <select id="maintenance-type" data-variants><option value="manual">Manuelle</option>
+                <option value="single">Une seule fois</option>
+                <option value="interval">Intervalle récurrent</option>
+                <option value="weekdays">Jours de la semaine</option>
+                <option value="monthdays">Jours du mois</option>
+                <option value="cron">Expression cron</option></select></div>
+            <div class="field"><label for="maintenance-zone">Fuseau horaire</label>
+              <select id="maintenance-zone"><option value="paris">Europe/Paris</option>
+                <option value="utc">UTC</option></select></div>
+            <div class="field"><label for="maintenance-target">Cible</label>
+              <select id="maintenance-target"><option value="site">Sonde · Site vitrine</option>
+                <option value="group">Groupe · Services publics</option></select></div>
+          </div>
+          <fieldset class="stack" data-when="manual">
+            <legend>Déclenchement manuel</legend>
+            <div class="form-grid"><p class="muted full">Démarrez ou terminez la maintenance depuis sa ligne dans le calendrier.</p></div>
+          </fieldset>
+          <fieldset class="stack" data-when="single interval">
+            <legend>Début</legend>
+            <div class="form-grid"><div class="field"><label for="starts">Date et heure de début</label><input id="starts" type="datetime-local"></div></div>
+          </fieldset>
+          <fieldset class="stack" data-when="interval">
+            <legend>Répétition</legend>
+            <div class="form-grid"><div class="field"><label for="every">Répéter tous les N jours</label>
+              <input id="every" type="number" value="7" min="1"></div></div>
+          </fieldset>
+          <fieldset class="stack" data-when="weekdays">
+            <legend>Jours de la semaine</legend>
+            <div class="form-grid"><label class="check"><input type="checkbox"> <span>Lundi</span></label><label class="check"><input type="checkbox"> <span>Mardi</span></label><label class="check"><input type="checkbox"> <span>Mercredi</span></label><label class="check"><input type="checkbox"> <span>Jeudi</span></label><label class="check"><input type="checkbox"> <span>Vendredi</span></label><label class="check"><input type="checkbox"> <span>Samedi</span></label><label class="check"><input type="checkbox"> <span>Dimanche</span></label></div>
+          </fieldset>
+          <fieldset class="stack" data-when="monthdays">
+            <legend>Jours du mois</legend>
+            <div class="form-grid"><div class="field"><label for="days">Jours du mois, séparés par des virgules</label>
+              <input id="days" type="text" placeholder="1, 15"></div></div>
+          </fieldset>
+          <fieldset class="stack" data-when="weekdays monthdays">
+            <legend>Heure locale</legend>
+            <div class="form-grid"><div class="field"><label for="start-time">Heure de début</label>
+              <input id="start-time" type="time" value="23:00"></div></div>
+          </fieldset>
+          <fieldset class="stack" data-when="cron">
+            <legend>Expression</legend>
+            <div class="form-grid"><div class="field"><label for="cron">Expression cron</label>
+              <input id="cron" type="text" placeholder="0 23 * * 5"></div></div>
+          </fieldset>
+          <fieldset class="stack" data-when="single interval weekdays monthdays cron">
+            <legend>Durée</legend>
+            <div class="form-grid"><div class="field"><label for="duration">Durée en minutes</label>
+              <input id="duration" type="number" value="30" min="1"></div></div>
+          </fieldset>
+          <button type="submit" class="btn primary">Enregistrer la maintenance</button>
+          <p class="callout" role="status"></p>
+        </form></section>
+            <section class="panel pad stack" id="maintenant"><h2>Maintenance immédiate</h2><form class="stack" method="post" data-demo="Maintenance immédiate démarrée dans la maquette.">
+          <div class="form-grid"><div class="field"><label for="now-target">Cible</label>
+            <select id="now-target"><option value="site">Site vitrine</option>
+              <option value="group">Services publics</option></select></div>
+          <div class="field"><label for="now-duration">Durée en minutes</label>
+            <input id="now-duration" type="number" value="15" min="1" required></div></div>
+          <button type="submit" class="btn primary">Démarrer maintenant</button><p class="callout" role="status"></p>
+        </form></section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

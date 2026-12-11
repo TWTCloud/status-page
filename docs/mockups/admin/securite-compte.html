@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mon compte · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="simple-shell">
+    <header class="topbar simple-top"><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></header>
+    <main id="contenu" class="main index" tabindex="-1">
+      <a class="back" href="sondes.html">← Revenir aux sondes</a>
+      <header class="page-head">
+        <div><h1>Mon compte</h1><p>camille@example.com · Adresse vérifiée</p></div>
+        <div class="cluster"><a class="btn" href="connexion.html">Se déconnecter</a></div>
+      </header>
+      <div class="columns">
+        <section class="panel pad stack"><div class="cluster spread"><h2>Vérification en deux étapes</h2><span class="status paused">Désactivée</span></div><form class="stack" method="post" data-demo="Étape suivante dans l’application : scanner la clé de configuration et confirmer avec un code à six chiffres.">
+        <p class="muted">Confirmez votre mot de passe avant d’associer une application d’authentification.</p>
+        <div class="field"><label for="confirm-password">Mot de passe actuel</label>
+          <input id="confirm-password" type="password" required autocomplete="current-password"></div>
+        <button type="submit" class="btn primary">Démarrer la configuration</button><p class="callout" role="status"></p>
+      </form></section>
+        <section class="panel pad stack"><h2>Préférences personnelles</h2><form class="stack" method="post" data-demo="Préférences enregistrées dans la maquette.">
+        <div class="form-grid"><div class="field"><label for="language">Langue</label>
+          <select id="language"><option value="fr">Français</option>
+            <option value="en">Anglais</option></select></div>
+        <div class="field"><label for="account-zone">Fuseau horaire</label>
+          <select id="account-zone"><option value="paris">Europe/Paris</option>
+            <option value="utc">UTC</option></select></div></div>
+        <button type="submit" class="btn primary">Enregistrer les préférences</button><p class="callout" role="status"></p>
+      </form></section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

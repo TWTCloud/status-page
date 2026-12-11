@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vérification en deux étapes · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="simple-shell">
+    <header class="topbar simple-top"><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></header>
+    <main id="contenu" class="auth-wrap" tabindex="-1">
+      <section class="panel auth-form stack">
+        <header class="stack"><h1>Vérification en deux étapes</h1><p class="muted">Saisissez le code à six chiffres de votre application d’authentification.</p></header>
+        <form class="stack" method="post" data-demo="" data-destination="organisations.html">
+          <div class="field"><label for="totp">Code de vérification</label>
+            <input id="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+          <button type="submit" class="btn primary">Vérifier le code</button>
+        </form>
+
+      <details class="inline-rule">
+        <summary>Utiliser un code de secours</summary>
+        <form class="stack" method="post" data-demo="" data-destination="organisations.html">
+        <div class="field"><label for="recovery">Code de secours</label>
+          <input id="recovery" type="text" required autocomplete="off"></div>
+        <button type="submit" class="btn primary">Vérifier le code de secours</button>
+      </form>
+      </details>
+      <a href="connexion.html">Retour à la connexion</a>
+      </section>
+      <aside class="auth-side" aria-label="Aperçu de la surveillance">
+        <div><h2>Surveillance des services</h2><p>Sondes, notifications et maintenances de votre organisation.</p></div>
+        <div class="beat-strip" role="img" aria-label="Exemple de battements de sondes"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="pending"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="down"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></div>
+      </aside>
+    </main>
+  </div>
+</body>
+</html>

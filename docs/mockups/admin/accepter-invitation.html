@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accepter une invitation · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="simple-shell">
+    <header class="topbar simple-top"><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></header>
+    <main id="contenu" class="auth-wrap" tabindex="-1">
+      <section class="panel auth-form stack">
+        <header class="stack"><h1>Accepter une invitation</h1><p class="muted">Saisissez l’adresse invitée et le code reçu par e-mail pour rejoindre l’organisation.</p></header>
+        <form class="stack" method="post" data-demo="" data-destination="organisations.html">
+          <div class="field"><label for="invite-email">Adresse invitée</label><input id="invite-email" type="email" required autocomplete="email"></div>
+          <div class="field"><label for="invite-code">Code d’invitation</label><input id="invite-code" type="text" required autocomplete="one-time-code"></div>
+          <div class="field"><label for="invite-password">Mot de passe pour un nouveau compte</label>
+            <input id="invite-password" type="password" aria-describedby="invite-password-aide" autocomplete="new-password"><small id="invite-password-aide">Si vous avez déjà un compte, connectez-vous avec l’adresse invitée.</small></div>
+          <button type="submit" class="btn primary">Accepter l’invitation</button>
+        </form>
+        <a href="connexion.html">Retour à la connexion</a>
+      </section>
+      <aside class="auth-side" aria-label="Aperçu de la surveillance">
+        <div><h2>Surveillance des services</h2><p>Sondes, notifications et maintenances de votre organisation.</p></div>
+        <div class="beat-strip" role="img" aria-label="Exemple de battements de sondes"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="pending"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="down"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></div>
+      </aside>
+    </main>
+  </div>
+</body>
+</html>

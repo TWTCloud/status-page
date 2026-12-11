@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Réglages de l’organisation · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <aside class="rail" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span class="avatar" aria-hidden="true">A</span>
+        <span><strong>Atelier</strong><small>Changer d’organisation</small></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html" aria-current="page">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer"><a href="securite-compte.html">Sécurité du compte</a><a href="connexion.html">Se déconnecter</a></footer>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <span class="small muted">Atelier / Réglages</span>
+        <div class="cluster"><a href="securite-compte.html">Mon compte</a>
+        <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></div>
+      </header>
+      <main id="contenu" class="main" tabindex="-1">
+        <header class="page-head">
+          <div><h1>Réglages de l’organisation</h1><p>Préférences communes de l’espace Atelier.</p></div>
+          <div class="cluster"></div>
+        </header>
+        <div class="stack-lg content-narrow">
+          <section class="panel pad stack"><h2>Préférences</h2><form class="stack" method="post" data-demo="Réglages enregistrés dans la maquette.">
+          <div class="form-grid">
+            <div class="field"><label for="org-name">Nom affiché</label><input id="org-name" type="text" value="Atelier" required></div>
+            <div class="field"><label for="org-slug">Identifiant d’URL</label><input id="org-slug" type="text" value="atelier" required></div>
+            <div class="field"><label for="org-zone">Fuseau suggéré pour les maintenances</label>
+              <select id="org-zone"><option value="paris">Europe/Paris</option>
+                <option value="utc">UTC</option></select></div>
+            <div class="field"><label for="org-channel">Canal par défaut des nouvelles sondes</label>
+              <select id="org-channel"><option value="mail">Courriel d’astreinte</option>
+                <option value="slack">Équipe exploitation · Slack</option>
+                <option value="none">Aucun</option></select></div>
+          </div>
+          <button type="submit" class="btn primary">Enregistrer les réglages</button><p class="callout" role="status"></p>
+        </form></section>
+          <section class="panel pad stack"><h2>Supprimer l’organisation</h2><details><summary>Afficher la confirmation de suppression</summary><form class="stack" method="post" data-demo="Suppression simulée. La maquette reste disponible.">
+          <p class="muted">La suppression efface les sondes, maintenances, canaux et jetons d’Atelier. Elle est réservée au propriétaire.</p>
+          <div class="field"><label for="confirm-org">Saisissez Atelier pour confirmer</label>
+            <input id="confirm-org" type="text" required pattern="Atelier"></div>
+          <button type="submit" class="btn danger">Supprimer Atelier</button><p class="callout" role="status"></p>
+        </form></details></section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

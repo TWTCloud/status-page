@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="simple-shell">
+    <header class="topbar simple-top"><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Administration</a>
+    <button class="btn compact" type="button" data-theme-toggle>Passer en mode sombre</button></header>
+    <main id="contenu" class="auth-wrap" tabindex="-1">
+      <section class="panel auth-form stack">
+        <header class="stack"><h1>Connexion</h1><p class="muted">Accédez à l’administration de vos organisations.</p></header>
+        <form class="stack" method="post" data-demo="" data-destination="double-authentification.html">
+          <div class="field"><label for="email">Adresse e-mail</label>
+            <input id="email" type="email" autocomplete="username" required placeholder="prenom@example.com"></div>
+          <div class="field"><label for="password">Mot de passe</label><input id="password" type="password" autocomplete="current-password" required></div>
+          <button type="submit" class="btn primary">Se connecter</button>
+        </form>
+        <p><a href="mot-de-passe-oublie.html">Mot de passe oublié ?</a></p>
+      </section>
+      <aside class="auth-side" aria-label="Aperçu de la surveillance">
+        <div><h2>Vous avez reçu une invitation ?</h2><p><a href="accepter-invitation.html">Accepter l’invitation</a> avec le code reçu par e-mail.</p></div>
+        <div class="beat-strip" role="img" aria-label="Exemple de battements de sondes"><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="pending"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="down"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span><span class="up"></span></div>
+      </aside>
+    </main>
+  </div>
+</body>
+</html>
