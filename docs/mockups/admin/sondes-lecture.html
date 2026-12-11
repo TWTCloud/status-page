@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sondes de Documentation · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Documentation</a></li>
+          <li aria-current="page">Sondes</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Documentation</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes-lecture.html" aria-current="page">Sondes</a>
+      </nav>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Sondes de Documentation</h1><p>Vous consultez cet espace avec le rôle Lecteur.</p></div>
+        <div class="cluster"><a class="btn" href="organisations.html">Changer d’organisation</a></div>
+      </header>
+      <section class="panel">
+        <header class="panel-head"><h2>Liste des sondes</h2></header>
+        <table class="data-table">
+          <caption class="sr-only">Sondes de Documentation</caption>
+          <thead><tr><th scope="col">Sonde</th><th scope="col">Type</th><th scope="col">État</th></tr></thead>
+          <tbody>
+            <tr><td>Site de documentation</td><td class="protocol">HTTP</td><td><span class="status up">Disponible</span></td></tr>
+            <tr><td>Domaine de documentation</td><td class="protocol">DNS</td><td><span class="status up">Disponible</span></td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
