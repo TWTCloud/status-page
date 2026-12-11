@@ -13,7 +13,7 @@ with monitors loaded from a JSON file until the phase 2 interface exists.
 **Architecture:** one tokio process. A registry owns one task per active
 monitor; each task probes, applies the beat rules, writes the heartbeat and
 the statistics through a single SQLite writer, and queues notifications in an
-outbox drained by its own task. axum serves health and push routes.
+outbox drained by its own task. axum serves `/healthz` and the first route of the API, the push endpoint.
 
 **Tech stack:** tokio, axum, reqwest (rustls, aws-lc-rs), hickory-resolver,
 surge-ping, serde_json_path, rusqlite (bundled) + rusqlite_migration,
@@ -103,7 +103,9 @@ the row `local` is created by the migration; agents come in phase 4),
 `heartbeat` (`uuid` unique, so that a beat delivered twice by an agent is stored once; index `(monitor_id, time)`), `stat_minutely`, `stat_hourly`,
 `stat_daily` (primary key `(monitor_id, timestamp)`; columns `up`, `down`,
 `maintenance`, `ping_avg`, `ping_min`, `ping_max`), `notification`,
-`notification_outbox`. Commands: `server`, `check-settings`, `migrate`,
+`notification_outbox`, `api_token` (`hash`, `name`, `scope`, `monitor_id`,
+`agent_id`, `expires_at`, `last_used_at`; phase 1 only issues `push`
+tokens, the other scopes come with phase 2). Commands: `server`, `check-settings`, `migrate`,
 `backup <path>` (SQLite online backup).
 
 - [ ] **Step 1: failing tests:** `settings_refuse_unknown_fields`;
@@ -139,7 +141,9 @@ pub fn seal(key: &Key, plain: &str) -> Vec<u8>;  pub fn open(key: &Key, sealed: 
 ```
 
 Type-specific fields follow the design's table; secrets (basic-auth
-password, secret headers, push token) are `Secret` and stored sealed.
+password, secret headers) are `Secret` and stored sealed. The token of a
+push monitor is given in the import file, stored only as a SHA-256 hash in
+`api_token` with the scope `push` bound to that monitor.
 `import <file>` reads `{"notifications": […], "monitors": […]}`, refuses a
 file readable by others, matches existing rows by unique `name` (update) or
 creates them, and prints counts only. `export` prints the same shape with
@@ -292,9 +296,11 @@ Before writing `stats.rs`, read Uptime Kuma's `server/uptime-calculator.js`
 **Files:** Create `src/engine/push.rs`, `src/engine/group.rs`; modify
 `src/http/mod.rs`.
 
-- Push: `GET` or `POST /api/push/v1/{monitor_id}` with
-  `Authorization: Bearer <token>`; optional query `status=up|down`,
-  `msg=` (≤ 200), `ping=` (ms). Constant-time token comparison; `401` for a
+- Push: `POST /api/v1/monitors/{id}/heartbeats` with
+  `Authorization: Bearer <token>` (scope `push` for this monitor) and the
+  JSON body `{"status": "up"|"down", "msg": "<≤ 200>", "ping_ms": <u32>}`
+  (every field optional, `status` defaults to `up`). Errors are
+  `application/problem+json`. The token is looked up by its hash; `401` for a
   wrong or missing token, `404` for an unknown or inactive monitor, `429`
   beyond one push per second per monitor. Each accepted push becomes a beat
   through `apply`. The monitor's task, instead of probing, records a DOWN
