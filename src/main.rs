@@ -3,6 +3,7 @@ use status_page::engine::{retention, Registry};
 use status_page::error::{Error, Result};
 use status_page::http::{router, AppState};
 use status_page::import;
+use status_page::notify::Worker;
 use status_page::settings::{load_settings, Settings};
 use status_page::store::{Store, StoreSink};
 use std::ffi::OsString;
@@ -11,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
+use tokio::sync::watch;
+use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 const USAGE: &str = "Usage: status-page <server|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
 
@@ -81,10 +84,11 @@ async fn main() -> ExitCode {
 }
 
 fn init_tracing(level: &str) {
-    tracing_subscriber::fmt()
-        .json()
-        .with_writer(std::io::stderr)
-        .with_max_level(level.parse::<tracing::Level>().expect("validated log level"))
+    let level = level.parse::<tracing::Level>().expect("validated log level");
+    // HTTP and TLS libraries can trace destinations and peer data.
+    tracing_subscriber::registry()
+        .with(Targets::new().with_target("status_page", level))
+        .with(tracing_subscriber::fmt::layer().json().with_writer(std::io::stderr))
         .init();
 }
 
@@ -108,21 +112,30 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             let monitors = store.local_monitors(&key).await?;
             let limits = store.engine_settings().await?;
             let sink = StoreSink::new(store.clone());
+            let deliveries = Worker::new(store.clone(), key.clone())?;
             let ctx = status_page::probe::ProbeCtx::new(key).map_err(|_| Error::Code("cannot initialize probes"))?;
             let registry = Arc::new(Registry::new(sink.clone(), limits.max_concurrent_checks, ctx));
             registry.start_all(monitors).await?;
             let cleanup = tokio::spawn(retention::run(sink, limits.keep_data_days));
+            let (stop_worker, requested) = watch::channel(false);
+            let worker = tokio::spawn(deliveries.run(requested));
+            let signal_worker = stop_worker.clone();
             tracing::info!("server started");
             let shutdown = async move {
                 tokio::select! {
                     _ = terminate.recv() => {}
                     _ = interrupt.recv() => {}
                 }
+                signal_worker.send_replace(true);
             };
             let app = router(AppState { store }).layer(axum::Extension(registry.clone()));
             let served = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
+            stop_worker.send_replace(true);
             cleanup.abort();
             registry.stop_all().await;
+            if worker.await.is_err() {
+                tracing::warn!("notification worker failed");
+            }
             served.map_err(|_| Error::Code("server failed"))?;
             tracing::info!("server stopped");
             Ok(())

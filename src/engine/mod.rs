@@ -1,4 +1,5 @@
 mod beat;
+pub(crate) mod cert;
 pub(crate) mod group;
 pub mod push;
 pub mod retention;

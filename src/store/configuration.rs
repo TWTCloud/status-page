@@ -84,11 +84,15 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
     let mut parents = Vec::new();
     for mut row in doc.monitors {
         let existing = previous.remove(&row.name);
-        let notifications = row
-            .notifications
-            .iter()
-            .map(|name| notification_id(scope, tx, name))
-            .collect::<Result<Vec<_>>>()?;
+        let notifications = match row.notifications.as_ref() {
+            Some(names) => names
+                .iter()
+                .map(|name| notification_id(scope, tx, name))
+                .collect::<Result<Vec<_>>>()?,
+            None => existing
+                .as_ref()
+                .map_or_else(Vec::new, |monitor| monitor.notifications.clone()),
+        };
         let parent = row.parent.take();
         let token = row.token.take();
         let monitor = row.into_monitor(scope, existing.as_ref(), location_id, notifications)?;

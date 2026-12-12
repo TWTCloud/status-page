@@ -1,0 +1,400 @@
+use super::*;
+use crate::engine::{Beat, Notify, Registry, Sink, Status};
+use crate::import::import;
+use crate::monitor::repo;
+use crate::probe::ProbeCtx;
+use crate::store::StoreSink;
+use axum::extract::Request;
+use axum::routing::post;
+use axum::Router;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+const SCOPE: OrgScope = OrgScope { org_id: 1 };
+const WHEN: i64 = 1_767_261_942; // 2026-01-01 10:05:42 UTC
+
+fn key() -> Key {
+    Key::from_bytes(&[5; 32])
+}
+
+fn event(time: i64, notify: Notify, status: Status) -> OutboxEvent {
+    OutboxEvent {
+        beat: Beat {
+            uuid: Uuid::new_v4(),
+            org_id: SCOPE.org_id,
+            monitor_id: 1,
+            time,
+            status,
+            msg: "check completed".into(),
+            ping_ms: None,
+            important: true,
+            duration_s: 303,
+            retries: 0,
+        },
+        notify,
+    }
+}
+
+fn assert_payloads(event: &OutboxEvent, expected_event: &str, expected_text: &str, days: Option<u16>) {
+    let name = "Example API";
+    let message = Message::new(name, event);
+    assert_eq!(message.text, expected_text);
+    let mut expected = json!({
+        "version": 1,
+        "event": expected_event,
+        "monitor": {"id": 1, "name": name},
+        "status": event.beat.status,
+        "msg": "check completed",
+        "time": WHEN,
+        "text": expected_text
+    });
+    if let Some(days) = days {
+        expected["days"] = json!(days);
+    }
+    let body = webhook::body(event, name, &message).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+    let discord = discord::body(&message.text).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&discord).unwrap(),
+        json!({"content": expected_text})
+    );
+}
+
+mod down {
+    use super::*;
+
+    #[test]
+    fn texts_match_exactly() {
+        assert_payloads(
+            &event(WHEN, Notify::Down, Status::Down),
+            "down",
+            "🔴 [Example API] is down: check completed (2026-01-01 10:05 UTC)",
+            None,
+        );
+    }
+}
+
+mod up {
+    use super::*;
+
+    #[test]
+    fn texts_match_exactly() {
+        let mut event = event(WHEN, Notify::Up, Status::Up);
+        for (seconds, duration) in [(303, "5m 03s"), (3900, "1h 05m"), (183_600, "2d 03h")] {
+            event.beat.duration_s = seconds;
+            let expected = format!("✅ [Example API] is up again after {duration} (2026-01-01 10:05 UTC)");
+            assert_payloads(&event, "up", &expected, None);
+        }
+    }
+}
+
+mod reminder {
+    use super::*;
+
+    #[test]
+    fn texts_match_exactly() {
+        assert_payloads(
+            &event(WHEN, Notify::Reminder { count: 4 }, Status::Down),
+            "reminder",
+            "🔴 [Example API] is still down after 4 checks: check completed",
+            None,
+        );
+    }
+}
+
+mod certificate {
+    use super::*;
+
+    #[test]
+    fn texts_match_exactly() {
+        let expires = WHEN + 7 * clock::DAY - 1;
+        assert_payloads(
+            &event(WHEN, Notify::Certificate { not_after: expires }, Status::Up),
+            "certificate",
+            "⚠️ [Example API] TLS certificate expires in 7 days (2026-01-08)",
+            Some(7),
+        );
+    }
+}
+
+struct Endpoint {
+    addr: SocketAddr,
+    task: JoinHandle<()>,
+}
+
+impl Endpoint {
+    async fn start(app: Router) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        Self {
+            addr: listener.local_addr().unwrap(),
+            task: tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr)
+    }
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn configure(store: &Store, url: &str, kind: &str) {
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let config = json!({
+        "notifications": [{"name": "Alerts", "type": kind, "url": url}],
+        "monitors": [{
+            "name": "Example API", "kind": {"type": "http", "spec": {"url": "https://example.com"}},
+            "notifications": ["Alerts"]
+        }]
+    });
+    write!(file, "{config}").unwrap();
+    import(store, &key(), file.path()).await.unwrap();
+}
+
+async fn queue(store: &Store, now: i64) {
+    let OutboxEvent { beat, notify } = event(now, Notify::Down, Status::Down);
+    StoreSink::new(store.clone()).record(beat, Some(notify)).await.unwrap();
+}
+
+async fn pending(store: &Store) -> Vec<(i64, u32)> {
+    store
+        .read(|conn| {
+            let mut query = conn
+                .prepare("SELECT next_attempt_at, attempts FROM notification_outbox WHERE org_id = ?1 ORDER BY id")?;
+            let rows = query.query_map([SCOPE.org_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+        .unwrap()
+}
+
+async fn last_outcome(store: &Store) -> (i64, String) {
+    store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT last_delivery_at, last_delivery_outcome FROM notification WHERE org_id = ?1 AND id = 1",
+                [SCOPE.org_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+async fn open(data: &Path) -> (Store, Worker) {
+    let store = Store::open(data).await.unwrap();
+    let worker = Worker::new(store.clone(), key()).unwrap();
+    (store, worker)
+}
+
+#[tokio::test]
+async fn outbox_survives_restart() {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let endpoint = Endpoint::start(Router::new().route(
+        "/hook",
+        post({
+            let requests = requests.clone();
+            move |request: Request| async move {
+                assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
+                let body = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({"content": "🔴 [Example API] is down: check completed (2026-01-01 10:05 UTC)"})
+                );
+                if requests.fetch_add(1, Ordering::SeqCst) == 0 {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::NO_CONTENT
+                }
+            }
+        }),
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let store = Store::open(&data).await.unwrap();
+    configure(&store, &endpoint.url("/hook"), "discord").await;
+    queue(&store, WHEN).await;
+    drop(store);
+
+    let (store, worker) = open(&data).await;
+    worker.deliver_due(|| WHEN).await.unwrap();
+    assert_eq!(pending(&store).await, [(WHEN + 60, 1)]);
+    assert_eq!(last_outcome(&store).await, (WHEN, "http_503".into()));
+    drop(worker);
+    drop(store);
+
+    let (store, worker) = open(&data).await;
+    worker.deliver_due(|| WHEN + 59).await.unwrap();
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    worker.deliver_due(|| WHEN + 60).await.unwrap();
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert!(pending(&store).await.is_empty());
+    assert_eq!(last_outcome(&store).await, (WHEN + 60, "sent".into()));
+}
+
+async fn advance(now: &mut i64, to: i64) {
+    // Resume for loopback I/O so Tokio cannot auto-advance an HTTP timeout.
+    time::pause();
+    let start = time::Instant::now();
+    time::advance(Duration::from_secs((to - *now) as u64)).await;
+    *now += start.elapsed().as_secs() as i64;
+    time::resume();
+}
+
+#[tokio::test]
+async fn backoff_then_drop_after_24h() {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let endpoint = Endpoint::start(Router::new().route(
+        "/hook",
+        post({
+            let requests = requests.clone();
+            move || async move {
+                requests.fetch_add(1, Ordering::SeqCst);
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        }),
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (store, worker) = open(&dir.path().join("data")).await;
+    configure(&store, &endpoint.url("/hook"), "webhook").await;
+    queue(&store, WHEN).await;
+
+    let mut now = WHEN;
+    let expiry = WHEN + clock::DAY;
+    let delays = [1, 2, 4, 8, 16, 32].into_iter().chain(std::iter::repeat(60));
+    for (attempt, minutes) in (1..).zip(delays) {
+        worker.deliver_due(|| now).await.unwrap();
+        let next = (now + minutes * 60).min(expiry);
+        assert_eq!(pending(&store).await, [(next, attempt)]);
+        advance(&mut now, next).await;
+        if now == expiry {
+            worker.deliver_due(|| now).await.unwrap();
+            assert!(pending(&store).await.is_empty());
+            assert_eq!(last_outcome(&store).await, (expiry, "expired".into()));
+            assert_eq!(requests.load(Ordering::SeqCst), attempt as usize);
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn retry_after_controls_429_and_other_4xx_are_terminal() {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let endpoint = Endpoint::start(Router::new().route(
+        "/hook",
+        post({
+            let requests = requests.clone();
+            move || async move {
+                match requests.fetch_add(1, Ordering::SeqCst) {
+                    0 => (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "120")]),
+                    1 => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        [(header::RETRY_AFTER, "Thu, 01 Jan 2026 10:10:00 GMT")],
+                    ),
+                    _ => (StatusCode::GONE, [(header::RETRY_AFTER, "60")]),
+                }
+            }
+        }),
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (store, worker) = open(&dir.path().join("data")).await;
+    configure(&store, &endpoint.url("/hook"), "webhook").await;
+    queue(&store, WHEN).await;
+
+    worker.deliver_due(|| WHEN).await.unwrap();
+    assert_eq!(pending(&store).await, [(WHEN + 120, 1)]);
+    worker.deliver_due(|| WHEN + 119).await.unwrap();
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    worker.deliver_due(|| WHEN + 120).await.unwrap();
+    let date = clock::parse_stamp("2026-01-01T10:10:00Z").unwrap();
+    assert_eq!(pending(&store).await, [(date, 2)]);
+    worker.deliver_due(|| date).await.unwrap();
+    assert!(pending(&store).await.is_empty());
+    assert_eq!(last_outcome(&store).await, (date, "http_410".into()));
+}
+
+#[tokio::test]
+async fn transport_errors_retry() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let reject = tokio::spawn(async move {
+        // Close before sending any HTTP response to force a reqwest transport error.
+        drop(listener.accept().await.unwrap());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (store, worker) = open(&dir.path().join("data")).await;
+    let marker = "fixture-secret";
+    let url = format!("http://{addr}/hook?key={marker}");
+    configure(&store, &url, "webhook").await;
+    queue(&store, WHEN).await;
+    worker.deliver_due(|| WHEN).await.unwrap();
+    reject.await.unwrap();
+
+    let outcome = last_outcome(&store).await;
+    assert!(!outcome.1.contains(&url) && !outcome.1.contains(marker));
+    assert_eq!(outcome, (WHEN, "network_error".into()));
+    assert_eq!(pending(&store).await, [(WHEN + 60, 1)]);
+}
+
+#[tokio::test]
+async fn slow_channel_does_not_delay_checks() {
+    let (entered, mut in_flight) = oneshot::channel();
+    let entered = Arc::new(std::sync::Mutex::new(Some(entered)));
+    let endpoint = Endpoint::start(Router::new().route(
+        "/hook",
+        post(move || {
+            let entered = entered.clone();
+            async move {
+                entered.lock().unwrap().take().unwrap().send(()).unwrap();
+                std::future::pending::<StatusCode>().await
+            }
+        }),
+    ))
+    .await;
+    let checked = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (store, worker) = open(&dir.path().join("data")).await;
+    configure(&store, &endpoint.url("/hook"), "webhook").await;
+    let started = clock::now();
+    queue(&store, started).await;
+    let (stop, stop_rx) = watch::channel(false);
+    let task = tokio::spawn(worker.run(stop_rx));
+    time::timeout(Duration::from_secs(2), &mut in_flight)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut monitor = repo::list(&SCOPE, &store, &key()).await.unwrap().remove(0);
+    let addr = checked.local_addr().unwrap();
+    monitor.kind = crate::monitor::Kind::Port(crate::monitor::PortSpec {
+        host: addr.ip().to_string(),
+        port: addr.port(),
+        tls: false,
+    });
+    let registry = Registry::new(StoreSink::new(store.clone()), 1, ProbeCtx::new(key()).unwrap());
+    registry.start(monitor).await.unwrap();
+    time::timeout(Duration::from_secs(2), checked.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    registry.stop_all().await;
+    // The request is still in flight. Shutdown leaves the row for the next process.
+    stop.send_replace(true);
+    time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
+    assert!(pending(&store).await.contains(&(started, 0)));
+}

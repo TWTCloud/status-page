@@ -343,7 +343,7 @@ async fn online_backup_contains_committed_wal_data() {
     restore(
         &target,
         key_file.path(),
-        1,
+        Store::SCHEMA_VERSION,
         RestoreSource::Object {
             storage: &storage,
             key: &key_name,
@@ -533,7 +533,7 @@ async fn restore_failure_preserves_database() {
             path: file,
             sha256: &hash,
         };
-        let failure = restore(&data, key, 1, source).await.unwrap_err();
+        let failure = restore(&data, key, Store::SCHEMA_VERSION, source).await.unwrap_err();
         assert!(failure.to_string().contains(error), "{failure}");
         assert_eq!(fs::read(&db).unwrap(), before);
     }
@@ -542,21 +542,25 @@ async fn restore_failure_preserves_database() {
         sha256: &checksum,
     };
     let server = lock_database(&data).unwrap();
-    assert!(restore(&data, original_key.path(), 1, valid_source())
-        .await
-        .unwrap_err()
-        .to_string()
-        .contains("in use"));
+    assert!(
+        restore(&data, original_key.path(), Store::SCHEMA_VERSION, valid_source())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("in use")
+    );
     drop(server);
     let writer = Connection::open(&db).unwrap();
     writer
         .execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; INSERT INTO setting VALUES ('held', 'uncommitted');")
         .unwrap();
-    assert!(restore(&data, original_key.path(), 1, valid_source())
-        .await
-        .unwrap_err()
-        .to_string()
-        .contains("in use"));
+    assert!(
+        restore(&data, original_key.path(), Store::SCHEMA_VERSION, valid_source())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("in use")
+    );
     drop(writer);
     assert_eq!(value(&db), "preserve me");
     assert!(!fs::read_dir(&data).unwrap().any(|entry| entry
@@ -599,7 +603,7 @@ async fn restored_secrets_open_with_original_key() {
     let report = restore(
         &data,
         key_file.path(),
-        1,
+        Store::SCHEMA_VERSION,
         RestoreSource::Object {
             storage: &storage,
             key: &key_name,
@@ -618,7 +622,7 @@ async fn restored_secrets_open_with_original_key() {
     let rollback = restore(
         &data,
         key_file.path(),
-        1,
+        Store::SCHEMA_VERSION,
         RestoreSource::File {
             path: &previous,
             sha256: &safety_checksum,
@@ -632,7 +636,7 @@ async fn restored_secrets_open_with_original_key() {
     restore(
         &data,
         key_file.path(),
-        1,
+        Store::SCHEMA_VERSION,
         RestoreSource::Object {
             storage: &storage,
             key: &key_name,

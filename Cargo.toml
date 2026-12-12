@@ -20,6 +20,7 @@ chrono-tz = { version = "0.10", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio"] }
 http = { version = "1", default-features = false, features = ["std"] }
+httpdate = { version = "1", default-features = false }
 ipnet = { version = "2", default-features = false, features = ["serde", "std"] }
 libc = { version = "0.2", default-features = false }
 memchr = { version = "2", default-features = false }

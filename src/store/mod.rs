@@ -13,10 +13,12 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 pub(crate) mod configuration;
 mod engine;
 pub(crate) mod monitors;
+mod outbox;
 pub mod pages;
 mod push;
 
 pub use engine::{EngineSettings, OutboxEvent, StoreSink};
+pub(crate) use outbox::PendingDelivery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgScope {
@@ -32,9 +34,9 @@ impl OrgScope {
 }
 
 const BOOTSTRAP: &str = include_str!("migrations/0001_init.sql");
+const CERT_NOTICE: &str = include_str!("migrations/0002_cert_notice.sql");
 const ADMINISTRATION: &str = include_str!("migrations/0003_administration.sql");
-// Add 0003 here after Phase 1 G4 supplies the real 0002 in main.
-const MIGRATION_STEPS: &[M<'_>] = &[M::up(BOOTSTRAP)];
+const MIGRATION_STEPS: &[M<'_>] = &[M::up(BOOTSTRAP), M::up(CERT_NOTICE), M::up(ADMINISTRATION)];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
 
@@ -53,24 +55,23 @@ struct ReadPool {
 }
 
 impl Store {
+    pub const SCHEMA_VERSION: u32 = MIGRATION_STEPS.len() as u32;
+
     pub async fn open(data_dir: &Path) -> Result<Self> {
-        let data_dir = data_dir.to_owned();
-        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir, MIGRATION_STEPS))
-            .await
-            .or_code("database startup task failed")?
+        Self::open_with_migrations(data_dir, MIGRATION_STEPS).await
     }
 
-    /// Exercise the normal migration and snapshot machinery on a disposable database.
-    /// The caller supplies the Phase 1 certificate notice schema for migration 0002.
+    /// Create a Phase 1 database fixture at the boundary before administration.
     #[doc(hidden)]
-    pub async fn open_administration_fixture(data_dir: &Path, certificate_schema: &'static str) -> Result<Self> {
+    pub async fn open_phase_one_fixture(data_dir: &Path) -> Result<Self> {
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..2]).await
+    }
+
+    async fn open_with_migrations(data_dir: &Path, steps: &'static [M<'static>]) -> Result<Self> {
         let data_dir = data_dir.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let steps = [M::up(BOOTSTRAP), M::up(certificate_schema), M::up(ADMINISTRATION)];
-            Self::open_blocking(&data_dir, &steps)
-        })
-        .await
-        .or_code("database startup task failed")?
+        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir, steps))
+            .await
+            .or_code("database startup task failed")?
     }
 
     fn open_blocking(data_dir: &Path, steps: &[M<'_>]) -> Result<Self> {

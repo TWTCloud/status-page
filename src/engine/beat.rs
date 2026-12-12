@@ -57,6 +57,7 @@ pub enum Notify {
     Down,
     Up,
     Reminder { count: u32 },
+    Certificate { not_after: i64 },
 }
 
 /// Apply the beat rules without IO. The caller assigns a UUID before recording the beat.

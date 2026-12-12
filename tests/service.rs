@@ -56,7 +56,7 @@ async fn migrations_apply_on_empty_db_and_twice_is_a_no_op() {
                 )?;
                 assert_eq!(
                     (mode.as_str(), foreign_keys, version, organizations, locations),
-                    ("wal", 1, 1, 1, 1)
+                    ("wal", 1, 3, 1, 1)
                 );
                 Ok(())
             })
@@ -194,4 +194,144 @@ async fn backup_produces_a_readable_copy() {
         })
         .unwrap();
     assert_eq!(value, "ready");
+}
+
+#[tokio::test]
+async fn delivery_error_never_contains_the_url() {
+    use axum::{routing::post, Router};
+    use status_page::crypto::Key;
+    use status_page::engine::{Beat, Notify, Sink, Status};
+    use status_page::import::import;
+    use status_page::monitor::repo;
+    use status_page::store::StoreSink;
+    use std::os::unix::fs::OpenOptionsExt;
+    use tokio::net::TcpListener;
+
+    let response_marker = "fixture-response-body";
+    let token_marker = "fixture-route-token";
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_url = format!("http://{}/hook?key={token_marker}", listener.local_addr().unwrap());
+    let remote = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route(
+                "/hook",
+                post(move || async move { (StatusCode::BAD_REQUEST, response_marker) }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let network_url = format!("http://{}/hook?key={token_marker}", listener.local_addr().unwrap());
+    let reject = tokio::spawn(async move {
+        drop(listener.accept().await.unwrap());
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let store = Store::open(&data).await.unwrap();
+    let mut config = settings(&data);
+    config["listen"] = json!("127.0.0.1:0");
+    config["log_level"] = json!("trace");
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, config.to_string()).unwrap();
+    let key_bytes = [13; 32];
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(data.join("key"))
+        .unwrap()
+        .write_all(&key_bytes)
+        .unwrap();
+
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let input = json!({
+        "notifications": [
+            {"name": "HTTP", "type": "webhook", "url": http_url},
+            {"name": "Network", "type": "webhook", "url": network_url}
+        ],
+        "monitors": [
+            {"name": "Example Group", "kind": {"type": "group"}, "notifications": ["HTTP", "Network"]}
+        ]
+    });
+    write!(file, "{input}").unwrap();
+    import(&store, &Key::from_bytes(&key_bytes), file.path()).await.unwrap();
+    let scope = store.organization("default").await.unwrap();
+    StoreSink::new(store.clone())
+        .record(
+            Beat {
+                uuid: uuid::Uuid::new_v4(),
+                org_id: scope.org_id,
+                monitor_id: 1,
+                time: status_page::clock::now(),
+                status: Status::Down,
+                msg: "check completed".into(),
+                ping_ms: None,
+                important: true,
+                duration_s: 0,
+                retries: 0,
+            },
+            Some(Notify::Down),
+        )
+        .await
+        .unwrap();
+    repo::set_active(&scope, &store, 1, false).await.unwrap();
+
+    let logs = tempfile::NamedTempFile::new().unwrap();
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_status-page"))
+            .arg("server")
+            .arg("--settings")
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(logs.reopen().unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let outcomes = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let outcomes = store
+                .read(move |conn| {
+                    let mut query =
+                        conn.prepare("SELECT last_delivery_outcome FROM notification WHERE org_id = ?1 ORDER BY id")?;
+                    let rows = query.query_map([scope.org_id], |r| r.get::<_, Option<String>>(0))?;
+                    Ok(rows.collect::<rusqlite::Result<Option<Vec<_>>>>()?)
+                })
+                .await
+                .unwrap();
+            if let Some(outcomes) = outcomes {
+                break outcomes;
+            }
+            assert!(server.0.try_wait().unwrap().is_none(), "server exited during delivery");
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(outcomes, ["http_400", "network_error"]);
+
+    assert!(Command::new("kill")
+        .args(["-TERM", &server.0.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(status) = server.0.try_wait().unwrap() {
+                assert!(status.success(), "{status}");
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    reject.await.unwrap();
+    remote.abort();
+    let logs = std::fs::read_to_string(logs.path()).unwrap();
+    assert!(logs.contains("server stopped"));
+    for secret in [&http_url, &network_url, token_marker, response_marker] {
+        assert!(!logs.contains(secret));
+    }
 }

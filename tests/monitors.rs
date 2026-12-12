@@ -336,6 +336,61 @@ async fn repo_is_scoped_to_one_organisation() {
 }
 
 #[tokio::test]
+async fn default_only_attaches_to_new_monitors() {
+    let f = Fixture::new().await;
+    f.apply(json!({
+        "monitors": [{"name": "Existing", "kind": {"type": "group"}}]
+    }))
+    .await
+    .unwrap();
+    f.apply(json!({
+        "organization": "other",
+        "notifications": [{
+            "name": "Other", "type": "discord", "default": true, "url": "https://example.net/hook"
+        }]
+    }))
+    .await
+    .unwrap();
+    f.apply(json!({
+        "notifications": [
+            {"name": "Default", "type": "webhook", "default": true, "url": "https://example.com/hook"},
+            {"name": "Optional", "type": "discord", "url": "https://example.org/hook"}
+        ],
+        "monitors": [
+            {"name": "Existing", "kind": {"type": "group"}},
+            {"name": "Imported", "kind": {"type": "group"}, "notifications": ["Default", "Optional"]},
+            {"name": "Implicit", "kind": {"type": "group"}}
+        ]
+    }))
+    .await
+    .unwrap();
+    f.apply(json!({
+        "monitors": [{"name": "Implicit", "kind": {"type": "group"}}]
+    }))
+    .await
+    .unwrap();
+    let scope = f.scope("default").await;
+    let document = export(&scope, &f.store, &f.key).await.unwrap();
+    let monitors = document["monitors"].as_array().unwrap();
+    assert_eq!(monitors[0]["notifications"], json!([]));
+    assert_eq!(monitors[1]["notifications"], json!(["Default"]));
+    assert_eq!(monitors[2]["notifications"], json!(["Default", "Optional"]));
+
+    let row = repo::create(&scope, &f.store, &f.key, monitor(scope.org_id, "New", Kind::Group))
+        .await
+        .unwrap();
+    assert_eq!(row.notifications.len(), 1);
+    let mut row = row;
+    row.notifications.clear();
+    let saved = repo::update(&scope, &f.store, &f.key, row).await.unwrap();
+    assert!(saved.notifications.is_empty());
+    assert_eq!(
+        export(&scope, &f.store, &f.key).await.unwrap()["monitors"][3]["notifications"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn references_stay_inside_the_organisation() {
     let f = Fixture::new().await;
     f.apply(json!({"organization": "team-a"})).await.unwrap();

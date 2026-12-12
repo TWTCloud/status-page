@@ -22,25 +22,14 @@ pub struct ProbeCtx {
 
 impl ProbeCtx {
     pub fn new(key: Key) -> Result<Self, reqwest::Error> {
-        fn client(config: rustls::ClientConfig) -> Result<reqwest::Client, reqwest::Error> {
-            reqwest::Client::builder()
-                .tls_backend_preconfigured(config)
-                .redirect(reqwest::redirect::Policy::none())
-                .referer(false)
-                .no_proxy()
-                .retry(reqwest::retry::never())
-                .build()
-                .map_err(reqwest::Error::without_url)
-        }
-
         let verified = tls::client_config(false);
         let unverified = tls::client_config(true);
-        let no_redirect_client = client(verified.clone())?;
+        let no_redirect_client = restricted_client(verified.clone())?;
         Ok(Self {
             client: no_redirect_client.clone(),
             no_redirect_client,
             key,
-            unverified_client: client(unverified.clone())?,
+            unverified_client: restricted_client(unverified.clone())?,
             certificates: tls::CertificateProbe::new(verified, unverified),
         })
     }
@@ -55,6 +44,17 @@ impl ProbeCtx {
             certificates: self.certificates.for_monitor(),
         }
     }
+}
+
+pub(crate) fn restricted_client(config: rustls::ClientConfig) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(config)
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .build()
+        .map_err(reqwest::Error::without_url)
 }
 
 /// The additional content check to run after an accepted HTTP status.
