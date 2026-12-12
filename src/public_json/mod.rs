@@ -1,8 +1,12 @@
 //! Public read ports and wire types shared by JSON, feeds, badges and snapshots.
 
 mod dto;
+pub(crate) mod history;
+mod http;
+pub(crate) mod policy;
 
 pub use dto::*;
+pub use http::{error_response, representation, router, CachePolicy, IngressError, PublicIngress, PublicRequest};
 
 use crate::error::Result;
 use async_trait::async_trait;
