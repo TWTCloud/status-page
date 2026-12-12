@@ -892,7 +892,14 @@ async fn monitor_roles_references_and_replays_stay_in_scope() {
         .json(Method::POST, &format!("{API}/{}/pause", foreign.id + 1), Value::Null)
         .await;
     assert_eq!(foreign_pause.status(), StatusCode::NOT_FOUND);
-    assert_eq!(body_text(foreign_pause).await, body_text(unknown).await);
+    let unknown = body_text(unknown).await;
+    assert_eq!(body_text(foreign_pause).await, unknown);
+    let malformed = fixture
+        .json(Method::POST, &format!("{API}/invalid/pause"), Value::Null)
+        .await;
+    assert_eq!(malformed.status(), StatusCode::NOT_FOUND);
+    assert_eq!(malformed.headers()[header::CONTENT_TYPE], "application/problem+json");
+    assert_eq!(body_text(malformed).await, unknown);
     let cmd = json!({"name": "New", "kind": {"type": "push"}, "parent": foreign.id});
     assert_eq!(
         fixture.json(Method::POST, API, cmd).await.status(),
@@ -965,8 +972,22 @@ async fn browser_fixture() -> (String, Fixture, BrowserServer) {
 }
 
 async fn check_browser_forms(browser: &webdriver::Browser) {
-    let (origin, _fixture, _server) = browser_fixture().await;
+    let (origin, fixture, _server) = browser_fixture().await;
+    create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let alternate = create_monitor(&fixture.store, DEFAULT, "Alternate website", http_kind()).await;
     browser.visit(&format!("{origin}/fixture/sign-in")).await;
+    browser
+        .eval(
+            "const rows = document.querySelectorAll('[data-preview-link]');
+         rows[1].click();",
+        )
+        .await;
+    browser.until("document.querySelector('#preview-name')?.textContent === 'Alternate website' && location.search.includes('preview=')").await;
+    let removed = fixture
+        .json(Method::DELETE, &format!("{API}/{}", alternate.id), Value::Null)
+        .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    browser.until("document.querySelector('#preview-name')?.textContent === 'Website' && !location.search.includes('preview=')").await;
     browser.visit(&format!("{origin}{WEB}/new")).await;
     assert_eq!(browser.eval("return document.documentElement.lang;").await, "fr");
     browser

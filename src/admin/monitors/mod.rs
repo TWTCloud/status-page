@@ -12,7 +12,8 @@ use crate::error::{invalid, Error};
 use crate::monitor::{validate, Kind};
 use crate::store::monitor_administration::{self as repo, Command};
 use axum::body::Bytes;
-use axum::extract::{FromRequest, OriginalUri, Path, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, Request, State};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
@@ -217,7 +218,7 @@ async fn list(State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri)
     Ok(Json(json!({"items": page.items, "total": page.matching, "next_cursor": next})))
 }
 
-async fn detail(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>) -> Result<Json<Value>, ApiProblem> {
+async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId) -> Result<Json<Value>, ApiProblem> {
     let actor = org.actor();
     repo::exists(&state.store, actor.scope(), id).await?;
     actor.require(Permission::Read)?;
@@ -237,7 +238,7 @@ struct HeartbeatQuery {
 }
 
 async fn heartbeats(
-    State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, OriginalUri(uri): OriginalUri,
+    State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, OriginalUri(uri): OriginalUri,
 ) -> Result<Json<Value>, ApiProblem> {
     let actor = org.actor();
     let scope = actor.scope();
@@ -272,7 +273,7 @@ impl StatsQuery {
 }
 
 async fn stats(
-    State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, OriginalUri(uri): OriginalUri,
+    State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, OriginalUri(uri): OriginalUri,
 ) -> Result<Json<repo::Report>, ApiProblem> {
     let actor = org.actor();
     let scope = actor.scope();
@@ -317,6 +318,24 @@ fn events(
     let mut response = Sse::new(updates).into_response();
     response.headers_mut().insert("x-accel-buffering", "no".parse().unwrap());
     Ok(response)
+}
+
+struct MonitorId(i64);
+
+#[derive(Deserialize)]
+struct MonitorPath {
+    id: i64,
+}
+
+impl FromRequestParts<AdminState> for MonitorId {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiProblem> {
+        Path::<MonitorPath>::from_request_parts(parts, state)
+            .await
+            .map(|Path(path)| Self(path.id))
+            .map_err(|_| ApiProblem::not_found())
+    }
 }
 
 struct ApiBody {
@@ -419,25 +438,25 @@ async fn create(State(state): State<AdminState>, org: OrgRequest, input: ApiBody
     api_command(&state, &org, input, op).await
 }
 
-async fn update(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, input: ApiBody) -> Result<Response, ApiProblem> {
+async fn update(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, input: ApiBody) -> Result<Response, ApiProblem> {
     let op = Command::Save { id: Some(id), input: input.decode::<Box<MonitorInput>>()? };
     api_command(&state, &org, input, op).await
 }
 
-async fn remove(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, input: ApiBody) -> Result<Response, ApiProblem> {
+async fn remove(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, input: ApiBody) -> Result<Response, ApiProblem> {
     api_command(&state, &org, input, Command::Delete { id }).await
 }
 
-async fn clone_monitor(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, input: ApiBody) -> Result<Response, ApiProblem> {
+async fn clone_monitor(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, input: ApiBody) -> Result<Response, ApiProblem> {
     let op = Command::Clone { id, input: input.decode::<CloneInput>()? };
     api_command(&state, &org, input, op).await
 }
 
-async fn pause(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, input: ApiBody) -> Result<Response, ApiProblem> {
+async fn pause(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, input: ApiBody) -> Result<Response, ApiProblem> {
     api_command(&state, &org, input, active_command(vec![id], false)?).await
 }
 
-async fn resume(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, input: ApiBody) -> Result<Response, ApiProblem> {
+async fn resume(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, input: ApiBody) -> Result<Response, ApiProblem> {
     api_command(&state, &org, input, active_command(vec![id], true)?).await
 }
 
@@ -495,7 +514,7 @@ async fn run_test(
     })
 }
 
-async fn test_now(State(state): State<AdminState>, org: OrgRequest, Path(id): Path<i64>, input: ApiBody) -> Result<Json<TestProbe>, ApiProblem> {
+async fn test_now(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, input: ApiBody) -> Result<Json<TestProbe>, ApiProblem> {
     let actor = org.actor();
     Ok(Json(run_test(&state, actor, id, input.idempotency(actor)?).await?))
 }

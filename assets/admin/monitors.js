@@ -85,6 +85,7 @@
     refreshing = true;
     waiting = false;
     htmx.ajax("GET", location.pathname + location.search, {
+      source: dashboard,
       target: dashboard,
       select: "#monitor-dashboard",
       swap: "outerHTML show:none",
@@ -92,6 +93,8 @@
       if (focusedPreview && document.activeElement === document.body) {
         document.querySelector("#preview-name")?.focus({ preventScroll: true });
       }
+    }).catch(() => {
+      // The response handler can schedule a replacement after a deleted preview.
     }).finally(() => {
       refreshing = false;
       if (waiting) refresh();
@@ -128,6 +131,14 @@
   document.addEventListener("focusout", () => queueMicrotask(refresh));
   document.addEventListener("htmx:beforeRequest", (event) => {
     if (event.detail.elt.matches("[data-preview-link]")) moveFocus = true;
+  });
+  document.addEventListener("htmx:responseError", (event) => {
+    if (!refreshing || event.detail.xhr.status !== 404 || !event.detail.elt.matches("[data-monitor-dashboard]")) return;
+    const url = new URL(location.href);
+    if (!url.searchParams.has("preview")) return;
+    url.searchParams.delete("preview");
+    history.replaceState(history.state, "", url);
+    waiting = true;
   });
   document.addEventListener("htmx:beforeSwap", (event) => {
     if (event.detail.target?.id === "monitor-test-result" && event.detail.xhr.status === 429) {

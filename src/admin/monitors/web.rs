@@ -3,7 +3,7 @@ mod form;
 
 use super::model::{clone_configuration, parse_kind, Filters, Health, MonitorType, Period};
 use super::{
-    active_command, command, events, query, run_test, AdminState, ApiProblem, ListQuery, OrgRequest, Permission,
+    active_command, command, events, query, run_test, AdminState, ApiProblem, ListQuery, MonitorId, OrgRequest, Permission,
     StatsQuery,
 };
 use crate::error::Error;
@@ -11,7 +11,7 @@ use crate::http::admin::{Actor, AppShell, BrowserForm, Locale, NavigationLink, S
 use crate::store::monitor_administration::{self as repo, Command};
 use askama::Template;
 use axum::body::to_bytes;
-use axum::extract::{OriginalUri, Path, State};
+use axum::extract::{OriginalUri, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -525,7 +525,7 @@ struct DetailQuery {
 }
 
 async fn detail(
-    State(state): State<AdminState>, org: OrgRequest, Path((_, id)): Path<(String, i64)>, OriginalUri(uri): OriginalUri,
+    State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
     let input: DetailQuery = query(&uri)?;
     let period = StatsQuery { period: input.period }.period()?;
@@ -672,13 +672,13 @@ async fn new_monitor(State(state): State<AdminState>, org: OrgRequest, OriginalU
 }
 
 async fn edit_monitor(
-    State(state): State<AdminState>, org: OrgRequest, Path((_, id)): Path<(String, i64)>, OriginalUri(uri): OriginalUri,
+    State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
     initial_form(&state, &org, FormMode::Edit(id), Some(&uri)).await
 }
 
 async fn clone_monitor(
-    State(state): State<AdminState>, org: OrgRequest, Path((_, id)): Path<(String, i64)>,
+    State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId,
 ) -> Result<Response, ApiProblem> {
     initial_form(&state, &org, FormMode::Clone(id), None).await
 }
@@ -785,7 +785,7 @@ async fn create_monitor(
 }
 
 async fn update_monitor(
-    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, form }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Response, ApiProblem> {
     save(&state, &guard, FormMode::Edit(id), form).await
@@ -807,7 +807,7 @@ async fn bulk(
 }
 
 async fn pause(
-    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Redirect, ApiProblem> {
     let ws = Workspace::new(&guard)?;
@@ -816,7 +816,7 @@ async fn pause(
 }
 
 async fn resume(
-    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Redirect, ApiProblem> {
     let ws = Workspace::new(&guard)?;
@@ -825,7 +825,7 @@ async fn resume(
 }
 
 async fn remove(
-    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Redirect, ApiProblem> {
     let ws = Workspace::new(&guard)?;
@@ -840,7 +840,7 @@ struct TestResult<'a> {
 }
 
 async fn test_now(
-    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>, headers: HeaderMap,
+    State(state): State<AdminState>, MonitorId(id): MonitorId, headers: HeaderMap,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Response, ApiProblem> {
     let ws = Workspace::new(&guard)?;
