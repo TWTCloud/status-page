@@ -16,7 +16,7 @@ use std::sync::Arc;
 use url::Url;
 use wire::{ComponentStatus as State, EventStatus, Indicator};
 
-const PAGE_SELECT: &str = "SELECT p.org_id, p.id, p.public_id, p.slug, p.revision, p.visibility = 'unlisted'
+const PAGE_SELECT: &str = "SELECT p.org_id, p.id, p.public_id, p.slug, p.revision, p.visibility = 'unlisted', p.locale, (SELECT value FROM setting WHERE key = 'snapshot_epoch')
     FROM status_page AS p JOIN organization AS o ON o.id = p.org_id
     WHERE p.lifecycle = 'published' AND o.suspended_at IS NULL";
 const PAGE_SIZE: usize = 20;
@@ -44,6 +44,8 @@ pub struct PublishedPage {
     slug: String,
     revision: i64,
     unlisted: bool,
+    locale: pages::Locale,
+    snapshot_epoch: String,
     canonical_url: String,
     host: String,
     requested_slug: Option<String>,
@@ -131,6 +133,12 @@ impl PublicStatusRepo {
                     slug: row.get(3)?,
                     revision: row.get(4)?,
                     unlisted: row.get(5)?,
+                    locale: match row.get_ref(6)?.as_str()? {
+                        "en" => pages::Locale::En,
+                        "fr" => pages::Locale::Fr,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    },
+                    snapshot_epoch: row.get(7)?,
                     canonical_url: String::new(),
                     host: host.to_ascii_lowercase(),
                     requested_slug: slug.map(str::to_owned),
@@ -1087,4 +1095,183 @@ fn month_window(month: &str) -> Result<Window> {
         starts_at: start,
         ends_at: end,
     })
+}
+
+impl PublicStatusRepo {
+    pub(crate) async fn ensure_current(&self, page: &PublishedPage, now: i64) -> Result<()> {
+        self.read(page, now, |_| Ok(())).await
+    }
+
+    pub(crate) fn path_authority(&self) -> &str {
+        &self.path_origin[url::Position::BeforeHost..url::Position::AfterPort]
+    }
+
+    pub(crate) async fn feed_slice(
+        &self,
+        page: &PublishedPage,
+        now: i64,
+        limit: u16,
+    ) -> Result<(wire::Page, Vec<wire::FeedUpdate>)> {
+        self.read(page, now, move |view| {
+            Ok((view.metadata(), view.feed(limit.min(MAX_FEED_UPDATES))?))
+        })
+        .await
+    }
+}
+
+impl PublishedPage {
+    pub(crate) fn locale(&self) -> pages::Locale {
+        self.locale
+    }
+
+    fn snapshot_publication(&self) -> Result<crate::public_snapshot::Publication> {
+        crate::public_snapshot::Publication::new(&self.public_id, self.revision, self.unlisted)?
+            .with_storage_epoch(&self.snapshot_epoch)
+    }
+}
+
+#[async_trait]
+impl crate::public_snapshot::PublicationGate for PublicStatusRepo {
+    async fn resolve_page(&self, host: &str, slug: &str) -> Result<Option<crate::public_snapshot::Publication>> {
+        match PublicProjection::resolve_page(self, host, Some(slug)).await {
+            Ok(page) => Ok(Some(page.snapshot_publication()?)),
+            Err(Error::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[async_trait]
+impl crate::public_snapshot::SnapshotProjection for PublicStatusRepo {
+    async fn published_pages(&self) -> Result<Vec<crate::public_snapshot::PageKey>> {
+        self.store
+            .read(|conn| {
+                rows(conn, &format!("{PAGE_SELECT} ORDER BY p.org_id, p.id"), [], |row| {
+                    Ok(crate::public_snapshot::PageKey {
+                        scope: OrgScope { org_id: row.get(0)? },
+                        page_id: row.get(1)?,
+                    })
+                })
+            })
+            .await
+    }
+
+    async fn capture(
+        &self,
+        key: crate::public_snapshot::PageKey,
+        generated_at: i64,
+    ) -> Result<Option<crate::public_snapshot::Projection>> {
+        let repo = self.clone();
+        self.store
+            .read(move |conn| {
+                let tx = conn.unchecked_transaction()?;
+                let slug: Option<String> = tx
+                    .query_row(
+                        &format!("{PAGE_SELECT} AND p.org_id = ?1 AND p.id = ?2"),
+                        params![key.scope.org_id, key.page_id],
+                        |row| row.get(3),
+                    )
+                    .optional()?;
+                let Some(slug) = slug else {
+                    return Ok(None);
+                };
+                let page = repo.resolve_in(&tx, repo.path_authority(), Some(&slug))?;
+                let layout = pages::PageRepo::published_layout_in(&key.scope, &tx, key.page_id)?;
+                let view = View {
+                    conn: &tx,
+                    page: &page,
+                    layout,
+                    incidents: &repo.incidents,
+                    now: generated_at,
+                };
+                let documents = view.capture_documents()?;
+                Ok(Some(crate::public_snapshot::Projection {
+                    publication: page.snapshot_publication()?,
+                    documents,
+                }))
+            })
+            .await
+    }
+}
+
+impl View<'_> {
+    fn capture_documents(&self) -> Result<crate::public_snapshot::PublicDocuments> {
+        use std::collections::BTreeSet;
+
+        let mut documents = crate::public_snapshot::PublicDocuments::default();
+        let components = self.components()?;
+        let archive = self.archive(&components, None, None)?;
+        let summary = self.summary(components)?;
+        let mut events = BTreeSet::new();
+        for event in summary.incidents.iter().chain(&summary.scheduled_maintenances) {
+            events.insert(event.id.clone());
+        }
+        // Capture the first two pages of the default and current-month archives.
+        // Requests outside the bounded capture continue to use the live origin.
+        self.capture_archive(&mut documents, &mut events, &summary.components, None, archive)?;
+        let month = clock::stamp(self.now);
+        let month = &month[..7];
+        let archive = self.archive(&summary.components, Some(month), None)?;
+        self.capture_archive(&mut documents, &mut events, &summary.components, Some(month), archive)?;
+        for event in events {
+            snapshot_json(
+                &mut documents,
+                &format!("incidents/{event}.json"),
+                &self.incident_detail(&event)?,
+            )?;
+        }
+        for component in &summary.components {
+            let id = &component.id;
+            snapshot_json(&mut documents, &format!("components/{id}.json"), &self.embed_state(id)?)?;
+        }
+        snapshot_json(&mut documents, "summary.json", &summary)?;
+        snapshot_json(&mut documents, "history.json", &self.history()?)?;
+        Ok(documents)
+    }
+
+    fn capture_archive(
+        &self,
+        documents: &mut crate::public_snapshot::PublicDocuments,
+        events: &mut std::collections::BTreeSet<String>,
+        components: &[wire::Component],
+        month: Option<&str>,
+        first: wire::IncidentList,
+    ) -> Result<()> {
+        let route = |cursor: Option<&str>| -> Result<String> {
+            let mut query = Vec::new();
+            if let Some(month) = month {
+                query.push(("month", month));
+            }
+            if let Some(cursor) = cursor {
+                query.push(("cursor", cursor));
+            }
+            if query.is_empty() {
+                Ok("incidents.json".into())
+            } else {
+                let query = serde_urlencoded::to_string(query)
+                    .map_err(|_| Error::Code("cannot encode snapshot archive query"))?;
+                Ok(format!("incidents.json?{query}"))
+            }
+        };
+        let mut insert = |list: &wire::IncidentList, cursor: Option<&str>| {
+            for event in list.incidents.iter().chain(&list.scheduled_maintenances) {
+                events.insert(event.id.clone());
+            }
+            snapshot_json(documents, &route(cursor)?, list)
+        };
+        insert(&first, None)?;
+        if let Some(cursor) = first.next_cursor.as_deref() {
+            insert(&self.archive(components, month, Some(cursor))?, Some(cursor))?;
+        }
+        Ok(())
+    }
+}
+
+fn snapshot_json(
+    documents: &mut crate::public_snapshot::PublicDocuments,
+    route: &str,
+    body: &impl serde::Serialize,
+) -> Result<()> {
+    let bytes = serde_json::to_vec(body).map_err(|_| Error::Code("cannot encode public snapshot"))?;
+    documents.insert(route, bytes.into())
 }

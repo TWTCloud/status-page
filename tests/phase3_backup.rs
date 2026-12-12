@@ -127,35 +127,46 @@ impl Drop for FakeS3 {
 }
 
 fn verify_signature(request: &Request, query: &HashMap<String, String>) -> bool {
-    if query.get("X-Amz-Algorithm").map(String::as_str) != Some("AWS4-HMAC-SHA256")
-        || query.get("X-Amz-Security-Token").map(String::as_str) != Some(TOKEN)
+    if query.keys().any(|key| key.to_ascii_lowercase().starts_with("x-amz-"))
+        || request
+            .headers()
+            .get("x-amz-security-token")
+            .and_then(|value| value.to_str().ok())
+            != Some(TOKEN)
     {
         return false;
     }
-    let (Some(date), Some(signed), Some(expires)) = (
-        query.get("X-Amz-Date"),
-        query.get("X-Amz-SignedHeaders"),
-        query.get("X-Amz-Expires").and_then(|value| value.parse::<u32>().ok()),
-    ) else {
+    let get = |name| request.headers().get(name).and_then(|value| value.to_str().ok());
+    let Some(authorization) = get("authorization").and_then(|value| value.strip_prefix("AWS4-HMAC-SHA256 Credential="))
+    else {
+        return false;
+    };
+    let Some((credential, fields)) = authorization.split_once(",SignedHeaders=") else {
+        return false;
+    };
+    let Some((signed, signature)) = fields.split_once(",Signature=") else {
+        return false;
+    };
+    let (Some(date), Some(checksum)) = (get("x-amz-date"), get("x-amz-content-sha256")) else {
         return false;
     };
     let Some(day) = date.get(..8) else { return false };
     let scope = format!("{day}/{REGION}/s3/aws4_request");
-    if query.get("X-Amz-Credential") != Some(&format!("{ACCESS}/{scope}")) || !(1..=600).contains(&expires) {
+    if credential != format!("{ACCESS}/{scope}") {
         return false;
     }
     let mut headers = String::new();
     for name in signed.split(';') {
-        let Some(value) = request.headers().get(name).and_then(|value| value.to_str().ok()) else {
-            return false;
-        };
+        let Some(value) = get(name) else { return false };
         headers.push_str(&format!("{name}:{value}\n"));
     }
-    let (query, signature) = request.uri().query().unwrap().rsplit_once("&X-Amz-Signature=").unwrap();
+    let mut query: Vec<_> = request.uri().query().unwrap_or_default().split('&').collect();
+    query.sort_unstable();
     let canonical = format!(
-        "{}\n{}\n{query}\n{headers}\n{signed}\nUNSIGNED-PAYLOAD",
+        "{}\n{}\n{}\n{headers}\n{signed}\n{checksum}",
         request.method(),
         request.uri().path(),
+        query.join("&"),
     );
     let to_sign = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", sha256(canonical.as_bytes()));
     let sign = |key: &[u8], data: &str| hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), data.as_bytes());

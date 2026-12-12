@@ -1,24 +1,18 @@
-#[path = "../src/http/manage_pages.rs"]
-mod manage_pages;
-
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Extension;
-use manage_pages::PageActor;
 use rusqlite::{params, Transaction};
 use serde_json::{json, Value};
 use status_page::crypto::Key;
 use status_page::error::{Error, Result};
+use status_page::http::manage_pages::{self, PageActor};
 use status_page::monitor::{repo as monitors, Kind, Monitor, Timing};
-use status_page::store::pages::{AuditActor, PageAudit, PageAuditEvent, PageRepo, PublishedLayout, SCHEMA};
+use status_page::store::pages::{AuditActor, PageAudit, PageAuditEvent, PageRepo, PublishedLayout};
 use status_page::store::{OrgScope, Store};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
-
-// The path-mounted router uses the same imports as it will in the binary.
-use status_page::{error, store};
 
 const PAGES: &str = "/api/v1/pages";
 
@@ -53,7 +47,6 @@ impl Fixture {
         let store = Store::open(&directory.path().join("data")).await.unwrap();
         store
             .write(|tx| {
-                tx.execute_batch(SCHEMA)?;
                 tx.execute_batch(
                     "INSERT INTO organization (slug, name, created_at) VALUES ('other', 'Other', unixepoch());
                      CREATE TABLE test_audit (org_id INTEGER NOT NULL, page_id INTEGER NOT NULL, action TEXT NOT NULL);",

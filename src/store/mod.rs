@@ -12,12 +12,17 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 
 pub(crate) mod configuration;
 mod engine;
+pub mod incidents;
 #[path = "../admin/monitors/repo.rs"]
 pub(crate) mod monitor_administration;
 pub(crate) mod monitors;
 mod outbox;
 pub mod pages;
+mod phase3;
+pub mod public_status;
 mod push;
+
+pub(crate) use phase3::Phase3Store;
 
 pub use engine::{EngineSettings, ObservedCertificate, OutboxEvent, StoreSink};
 pub(crate) use outbox::PendingDelivery;
@@ -39,11 +44,15 @@ const BOOTSTRAP: &str = include_str!("migrations/0001_init.sql");
 const CERT_NOTICE: &str = include_str!("migrations/0002_cert_notice.sql");
 const ADMINISTRATION: &str = include_str!("migrations/0003_administration.sql");
 const MONITOR_TLS: &str = include_str!("migrations/0004_monitor_tls.sql");
+const STATUS_PAGES: &str = pages::SCHEMA;
+const INCIDENTS: &str = incidents::SCHEMA;
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
     M::up(CERT_NOTICE),
     M::up(ADMINISTRATION),
     M::up(MONITOR_TLS),
+    M::up(STATUS_PAGES),
+    M::up(INCIDENTS),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -73,6 +82,12 @@ impl Store {
     #[doc(hidden)]
     pub async fn open_phase_one_fixture(data_dir: &Path) -> Result<Self> {
         Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..2]).await
+    }
+
+    /// Create a fixture at the boundary before public status pages.
+    #[doc(hidden)]
+    pub async fn open_phase_two_fixture(data_dir: &Path) -> Result<Self> {
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..4]).await
     }
 
     async fn open_with_migrations(data_dir: &Path, steps: &'static [M<'static>]) -> Result<Self> {

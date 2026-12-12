@@ -7,6 +7,7 @@ pub(crate) mod policy;
 
 pub use dto::*;
 pub use http::{error_response, representation, router, CachePolicy, IngressError, PublicIngress, PublicRequest};
+pub(crate) use http::{method_not_allowed, router_with_html};
 
 use crate::error::Result;
 use async_trait::async_trait;

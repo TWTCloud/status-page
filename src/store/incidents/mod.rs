@@ -18,7 +18,7 @@ pub use observer::{BeatStatus, DraftObserver, ImportantBeat, ImportantBeatSource
 pub use repo::IncidentRepo;
 
 /// Apply after the Phase 1 and page schemas.
-pub const SCHEMA: &str = include_str!("schema.sql");
+pub const SCHEMA: &str = include_str!("../migrations/0006_incidents.sql");
 
 pub const FORBIDDEN: Error = Error::Code("incident permission denied");
 pub const KEY_CONFLICT: Error = Error::Code("incident idempotency key conflict");

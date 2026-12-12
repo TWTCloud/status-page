@@ -11,16 +11,8 @@ use serde_json::{json, Value};
 use status_page::{clock, error};
 use tower::ServiceExt;
 
-#[path = "../src/store/incidents/mod.rs"]
-pub mod incidents;
-#[path = "../src/http/manage_incidents.rs"]
-mod manage_incidents;
-
-// Compile both owned modules with the production paths, without registering either.
-mod store {
-    pub use super::incidents;
-    pub use status_page::store::{OrgScope, Store};
-}
+use status_page::http::manage_incidents;
+use status_page::store::{incidents, OrgScope, Store};
 
 use error::{Error, Result};
 use incidents::{
@@ -29,23 +21,11 @@ use incidents::{
     SnapshotSink, Window,
 };
 use manage_incidents::Identity;
-use store::{OrgScope, Store};
 
 const API: &str = "/api/v1/incidents";
 const ANNOUNCEMENTS: &str = "/api/v1/maintenances/1/announcements";
 
 const FIXTURE_SCHEMA: &str = "
-    CREATE TABLE status_page (
-        org_id INTEGER NOT NULL REFERENCES organization(id), id INTEGER NOT NULL,
-        published INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, id)
-    );
-    CREATE TABLE page_component (
-        org_id INTEGER NOT NULL, page_id INTEGER NOT NULL, id INTEGER NOT NULL, monitor_id INTEGER NOT NULL,
-        public_id TEXT NOT NULL, published INTEGER NOT NULL, operator_override TEXT, position INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (org_id, page_id, id),
-        FOREIGN KEY (org_id, page_id) REFERENCES status_page(org_id, id),
-        FOREIGN KEY (org_id, monitor_id) REFERENCES monitor(org_id, id)
-    );
     CREATE TABLE recorded_audit (
         org_id INTEGER NOT NULL REFERENCES organization(id),
         action TEXT NOT NULL, actor TEXT, resource_id INTEGER NOT NULL
@@ -56,7 +36,11 @@ const FIXTURE_SCHEMA: &str = "
         PRIMARY KEY (org_id, rule_id, occurrence)
     );
     INSERT INTO organization (id, slug, name, created_at) VALUES (2, 'other', 'Other organisation', 0);
-    INSERT INTO status_page (org_id, id, published) VALUES (1, 101, 1), (1, 102, 1), (2, 103, 1), (1, 104, 0);
+    INSERT INTO status_page (org_id, id, slug, lifecycle, visibility, title, description, locale, footer_links) VALUES
+        (1, 101, 'first', 'published', 'public', '', '', 'en', '[]'),
+        (1, 102, 'second', 'published', 'public', '', '', 'en', '[]'),
+        (2, 103, 'other', 'published', 'public', '', '', 'en', '[]'),
+        (1, 104, 'draft', 'draft', 'public', '', '', 'en', '[]');
     INSERT INTO monitor (
         id, org_id, name, active, location_id, kind, spec, interval, retry_interval, max_retries, timeout,
         resend_interval, upside_down, expiry_notification
@@ -87,7 +71,6 @@ impl Fixture {
         store
             .write(|tx| {
                 tx.execute_batch(FIXTURE_SCHEMA)?;
-                tx.execute_batch(incidents::SCHEMA)?;
                 Ok(())
             })
             .await
@@ -252,7 +235,7 @@ struct FakePages;
 impl PageCatalog for FakePages {
     fn published(&self, scope: &OrgScope, conn: &Connection, page_id: i64) -> Result<bool> {
         conn.query_row(
-            "SELECT status_page.published FROM status_page JOIN organization ON organization.id = status_page.org_id
+            "SELECT status_page.lifecycle = 'published' FROM status_page JOIN organization ON organization.id = status_page.org_id
              WHERE org_id = ?1 AND status_page.id = ?2 AND suspended_at IS NULL",
             params![scope.org_id, page_id],
             |row| row.get(0),

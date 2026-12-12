@@ -12,5 +12,6 @@
 !web/status-config.js
 !web/style.css
 !web/fonts/
+!web/public-status/
 !LICENSE-MIT
 !LICENSE-APACHE

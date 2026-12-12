@@ -7,7 +7,7 @@ publish = false
 description = "Multi-organisation monitoring and status pages"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
-exclude = ["web/", ".github/"]
+exclude = [".github/", "web/test/"]
 
 [dependencies]
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }

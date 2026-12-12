@@ -95,7 +95,7 @@ async fn upgrade_preserves_phase_one_data_and_push_hashes() {
     assert_eq!(export(&DEFAULT, &store, &key()).await.unwrap(), before);
     store
         .read(move |conn| {
-            assert_eq!(version(conn), 4);
+            assert_eq!(version(conn), i64::from(Store::SCHEMA_VERSION));
             let binding = conn.query_row(
                 "SELECT org_id, monitor_id, hash, expires_at, last_used_at, revoked_at
                  FROM api_token WHERE scope = 'push'",
@@ -129,7 +129,10 @@ async fn upgrade_preserves_phase_one_data_and_push_hashes() {
         .unwrap();
     let backup = dir.path().join("backup.sqlite3");
     store.backup(&backup).await.unwrap();
-    assert_eq!(version(&Connection::open(&backup).unwrap()), 4);
+    assert_eq!(
+        version(&Connection::open(&backup).unwrap()),
+        i64::from(Store::SCHEMA_VERSION)
+    );
 
     let before_upgrade = dir.path().join("before-0003.sqlite3");
     let original = std::fs::read(&before_upgrade).unwrap();
@@ -156,6 +159,8 @@ async fn bootstrap_schema_snapshots_before_upgrade() {
         ("before-0002.sqlite3", 1, "cert_notice"),
         ("before-0003.sqlite3", 2, "account"),
         ("before-0004.sqlite3", 3, "monitor_tls"),
+        ("before-0005.sqlite3", 4, "status_page"),
+        ("before-0006.sqlite3", 5, "incident"),
     ] {
         let conn = snapshot(dir.path(), name);
         assert_eq!(version(&conn), expected_version);
@@ -172,7 +177,7 @@ async fn bootstrap_schema_snapshots_before_upgrade() {
     }
     store
         .read(|conn| {
-            assert_eq!(version(conn), 4);
+            assert_eq!(version(conn), i64::from(Store::SCHEMA_VERSION));
             assert!(!conn.prepare("PRAGMA foreign_key_check")?.exists([])?);
             Ok(())
         })
