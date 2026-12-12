@@ -1,4 +1,10 @@
+pub(crate) mod channel;
 mod discord;
+mod email;
+mod ntfy;
+mod slack;
+mod teams;
+mod telegram;
 mod webhook;
 
 #[cfg(test)]
@@ -6,19 +12,24 @@ mod tests;
 
 use crate::clock;
 use crate::crypto::Key;
-use crate::engine::{cert, Notify};
+use crate::engine::{cert, Beat, Notify, Status};
 use crate::error::{Context, Error, Result};
+use crate::http::admin::mail::SmtpTransport;
 use crate::monitor::valid_web_url;
 use crate::probe::{restricted_client, tls};
 use crate::store::{OrgScope, OutboxEvent, PendingDelivery, Store};
+use channel::{Credentials, Field, Kind};
 use http::{header, HeaderMap, StatusCode};
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::{sync::watch, time};
 use tracing::instrument::WithSubscriber;
 use url::Url;
+use uuid::Uuid;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+const TEST_TEXT: &str = "This is a test notification.";
+const TEST_NAME: &str = "Notification test";
 
 /// A single consumer for the server's durable outbox. The writer is free
 /// during network I/O. A cancelled send leaves its row ready for the next run.
@@ -26,12 +37,39 @@ pub struct Worker {
     store: Store,
     key: Key,
     client: reqwest::Client,
+    smtp: Option<SmtpTransport>,
+    telegram_api: Option<Url>,
 }
 
 impl Worker {
     pub fn new(store: Store, key: Key) -> Result<Self> {
         let client = restricted_client(tls::client_config(false)).or_code("cannot initialize notification client")?;
-        Ok(Self { store, key, client })
+        Ok(Self {
+            store,
+            key,
+            client,
+            smtp: None,
+            telegram_api: None,
+        })
+    }
+
+    pub fn with_smtp(mut self, smtp: SmtpTransport) -> Self {
+        self.smtp = Some(smtp);
+        self
+    }
+
+    /// The instance supplies the Bot API base URL.
+    pub fn with_telegram_api(mut self, base: Url) -> Result<Self> {
+        if !valid_web_url(&base) || base.query().is_some() {
+            return Err(Error::Code("invalid Telegram API base URL"));
+        }
+        self.telegram_api = Some(base);
+        Ok(self)
+    }
+
+    /// Process one batch of due work using the supplied UTC Unix time.
+    pub async fn run_once(&mut self, now: i64) -> Result<()> {
+        self.deliver_due(|| now).await
     }
 
     pub async fn run(self, mut stop: watch::Receiver<bool>) {
@@ -44,8 +82,8 @@ impl Worker {
 
     async fn poll(&self) {
         loop {
-            if let Err(error) = self.deliver_due(clock::now).await {
-                tracing::warn!(%error, "notification outbox poll failed");
+            if self.deliver_due(clock::now).await.is_err() {
+                tracing::warn!(outcome = "outbox_error", "notification outbox poll failed");
             }
             time::sleep(POLL_INTERVAL).await;
         }
@@ -68,9 +106,12 @@ impl Worker {
                     Outcome::Dropped("disabled")
                 } else {
                     let deadline = SEND_TIMEOUT.min(Duration::from_secs(remaining as u64));
-                    time::timeout(deadline, self.send(&scope, &job))
-                        .await
-                        .unwrap_or(Outcome::Transport("timeout"))
+                    time::timeout(
+                        deadline,
+                        self.send(&scope, &job).with_subscriber(tracing::Dispatch::none()),
+                    )
+                    .await
+                    .unwrap_or(Outcome::Transport("timeout"))
                 };
                 let attempted_at = now();
                 let next_attempt = outcome.retry_at(attempted_at, job.attempts);
@@ -91,43 +132,131 @@ impl Worker {
         let Ok(event) = serde_json::from_str::<OutboxEvent>(&job.payload) else {
             return Outcome::Dropped("invalid_event");
         };
-        if event.beat.org_id != scope.org_id || event.beat.monitor_id != job.monitor_id {
+        if event.beat.org_id != scope.org_id {
             return Outcome::Dropped("invalid_event");
         }
-        let Ok(secret) = job.open_url(scope, &self.key) else {
+        let (name, message) = match (job.monitor_id, job.monitor_name.as_deref()) {
+            (Some(id), Some(name)) if id == event.beat.monitor_id => (name, Message::new(name, &event)),
+            (None, None) if event.beat.monitor_id == 0 && event.beat.time == job.created_at => (
+                TEST_NAME,
+                Message {
+                    event: "test",
+                    days: None,
+                    text: TEST_TEXT.into(),
+                },
+            ),
+            _ => return Outcome::Dropped("invalid_event"),
+        };
+        let Ok(kind) = Kind::from_code(&job.kind) else {
             return Outcome::Dropped("invalid_channel");
         };
-        let Ok(url) = Url::parse(secret.expose()) else {
+        let Ok(credentials) = Credentials::open(kind, *scope, &self.key, &job.config) else {
             return Outcome::Dropped("invalid_channel");
         };
-        if !valid_web_url(&url) {
-            return Outcome::Dropped("invalid_channel");
-        }
-
-        let message = Message::new(&job.monitor_name, &event);
-        let body = match job.kind.as_str() {
-            "webhook" => webhook::body(&event, &job.monitor_name, &message),
-            "discord" => discord::body(&message.text),
-            _ => return Outcome::Dropped("invalid_channel"),
+        let request = match kind {
+            Kind::Ntfy => ntfy::request(&self.client, &credentials, &message.text),
+            Kind::Telegram => telegram::request(&self.client, self.telegram_api.as_ref(), &credentials, &message.text),
+            Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text).await,
+            _ => self.webhook_request(kind, &credentials, &event, name, &message),
         };
-        let Ok(body) = body else {
-            return Outcome::Dropped("invalid_event");
+        let request = match request {
+            Ok(request) => request,
+            Err(outcome) => return outcome,
         };
-        let response = self
-            .client
-            .post(url)
+        let response = request
             .header(header::CONTENT_TYPE, "application/json")
-            .body(body)
             .send()
-            .with_subscriber(tracing::Dispatch::none())
             .await
             .map_err(reqwest::Error::without_url);
         match response {
-            Ok(response) => Outcome::from_response(response.status(), response.headers()),
+            Ok(response) => {
+                let outcome = Outcome::from_response(response.status(), response.headers());
+                if kind == Kind::Telegram && matches!(outcome, Outcome::Http(StatusCode::TOO_MANY_REQUESTS, None)) {
+                    return Outcome::Http(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        telegram::retry_delay(response).await.map(RetryAfter::Delay),
+                    );
+                }
+                outcome
+            }
             Err(error) if error.is_timeout() => Outcome::Transport("timeout"),
             Err(_) => Outcome::Transport("network_error"),
         }
     }
+
+    fn webhook_request(
+        &self,
+        kind: Kind,
+        credentials: &Credentials,
+        event: &OutboxEvent,
+        name: &str,
+        message: &Message,
+    ) -> std::result::Result<reqwest::RequestBuilder, Outcome> {
+        let url = destination(credentials, Field::Url)?;
+        let body = match kind {
+            Kind::Webhook => webhook::body(event, name, message),
+            Kind::Discord => discord::body(&message.text),
+            Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
+            Kind::Teams => Ok(teams::payload(&message.text).to_string().into_bytes()),
+            _ => return Err(Outcome::Dropped("invalid_channel")),
+        }
+        .map_err(|_| Outcome::Dropped("invalid_event"))?;
+        Ok(self.client.post(url).body(body))
+    }
+}
+
+fn destination(credentials: &Credentials, field: Field) -> std::result::Result<Url, Outcome> {
+    credentials
+        .get(field)
+        .and_then(|value| Url::parse(value.expose()).ok())
+        .filter(valid_web_url)
+        .ok_or(Outcome::Dropped("invalid_channel"))
+}
+
+/// A monitorless job uses the same event envelope and provider message formats.
+pub(crate) fn test_event(scope: OrgScope, now: i64) -> OutboxEvent {
+    OutboxEvent {
+        notify: Notify::Up,
+        beat: Beat {
+            uuid: Uuid::new_v4(),
+            org_id: scope.org_id,
+            monitor_id: 0,
+            time: now,
+            status: Status::Up,
+            msg: TEST_TEXT.into(),
+            ping_ms: None,
+            important: false,
+            duration_s: 0,
+            retries: 0,
+        },
+    }
+}
+
+pub(crate) fn known_delivery_outcome(code: &str) -> bool {
+    if let Some(status) = code.strip_prefix("http_") {
+        return status.len() == 3 && StatusCode::from_bytes(status.as_bytes()).is_ok();
+    }
+    matches!(
+        code,
+        "sent"
+            | "timeout"
+            | "network_error"
+            | "expired"
+            | "disabled"
+            | "invalid_event"
+            | "invalid_channel"
+            | "smtp_unavailable"
+            | "smtp_invalid_recipient"
+            | "smtp_invalid_message"
+            | "smtp_message_too_large"
+            | "smtp_deferred"
+            | "smtp_rejected"
+            | "smtp_timeout"
+            | "smtp_tls"
+            | "smtp_protocol"
+            | "smtp_network"
+            | "telegram_unavailable"
+    )
 }
 
 enum Outcome {
