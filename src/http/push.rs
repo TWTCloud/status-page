@@ -1,3 +1,4 @@
+use super::admin::{reject_query_credentials, single_header, ApiProblem, ORGANISATION_HEADER, SESSION_COOKIE};
 use super::AppState;
 use crate::engine::push::PushError;
 use crate::engine::Registry;
@@ -6,6 +7,7 @@ use crate::store::StoreSink;
 use aws_lc_rs::digest::{digest, SHA256};
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Path, State};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -34,10 +36,25 @@ pub(super) async fn heartbeat(
     State(state): State<AppState>,
     registry: Option<Extension<Arc<Registry<StoreSink>>>>,
     path: Result<Path<i64>, PathRejection>,
-    headers: HeaderMap,
+    parts: Parts,
     body: Result<Json<Payload>, JsonRejection>,
 ) -> Response {
-    let Some(token) = bearer(&headers) else {
+    if let Err(problem) = reject_query_credentials(&parts) {
+        return problem.into_response();
+    }
+    let headers = &parts.headers;
+    if headers.contains_key(header::AUTHORIZATION)
+        && headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|header| header.to_str().ok())
+            .flat_map(|value| value.split(';'))
+            .filter_map(|pair| pair.trim().split_once('='))
+            .any(|(name, _)| name == SESSION_COOKIE)
+    {
+        return ApiProblem::bad_request("ambiguous_credentials").into_response();
+    }
+    let Some(token) = bearer(headers) else {
         return push_error(PushError::Unauthorized);
     };
     let Ok(Path(id)) = path else {
@@ -45,7 +62,11 @@ pub(super) async fn heartbeat(
     };
     let fingerprint = digest(&SHA256, token.as_bytes());
     let fingerprint = fingerprint.as_ref().try_into().expect("SHA-256 digests are 32 bytes");
-    let grant = match state.store.authorize_push(fingerprint, id).await {
+    let slug = match single_header(headers, ORGANISATION_HEADER) {
+        Ok(slug) => slug.map(str::to_owned),
+        Err(problem) => return problem.into_response(),
+    };
+    let grant = match state.store.authorize_push(fingerprint, id, slug).await {
         Ok(Ok(grant)) => grant,
         Ok(Err(error)) => return push_error(error),
         Err(error) => return push_error(PushError::Storage(error)),
@@ -80,7 +101,7 @@ pub(super) async fn heartbeat(
         tls: None,
     };
     match registry.push(grant, result).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => push_limits((StatusCode::NO_CONTENT, [(header::CACHE_CONTROL, "no-store")]).into_response()),
         Err(error) => push_error(error),
     }
 }
@@ -110,16 +131,29 @@ fn push_error(error: PushError) -> Response {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
-            response
+            push_limits(response)
         }
         PushError::Storage(_) => problem(StatusCode::SERVICE_UNAVAILABLE, "Heartbeat storage is unavailable"),
     }
 }
 
+fn push_limits(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert("ratelimit-policy", HeaderValue::from_static(r#""push";q=1;w=1"#));
+    response
+        .headers_mut()
+        .insert("ratelimit", HeaderValue::from_static(r#""push";a=0;w=1"#));
+    response
+}
+
 fn problem(status: StatusCode, title: &'static str) -> Response {
     (
         status,
-        [(header::CONTENT_TYPE, "application/problem+json")],
+        [
+            (header::CONTENT_TYPE, "application/problem+json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         Json(json!({"type": "about:blank", "title": title, "status": status.as_u16()})),
     )
         .into_response()
