@@ -4,6 +4,7 @@ pub mod contract;
 pub mod runtime;
 
 use crate::clock;
+use crate::collector_contract::{CollectorAdminActor, CollectorChange, CollectorCommand, CollectorSummary};
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{Error, Result};
 use crate::http::admin::ApiProblem;
@@ -13,8 +14,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::DateTime;
 use chrono_tz::Tz;
 use contract::{
-    AccessLookup, AccountMail, AdapterFuture, ChannelDelivery, IdentityLookup, MailQueue, MaintenanceLookup,
-    Membership, MonitorRuntime, SessionIdentity, TestProbe, TokenIdentity,
+    AccessLookup, AccountMail, AdapterFuture, ChannelDelivery, CollectorAdministration, IdentityLookup, MailQueue,
+    MaintenanceLookup, Membership, MonitorRuntime, SessionIdentity, TestProbe, TokenIdentity,
 };
 use rusqlite::Transaction;
 use serde::de::DeserializeOwned;
@@ -35,6 +36,7 @@ pub struct AdminState {
     pub maintenance: Arc<dyn MaintenanceLookup>,
     pub mail_queue: Arc<dyn MailQueue>,
     pub channel_delivery: Arc<dyn ChannelDelivery>,
+    pub collectors: Arc<dyn CollectorAdministration>,
     security: Option<(Key, Url)>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     token_limits: Arc<Mutex<TokenLimits>>,
@@ -53,7 +55,8 @@ impl AdminState {
             monitor_runtime: disabled.clone(),
             maintenance: disabled.clone(),
             mail_queue: disabled.clone(),
-            channel_delivery: disabled,
+            channel_delivery: disabled.clone(),
+            collectors: disabled,
             security: None,
             clock: Arc::new(clock::now),
             token_limits: Arc::default(),
@@ -145,6 +148,31 @@ impl RateLimit {
 }
 
 struct Unavailable;
+
+#[async_trait::async_trait]
+impl CollectorAdministration for Unavailable {
+    async fn list(&self, _: CollectorAdminActor<'_>, _: i64) -> std::result::Result<Vec<CollectorSummary>, ApiProblem> {
+        Err(ApiProblem::unavailable())
+    }
+
+    async fn get(
+        &self,
+        _: CollectorAdminActor<'_>,
+        _: i64,
+        _: i64,
+    ) -> std::result::Result<CollectorSummary, ApiProblem> {
+        Err(ApiProblem::unavailable())
+    }
+
+    async fn apply(
+        &self,
+        _: CollectorAdminActor<'_>,
+        _: CollectorCommand,
+        _: i64,
+    ) -> std::result::Result<CollectorChange, ApiProblem> {
+        Err(ApiProblem::unavailable())
+    }
+}
 
 impl IdentityLookup for Unavailable {
     fn session(&self, _: [u8; 32], _: i64) -> AdapterFuture<'_, Option<SessionIdentity>> {
