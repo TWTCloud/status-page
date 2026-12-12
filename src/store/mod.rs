@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 
+pub mod collectors;
 pub(crate) mod configuration;
 mod engine;
 pub mod incidents;
@@ -53,6 +54,8 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(MONITOR_TLS),
     M::up(STATUS_PAGES),
     M::up(INCIDENTS),
+    M::up(include_str!("migrations/0007_collectors.sql")),
+    M::up(include_str!("migrations/0008_collector_results.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -88,6 +91,12 @@ impl Store {
     #[doc(hidden)]
     pub async fn open_phase_two_fixture(data_dir: &Path) -> Result<Self> {
         Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..4]).await
+    }
+
+    /// Create a fixture at the boundary before collectors.
+    #[doc(hidden)]
+    pub async fn open_phase_three_fixture(data_dir: &Path) -> Result<Self> {
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..6]).await
     }
 
     async fn open_with_migrations(data_dir: &Path, steps: &'static [M<'static>]) -> Result<Self> {

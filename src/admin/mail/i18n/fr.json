@@ -1,4 +1,5 @@
 {
+  "mail.collector_notice.subject": "Notification de collecteur",
   "mail.code": "Code à usage unique",
   "mail.ignore": "Si vous n’attendiez pas ce message, vous pouvez l’ignorer.",
   "mail.verify_email.subject": "Vérifiez votre adresse e-mail",

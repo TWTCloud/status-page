@@ -150,7 +150,7 @@ impl Sink for StoreSink {
         let id = beat.monitor_id;
         let result = self
             .store
-            .write(move |tx| record_in(&scope, tx, beat, notify, tls.as_ref()))
+            .write(move |tx| record_local(&scope, tx, beat, notify, tls.as_ref()))
             .await;
         self.track_write(&scope, id, !matches!(result, Ok(()) | Err(Error::NotFound)));
         result
@@ -181,7 +181,7 @@ impl Sink for StoreSink {
                      AND (last_used_at IS NULL OR last_used_at <= ?4 - 60)",
                     params![scope.org_id, id, grant.fingerprint.as_slice(), beat.time],
                 )?;
-                record_in(&scope, tx, beat, notify, None)?;
+                record_local(&scope, tx, beat, notify, None)?;
                 Ok(Ok(()))
             })
             .await;
@@ -235,6 +235,7 @@ impl Sink for StoreSink {
                     let important = snapshot
                         .query_row(
                             "SELECT time, status FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 AND important = 1
+                     AND assignment_generation = (SELECT assignment_generation FROM monitor WHERE org_id = ?1 AND id = ?2)
                      ORDER BY rowid DESC LIMIT 1",
                             params![scope.org_id, id],
                             |r| Ok((r.get(0)?, r.get::<_, u8>(1)?)),
@@ -248,8 +249,11 @@ impl Sink for StoreSink {
                 if beat.status == Status::Down {
                     let count: i64 = snapshot.query_row(
                         "SELECT count(*) FROM heartbeat
-                     WHERE org_id = ?1 AND monitor_id = ?2 AND rowid > coalesce(
+                     WHERE org_id = ?1 AND monitor_id = ?2
+                     AND assignment_generation = (SELECT assignment_generation FROM monitor WHERE org_id = ?1 AND id = ?2)
+                     AND rowid > coalesce(
                        (SELECT rowid FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 AND status <> 0
+                        AND assignment_generation = (SELECT assignment_generation FROM monitor WHERE org_id = ?1 AND id = ?2)
                         ORDER BY rowid DESC LIMIT 1), 0)",
                         params![scope.org_id, id],
                         |r| r.get(0),
@@ -317,7 +321,10 @@ fn last_beat(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Option<Beat
     let row = conn
         .query_row(
             "SELECT uuid, time, status, msg, ping_ms, important, duration_s, retries
-         FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 ORDER BY rowid DESC LIMIT 1",
+         FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 AND assignment_generation = (
+             SELECT m.assignment_generation FROM monitor m JOIN location l ON l.id = m.location_id
+             WHERE m.org_id = ?1 AND m.id = ?2 AND l.kind = 'local'
+         ) ORDER BY rowid DESC LIMIT 1",
             params![scope.org_id, id],
             |r| decode_beat(scope, id, r),
         )
@@ -347,17 +354,50 @@ fn decode_beat(scope: &OrgScope, id: i64, row: &Row<'_>) -> rusqlite::Result<Res
     })())
 }
 
-fn record_in(
+fn record_local(
     scope: &OrgScope,
     tx: &Transaction<'_>,
     beat: Beat,
     notify: Option<Notify>,
     tls: Option<&TlsInfo>,
 ) -> Result<()> {
+    let generation = tx
+        .query_row(
+            "SELECT m.assignment_generation FROM monitor m JOIN location l ON l.id = m.location_id
+         WHERE m.org_id = ?1 AND m.id = ?2 AND m.active = 1 AND l.kind = 'local'",
+            params![scope.org_id, beat.monitor_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    let policy = BeatWrite {
+        generation,
+        delivered_at: beat.time,
+        live: true,
+    };
+    record_in(scope, tx, beat, notify, tls, policy)?;
+    Ok(())
+}
+
+pub(super) struct BeatWrite {
+    pub generation: i64,
+    pub delivered_at: i64,
+    pub live: bool,
+}
+
+pub(super) fn record_in(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    beat: Beat,
+    notify: Option<Notify>,
+    tls: Option<&TlsInfo>,
+    policy: BeatWrite,
+) -> Result<bool> {
     let inserted = tx.execute(
-        "INSERT INTO heartbeat (uuid, org_id, monitor_id, time, status, msg, ping_ms, important, duration_s, retries)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
-         FROM monitor WHERE org_id = ?2 AND id = ?3 AND active = 1
+        "INSERT INTO heartbeat (uuid, org_id, monitor_id, time, status, msg, ping_ms, important, duration_s, retries,
+                                assignment_generation, incident_eligible)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+         FROM monitor WHERE org_id = ?2 AND id = ?3 AND active = 1 AND assignment_generation = ?11
          ON CONFLICT(uuid) DO NOTHING",
         params![
             beat.uuid.to_string(),
@@ -369,7 +409,9 @@ fn record_in(
             beat.ping_ms,
             beat.important,
             beat.duration_s,
-            beat.retries
+            beat.retries,
+            policy.generation,
+            policy.live,
         ],
     )?;
     if inserted == 0 {
@@ -378,13 +420,16 @@ fn record_in(
             params![scope.org_id, beat.monitor_id, beat.uuid.to_string()],
             |r| r.get(0),
         )?;
-        return if exists { Ok(()) } else { Err(Error::NotFound) };
+        return if exists { Ok(false) } else { Err(Error::NotFound) };
     }
     for bucket in Bucket::ALL {
         add_stats(scope, tx, bucket, &beat)?;
     }
+    if !policy.live {
+        return Ok(true);
+    }
     if let Some(notify) = notify {
-        enqueue(scope, tx, &beat, notify)?;
+        enqueue(scope, tx, &beat, notify, policy.delivered_at)?;
     }
     if let Some(tls) = tls {
         tx.execute(
@@ -405,13 +450,13 @@ fn record_in(
             ],
         )?;
         if beat.status != Status::Maintenance && tls.not_after > beat.time {
-            enqueue_certificate_notices(scope, tx, &beat, tls)?;
+            enqueue_certificate_notices(scope, tx, &beat, tls, policy.delivered_at)?;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
-fn enqueue(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, notify: Notify) -> Result<()> {
+fn enqueue(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, notify: Notify, delivered_at: i64) -> Result<()> {
     let payload = serde_json::to_string(&OutboxEvent {
         beat: beat.clone(),
         notify,
@@ -423,12 +468,18 @@ fn enqueue(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, notify: Notify) 
          FROM monitor_notification AS link
          JOIN notification AS channel ON channel.org_id = link.org_id AND channel.id = link.notification_id
          WHERE link.org_id = ?1 AND link.monitor_id = ?2 AND channel.enabled = 1",
-        params![scope.org_id, beat.monitor_id, payload, beat.time],
+        params![scope.org_id, beat.monitor_id, payload, delivered_at],
     )?;
     Ok(())
 }
 
-fn enqueue_certificate_notices(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, tls: &TlsInfo) -> Result<()> {
+fn enqueue_certificate_notices(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    beat: &Beat,
+    tls: &TlsInfo,
+    delivered_at: i64,
+) -> Result<()> {
     let enabled: bool = tx.query_row(
         "SELECT expiry_notification AND EXISTS(
              SELECT 1 FROM monitor_notification AS link
@@ -463,6 +514,7 @@ fn enqueue_certificate_notices(scope: &OrgScope, tx: &Transaction<'_>, beat: &Be
                 Notify::Certificate {
                     not_after: tls.not_after,
                 },
+                delivered_at,
             )?;
         }
     }

@@ -127,19 +127,24 @@ impl MailWorker {
             return Attempt::InvalidPayload;
         };
         let kind = job.kind();
-        let path = match kind {
-            MailKind::VerifyEmail => VERIFY_EMAIL_PATH,
-            MailKind::ResetPassword => RESET_PASSWORD_PATH,
-            MailKind::EmailSignIn => EMAIL_SIGN_IN_PATH,
-            MailKind::Invitation => ACCEPT_INVITATION_PATH,
+        let (subject, body) = if kind == MailKind::CollectorNotice {
+            (locale.text("mail.collector_notice.subject").to_owned(), Zeroizing::new(code.expose().to_owned()))
+        } else {
+            let path = match kind {
+                MailKind::VerifyEmail => VERIFY_EMAIL_PATH,
+                MailKind::ResetPassword => RESET_PASSWORD_PATH,
+                MailKind::EmailSignIn => EMAIL_SIGN_IN_PATH,
+                MailKind::Invitation => ACCEPT_INVITATION_PATH,
+                MailKind::CollectorNotice => unreachable!(),
+            };
+            let mut link = self.public_url.clone();
+            link.set_path(path);
+            link.set_query(None);
+            link.set_fragment(None);
+            let subject_key = format!("mail.{}.subject", kind.as_str());
+            let instruction_key = format!("mail.{}.instruction", kind.as_str());
+            (locale.text(&subject_key).to_owned(), body(locale, &instruction_key, &link, code.expose()))
         };
-        let mut link = self.public_url.clone();
-        link.set_path(path);
-        link.set_query(None);
-        link.set_fragment(None);
-        let subject_key = format!("mail.{}.subject", kind.as_str());
-        let instruction_key = format!("mail.{}.instruction", kind.as_str());
-        let body = body(locale, &instruction_key, &link, code.expose());
 
         let expires_at = Duration::from_secs(job.expires_at().max(0) as u64);
         let remaining = expires_at.saturating_sub((self.now)());
@@ -147,7 +152,7 @@ impl MailWorker {
             return Attempt::Expired;
         }
         match smtp
-            .send_with_limit(&recipient, locale.text(&subject_key), &body, remaining)
+            .send_with_limit(&recipient, &subject, &body, remaining)
             .await
         {
             Ok(()) => Attempt::Sent,

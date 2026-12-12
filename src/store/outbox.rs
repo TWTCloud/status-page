@@ -9,6 +9,7 @@ pub(crate) struct PendingDelivery {
     pub notification_id: i64,
     pub monitor_id: Option<i64>,
     pub monitor_name: Option<String>,
+    pub collector_event_id: Option<i64>,
     pub payload: String,
     pub created_at: i64,
     pub attempts: u32,
@@ -51,7 +52,7 @@ impl Store {
         self.read(move |conn| {
             conn.query_row(
                 "SELECT o.notification_id, o.monitor_id, m.name, o.payload, o.created_at, o.attempts,
-                        n.kind, n.config, n.enabled
+                        n.kind, n.config, n.enabled, o.collector_event_id
                  FROM notification_outbox AS o
                  JOIN notification AS n ON n.org_id = o.org_id AND n.id = o.notification_id
                  LEFT JOIN monitor AS m ON m.org_id = o.org_id AND m.id = o.monitor_id
@@ -69,6 +70,7 @@ impl Store {
                         kind: r.get(6)?,
                         config: r.get(7)?,
                         enabled: r.get(8)?,
+                        collector_event_id: r.get(9)?,
                     })
                 },
             )

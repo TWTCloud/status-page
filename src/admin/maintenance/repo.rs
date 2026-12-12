@@ -470,19 +470,52 @@ impl MaintenanceLookup for Resolver {
     fn in_maintenance(&self, scope: OrgScope, monitor_id: i64, at: i64) -> AdapterFuture<'_, bool> {
         Box::pin(self.store.read(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            let zone = zone(&tx, scope)?;
-            let mut statement = tx.prepare(&format!(
-                "SELECT {FIELDS} FROM maintenance WHERE org_id = ?1 AND enabled = 1 AND id IN ({APPLICABLE})"
-            ))?;
-            let rows = statement.query_map(params![scope.org_id, monitor_id], read_row)?;
-            for row in rows {
-                if decode(row?)?.timing(zone)?.active(at).is_some() {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+            active_in(&tx, scope, monitor_id, at)
         }))
     }
+}
+
+fn effective_in(conn: &Connection, scope: OrgScope, monitor_id: i64) -> StoreResult<Vec<Maintenance>> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {FIELDS} FROM maintenance WHERE org_id = ?1 AND enabled = 1
+         AND id IN ({APPLICABLE}) ORDER BY id"
+    ))?;
+    let rows = statement.query_map(params![scope.org_id, monitor_id], read_row)?;
+    rows.map(|row| decode(row?)).collect()
+}
+
+pub(crate) fn active_in(conn: &Connection, scope: OrgScope, monitor_id: i64, at: i64) -> StoreResult<bool> {
+    let zone = zone(conn, scope)?;
+    for rule in effective_in(conn, scope, monitor_id)? {
+        if rule.timing(zone)?.active(at).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn execution_rules_in(
+    conn: &Connection,
+    scope: OrgScope,
+    monitor_id: i64,
+) -> StoreResult<Vec<crate::collector_contract::MaintenanceRule>> {
+    use crate::collector_contract::MaintenanceRule;
+    let zone = zone(conn, scope)?.to_string();
+    effective_in(conn, scope, monitor_id)?
+        .into_iter()
+        .map(|rule| {
+            // The execution contract intentionally uses the persisted schedule schema.
+            let schedule = serde_json::to_value(rule.schedule)
+                .and_then(serde_json::from_value)
+                .map_err(|_| Error::Code("invalid execution maintenance schedule"))?;
+            Ok(MaintenanceRule {
+                time_zone: zone.clone(),
+                schedule,
+                started_at: rule.started_at,
+                ended_at: rule.ended_at,
+            })
+        })
+        .collect()
 }
 
 /// Phase 3 supplies monitor IDs after resolving the published page and its

@@ -95,7 +95,8 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
         };
         let parent = row.parent.take();
         let token = row.token.take();
-        let monitor = row.into_monitor(scope, existing.as_ref(), location_id, notifications)?;
+        let assigned_location = existing.as_ref().map_or(location_id, |monitor| monitor.location_id);
+        let monitor = row.into_monitor(scope, existing.as_ref(), assigned_location, notifications)?;
         let saved = monitors::save(scope, tx, key, monitor, existing.is_some())?;
         apply_push_token(scope, tx, &saved, token)?;
         if let Some(parent) = parent {

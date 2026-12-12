@@ -17,6 +17,7 @@ use crate::error::{Context, Error, Result};
 use crate::http::admin::mail::SmtpTransport;
 use crate::monitor::valid_web_url;
 use crate::probe::{restricted_client, tls};
+use crate::store::collectors::CollectorEvent;
 use crate::store::{OrgScope, OutboxEvent, PendingDelivery, Store};
 use channel::{Credentials, Field, Kind};
 use http::{header, HeaderMap, StatusCode};
@@ -130,23 +131,8 @@ impl Worker {
     }
 
     async fn send(&self, scope: &OrgScope, job: &PendingDelivery) -> Outcome {
-        let Ok(event) = serde_json::from_str::<OutboxEvent>(&job.payload) else {
+        let Some((event, message)) = DeliveryEvent::from_job(scope, job) else {
             return Outcome::Dropped("invalid_event");
-        };
-        if event.beat.org_id != scope.org_id {
-            return Outcome::Dropped("invalid_event");
-        }
-        let (name, message) = match (job.monitor_id, job.monitor_name.as_deref()) {
-            (Some(id), Some(name)) if id == event.beat.monitor_id => (name, Message::new(name, &event)),
-            (None, None) if event.beat.monitor_id == 0 && event.beat.time == job.created_at => (
-                TEST_NAME,
-                Message {
-                    event: "test",
-                    days: None,
-                    text: TEST_TEXT.into(),
-                },
-            ),
-            _ => return Outcome::Dropped("invalid_event"),
         };
         let Ok(kind) = Kind::from_code(&job.kind) else {
             return Outcome::Dropped("invalid_channel");
@@ -158,7 +144,7 @@ impl Worker {
             Kind::Ntfy => ntfy::request(&self.client, &credentials, &message.text),
             Kind::Telegram => telegram::request(&self.client, self.telegram_api.as_ref(), &credentials, &message.text),
             Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text).await,
-            _ => self.webhook_request(kind, &credentials, &event, name, &message),
+            _ => self.webhook_request(kind, &credentials, &event, &message),
         };
         let request = match request {
             Ok(request) => request,
@@ -189,13 +175,15 @@ impl Worker {
         &self,
         kind: Kind,
         credentials: &Credentials,
-        event: &OutboxEvent,
-        name: &str,
+        event: &DeliveryEvent<'_>,
         message: &Message,
     ) -> std::result::Result<reqwest::RequestBuilder, Outcome> {
         let url = destination(credentials, Field::Url)?;
         let body = match kind {
-            Kind::Webhook => webhook::body(event, name, message),
+            Kind::Webhook => match event {
+                DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message),
+                DeliveryEvent::Collector(event) => webhook::collector_body(event, message),
+            },
             Kind::Discord => discord::body(&message.text),
             Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
             Kind::Teams => Ok(teams::payload(&message.text).to_string().into_bytes()),
@@ -323,6 +311,47 @@ impl RetryAfter {
         match *self {
             Self::Delay(seconds) => now.saturating_add(seconds),
             Self::Date(seconds) => seconds.max(now),
+        }
+    }
+}
+
+enum DeliveryEvent<'a> {
+    Monitor(OutboxEvent, &'a str),
+    Collector(CollectorEvent),
+}
+
+impl<'a> DeliveryEvent<'a> {
+    fn from_job(scope: &OrgScope, job: &'a PendingDelivery) -> Option<(Self, Message)> {
+        if job.collector_event_id.is_some() {
+            if job.monitor_id.is_some() {
+                return None;
+            }
+            let event: CollectorEvent = serde_json::from_str(&job.payload).ok()?;
+            let message = Message {
+                event: event.code(),
+                days: None,
+                text: event.message(),
+            };
+            return Some((Self::Collector(event), message));
+        }
+        let event: OutboxEvent = serde_json::from_str(&job.payload).ok()?;
+        if event.beat.org_id != scope.org_id {
+            return None;
+        }
+        match (job.monitor_id, job.monitor_name.as_deref()) {
+            (Some(id), Some(name)) if id == event.beat.monitor_id => {
+                let message = Message::new(name, &event);
+                Some((Self::Monitor(event, name), message))
+            }
+            (None, None) if event.beat.monitor_id == 0 && event.beat.time == job.created_at => Some((
+                Self::Monitor(event, TEST_NAME),
+                Message {
+                    event: "test",
+                    days: None,
+                    text: TEST_TEXT.into(),
+                },
+            )),
+            _ => None,
         }
     }
 }

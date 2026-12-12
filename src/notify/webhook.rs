@@ -39,3 +39,14 @@ pub(super) fn body(event: &OutboxEvent, name: &str, message: &Message) -> Result
     })
     .or_code("cannot encode webhook payload")
 }
+
+pub(super) fn collector_body(event: &crate::store::collectors::CollectorEvent, message: &Message) -> Result<Vec<u8>> {
+    serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "event": message.event,
+        "collector": { "id": event.collector_id, "name": event.name },
+        "time": event.occurred_at,
+        "text": message.text
+    }))
+    .or_code("cannot encode collector webhook payload")
+}
