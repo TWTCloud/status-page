@@ -28,7 +28,7 @@ pub struct OrgScope {
 }
 
 impl OrgScope {
-    fn aad(&self, purpose: u8) -> [u8; 9] {
+    pub(crate) fn aad(&self, purpose: u8) -> [u8; 9] {
         let mut context = [purpose; 9];
         context[1..].copy_from_slice(&self.org_id.to_be_bytes());
         context

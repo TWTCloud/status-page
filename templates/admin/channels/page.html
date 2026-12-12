@@ -1,0 +1,96 @@
+{% extends "admin/base.html" %}
+{% block head %}
+{% if form.is_some() %}
+<script defer src="/assets/admin/channels.js"></script>
+{% endif %}
+{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    {% if editing %}
+    <h1>{{ shell.page.text("channels.edit") }}</h1>
+    {% else %}
+    <h1>{{ shell.page.text("nav.notifications") }}</h1>
+    <p>{{ shell.page.text("channels.intro") }}</p>
+    {% endif %}
+  </div>
+  {% if editing %}
+  <div class="cluster"><a class="btn" href="{{ base }}">{{ shell.page.text("channels.back") }}</a></div>
+  {% else if form.is_some() %}
+  <div class="cluster"><a class="btn primary" href="#new-channel">{{ shell.page.text("channels.new") }}</a></div>
+  {% endif %}
+</header>
+<div class="stack-lg">
+  {% if !editing %}
+  <section class="panel">
+    <header class="panel-head">
+      <h2>{{ shell.page.text("channels.list") }}</h2>
+      <p class="muted small">{{ shell.page.text("channels.delivery_summary") }}</p>
+    </header>
+    {% if rows.is_empty() %}
+    <p class="pad muted">{{ shell.page.text("channels.empty") }}</p>
+    {% else %}
+    <div class="table-scroll" role="region" aria-label="{{ shell.page.text("channels.table") }}" tabindex="0">
+      <table class="data-table" role="table">
+        <caption class="sr-only">{{ shell.page.text("channels.table") }}</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">{{ shell.page.text("channels.name") }}</th>
+            <th scope="col" role="columnheader">{{ shell.page.text("channels.type") }}</th>
+            <th scope="col" role="columnheader">{{ shell.page.text("channels.assignment") }}</th>
+            <th scope="col" role="columnheader">{{ shell.page.text("channels.last_delivery") }}</th>
+            {% if form.is_some() %}<th scope="col" role="columnheader">{{ shell.page.text("channels.action") }}</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {% for row in rows %}
+          <tr role="row">
+            <td role="cell">
+              {% if form.is_some() %}<a href="{{ base }}/{{ row.id }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}
+              {% if !row.enabled %}<small class="muted">{{ shell.page.text("channels.disabled") }}</small>{% endif %}
+            </td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.type") }}</span>{{ row.kind }}</td>
+            <td role="cell">
+              <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.assignment") }}</span>
+              {% if row.default %}{{ shell.page.text("channels.default") }}{% else %}{{ row.assignments }}{% endif %}
+            </td>
+            <td role="cell">
+              <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.last_delivery") }}</span>
+              <span class="status {{ row.status_class }}">{{ row.outcome }}</span>
+              {% if let Some((iso, label)) = row.timestamp %}
+              <time class="muted small" datetime="{{ iso }}">{{ label }}</time>
+              {% endif %}
+            </td>
+            {% if form.is_some() %}
+            <td role="cell">
+              <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.action") }}</span>
+              {% if let Some(token) = shell.page.csrf_token %}
+              <form method="post" action="{{ base }}/{{ row.id }}/test">
+                <input type="hidden" name="csrf_token" value="{{ token }}">
+                <button type="submit" class="btn compact" aria-label="{{ shell.page.text("channels.send_test") }} · {{ row.name }}"{% if !row.enabled %} disabled{% endif %}>{{ shell.page.text("channels.test") }}</button>
+              </form>
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if let Some(next) = next %}
+    <p class="pad"><a class="btn compact" href="{{ base }}?cursor={{ next }}">{{ shell.page.text("channels.next") }}</a></p>
+    {% endif %}
+    {% if let Some(notice) = notice %}
+    <p class="callout table-feedback" role="status">{{ notice }}</p>
+    {% endif %}
+    {% if let Some(problem) = problem %}
+    <p class="callout table-feedback" role="alert">{{ problem }}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% if let Some(form) = form %}
+    {% include "admin/channels/form.html" %}
+  {% endif %}
+</div>
+{% endblock %}
