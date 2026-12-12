@@ -80,7 +80,7 @@ pub fn assignment_in(conn: &Connection, scope: OrgScope, monitor_id: i64) -> Res
     })
 }
 
-fn decode_location(row: &Row<'_>) -> rusqlite::Result<Location> {
+pub(crate) fn decode_location(row: &Row<'_>) -> rusqlite::Result<Location> {
     let id = row.get(0)?;
     let owner = row.get(2)?;
     let kind = match (row.get_ref(1)?.as_str()?, owner) {
