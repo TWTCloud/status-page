@@ -1,3 +1,4 @@
+use crate::collector_contract::{LocationKind, ProbeContextFactory, ScopedAssignment, Transport};
 use crate::crypto::Key;
 use crate::monitor::{JsonSpec, KeywordSpec};
 
@@ -43,6 +44,20 @@ impl ProbeCtx {
             unverified_client: self.unverified_client.clone(),
             certificates: self.certificates.for_monitor(),
         }
+    }
+}
+
+impl ProbeContextFactory for ProbeCtx {
+    fn for_assignment(
+        &self,
+        _: ScopedAssignment,
+        _: &LocationKind,
+        transport: Transport,
+    ) -> crate::error::Result<Self> {
+        if transport != Transport::Direct {
+            return Err(crate::error::Error::Code("unsupported probe transport"));
+        }
+        Ok(self.for_monitor())
     }
 }
 

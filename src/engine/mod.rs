@@ -1,20 +1,30 @@
 mod beat;
 pub(crate) mod cert;
 pub(crate) mod group;
+mod placement;
 pub mod push;
 pub mod retention;
 pub mod stats;
 
 pub use beat::{apply, Beat, MonitorState, Notify, Status};
+pub use placement::{
+    AgentQueue, AgentQueueSink, LocalAssignment, LocalProbeResults, RemoteChild, ServerPlacementSource, ServerSnapshot,
+};
 
 use crate::clock;
+use crate::collector_contract::{
+    eligibility, AssignmentGeneration, Capabilities, Location, LocationKind, ProbeContextFactory, ScopedAssignment,
+    Transport,
+};
 use crate::error::{Error, Result};
 use crate::http::admin::contract::MaintenanceLookup;
+use crate::http::admin::maintenance::ExecutionMaintenance;
 use crate::monitor::{Kind, Monitor};
 use crate::probe::{self, HttpCheck, ProbeCtx, ProbeResult, TlsInfo};
 use crate::store::OrgScope;
 use async_trait::async_trait;
-use group::Groups;
+use group::{Groups, Observation};
+use placement::{AssignedSettings, LocalSink, Placement};
 use push::{PushError, PushGrant, PushRequest};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as SyncMutex};
@@ -86,8 +96,9 @@ pub trait Sink: Send + Sync + 'static {
 }
 
 pub struct Registry<S: Sink> {
-    sink: Arc<S>,
-    ctx: ProbeCtx,
+    placement: Placement<S>,
+    server_source: Option<Arc<dyn ServerPlacementSource>>,
+    contexts: Arc<dyn ProbeContextFactory>,
     checks: Arc<Semaphore>,
     tasks: Mutex<HashMap<i64, Running>>,
     groups: Arc<SyncMutex<Groups>>,
@@ -98,6 +109,7 @@ pub struct Registry<S: Sink> {
 
 struct Running {
     monitor: Monitor,
+    assignment: Option<AssignedSettings>,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<Checkpoint>,
     pushes: Option<mpsc::Sender<PushRequest>>,
@@ -106,7 +118,7 @@ struct Running {
 enum Input {
     Probe,
     Push(mpsc::Receiver<PushRequest>),
-    Group(mpsc::UnboundedReceiver<Status>),
+    Group(mpsc::UnboundedReceiver<Option<Status>>),
 }
 
 impl Running {
@@ -130,10 +142,27 @@ impl Running {
 
 impl<S: Sink> Registry<S> {
     pub fn new(sink: S, cap: usize, ctx: ProbeCtx) -> Self {
+        // Migration 0001 creates the built-in location first.
+        Self::for_placement(
+            Placement::Server {
+                sink: Arc::new(sink),
+                local: Location {
+                    id: 1,
+                    kind: LocationKind::Local,
+                },
+                results: None,
+            },
+            cap,
+            ctx,
+        )
+    }
+
+    fn for_placement(placement: Placement<S>, cap: usize, ctx: ProbeCtx) -> Self {
         let (clock, clock_changes) = watch::channel(());
         Self {
-            sink: Arc::new(sink),
-            ctx,
+            placement,
+            server_source: None,
+            contexts: Arc::new(ctx),
             checks: Arc::new(Semaphore::new(cap.clamp(1, 512))),
             tasks: Mutex::new(HashMap::new()),
             groups: Arc::default(),
@@ -141,6 +170,11 @@ impl<S: Sink> Registry<S> {
             clock_changes,
             clock_task: tokio::spawn(watch_clock(clock)),
         }
+    }
+
+    pub fn with_probe_contexts(mut self, contexts: Arc<dyn ProbeContextFactory>) -> Self {
+        self.contexts = contexts;
+        self
     }
 
     pub fn with_maintenance(mut self, lookup: Arc<dyn MaintenanceLookup>) -> Self {
@@ -169,19 +203,60 @@ impl<S: Sink> Registry<S> {
     }
 
     async fn replace(&self, monitor: Monitor, force: bool) -> Result<()> {
+        self.check_local(&monitor, Transport::Direct)?;
+        let mut tasks = self.tasks.lock().await;
+        self.replace_task(&mut tasks, monitor, None, Vec::new(), force).await
+    }
+
+    fn check_local(&self, monitor: &Monitor, transport: Transport) -> Result<&Location> {
+        let Placement::Server { local, .. } = &self.placement else {
+            return Err(Error::NotFound);
+        };
+        if monitor.location_id != local.id {
+            return Err(Error::NotFound);
+        }
+        eligibility(&local.kind, &Capabilities::compiled(), monitor.kind.name(), transport)
+            .map_err(|_| Error::Code("probe unavailable at built-in location"))?;
+        Ok(local)
+    }
+
+    pub(crate) fn test_probe_context(&self, monitor: &Monitor) -> Result<ProbeCtx> {
+        let location = self.check_local(monitor, Transport::Direct)?;
+        self.contexts.for_assignment(
+            scoped_assignment(monitor, AssignmentGeneration::INITIAL),
+            &location.kind,
+            Transport::Direct,
+        )
+    }
+
+    async fn replace_task(
+        &self,
+        tasks: &mut HashMap<i64, Running>,
+        monitor: Monitor,
+        assignment: Option<AssignedSettings>,
+        rules: Vec<ExecutionMaintenance>,
+        force: bool,
+    ) -> Result<()> {
         // Keep the handle in the map while joining, even if a caller cancels a
         // restart mid-write. The replacement can only begin after that write.
-        let mut tasks = self.tasks.lock().await;
         self.groups.lock().expect("group index mutex").validate(&monitor)?;
         let mut checkpoint = None;
         if let Some(running) = tasks.get_mut(&monitor.id) {
             if running.monitor.org_id != monitor.org_id {
                 return Err(Error::NotFound);
             }
-            if !force && running.monitor == monitor && running.stop.is_some() && !running.task.is_finished() {
+            if !force
+                && running.monitor == monitor
+                && running.assignment == assignment
+                && running.stop.is_some()
+                && !running.task.is_finished()
+            {
                 return Ok(());
             }
-            checkpoint = running.finish().await;
+            let retained = running.finish().await;
+            if running.assignment == assignment {
+                checkpoint = retained;
+            }
             tasks.remove(&monitor.id);
         }
         let (org_id, id) = (monitor.org_id, monitor.id);
@@ -189,9 +264,51 @@ impl<S: Sink> Registry<S> {
             self.groups.lock().expect("group index mutex").remove(org_id, id);
             return Ok(());
         }
+
+        let scope = assignment
+            .as_ref()
+            .map(|settings| scoped_assignment(&monitor, settings.generation));
+        let transport = assignment
+            .as_ref()
+            .map_or(Transport::Direct, |settings| settings.transport);
+        let mut preflight = None;
+        let (sink, ctx): (Arc<dyn Sink>, Option<ProbeCtx>) = match &self.placement {
+            Placement::Server { sink, local, results } if !matches!(monitor.kind, Kind::Push | Kind::Group) => {
+                let bound: Arc<dyn Sink> = if let Some(results) = results {
+                    let assignment = scope.ok_or(Error::Code("missing committed probe assignment"))?;
+                    preflight = Some((results.clone(), assignment));
+                    Arc::new(LocalSink {
+                        results: results.clone(),
+                        assignment,
+                    })
+                } else if scope.is_some() {
+                    return Err(Error::Code("missing committed probe writer"));
+                } else {
+                    sink.clone()
+                };
+                let ctx = self.contexts.for_assignment(
+                    scope.unwrap_or_else(|| scoped_assignment(&monitor, AssignmentGeneration::INITIAL)),
+                    &local.kind,
+                    transport,
+                )?;
+                (bound, Some(ctx))
+            }
+            Placement::Server { sink, .. } => (sink.clone(), None),
+            Placement::Agent { location, queue } => {
+                let assignment = scope.ok_or(Error::Code("missing agent probe assignment"))?;
+                let ctx = self.contexts.for_assignment(assignment, &location.kind, transport)?;
+                (
+                    Arc::new(AgentQueueSink {
+                        queue: queue.clone(),
+                        generation: assignment.generation,
+                    }),
+                    Some(ctx),
+                )
+            }
+        };
         let checkpoint = match checkpoint {
             Some(checkpoint) => checkpoint,
-            None => self.sink.restore(&monitor).await?,
+            None => sink.restore(&monitor).await?,
         };
         let (input, pushes, events) = match monitor.kind {
             Kind::Push => {
@@ -204,19 +321,27 @@ impl<S: Sink> Registry<S> {
             }
             _ => (Input::Probe, None, None),
         };
-        self.groups
-            .lock()
-            .expect("group index mutex")
-            .insert(&monitor, checkpoint.observed, events);
+        let groups = match &self.placement {
+            Placement::Server { .. } => {
+                self.groups
+                    .lock()
+                    .expect("group index mutex")
+                    .insert(&monitor, checkpoint.observed, events);
+                Some(self.groups.clone())
+            }
+            Placement::Agent { .. } => None,
+        };
         let (stop, receiver) = oneshot::channel();
         let task = Task {
             monitor: monitor.clone(),
             checkpoint,
-            sink: self.sink.clone(),
-            ctx: self.ctx.for_monitor(),
+            sink,
+            ctx,
+            rules,
+            preflight,
             checks: self.checks.clone(),
             stop: receiver,
-            groups: self.groups.clone(),
+            groups,
             maintenance: self.maintenance.clone(),
             clock_changes: self.clock_changes.clone(),
         };
@@ -224,6 +349,7 @@ impl<S: Sink> Registry<S> {
             id,
             Running {
                 monitor,
+                assignment,
                 stop: Some(stop),
                 task: tokio::spawn(task.run(input)),
                 pushes,
@@ -303,19 +429,21 @@ impl<S: Sink> Drop for Registry<S> {
     }
 }
 
-struct Task<S> {
+struct Task {
     monitor: Monitor,
     checkpoint: Checkpoint,
-    sink: Arc<S>,
-    ctx: ProbeCtx,
+    sink: Arc<dyn Sink>,
+    ctx: Option<ProbeCtx>,
+    rules: Vec<ExecutionMaintenance>,
+    preflight: Option<(Arc<dyn LocalProbeResults>, ScopedAssignment)>,
     checks: Arc<Semaphore>,
     stop: oneshot::Receiver<()>,
-    groups: Arc<SyncMutex<Groups>>,
+    groups: Option<Arc<SyncMutex<Groups>>>,
     maintenance: Option<Arc<dyn MaintenanceLookup>>,
     clock_changes: watch::Receiver<()>,
 }
 
-impl<S: Sink> Task<S> {
+impl Task {
     async fn run(mut self, input: Input) -> Checkpoint {
         match input {
             Input::Probe => self.run_probe().await,
@@ -330,7 +458,8 @@ impl<S: Sink> Task<S> {
             let outcome = tokio::select! {
                 biased;
                 _ = &mut self.stop => break,
-                outcome = scheduled_check(&self.monitor, &self.ctx, &self.checks, self.maintenance.as_deref()) => outcome,
+                outcome = scheduled_check(&self.monitor, self.ctx.as_ref().expect("a probe has a context"),
+                    &self.checks, &self.rules, self.maintenance.as_deref(), self.preflight.as_ref()) => outcome,
             };
             let delay = match outcome {
                 Ok(mut result) => {
@@ -346,8 +475,9 @@ impl<S: Sink> Task<S> {
                     self.record(beat, notify, tls).await;
                     delay
                 }
+                Err(Error::NotFound) if self.preflight.is_some() => break,
                 Err(_) => {
-                    tracing::warn!("maintenance lookup failed");
+                    tracing::warn!("scheduled probe could not be prepared");
                     Duration::from_secs(u64::from(self.monitor.timing.interval))
                 }
             };
@@ -372,7 +502,10 @@ impl<S: Sink> Task<S> {
         beat.uuid = Uuid::new_v4();
         let (status, time) = (beat.status, beat.time);
         if let Err(error) = self.sink.record_with_tls(beat, notify, tls).await {
-            tracing::warn!(monitor_id = self.monitor.id, %error, "heartbeat write failed");
+            if error == Error::NotFound && self.preflight.is_some() {
+                return;
+            }
+            tracing::warn!(monitor_id = self.monitor.id, "heartbeat write failed");
         }
         self.publish(status, time);
     }
@@ -380,10 +513,22 @@ impl<S: Sink> Task<S> {
     fn publish(&mut self, status: Status, time: i64) {
         self.checkpoint.observed = Some(status);
         self.checkpoint.last_beat_at = Some(time);
-        self.groups
-            .lock()
-            .expect("group index mutex")
-            .record(self.monitor.org_id, self.monitor.id, status);
+        if let Some(groups) = &self.groups {
+            groups.lock().expect("group index mutex").record(
+                self.monitor.org_id,
+                self.monitor.id,
+                Observation::Known(status),
+            );
+        }
+    }
+}
+
+fn scoped_assignment(monitor: &Monitor, generation: AssignmentGeneration) -> ScopedAssignment {
+    ScopedAssignment {
+        scope: OrgScope { org_id: monitor.org_id },
+        monitor_id: monitor.id,
+        location_id: monitor.location_id,
+        generation,
     }
 }
 
@@ -398,11 +543,19 @@ async fn scheduled_check(
     monitor: &Monitor,
     ctx: &ProbeCtx,
     checks: &Semaphore,
+    rules: &[ExecutionMaintenance],
     maintenance: Option<&dyn MaintenanceLookup>,
+    preflight: Option<&(Arc<dyn LocalProbeResults>, ScopedAssignment)>,
 ) -> Result<Option<ProbeResult>> {
     let _permit = checks.acquire().await.expect("the probe semaphore stays open");
-    if in_maintenance(maintenance, monitor, clock::now()).await? {
+    let now = clock::now();
+    if rules.iter().any(|rule| rule.active(now)) || in_maintenance(maintenance, monitor, now).await? {
         return Ok(None);
+    }
+    if let Some((results, assignment)) = preflight {
+        if !results.is_current(*assignment).await? {
+            return Err(Error::NotFound);
+        }
     }
     Ok(Some(check(monitor, ctx).await))
 }

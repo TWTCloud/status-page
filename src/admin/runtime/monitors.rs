@@ -16,7 +16,6 @@ pub(super) struct Monitors {
     store: Store,
     key: Key,
     registry: Arc<Registry<StoreSink>>,
-    probes: ProbeCtx,
     maintenance: Arc<dyn MaintenanceLookup>,
     pending: Mutex<BTreeMap<i64, BTreeSet<i64>>>,
     tests: Semaphore,
@@ -27,14 +26,13 @@ impl Monitors {
         store: Store,
         key: Key,
         registry: Arc<Registry<StoreSink>>,
-        probes: ProbeCtx,
+        _probes: ProbeCtx,
         maintenance: Arc<dyn MaintenanceLookup>,
     ) -> Self {
         Self {
             store,
             key,
             registry,
-            probes,
             maintenance,
             pending: Mutex::default(),
             tests: Semaphore::new(4),
@@ -42,6 +40,11 @@ impl Monitors {
     }
 
     async fn apply(&self, scope: OrgScope, ids: &mut BTreeSet<i64>) -> Result<()> {
+        if self.registry.has_server_placement_source() {
+            self.registry.refresh_server_placement(scope).await?;
+            ids.clear();
+            return Ok(());
+        }
         let mut committed = active_local_for_reconciliation(scope, &self.store, &self.key, ids).await?;
         let active: BTreeSet<_> = committed.iter().map(|monitor| monitor.id).collect();
         for id in ids.difference(&active) {
@@ -107,6 +110,7 @@ impl MonitorRuntime for Monitors {
             if monitor.org_id != scope.org_id || matches!(monitor.kind, Kind::Push | Kind::Group) {
                 return Err(Error::NotFound);
             }
+            let probes = self.registry.test_probe_context(&monitor)?;
             let _slot = self
                 .tests
                 .try_acquire()
@@ -120,7 +124,7 @@ impl MonitorRuntime for Monitors {
                         ping_ms: None,
                     });
                 }
-                let result = engine::check(&monitor, &self.probes.for_monitor()).await;
+                let result = engine::check(&monitor, &probes).await;
                 let up = result.verdict == Verdict::Up;
                 Ok(TestProbe {
                     up,

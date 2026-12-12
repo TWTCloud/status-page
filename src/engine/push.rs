@@ -1,4 +1,4 @@
-use super::{apply, Sink, Task};
+use super::{apply, Task};
 use crate::clock;
 use crate::error::Error;
 use crate::probe::ProbeResult;
@@ -28,7 +28,7 @@ pub(super) struct PushRequest {
     pub received_at: Instant,
 }
 
-impl<S: Sink> Task<S> {
+impl Task {
     pub(super) async fn run_push(&mut self, mut pushes: mpsc::Receiver<PushRequest>) {
         let interval = Duration::from_secs(u64::from(self.monitor.timing.interval));
         let now = clock::now();
