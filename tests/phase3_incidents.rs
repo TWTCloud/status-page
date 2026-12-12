@@ -170,6 +170,20 @@ impl Fixture {
             .unwrap()
     }
 
+    async fn page_revision(&self, page: i64) -> i64 {
+        let scope = self.org;
+        self.store
+            .read(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT revision FROM status_page WHERE org_id = ?1 AND id = ?2",
+                    params![scope.org_id, page],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap()
+    }
+
     async fn counts(&self) -> (i64, i64, i64) {
         self.store
             .read(|conn| {
@@ -428,6 +442,7 @@ async fn incident_writes_require_scope_and_csrf() {
 #[tokio::test]
 async fn automatic_draft_requires_confirmation() {
     let db = Fixture::new().await;
+    let revision = db.page_revision(101).await;
     db.beat("other-down", 302, 90, 0, true).await;
     db.beat("episode-start", 301, 100, 0, true).await;
     db.beat("down-repeat", 301, 110, 0, false).await;
@@ -477,7 +492,7 @@ async fn automatic_draft_requires_confirmation() {
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].component_ids, ["api"]);
     assert!(!format!("{visible:?}").contains("private"));
-    assert_eq!(*db.snapshots.calls.lock().unwrap(), [(101, 1)]);
+    assert_eq!(*db.snapshots.calls.lock().unwrap(), [(101, revision + 1)]);
 
     db.beat("recovered", 301, 130, 1, true).await;
     db.beat("new-episode", 301, 140, 0, true).await;
@@ -488,6 +503,7 @@ async fn automatic_draft_requires_confirmation() {
 #[tokio::test]
 async fn resolve_clears_only_its_override() {
     let db = Fixture::new().await;
+    let revision = db.page_revision(101).await;
     let a = db.create(incident(101, 201)).await;
     let b = db.create(incident(101, 201)).await;
     for id in [a, b] {
@@ -564,12 +580,16 @@ async fn resolve_clears_only_its_override() {
     assert_eq!(archived.len(), 1);
     assert_eq!(archived[0].updates[0].status, incidents::IncidentStatus::Resolved);
     assert_eq!(archived[0].updates[0].body, "Service has recovered.");
-    assert_eq!(*db.snapshots.calls.lock().unwrap(), [(101, 1), (101, 2), (101, 3)]);
+    assert_eq!(
+        *db.snapshots.calls.lock().unwrap(),
+        [(101, revision + 1), (101, revision + 2), (101, revision + 4)]
+    );
 }
 
 #[tokio::test]
 async fn incident_write_retry_is_idempotent() {
     let db = Fixture::new().await;
+    let revision = db.page_revision(101).await;
     let input = incident(101, 201);
     let (first, replay) = tokio::join!(
         db.request(Method::POST, API, "writer", Some("fixture-request"), input.clone()),
@@ -596,7 +616,7 @@ async fn incident_write_retry_is_idempotent() {
         );
     }
     assert_eq!(db.counts().await, (1, 1, 2));
-    assert_eq!(*db.snapshots.calls.lock().unwrap(), [(101, 1)]);
+    assert_eq!(*db.snapshots.calls.lock().unwrap(), [(101, revision + 1)]);
 }
 
 #[tokio::test]
@@ -702,6 +722,7 @@ async fn maintenance_occurrence_matches_phase2_window() {
 #[tokio::test]
 async fn incident_publication_has_no_private_markdown() {
     let db = Fixture::new().await;
+    let revision = db.page_revision(101).await;
     let md = concat!(
         "We **identified** a [network issue]( <https://example.net/private-target)> \"private-title\").\n\n",
         "<!-- private comment -->\n\n",
@@ -749,7 +770,10 @@ async fn incident_publication_has_no_private_markdown() {
     assert_eq!(visible[0].public_id, public_id);
     assert_eq!(visible[0].updates[0].body, "The fix is ready.");
     assert_ne!(visible[0].updates[0].public_id, visible[0].updates[1].public_id);
-    assert_eq!(*db.snapshots.calls.lock().unwrap(), [(101, 1), (101, 2)]);
+    assert_eq!(
+        *db.snapshots.calls.lock().unwrap(),
+        [(101, revision + 1), (101, revision + 2)]
+    );
 
     db.store
         .write(|tx| {
