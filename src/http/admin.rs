@@ -462,13 +462,7 @@ impl Guard for OrgRequest {
             }
             None => {
                 let actor = token_actor(state, digest, selected.as_deref()).await?;
-                let limit = state.consume_token_quota(digest);
-                if let Some(slot) = parts.extensions.get::<RateLimitSlot>() {
-                    *slot.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(limit);
-                }
-                if !limit.allowed {
-                    return Err(ApiProblem::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
-                }
+                enforce_token_quota(parts, state, digest)?;
                 Ok(Self { actor, csrf: None })
             }
         }
@@ -678,6 +672,34 @@ pub fn credential_digest(secret: &str) -> [u8; 32] {
         .expect("SHA-256 size")
 }
 
+/// Extract bearer credentials for the agent authorization port. The lookup
+/// must establish a live collector binding before the caller uses its grant.
+pub fn agent_bearer_digest(parts: &Parts) -> Result<[u8; 32], ApiProblem> {
+    if parts.uri.query().is_some() {
+        return Err(ApiProblem::bad_request("unexpected_agent_query"));
+    }
+    if parts.headers.contains_key(header::COOKIE) {
+        return Err(ApiProblem::unauthorized());
+    }
+    let Credential::Bearer(secret) = credentials(&parts.headers, SESSION_COOKIE)? else {
+        return Err(ApiProblem::unauthorized());
+    };
+    Ok(credential_digest(secret))
+}
+
+/// Call only after a successful bearer lookup. Shares the existing quota and
+/// RFC 9457 response with the agent endpoints when they are mounted.
+pub fn enforce_token_quota(parts: &Parts, state: &AdminState, digest: [u8; 32]) -> Result<(), ApiProblem> {
+    let limit = state.consume_token_quota(digest);
+    if let Some(slot) = parts.extensions.get::<RateLimitSlot>() {
+        *slot.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(limit);
+    }
+    if !limit.allowed {
+        return Err(ApiProblem::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    Ok(())
+}
+
 const CSRF_CONTEXT: &[u8] = b"status-page browser CSRF v1";
 
 /// Derive a form token for a newly issued cookie. Rotating the cookie also
@@ -815,7 +837,8 @@ async fn asset_handler(Path(asset): Path<String>) -> Result<Response, ApiProblem
 #[derive(Clone, Default)]
 struct RateLimitSlot(Arc<Mutex<Option<RateLimit>>>);
 
-pub(super) async fn admin_headers(mut request: Request, next: Next) -> Response {
+/// Apply the shared security and quota headers to authenticated route sets.
+pub async fn admin_headers(mut request: Request, next: Next) -> Response {
     let slot = RateLimitSlot::default();
     request.extensions_mut().insert(slot.clone());
     let mut response = next.run(request).await;

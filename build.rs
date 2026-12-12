@@ -1,7 +1,15 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-const FEATURES: &[&str] = &["identity", "access", "monitors", "maintenance", "mail", "channels"];
+const FEATURES: &[&str] = &[
+    "identity",
+    "access",
+    "monitors",
+    "maintenance",
+    "mail",
+    "channels",
+    "collectors",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

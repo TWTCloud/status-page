@@ -486,7 +486,7 @@ async fn partial_router_preserves_health_and_push() {
     assert_eq!(css.status(), StatusCode::OK);
     assert_eq!(
         &to_bytes(css.into_body(), 64 * 1024).await.unwrap()[..],
-        include_bytes!("../docs/mockups/admin/admin.css")
+        include_bytes!("../assets/admin/admin.css")
     );
 
     // A3 may add GET at this path, but the POST belongs to the Phase 1 engine.
