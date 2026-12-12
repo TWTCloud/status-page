@@ -1,0 +1,11 @@
+{% extends "admin/base.html" %}
+{% block head %}<script defer src="/assets/admin/access.js"></script>{% endblock %}
+{% block content %}
+<header class="page-head"><h1>{{ shell.page.title }}</h1></header>
+<section class="panel pad stack content-narrow">
+  <h2>{{ shell.page.text("access.tokens.created") }}</h2>
+  <p>{{ shell.page.text("access.tokens.copy_now") }}</p>
+  <p class="callout"><code>{{ secret }}</code></p>
+  <div><a class="btn primary" href="{{ root }}/tokens" data-access-issued-done>{{ shell.page.text("access.tokens.done") }}</a></div>
+</section>
+{% endblock %}
