@@ -10,6 +10,7 @@ readme = "README.md"
 exclude = ["web/", ".github/"]
 
 [dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 async-trait = { version = "0.1", default-features = false }
 aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "non-fips"] }
@@ -39,6 +40,7 @@ surge-ping = { version = "0.9", default-features = false }
 tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+totp-rs = { version = "6.0", default-features = false, features = ["alloc", "zeroize"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 url = { version = "2", default-features = false, features = ["serde", "std"] }

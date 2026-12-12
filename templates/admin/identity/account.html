@@ -1,0 +1,137 @@
+{% extends "admin/base.html" %}
+{% import "admin/identity/fields.html" as fields %}
+
+{% block head %}
+  {# Keep the real Origin on native same-origin form posts. #}
+  <meta name="referrer" content="same-origin">
+{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ shell.page.title }}</h1>
+    <p>{{ account.email.expose() }} · {% if account.verified %}{{ shell.page.text("identity.email_verified") }}{% else %}{{ shell.page.text("identity.email_unverified") }}{% endif %}</p>
+  </div>
+</header>
+{% let notice = panel.notice() %}
+{% if let Some(key) = notice.text() %}
+<p class="callout" role="{% if notice.error() %}alert{% else %}status{% endif %}">{{ shell.page.text(key) }}</p>
+{% endif %}
+{% match panel %}
+{% when AccountPanel::Settings with (_) %}
+<div class="columns">
+  <section class="panel pad stack">
+    <div class="cluster spread">
+      <h2>{{ shell.page.text("identity.two_factor") }}</h2>
+      {% if enabled %}<span class="status up">{{ shell.page.text("identity.enabled") }}</span>
+      {% else %}<span class="status paused">{{ shell.page.text("identity.disabled") }}</span>{% endif %}
+    </div>
+    {% if enabled %}
+    <a href="/app/account/reauthenticate">{{ shell.page.text("identity.reauthenticate") }}</a>
+    <details class="inline-rule">
+      <summary>{{ shell.page.text("identity.replace_totp") }}</summary>
+      <form class="stack" method="post" action="/app/account/totp/start">
+        {% call fields::csrf(shell.page) %}{% endcall %}
+        {% call fields::password(shell.page, "replace-password", false) %}{% endcall %}
+        {% call fields::existing_factor(shell.page, "replace-totp", "replace-recovery") %}{% endcall %}
+        {% call fields::button(shell.page, "identity.start_setup") %}{% endcall %}
+      </form>
+    </details>
+    <details class="inline-rule">
+      <summary>{{ shell.page.text("identity.disable_totp") }}</summary>
+      <form class="stack" method="post" action="/app/account/totp/disable">
+        {% call fields::csrf(shell.page) %}{% endcall %}
+        {% call fields::password(shell.page, "disable-password", false) %}{% endcall %}
+        {% call fields::existing_factor(shell.page, "disable-totp", "disable-recovery") %}{% endcall %}
+        {% call fields::button(shell.page, "identity.disable_totp") %}{% endcall %}
+      </form>
+    </details>
+    {% else %}
+    <form class="stack" method="post" action="/app/account/totp/start">
+      {% call fields::csrf(shell.page) %}{% endcall %}
+      <p class="muted">{{ shell.page.text("identity.setup_password") }}</p>
+      {% call fields::password(shell.page, "confirm-password", false) %}{% endcall %}
+      {% call fields::button(shell.page, "identity.start_setup") %}{% endcall %}
+    </form>
+    {% endif %}
+  </section>
+  <section class="panel pad stack">
+    <h2>{{ shell.page.text("identity.preferences") }}</h2>
+    <form class="stack" method="post" action="/app/account/preferences">
+      {% call fields::csrf(shell.page) %}{% endcall %}
+      <div class="form-grid">
+        <div class="field">
+          <label for="language">{{ shell.page.text("identity.language") }}</label>
+          <select id="language" name="locale">
+            <option value="fr"{% if shell.page.locale.code() == "fr" %} selected{% endif %}>{{ shell.page.text("identity.language_fr") }}</option>
+            <option value="en"{% if shell.page.locale.code() == "en" %} selected{% endif %}>{{ shell.page.text("identity.language_en") }}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="account-zone">{{ shell.page.text("identity.time_zone") }}</label>
+          <select id="account-zone" name="time_zone">
+            {% for zone in zones %}<option{% if zone.name() == account.time_zone.as_str() %} selected{% endif %}>{{ zone.name() }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      {% call fields::button(shell.page, "identity.save_preferences") %}{% endcall %}
+    </form>
+  </section>
+  {% if !account.verified %}
+  <section class="panel pad stack">
+    <h2>{{ shell.page.text("identity.verify_email") }}</h2>
+    <form class="stack" method="post" action="/app/account/verification/send">
+      {% call fields::csrf(shell.page) %}{% endcall %}
+      {% call fields::button(shell.page, "identity.send_code") %}{% endcall %}
+    </form>
+    <details class="inline-rule"{% if notice.error() %} open{% endif %}>
+      <summary>{{ shell.page.text("identity.received_code") }}</summary>
+      <form class="stack" method="post" action="/app/account/verification">
+        {% call fields::csrf(shell.page) %}{% endcall %}
+        {% call fields::code(shell.page, "verify-email-code", "identity.email_code") %}{% endcall %}
+        {% call fields::button(shell.page, "identity.verify_code") %}{% endcall %}
+      </form>
+    </details>
+  </section>
+  {% endif %}
+</div>
+{% when AccountPanel::Enrolment with { setup, notice: _ } %}
+<section class="panel pad stack content-narrow">
+  <h2>{{ shell.page.text("identity.start_setup") }}</h2>
+  {% if let Some(key) = setup %}
+  <p>{{ shell.page.text("identity.setup_manual") }}</p>
+  <p class="callout"><code>{{ key.expose() }}</code></p>
+  {% else %}
+  <p>{{ shell.page.text("identity.setup_retry") }}</p>
+  {% endif %}
+  <form class="stack" method="post" action="/app/account/totp/confirm">
+    {% call fields::csrf(shell.page) %}{% endcall %}
+    {% call fields::totp(shell.page, "enrol-code", true) %}{% endcall %}
+    {% call fields::button(shell.page, "identity.activate_totp") %}{% endcall %}
+  </form>
+  <a href="/app/account">{{ shell.page.text("identity.back_to_account") }}</a>
+</section>
+{% when AccountPanel::RecoveryCodes with (codes) %}
+<section class="panel pad stack content-narrow">
+  <h2>{{ shell.page.text("identity.recovery_codes") }}</h2>
+  <p>{{ shell.page.text("identity.recovery_notice") }}</p>
+  <ul>{% for code in codes %}<li><code>{{ code.expose() }}</code></li>{% endfor %}</ul>
+  <a href="/app/account" class="btn primary">{{ shell.page.text("identity.back_to_account") }}</a>
+</section>
+{% when AccountPanel::Reauthenticate with (_) %}
+<section class="panel pad stack content-narrow">
+  <h2>{{ shell.page.text("identity.reauthenticate") }}</h2>
+  {% if enabled %}
+  <form class="stack" method="post" action="/app/account/reauthenticate">
+    {% call fields::csrf(shell.page) %}{% endcall %}
+    {% call fields::password(shell.page, "reauth-password", false) %}{% endcall %}
+    {% call fields::existing_factor(shell.page, "reauth-totp", "reauth-recovery") %}{% endcall %}
+    {% call fields::button(shell.page, "identity.confirm_identity") %}{% endcall %}
+  </form>
+  {% else %}
+  <p>{{ shell.page.text("identity.reauth_requires_totp") }}</p>
+  {% endif %}
+  <a href="/app/account">{{ shell.page.text("identity.back_to_account") }}</a>
+</section>
+{% endmatch %}
+{% endblock %}
