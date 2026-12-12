@@ -149,6 +149,8 @@
   "monitors.uptime": "Uptime",
   "monitors.view_buckets": "View each interval",
   "monitors.view_table": "View measurements as a table",
+  "monitors.placement.shared": "Shared collectors",
+  "monitors.placement.private": "Private collectors",
   "monitors.placement.help": "Each monitor runs in one location.",
   "monitors.placement.collectors": "View collectors",
   "monitors.placement.location_local_only": "Push monitors and groups require the local collector.",

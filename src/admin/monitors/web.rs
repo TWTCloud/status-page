@@ -6,6 +6,7 @@ use super::{
     active_command, command, events, query, run_test, AdminState, ApiProblem, ListQuery, MonitorId, OrgRequest, Permission,
     StatsQuery,
 };
+use crate::collector_contract::LocationKind;
 use crate::error::Error;
 use crate::http::admin::{Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
 use crate::store::monitor_administration::{self as repo, Command};
@@ -599,6 +600,7 @@ struct ChoiceView {
 }
 
 struct LocationChoice {
+    group: &'static str,
     id: i64,
     label: String,
     local: bool,
@@ -630,11 +632,14 @@ struct EditForm<'a> {
     variant: &'static str,
     http: bool,
     tls: bool,
-    is_new: bool,
     push_path: String,
 }
 
 impl EditForm<'_> {
+    fn has_locations(&self, group: &str) -> bool {
+        self.locations.iter().any(|choice| choice.group == group)
+    }
+
     fn invalid(&self, field: &str) -> bool {
         self.errors.iter().any(|entry| entry == field)
     }
@@ -725,7 +730,7 @@ fn render_form(
     let is_new = !matches!(mode, FormMode::Edit(_));
     let remote_source = !is_new && draft.source_location.is_some_and(|id| id != options.local);
     let test = match mode {
-        FormMode::Edit(id) if !remote_source && !matches!(draft.kind, MonitorType::Push | MonitorType::Group) => {
+        FormMode::Edit(id) if draft.source_testable && !remote_source && !matches!(draft.kind, MonitorType::Push | MonitorType::Group) => {
             Some(format!("{}/test", ws.path(id)))
         }
         _ => None,
@@ -733,10 +738,15 @@ fn render_form(
     let selected = draft.location().unwrap_or(options.local);
     let remote = selected != options.local || remote_source;
     let locations = options.placements.into_iter().map(|choice| {
+        let group = match choice.location.kind {
+            LocationKind::Local => "local",
+            LocationKind::Shared { .. } => "shared",
+            LocationKind::Private { .. } => "private",
+        };
         let local = choice.is_local();
         let reason = choice.check(variant)?.map_or_else(String::new, |code| ws.label("placement", code));
         Ok::<_, ApiProblem>(LocationChoice {
-            id: choice.location.id, label: choice.label(ws.locale).into(), local,
+            group, id: choice.location.id, label: choice.label(ws.locale).into(), local,
             selected: choice.location.id == selected, reason,
         })
     }).collect::<Result<Vec<_>, _>>()?;
@@ -769,7 +779,7 @@ fn render_form(
         title,
         submit: if is_new { ws.text("monitors.create") } else { ws.text("monitors.save") },
         type_focus, kinds: kinds(ws), parents, children, channels, draft, errors, variant, http,
-        tls: http || variant == "port", is_new, push_path,
+        tls: http || variant == "port", push_path,
     }, status)
 }
 

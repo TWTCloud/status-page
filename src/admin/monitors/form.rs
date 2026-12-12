@@ -27,6 +27,7 @@ const PROBE_FIELDS: &[&str] = &[
 pub(super) struct Draft {
     pub kind: MonitorType,
     pub source_location: Option<i64>,
+    pub source_testable: bool,
     pub fields: BTreeMap<&'static str, String>,
     pub children: Vec<i64>,
     pub notifications: Vec<i64>,
@@ -55,7 +56,8 @@ impl Draft {
             fields.insert("active", "on".into());
         }
 
-        let mut draft = Self { kind, source_location: previous.map(|monitor| monitor.location_id), fields, children, notifications: Vec::new(), credentials_set: false };
+        let mut draft = Self { kind, source_location: previous.map(|monitor| monitor.location_id),
+            source_testable: previous.is_some_and(|monitor| !matches!(monitor.kind, Kind::Push | Kind::Group)), fields, children, notifications: Vec::new(), credentials_set: false };
         if let Some(monitor) = previous {
             draft.set("name", monitor.name.clone());
             draft.set_location(monitor.location_id);

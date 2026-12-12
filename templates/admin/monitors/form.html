@@ -19,6 +19,9 @@
 {% macro flag(field) %}
 <label class="check"><input type="checkbox" name="{{ field }}"{% if draft.checked(field) %} checked{% endif %}> <span>{{ self.field_name(field) }}</span></label>
 {% endmacro %}
+{% macro location_option(location) %}
+<option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %}>{{ location.label }}</option>
+{% endmacro %}
 {% block content %}
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
 <header class="page-head"><h1>{{ title }}</h1></header>
@@ -50,8 +53,13 @@
             <label for="field-location">{{ self.field_name("location_id") }}</label>
             <select id="field-location" name="location_id" data-location required
               aria-describedby="location-help location-reason{% if self.invalid("location_id") && location_reason.is_empty() %} location_id-error{% endif %}"{% if self.invalid("location_id") %} aria-invalid="true"{% if self.focus("location_id") %} autofocus{% endif %}{% endif %}>
-              {% for location in locations %}
-              <option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %}>{{ location.label }}</option>
+              {% for location in locations %}{% if location.local %}{{ location_option(location) }}{% endif %}{% endfor %}
+              {% for (group, label) in [("shared", "monitors.placement.shared"), ("private", "monitors.placement.private")] %}
+                {% if self.has_locations(group) %}
+                  <optgroup label="{{ shell.page.text(label) }}">
+                    {% for location in locations %}{% if location.group == *group %}{{ location_option(location) }}{% endif %}{% endfor %}
+                  </optgroup>
+                {% endif %}
               {% endfor %}
             </select>
             <small id="location-help">{{ shell.page.text("monitors.placement.help") }} <a href="{{ collectors }}">{{ shell.page.text("monitors.placement.collectors") }}</a></small>
@@ -206,7 +214,7 @@
     {% if variant != "group" && variant != "push" %}
       {% if test.is_some() %}
       <button class="btn" type="submit" form="monitor-test-form" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
-      {% else if is_new %}
+      {% else if !remote_source %}
       <button class="btn" type="button" disabled aria-describedby="test-first-save" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
       <span id="test-first-save" class="small muted" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.save_to_test") }}</span>
       {% endif %}
