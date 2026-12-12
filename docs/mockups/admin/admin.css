@@ -246,6 +246,17 @@ small, .small { font-size: .8125rem; }
 .panel-head p, .pad h2 + p { margin-block-start: 4px; }
 .columns { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .content-narrow { max-inline-size: 720px; }
+.collector-table th { text-align: start; }
+.pairing-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); }
+.command-sample {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: .8125rem;
+  white-space: pre-wrap;
+}
 .btn {
   display: inline-flex;
   align-items: center;
@@ -536,7 +547,7 @@ details[open] > summary { margin-block-end: 10px; }
   .table-scroll tbody td:first-child { grid-column: 1 / -1; padding-inline-start: 0; }
   .mobile-label { display: block; margin-block-end: 2px; color: var(--muted); font-size: .75rem; }
   .metric-line div + div { padding-inline-start: 8px; }
-  .metric-line dd { font-size: 1rem; }
+  .metric-line dd { font-size: 1rem; white-space: normal; }
 }
 @media (forced-colors: active) {
   .rail nav a[aria-current], .btn[aria-pressed="true"], .monitor-link[aria-current] { outline: 1px solid Highlight; }

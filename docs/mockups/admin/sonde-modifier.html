@@ -30,6 +30,7 @@
       </a>
       <nav aria-label="Administration">
         <a href="sondes.html" aria-current="location">Sondes</a>
+        <a href="collecteurs.html">Collecteurs</a>
         <a href="notifications.html">Notifications</a>
         <a href="maintenances.html">Maintenances</a>
         <a href="membres.html">Membres</a>
@@ -66,7 +67,17 @@
                 <div class="field full"><label for="description">Description</label>
                   <textarea id="description">Page d’accueil et certificat du site public.</textarea></div>
                 <div class="field"><label for="location">Emplacement</label>
-                  <select id="location"><option value="local">Collecteur local</option></select></div>
+                  <select id="location" data-location aria-describedby="location-help">
+                    <option value="local">Collecteur local</option>
+                    <optgroup label="Collecteurs partagés">
+                      <option value="shared">Paris</option>
+                    </optgroup>
+                    <optgroup label="Collecteurs privés">
+                      <option value="private">Réseau interne (hors ligne)</option>
+                    </optgroup>
+                  </select>
+                  <small id="location-help">La sonde s’exécute à un seul emplacement. <a href="collecteurs.html">Voir les collecteurs</a>.</small>
+                </div>
                 <div class="field"><label for="parent">Groupe parent</label>
                   <select id="parent"><option value="">Aucun</option>
                     <option value="group">Services publics</option></select></div>
@@ -200,6 +211,7 @@
           <button type="button" class="btn" data-probe-test data-feedback="probe-feedback" data-message="Contrôle simulé terminé. Aucun battement ni notification enregistré.">Tester maintenant</button>
           <a href="sonde.html">Annuler</a>
         </div>
+        <p class="small muted" data-location-test-help hidden>Le test immédiat est disponible sur le collecteur local.</p>
         <p class="callout" role="status" id="probe-feedback"></p>
         <p class="callout" role="status"></p>
       </form>
