@@ -1,0 +1,54 @@
+{% macro csrf(page) %}
+  {% if let Some(token) = page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+{% endmacro %}
+
+{% macro email(page, id, label) %}
+  <div class="field">
+    <label for="{{ id }}">{{ page.text(label) }}</label>
+    <input id="{{ id }}" name="email" type="email" required autocomplete="email" maxlength="254" placeholder="{{ page.text("identity.example_email") }}">
+  </div>
+{% endmacro %}
+
+{% macro password(page, id, is_new) %}
+  <div class="field">
+    {% if is_new %}
+    <label for="{{ id }}">{{ page.text("identity.new_password") }}</label>
+    <input id="{{ id }}" name="password" type="password" required autocomplete="new-password" minlength="15" maxlength="1024" aria-describedby="{{ id }}-help">
+    <small id="{{ id }}-help">{{ page.text("identity.password_length") }}</small>
+    {% else %}
+    <label for="{{ id }}">{{ page.text("identity.password") }}</label>
+    <input id="{{ id }}" name="password" type="password" required autocomplete="current-password" maxlength="1024">
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{% macro code(page, id, label) %}
+  <div class="field">
+    <label for="{{ id }}">{{ page.text(label) }}</label>
+    <input id="{{ id }}" name="code" type="text" required autocomplete="one-time-code" maxlength="256" autocapitalize="off" spellcheck="false">
+  </div>
+{% endmacro %}
+
+{% macro totp(page, id, required) %}
+  <div class="field">
+    <label for="{{ id }}">{{ page.text("identity.verification_code") }}</label>
+    <input id="{{ id }}" name="totp" type="text" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"{% if required %} required{% endif %}>
+  </div>
+{% endmacro %}
+
+{% macro recovery(page, id, required) %}
+  <div class="field">
+    <label for="{{ id }}">{{ page.text("identity.recovery_code") }}</label>
+    <input id="{{ id }}" name="recovery_code" type="text" autocomplete="off" maxlength="64" autocapitalize="off" spellcheck="false"{% if required %} required{% endif %}>
+  </div>
+{% endmacro %}
+
+{% macro existing_factor(page, totp_id, recovery_id) %}
+  <p class="muted">{{ page.text("identity.one_factor") }}</p>
+  {% call totp(page, totp_id, false) %}{% endcall %}
+  {% call recovery(page, recovery_id, false) %}{% endcall %}
+{% endmacro %}
+
+{% macro button(page, label) %}
+  <button type="submit" class="btn primary">{{ page.text(label) }}</button>
+{% endmacro %}
