@@ -102,6 +102,22 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         (Method::GET, TOKEN, "Read token metadata", 200, false, None),
         (Method::DELETE, TOKEN, "Revoke a token", 204, false, None),
         (Method::GET, AUDIT, "List recent audit events", 200, true, None),
+        (
+            Method::POST,
+            PUSH,
+            "Submit a heartbeat for a push monitor",
+            204,
+            false,
+            Some(json!({
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": ["up", "down"], "default": "up"},
+                    "msg": {"type": ["string", "null"], "maxLength": 200},
+                    "ping_ms": {"type": ["integer", "null"], "minimum": 0}
+                },
+                "additionalProperties": false
+            })),
+        ),
     ]
     .into_iter()
     .map(|(method, path, summary, status, paginated, body)| {

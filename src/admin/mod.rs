@@ -1,6 +1,7 @@
 //! Shared administration state, presentation helpers and scoped repositories.
 
 pub mod contract;
+pub mod runtime;
 
 use crate::clock;
 use crate::crypto::{open_with_aad, seal_with_aad, Key};

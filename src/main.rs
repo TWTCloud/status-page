@@ -1,21 +1,21 @@
+use status_page::clock;
 use status_page::crypto::Key;
-use status_page::engine::{retention, Registry};
 use status_page::error::{Error, Result};
-use status_page::http::{healthcheck, router, AppState};
+use status_page::http::admin::runtime::{instance_identity, Runtime};
+use status_page::http::healthcheck;
 use status_page::import;
-use status_page::notify::Worker;
-use status_page::settings::{load_settings, Settings};
-use status_page::store::{Store, StoreSink};
+use status_page::settings::{load_settings, Mode, Settings};
+use status_page::store::Store;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::watch;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page <server|healthcheck|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
+const USAGE: &str = "Usage: status-page <server|healthcheck|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]";
 
 enum Command {
     Server,
@@ -25,6 +25,10 @@ enum Command {
     Backup(PathBuf),
     Import(PathBuf),
     Export(String),
+    CreateAdmin {
+        email: Option<String>,
+        password_file: Option<PathBuf>,
+    },
 }
 
 struct Args {
@@ -41,21 +45,41 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         "backup" => Command::Backup(args.next()?.into()),
         "import" => Command::Import(args.next()?.into()),
         "export" => Command::Export("default".into()),
+        "create-admin" => Command::CreateAdmin {
+            email: None,
+            password_file: None,
+        },
         _ => return None,
     };
     let mut settings = None;
     let mut organization = None;
     while let Some(flag) = args.next() {
-        match flag.to_str()? {
-            "--settings" if settings.is_none() => settings = Some(PathBuf::from(args.next()?)),
-            "--organization" if organization.is_none() && matches!(command, Command::Export(_)) => {
+        match (flag.to_str()?, &mut command) {
+            ("--settings", _) if settings.is_none() => settings = Some(PathBuf::from(args.next()?)),
+            ("--organization", Command::Export(_)) if organization.is_none() => {
                 organization = Some(args.next()?.into_string().ok()?);
+            }
+            ("--email", Command::CreateAdmin { email, .. }) if email.is_none() => {
+                *email = Some(args.next()?.into_string().ok()?);
+            }
+            ("--password-file", Command::CreateAdmin { password_file, .. }) if password_file.is_none() => {
+                *password_file = Some(args.next()?.into());
             }
             _ => return None,
         }
     }
     if let Some(slug) = organization {
         command = Command::Export(slug);
+    }
+    if matches!(
+        command,
+        Command::CreateAdmin { email: None, .. }
+            | Command::CreateAdmin {
+                password_file: None,
+                ..
+            }
+    ) {
+        return None;
     }
     let settings = settings.unwrap_or_else(|| PathBuf::from("/etc/status-page/settings.json"));
     Some(Args { command, settings })
@@ -97,13 +121,22 @@ fn init_tracing(level: &str) {
 async fn execute(command: Command, settings: Settings) -> Result<()> {
     match command {
         Command::CheckSettings => {
+            settings.smtp_transport()?;
             println!(r#"{{"valid":true}}"#);
             return Ok(());
         }
         Command::Healthcheck => return healthcheck(settings.listen).await,
+        Command::CreateAdmin { .. } if settings.mode != Mode::SelfHosted => {
+            return Err(Error::Code("create-admin requires self-hosted mode"));
+        }
         _ => {}
     }
 
+    let smtp = if matches!(command, Command::Server) {
+        settings.smtp_transport()?
+    } else {
+        None
+    };
     let store = Store::open(&settings.data_dir).await?;
     match command {
         Command::Server => {
@@ -115,16 +148,12 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                 .map_err(|_| Error::Code("cannot bind listener"))?;
             status_page::probe::ping::warn_if_icmp_not_permitted();
             let key = engine_key(&store, &settings.secret_key_file).await?;
-            let monitors = store.local_monitors(&key).await?;
-            let limits = store.engine_settings().await?;
-            let sink = StoreSink::new(store.clone());
-            let deliveries = Worker::new(store.clone(), key.clone())?;
-            let ctx = status_page::probe::ProbeCtx::new(key).map_err(|_| Error::Code("cannot initialize probes"))?;
-            let registry = Arc::new(Registry::new(sink.clone(), limits.max_concurrent_checks, ctx));
-            registry.start_all(monitors).await?;
-            let cleanup = tokio::spawn(retention::run(sink, limits.keep_data_days));
+            let runtime = Runtime::new(store, key, &settings, smtp).await?;
+            runtime.start_checks().await?;
+            let registry = runtime.registry().clone();
+            let app = runtime.router();
             let (stop_worker, requested) = watch::channel(false);
-            let worker = tokio::spawn(deliveries.run(requested));
+            let workers = tokio::spawn(runtime.run_workers(requested));
             let signal_worker = stop_worker.clone();
             tracing::info!("server started");
             let shutdown = async move {
@@ -134,19 +163,30 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                 }
                 signal_worker.send_replace(true);
             };
-            let app = router(AppState { store }).layer(axum::Extension(registry.clone()));
-            let served = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
+            let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+                .with_graceful_shutdown(shutdown)
+                .await;
             stop_worker.send_replace(true);
-            cleanup.abort();
             registry.stop_all().await;
-            if worker.await.is_err() {
-                tracing::warn!("notification worker failed");
+            if workers.await.is_err() {
+                tracing::warn!("background workers failed");
             }
             served.map_err(|_| Error::Code("server failed"))?;
             tracing::info!("server stopped");
             Ok(())
         }
         Command::Backup(path) => store.backup(&path).await,
+        Command::CreateAdmin {
+            email: Some(email),
+            password_file: Some(path),
+        } => {
+            let key = engine_key(&store, &settings.secret_key_file).await?;
+            instance_identity(store, key, &settings)
+                .bootstrap_admin_from_file(&email, &path, clock::now())
+                .await?;
+            Ok(())
+        }
+        Command::CreateAdmin { .. } => Err(Error::Code("create-admin requires email and a private password file")),
         Command::Import(path) => {
             let key = Key::load(&settings.secret_key_file)?;
             let counts = import::import(&store, &key, &path).await?;

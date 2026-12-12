@@ -505,6 +505,7 @@ async fn run_test(
             let code = match (result.up, result.code) {
                 (true, _) => "ok",
                 (false, "timeout") => "timeout",
+                (false, "maintenance") => "maintenance",
                 _ => "failed",
             };
             TestProbe { code, ..result }

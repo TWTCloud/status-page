@@ -1,4 +1,6 @@
 use crate::error::{Context, Error, Result};
+use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
+use crate::monitor::valid_web_url;
 use ipnet::IpNet;
 use serde::Deserialize;
 use std::net::SocketAddr;
@@ -16,6 +18,26 @@ pub struct Settings {
     pub trusted_proxies: Vec<IpNet>,
     #[serde(default = "default_log_level")]
     pub log_level: String,
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub smtp: Option<SmtpSettings>,
+    #[serde(default)]
+    pub telegram_api: Option<Url>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    #[default]
+    SelfHosted,
+    Hosted,
+}
+
+impl Settings {
+    pub fn smtp_transport(&self) -> Result<Option<SmtpTransport>> {
+        self.smtp.as_ref().map(SmtpSettings::validate).transpose()
+    }
 }
 
 fn default_log_level() -> String {
@@ -34,6 +56,13 @@ pub fn load_settings(path: &Path) -> Result<Settings> {
     }
     if settings.data_dir.as_os_str().is_empty() || settings.secret_key_file.as_os_str().is_empty() {
         return Err(Error::Code("settings paths must not be empty"));
+    }
+    if settings
+        .telegram_api
+        .as_ref()
+        .is_some_and(|url| !valid_web_url(url) || url.query().is_some())
+    {
+        return Err(Error::Code("invalid Telegram API base URL"));
     }
     if !matches!(
         settings.log_level.as_str(),

@@ -4,5 +4,8 @@
   "public_url": "https://status.example.com",
   "secret_key_file": "/var/lib/status-page/instance.key",
   "trusted_proxies": [],
+  "mode": "self-hosted",
+  "smtp": null,
+  "telegram_api": null,
   "log_level": "info"
 }

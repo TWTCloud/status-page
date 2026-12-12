@@ -120,6 +120,7 @@ impl Worker {
                     Some(next) => (outcome.code(), Some(next.min(expires_at))),
                     None => (outcome.code(), None),
                 };
+                tracing::debug!(outcome = %code, "notification delivery attempt");
                 self.store
                     .finish_delivery(&scope, job, attempted_at, code, next_attempt)
                     .await?;

@@ -132,6 +132,7 @@
   "monitors.tag": "Tag",
   "monitors.tcp_check": "TCP connection",
   "monitors.test.failed": "Check failed",
+  "monitors.test.maintenance": "Check skipped during maintenance",
   "monitors.test.ok": "Check succeeded",
   "monitors.test.rate_limited": "Test limit reached. Retry after the waiting period.",
   "monitors.test.timeout": "Check timed out",
