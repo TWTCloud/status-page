@@ -35,9 +35,12 @@ LABEL org.opencontainers.image.title="status-page" \
       org.opencontainers.image.source="${SOURCE}"
 COPY --from=build /src/target/release/status-page /usr/local/bin/status-page
 COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/status-page/
+COPY --chmod=0444 examples/settings.example.json /etc/status-page/settings.json
 COPY --from=build /rootfs/ /
 USER 65532:65532
+ENV TMPDIR=/var/lib/status-page
 VOLUME ["/var/lib/status-page"]
 EXPOSE 8787
+HEALTHCHECK --interval=10s --timeout=5s CMD ["/usr/local/bin/status-page", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/status-page"]
 CMD ["server"]
