@@ -28,7 +28,8 @@ docker create --name "$container" "$image" >/dev/null
 docker export "$container" > "$work/rootfs.tar"
 docker rm -v "$container" >/dev/null
 
-python3 - "$work/rootfs.tar" <<'PY'
+python3 - "$work/rootfs.tar" "$arch" <<'PY'
+import os
 import sys
 import tarfile
 
@@ -47,8 +48,8 @@ with tarfile.open(sys.argv[1]) as archive:
     assert writable == ["var/lib/status-page"], writable
     data = archive.getmember("var/lib/status-page")
     assert (data.uid, data.gid, data.mode) == (65532, 65532, 0o700)
+print(f"Uncompressed image filesystem ({sys.argv[2]}): {os.path.getsize(sys.argv[1])} bytes")
 PY
-echo "Uncompressed image size ($arch): $(docker image inspect --format '{{.Size}}' "$image") bytes"
 
 hardening=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
 data_mount=(--mount "type=volume,source=$volume,target=/var/lib/status-page")
