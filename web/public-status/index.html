@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="">
+  <title>Service status</title>
+  <link rel="alternate" type="application/rss+xml" data-feed="rss">
+  <link rel="alternate" type="application/atom+xml" data-feed="atom">
+  <link rel="stylesheet" href="/public-status/status.css">
+  <script type="module" src="/public-status/status.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-copy="skip">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap site-header-inner">
+      <a class="brand" id="home-link" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span data-brand>Service status</span>
+      </a>
+      <nav class="site-actions" aria-label="Main navigation" data-label="navigation">
+        <a class="button button-outline" id="subscribe-link" href="#subscriptions" data-copy="subscribe">Subscribe</a>
+        <a class="button button-primary" id="screen-link" href="/history">History</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap" tabindex="-1">
+    <a class="back" id="back-link" href="/history" hidden></a>
+    <div class="heading-row" id="heading-row" hidden>
+      <h1 id="screen-title">Service status</h1>
+      <div id="history-controls" hidden></div>
+    </div>
+    <div class="card loading-card" id="loading" role="status" hidden></div>
+    <div id="view"></div>
+    <noscript><p class="card message">Activez JavaScript pour consulter l’état des services. Enable JavaScript to view service status.</p></noscript>
+  </main>
+  <footer class="site-footer wrap">
+    <div class="footer-inner">
+      <span data-public-host></span>
+      <nav id="subscriptions" class="footer-feeds" aria-label="Subscribe to updates" data-label="subscribeUpdates" tabindex="-1">
+        <span data-copy="subscribeUpdates">Subscribe to updates</span>
+        <a data-feed="rss" aria-label="RSS feed" data-label="rss">RSS</a>
+        <a data-feed="atom" aria-label="Atom feed" data-label="atom">Atom</a>
+      </nav>
+      <nav class="footer-links" aria-label="More links" data-label="footerLinks" hidden></nav>
+    </div>
+  </footer>
+</body>
+</html>
