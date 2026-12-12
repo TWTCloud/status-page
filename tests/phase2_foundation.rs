@@ -28,15 +28,6 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 use url::Url;
 
-// G4 owns the real migration. The fixture models its documented certificate notice row.
-const CERTIFICATE_FIXTURE: &str = "
-    CREATE TABLE cert_notice (
-        monitor_id INTEGER NOT NULL REFERENCES monitor(id) ON DELETE CASCADE,
-        fingerprint TEXT NOT NULL,
-        days INTEGER NOT NULL,
-        PRIMARY KEY (monitor_id, fingerprint, days)
-    );
-";
 const DEFAULT: OrgScope = OrgScope { org_id: 1 };
 const OTHER: OrgScope = OrgScope { org_id: 2 };
 
@@ -60,7 +51,7 @@ fn private_dir() -> TempDir {
 
 async fn phase_one_fixture() -> (TempDir, Value, Vec<u8>) {
     let dir = private_dir();
-    let store = Store::open(dir.path()).await.unwrap();
+    let store = Store::open_phase_one_fixture(dir.path()).await.unwrap();
     let mut input = tempfile::NamedTempFile::new().unwrap();
     let push = format!("sp_{}", "z".repeat(43));
     write!(
@@ -84,7 +75,9 @@ async fn phase_one_fixture() -> (TempDir, Value, Vec<u8>) {
                  INSERT INTO notification_outbox
                     (org_id, notification_id, monitor_id, payload, created_at, next_attempt_at)
                  VALUES (1, 1, 1, '{}', 42, 43);
-                 UPDATE api_token SET expires_at = 3600, last_used_at = 42 WHERE scope = 'push';",
+                 UPDATE api_token SET expires_at = 3600, last_used_at = 42 WHERE scope = 'push';
+                 INSERT INTO cert_notice (org_id, monitor_id, fingerprint, days)
+                 VALUES (1, 2, 'fixture-fingerprint', 7);",
             )?;
             Ok(())
         })
@@ -92,22 +85,13 @@ async fn phase_one_fixture() -> (TempDir, Value, Vec<u8>) {
         .unwrap();
     let document = export(&DEFAULT, &store, &key()).await.unwrap();
     let hash = digest(&SHA256, push.as_bytes()).as_ref().to_vec();
-    drop(store);
-
-    let conn = Connection::open(dir.path().join("status-page.sqlite3")).unwrap();
-    conn.execute_batch(CERTIFICATE_FIXTURE).unwrap();
-    conn.execute("INSERT INTO cert_notice VALUES (2, 'fixture-fingerprint', 7)", [])
-        .unwrap();
-    conn.pragma_update(None, "user_version", 2).unwrap();
     (dir, document, hash)
 }
 
 #[tokio::test]
 async fn upgrade_preserves_phase_one_data_and_push_hashes() {
     let (dir, before, expected_hash) = phase_one_fixture().await;
-    let store = Store::open_administration_fixture(dir.path(), CERTIFICATE_FIXTURE)
-        .await
-        .unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
     assert_eq!(export(&DEFAULT, &store, &key()).await.unwrap(), before);
     store
         .read(move |conn| {
@@ -158,9 +142,7 @@ async fn upgrade_preserves_phase_one_data_and_push_hashes() {
         .await
         .unwrap();
     drop(store);
-    let reopened = Store::open_administration_fixture(dir.path(), CERTIFICATE_FIXTURE)
-        .await
-        .unwrap();
+    let reopened = Store::open(dir.path()).await.unwrap();
     reopened.check().await.unwrap();
     assert_eq!(std::fs::read(before_upgrade).unwrap(), original);
 }
@@ -168,9 +150,7 @@ async fn upgrade_preserves_phase_one_data_and_push_hashes() {
 #[tokio::test]
 async fn bootstrap_schema_snapshots_before_upgrade() {
     let dir = private_dir();
-    let store = Store::open_administration_fixture(dir.path(), CERTIFICATE_FIXTURE)
-        .await
-        .unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
     for (name, expected_version, table) in [
         ("before-0001.sqlite3", 0, "organization"),
         ("before-0002.sqlite3", 1, "cert_notice"),
@@ -197,16 +177,6 @@ async fn bootstrap_schema_snapshots_before_upgrade() {
         })
         .await
         .unwrap();
-
-    let live_dir = private_dir();
-    let live = Store::open(live_dir.path()).await.unwrap();
-    live.read(|conn| {
-        assert!(conn.prepare("SELECT id FROM account").is_err());
-        Ok(())
-    })
-    .await
-    .unwrap();
-    assert!(!live_dir.path().join("before-0003.sqlite3").exists());
 }
 
 #[test]
@@ -321,9 +291,7 @@ fn mutation_request(request: &OrgRequest, body: &[u8], path: &'static str) -> Id
 #[tokio::test]
 async fn idempotent_writes_commit_at_most_once() {
     let dir = private_dir();
-    let store = Store::open_administration_fixture(dir.path(), CERTIFICATE_FIXTURE)
-        .await
-        .unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
     let app = Router::new()
         .route("/api/v1/fixture", post(mutate_fixture))
         .route("/api/v1/once", post(issue_fixture))
