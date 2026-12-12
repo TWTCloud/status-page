@@ -48,6 +48,10 @@ with tarfile.open(sys.argv[1]) as archive:
     assert writable == ["var/lib/status-page"], writable
     data = archive.getmember("var/lib/status-page")
     assert (data.uid, data.gid, data.mode) == (65532, 65532, 0o700)
+    config_dir = archive.getmember("etc/status-page")
+    assert (config_dir.uid, config_dir.gid, config_dir.mode) == (0, 0, 0o755), config_dir.mode
+    config = archive.getmember("etc/status-page/settings.json")
+    assert config.isfile() and (config.uid, config.gid, config.mode) == (0, 0, 0o444), config.mode
 print(f"Uncompressed image filesystem ({sys.argv[2]}): {os.path.getsize(sys.argv[1])} bytes")
 PY
 
