@@ -1,7 +1,7 @@
 use status_page::crypto::Key;
 use status_page::engine::{retention, Registry};
 use status_page::error::{Error, Result};
-use status_page::http::{router, AppState};
+use status_page::http::{healthcheck, router, AppState};
 use status_page::import;
 use status_page::notify::Worker;
 use status_page::settings::{load_settings, Settings};
@@ -15,10 +15,11 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::watch;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page <server|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
+const USAGE: &str = "Usage: status-page <server|healthcheck|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]> [--settings PATH]";
 
 enum Command {
     Server,
+    Healthcheck,
     CheckSettings,
     Migrate,
     Backup(PathBuf),
@@ -34,6 +35,7 @@ struct Args {
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     let mut command = match args.next()?.to_str()? {
         "server" => Command::Server,
+        "healthcheck" => Command::Healthcheck,
         "check-settings" => Command::CheckSettings,
         "migrate" => Command::Migrate,
         "backup" => Command::Backup(args.next()?.into()),
@@ -93,9 +95,13 @@ fn init_tracing(level: &str) {
 }
 
 async fn execute(command: Command, settings: Settings) -> Result<()> {
-    if matches!(command, Command::CheckSettings) {
-        println!(r#"{{"valid":true}}"#);
-        return Ok(());
+    match command {
+        Command::CheckSettings => {
+            println!(r#"{{"valid":true}}"#);
+            return Ok(());
+        }
+        Command::Healthcheck => return healthcheck(settings.listen).await,
+        _ => {}
     }
 
     let store = Store::open(&settings.data_dir).await?;
@@ -160,7 +166,7 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             );
             Ok(())
         }
-        Command::Migrate | Command::CheckSettings => Ok(()),
+        Command::Migrate | Command::CheckSettings | Command::Healthcheck => Ok(()),
     }
 }
 

@@ -19,8 +19,11 @@ RUN touch src/main.rs src/lib.rs \
 # The data directory must exist in the image, private to the runtime
 # account, so that a new named volume inherits its owner and mode.
 # Restrict the directories distroless otherwise makes writable.
+COPY examples/settings.example.json ./settings.example.json
 RUN install -d -m 0755 /rootfs/home/nonroot /rootfs/tmp /rootfs/var/lib /rootfs/var/lock /rootfs/var/tmp \
-    && install -d -m 0700 -o 65532 -g 65532 /rootfs/var/lib/status-page
+        /rootfs/etc/status-page \
+    && install -d -m 0700 -o 65532 -g 65532 /rootfs/var/lib/status-page \
+    && install -m 0444 settings.example.json /rootfs/etc/status-page/settings.json
 
 # gcr.io/distroless/static-debian13:nonroot (uid and gid 65532), no shell.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
@@ -37,7 +40,9 @@ COPY --from=build /src/target/release/status-page /usr/local/bin/status-page
 COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/status-page/
 COPY --from=build /rootfs/ /
 USER 65532:65532
+ENV TMPDIR=/var/lib/status-page
 VOLUME ["/var/lib/status-page"]
 EXPOSE 8787
+HEALTHCHECK --interval=10s --timeout=5s CMD ["/usr/local/bin/status-page", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/status-page"]
 CMD ["server"]

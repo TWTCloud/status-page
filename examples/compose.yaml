@@ -1,19 +1,20 @@
-# Copy settings.example.json to settings.json and edit public_url.
 name: status-page
 
 services:
-  server:
-    build: ..
-    command: ["server"]
+  status-page:
+    image: "${STATUS_PAGE_IMAGE:-twtcloud/status-page:main}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    sysctls:
+      net.ipv4.ping_group_range: "65532 65532"
     restart: unless-stopped
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - ./settings.json:/etc/status-page/settings.json:ro
       - status-data:/var/lib/status-page
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/status-page", "healthcheck"]
 
 volumes:
   status-data:
