@@ -363,7 +363,7 @@ async fn probe(
 struct Dashboard<'a> {
     shell: AppShell<'a>,
     base: &'a str,
-    revision: String,
+    events_href: String,
     counts: Vec<CountView>,
     total: String,
     matching: String,
@@ -421,7 +421,9 @@ async fn dashboard(
     let selection: DashboardQuery = query(&uri)?;
     let list: ListQuery = query(&uri)?;
     let filters = list.filters()?;
-    let (revision, audit) = repo::revision(&state.store, ws.actor().scope()).await?;
+    let scope = ws.actor().scope();
+    let revision = repo::revision(&state.store, scope).await?;
+    let since = state.cursor_codec()?.encode(scope, "monitor-events", &[], &revision)?;
     let (page, cursor) = list.listing(&state, ws.actor()).await?;
 
     let selected = selection.preview.or_else(|| page.items.first().map(|first| first.id));
@@ -468,7 +470,7 @@ async fn dashboard(
     let template = Dashboard {
         shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &[]),
         base: &ws.base,
-        revision: format!("{revision}:{audit}"),
+        events_href: format!("{}/events?since={since}", ws.base),
         counts,
         total: ws.locale.format_count(page.total as u64),
         matching: ws.locale.format_count(page.matching as u64),
@@ -487,11 +489,21 @@ async fn dashboard(
     render(template, StatusCode::OK)
 }
 
+#[derive(Deserialize)]
+struct EventQuery {
+    since: Option<String>,
+}
+
 async fn browser_events(
     State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
     let workspace = Workspace::new(&org)?;
-    events(state, workspace.actor().clone(), query(&uri)?)
+    let actor = workspace.actor();
+    let cursor = query::<EventQuery>(&uri)?.since;
+    let since = cursor.as_deref().map(|cursor| {
+        state.cursor_codec()?.decode(actor.scope(), "monitor-events", &[], cursor)
+    }).transpose()?;
+    events(state, actor.clone(), query(&uri)?, since)
 }
 
 #[derive(Template)]

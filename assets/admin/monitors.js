@@ -102,9 +102,7 @@
     const dashboard = document.querySelector("[data-monitor-dashboard]");
     if (!dashboard || events || !window.EventSource) return;
     events = new EventSource(dashboard.dataset.events);
-    events.addEventListener("monitors", (event) => {
-      const current = document.querySelector("[data-monitor-dashboard]");
-      if (current?.dataset.revision === JSON.parse(event.data).revision) return;
+    events.addEventListener("monitors", () => {
       waiting = true;
       refresh();
     });

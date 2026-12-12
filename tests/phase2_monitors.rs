@@ -742,6 +742,29 @@ async fn stream_stops_after_membership_is_revoked() {
     let fixture = Fixture::new().await;
     let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
     create_monitor(&fixture.store, OTHER, "Private fixture website", http_kind()).await;
+
+    let dashboard = body_text(fixture.page(WEB).await).await;
+    let subscription = dashboard
+        .split_once(r#"data-events=""#)
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let foreign = subscription.replace("/o/default/", "/o/other/");
+    assert_eq!(
+        fixture.browser_request(&foreign, OTHER_COOKIE, None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let listing_stream = fixture.page(subscription).await;
+    let mut listing_stream = listing_stream.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(4), listing_stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(std::str::from_utf8(&first).unwrap().starts_with(":"));
+    drop(listing_stream);
     let response = fixture
         .app
         .clone()

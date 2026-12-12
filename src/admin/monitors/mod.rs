@@ -285,17 +285,19 @@ async fn stats(
 async fn api_events(
     State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
-    events(state, org.actor().clone(), query(&uri)?)
+    events(state, org.actor().clone(), query(&uri)?, None)
 }
 
-fn events(state: AdminState, actor: Actor, query: ListQuery) -> Result<Response, ApiProblem> {
+fn events(
+    state: AdminState, actor: Actor, query: ListQuery, since: Option<(i64, i64)>,
+) -> Result<Response, ApiProblem> {
     actor.require(Permission::Read)?;
     let filters = query.filters()?;
     query.cursor_position(&state, &actor, &filters)?;
     PageSize::new(query.limit)?;
     let mut timer = interval(STREAM_PERIOD);
     timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let updates = stream::unfold((state, actor, query, timer, None), |(state, actor, query, mut timer, previous)| async move {
+    let updates = stream::unfold((state, actor, query, timer, since), |(state, actor, query, mut timer, previous)| async move {
         timer.tick().await;
         let current = actor.revalidate(&state).await.ok()?;
         current.require(Permission::Read).ok()?;
@@ -308,7 +310,6 @@ fn events(state: AdminState, actor: Actor, query: ListQuery) -> Result<Response,
             actor.revalidate(&state).await.ok()?.require(Permission::Read).ok()?;
             Event::default().event("monitors").json_data(json!({
                 "items": page.items, "total": page.matching, "next_cursor": next,
-                "revision": format!("{}:{}", revision.0, revision.1),
             })).ok()?
         };
         Some((Ok::<_, Infallible>(event), (state, actor, query, timer, Some(revision))))

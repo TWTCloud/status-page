@@ -8,7 +8,7 @@
   <h1>{{ shell.page.text("nav.monitors") }}</h1>
   {% if can_manage %}<a class="btn primary" href="{{ base }}/new">{{ shell.page.text("monitors.new") }}</a>{% endif %}
 </header>
-<div id="monitor-dashboard" data-monitor-dashboard data-events="{{ base }}/events" data-revision="{{ revision }}">
+<div id="monitor-dashboard" data-monitor-dashboard data-events="{{ events_href }}">
   <section class="overview" aria-labelledby="monitor-overview">
     <h2 id="monitor-overview">{{ shell.page.text("monitors.overview") }}</h2>
     <ul>
