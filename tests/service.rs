@@ -56,7 +56,7 @@ async fn migrations_apply_on_empty_db_and_twice_is_a_no_op() {
                 )?;
                 assert_eq!(
                     (mode.as_str(), foreign_keys, version, organizations, locations),
-                    ("wal", 1, 3, 1, 1)
+                    ("wal", 1, 4, 1, 1)
                 );
                 Ok(())
             })

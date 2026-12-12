@@ -36,7 +36,13 @@ impl OrgScope {
 const BOOTSTRAP: &str = include_str!("migrations/0001_init.sql");
 const CERT_NOTICE: &str = include_str!("migrations/0002_cert_notice.sql");
 const ADMINISTRATION: &str = include_str!("migrations/0003_administration.sql");
-const MIGRATION_STEPS: &[M<'_>] = &[M::up(BOOTSTRAP), M::up(CERT_NOTICE), M::up(ADMINISTRATION)];
+const MONITOR_TLS: &str = include_str!("migrations/0004_monitor_tls.sql");
+const MIGRATION_STEPS: &[M<'_>] = &[
+    M::up(BOOTSTRAP),
+    M::up(CERT_NOTICE),
+    M::up(ADMINISTRATION),
+    M::up(MONITOR_TLS),
+];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
 
