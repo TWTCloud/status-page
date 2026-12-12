@@ -44,15 +44,29 @@
     const scope = select.form;
     const sections = [...scope.querySelectorAll('[data-when]')];
     const test = scope.querySelector('[data-probe-test]');
+    const locationChoice = scope.querySelector('[data-location]');
+    const locationTestHelp = scope.querySelector('[data-location-test-help]');
     const refresh = () => {
       sections.forEach(section => {
         const shown = section.dataset.when.split(' ').includes(select.value);
         section.hidden = !shown;
         section.disabled = !shown;
       });
-      if (test) test.disabled = ['push', 'group'].includes(select.value);
+      const serverOnly = ['push', 'group'].includes(select.value);
+      if (locationChoice) {
+        if (serverOnly) locationChoice.value = 'local';
+        locationChoice.querySelectorAll('optgroup').forEach(group => { group.disabled = serverOnly; });
+      }
+      const remote = locationChoice && locationChoice.value !== 'local';
+      if (test) test.disabled = serverOnly || remote;
+      if (locationTestHelp) locationTestHelp.hidden = !remote;
     };
+    const preselected = new URLSearchParams(location.search).get('emplacement');
+    if (locationChoice && [...locationChoice.options].some(option => option.value === preselected)) {
+      locationChoice.value = preselected;
+    }
     select.addEventListener('change', refresh);
+    locationChoice?.addEventListener('change', refresh);
     refresh();
   });
 
@@ -135,6 +149,52 @@
       });
     });
     updateList();
+  }
+
+  const pairingForm = document.querySelector('[data-pairing-form]');
+  if (pairingForm) {
+    const result = document.querySelector('[data-pairing-result]');
+    const secret = document.getElementById('pairing-token');
+    const title = document.querySelector('[data-pairing-title]');
+    const intro = document.querySelector('[data-pairing-intro]');
+    pairingForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const name = document.getElementById('collector-name').value.trim();
+      if (!name) {
+        document.getElementById('collector-name').focus();
+        return;
+      }
+      title.textContent = 'Appairer le collecteur';
+      document.querySelector('[data-pairing-crumb]').textContent = 'Appairage';
+      intro.textContent = name;
+      secret.textContent = '[JETON DE DÉMONSTRATION]';
+      pairingForm.hidden = true;
+      result.hidden = false;
+      title.tabIndex = -1;
+      title.focus();
+    });
+    result.querySelectorAll('[data-copy]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const source = document.getElementById(button.dataset.copy);
+        const feedback = source === secret
+          ? document.querySelector('[data-pairing-token-feedback]')
+          : document.querySelector('[data-pairing-feedback]');
+        try {
+          await navigator.clipboard.writeText(source.textContent);
+          feedback.textContent = source === secret ? 'Jeton de démonstration copié.' : 'Commande copiée.';
+        } catch {
+          getSelection().selectAllChildren(source);
+          feedback.textContent = 'Texte sélectionné. Copiez-le avec le raccourci de votre clavier.';
+        }
+      });
+    });
+    addEventListener('pagehide', () => {
+      secret.textContent = '';
+      result.hidden = true;
+    });
+    addEventListener('pageshow', event => {
+      if (event.persisted && pairingForm.hidden) location.replace('collecteurs.html');
+    });
   }
 
   const tokenForm = document.querySelector('[data-token-form]');

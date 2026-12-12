@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Réseau interne · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Atelier</a></li>
+          <li class="crumb-parent"><a href="collecteurs.html">Collecteurs</a></li>
+          <li aria-current="page">Réseau interne</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Atelier</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="collecteurs.html" aria-current="location">Collecteurs</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <a class="back" href="collecteurs.html">Tous les collecteurs</a>
+      <header class="page-head">
+        <div><h1>Réseau interne</h1><p>Collecteur privé · Atelier</p></div>
+        <span class="status down">Hors ligne</span>
+      </header>
+      <div class="stack-lg">
+        <section class="panel pad stack" aria-labelledby="collector-contact">
+          <h2 id="collector-contact">Dernière connexion</h2>
+          <dl class="metric-line">
+            <div><dt>Dernier contact</dt><dd><time datetime="2026-12-12T14:12:00+01:00">Il y a 3 min</time></dd></div>
+            <div><dt>Version de l’agent</dt><dd>1.1.0</dd></div>
+            <div><dt>Dernière file signalée</dt><dd>4 battements</dd></div>
+          </dl>
+          <p class="callout">Le serveur n’a plus de contact depuis au moins 90 s. Les sondes rattachées sont sans données. La file actuelle sera connue au prochain contact.</p>
+        </section>
+        <section class="panel" aria-labelledby="collector-monitors">
+          <div class="panel-head cluster spread">
+            <div><h2 id="collector-monitors">Sondes rattachées</h2><p class="small muted">2 sondes</p></div>
+            <a class="btn compact" href="sonde-creer.html?emplacement=private#location">Créer une sonde ici</a>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table collector-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row"><th scope="col" role="columnheader">Sonde</th><th scope="col" role="columnheader">Type</th><th scope="col" role="columnheader">État</th><th scope="col" role="columnheader">Dernier battement</th></tr>
+              </thead>
+              <tbody role="rowgroup">
+                <tr role="row">
+                  <td role="cell">Passerelle interne</td>
+                  <td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>HTTP</td>
+                  <td role="cell"><span class="mobile-label" aria-hidden="true">État</span><span class="status paused">Sans données</span></td>
+                  <td role="cell"><span class="mobile-label" aria-hidden="true">Dernier battement</span>Il y a 4 min</td>
+                </tr>
+                <tr role="row">
+                  <td role="cell">Résolution interne</td>
+                  <td role="cell"><span class="mobile-label" aria-hidden="true">Type</span>DNS</td>
+                  <td role="cell"><span class="mobile-label" aria-hidden="true">État</span><span class="status paused">Sans données</span></td>
+                  <td role="cell"><span class="mobile-label" aria-hidden="true">Dernier battement</span>Il y a 3 min</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
