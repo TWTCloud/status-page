@@ -157,6 +157,10 @@ async fn local_remote_local_converges() {
         .await
         .unwrap();
     assert_eq!(next(&mut attempts).await, initial);
+    tokio::time::timeout(Duration::from_secs(3), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
 
     let remote = ScopedAssignment {
         location_id: REMOTE,
@@ -179,11 +183,18 @@ async fn local_remote_local_converges() {
     let read = config_api.read(&grant, &capabilities, NOW).await.unwrap();
     agent.reconcile_agent(read.snapshot, &capabilities).await.unwrap();
     assert_eq!(next(&mut queued).await.generation, remote.generation);
+    tokio::time::timeout(Duration::from_secs(3), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
     for _ in 0..3 {
         let read = config_api.read(&grant, &capabilities, NOW).await.unwrap();
         agent.reconcile_agent(read.snapshot, &capabilities).await.unwrap();
     }
     assert!(queued.try_recv().is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(30), listener.accept())
+        .await
+        .is_err());
 
     let back = ScopedAssignment {
         generation: generation(3),
@@ -340,6 +351,12 @@ async fn public_group_uses_child_freshness() {
         .await
         .unwrap();
     assert_eq!(next(&mut recorded).await.status, Status::Up);
+    // The group's initial timer and the recovery event can both sample UP.
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::task::yield_now().await;
+    while let Ok(beat) = recorded.try_recv() {
+        assert_eq!(beat.status, Status::Up);
+    }
     assert!(healthy.freshness_at(NOW + 89).current);
     assert_eq!(healthy.freshness_at(NOW + 90).observed, Some(Status::Up));
     assert!(healthy.freshness_at(NOW + 90).data_delayed);
@@ -350,6 +367,8 @@ async fn public_group_uses_child_freshness() {
         .await
         .unwrap();
     assert_eq!(server.group_observation(SCOPE, group.id), None);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::task::yield_now().await;
     server.stop_all().await;
     assert!(recorded.try_recv().is_err());
 
