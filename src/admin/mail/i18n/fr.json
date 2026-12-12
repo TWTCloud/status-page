@@ -1,0 +1,12 @@
+{
+  "mail.code": "Code à usage unique",
+  "mail.ignore": "Si vous n’attendiez pas ce message, vous pouvez l’ignorer.",
+  "mail.verify_email.subject": "Vérifiez votre adresse e-mail",
+  "mail.verify_email.instruction": "Ouvrez la page de vérification et saisissez le code ci-dessous pour vérifier votre adresse e-mail.",
+  "mail.reset_password.subject": "Réinitialisez votre mot de passe",
+  "mail.reset_password.instruction": "Ouvrez la page de réinitialisation et saisissez le code ci-dessous pour choisir un nouveau mot de passe.",
+  "mail.email_sign_in.subject": "Code de connexion",
+  "mail.email_sign_in.instruction": "Ouvrez la page de connexion et saisissez le code ci-dessous pour terminer votre connexion.",
+  "mail.invitation.subject": "Invitation",
+  "mail.invitation.instruction": "Ouvrez la page d’invitation et saisissez le code ci-dessous pour rejoindre l’organisation."
+}
