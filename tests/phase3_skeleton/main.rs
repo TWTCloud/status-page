@@ -569,3 +569,103 @@ async fn widget_fetches_only_small_state() {
     })
     .await;
 }
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn binary_serves_the_rendered_status_page() {
+    check(async |browser| {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use std::fs;
+        use std::io::Write;
+        use std::net::{Ipv4Addr, TcpListener};
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::process::{Child, Command};
+        use std::time::{Duration, Instant};
+        use status_page::{clock, store::Store};
+
+        struct Binary(Child);
+        impl Drop for Binary {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let store = Store::open(&data).await.unwrap();
+        store.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                 VALUES (1, 1, 'example', 'published', 'public', 'Example Services',
+                         'Live availability for our services.', 'en', '[]');
+                 INSERT INTO monitor (id, org_id, name, active, location_id, kind, spec, interval,
+                    retry_interval, max_retries, timeout, resend_interval, upside_down, expiry_notification)
+                 VALUES (1, 1, 'Synthetic probe A', 0, 1, 'push', X'00', 60, 60, 0, 10, 0, 0, 0),
+                        (2, 1, 'Synthetic probe B', 0, 1, 'push', X'00', 60, 60, 0, 10, 0, 0, 0),
+                        (3, 1, 'Synthetic probe C', 0, 1, 'push', X'00', 60, 60, 0, 10, 0, 0, 0);
+                 INSERT INTO page_group (id, org_id, page_id, name, description, position)
+                 VALUES (1, 1, 1, 'Core services', '', 0);
+                 INSERT INTO page_component (id, org_id, page_id, monitor_id, group_id, name, position, published, operator_override)
+                 VALUES (1, 1, 1, 1, 1, 'Public API', 0, 1, 'degraded_performance'),
+                        (2, 1, 1, 2, 1, 'Dashboard', 1, 1, 'operational'),
+                        (3, 1, 1, 3, NULL, 'Documentation', 1, 1, 'operational');
+                 INSERT INTO incident (id, org_id, page_id, name, impact, status, automatic, created_at, updated_at, published_at)
+                 VALUES (1, 1, 1, 'Elevated API latency', 'minor', 'investigating', 0, unixepoch()-900, unixepoch()-900, unixepoch()-900);
+                 INSERT INTO incident_component (org_id, page_id, incident_id, component_id) VALUES (1, 1, 1, 1);
+                 INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at)
+                 VALUES (1, 1, 'investigating', 'We are investigating slower API responses.',
+                         'We are investigating slower API responses.', unixepoch()-900);",
+            )?;
+            let today = clock::day_start(clock::now());
+            for monitor in 1..=3 {
+                for day in 0..90 {
+                    let down = i64::from(monitor == 1 && day % 17 == 0) * 4;
+                    tx.execute(
+                        "INSERT INTO stat_daily (org_id, monitor_id, timestamp, up, down) VALUES (1, ?1, ?2, ?3, ?4)",
+                        rusqlite::params![monitor, today - day * clock::DAY, 1440 - down, down],
+                    )?;
+                }
+            }
+            Ok(())
+        }).await.unwrap();
+        drop(store);
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let origin = format!("http://{address}");
+        let key = dir.path().join("key");
+        fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&key).unwrap()
+            .write_all(&[7; 32]).unwrap();
+        let settings = dir.path().join("settings.json");
+        fs::write(&settings, json!({
+            "listen": address, "data_dir": data, "public_url": "https://status.example.com",
+            "public_origin": origin, "secret_key_file": key,
+        }).to_string()).unwrap();
+        let mut process = Binary(Command::new(env!("CARGO_BIN_EXE_status-page"))
+            .args(["server", "--settings"]).arg(&settings).spawn().unwrap());
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let health = format!("{origin}/healthz");
+        while !client.get(&health).send().await.is_ok_and(|response| response.status().is_success()) {
+            assert!(process.0.try_wait().unwrap().is_none(), "status-page exited at startup");
+            assert!(Instant::now() < deadline, "status-page did not start");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let captures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/phase3-captures");
+        fs::create_dir_all(&captures).unwrap();
+        for (width, height) in [(390, 844), (1280, 960)] {
+            browser.cdp("Emulation.setDeviceMetricsOverride", json!({
+                "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false,
+            })).await;
+            browser.visit(&format!("{origin}/p/example/")).await;
+            browser.until("document.title.includes('Example Services') && document.querySelectorAll('.day-bar').length >= 270").await;
+            assert_eq!(browser.eval("return document.documentElement.scrollWidth <= innerWidth;").await, true);
+            let capture = browser.cdp("Page.captureScreenshot", json!({"format":"png","fromSurface":true})).await;
+            let bytes = STANDARD.decode(capture["data"].as_str().unwrap()).unwrap();
+            fs::write(captures.join(format!("public-status-{width}.png")), bytes).unwrap();
+        }
+    }).await;
+}
