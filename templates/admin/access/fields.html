@@ -1,0 +1,8 @@
+{% macro csrf(page) %}
+{% if let Some(value) = page.csrf_token %}
+<input type="hidden" name="csrf_token" value="{{ value }}">
+{% endif %}
+{% endmacro %}
+{% macro roles(options) %}
+{% for (value, label) in options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+{% endmacro %}

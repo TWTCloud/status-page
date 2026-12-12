@@ -1,0 +1,32 @@
+{% extends "admin/base.html" %}
+{% import "admin/access/fields.html" as fields %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ shell.page.title }}</h1>
+    {% if let Some(email) = email %}<p>{{ email }}</p>{% endif %}
+  </div>
+  {% if identity %}<a class="btn" href="/app/invitations/accept">{{ shell.page.text("access.members.accept") }}</a>{% endif %}
+</header>
+<section class="panel">
+  {% if choices.is_empty() %}
+  <p class="pad">{{ shell.page.text("access.choose.empty") }}</p>
+  {% else %}
+  <ul class="choice-list">
+    {% for choice in choices %}
+    <li class="choice-row">
+      <div>
+        <h2>{{ choice.membership.organisation.name }}</h2>
+        <p class="muted small">{{ self.role(choice.membership.role) }}{% if choice.preferred %} · {{ shell.page.text("access.choose.current") }}{% endif %}</p>
+      </div>
+      <form method="post" action="/app/organisations">
+        {% call fields::csrf(shell.page) %}{% endcall %}
+        <input type="hidden" name="slug" value="{{ choice.membership.organisation.slug }}">
+        <button class="btn {% if choice.preferred || loop.first %}primary{% endif %}">{{ shell.page.text("access.choose.open") }} {{ choice.membership.organisation.name }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

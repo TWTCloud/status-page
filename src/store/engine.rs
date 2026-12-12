@@ -173,7 +173,8 @@ impl Sink for StoreSink {
                     Err(error) => return Ok(Err(error)),
                 }
                 tx.execute(
-                    "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3",
+                    "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3
+                     AND (last_used_at IS NULL OR last_used_at <= ?4 - 60)",
                     params![scope.org_id, id, grant.fingerprint.as_slice(), beat.time],
                 )?;
                 record_in(&scope, tx, beat, notify, None)?;

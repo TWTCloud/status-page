@@ -1,0 +1,121 @@
+{% extends "admin/base.html" %}
+{% import "admin/access/fields.html" as fields %}
+{% block content %}
+<header class="page-head">
+  <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.members.intro") }}</p></div>
+  <a class="btn primary" href="#invite-member">{{ shell.page.text("access.members.invite") }}</a>
+</header>
+<div class="stack-lg">
+  <section class="panel">
+    <header class="panel-head"><h2>{{ shell.page.text("access.members.access") }}</h2></header>
+    <div class="table-scroll" role="region" aria-label="{{ shell.page.text("access.members.access") }}" tabindex="0">
+      <table class="data-table" role="table">
+        <caption class="sr-only">{{ shell.page.title }}</caption>
+        <thead role="rowgroup"><tr role="row">
+          <th scope="col" role="columnheader">{{ shell.page.text("access.email") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.role") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.status") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>
+        </tr></thead>
+        <tbody role="rowgroup">
+          {% for row in members %}
+          <tr role="row">
+            <td role="cell">{{ row.member.email }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.role") }}</span>{{ row.role }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.status") }}</span>
+              {% if row.member.active %}<span class="status up">{{ shell.page.text("access.members.active") }}</span>
+              {% else %}<span class="status paused">{{ shell.page.text("access.members.disabled") }}</span>{% endif %}
+            </td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+              {% if row.editable %}
+              <div class="cluster">
+                <a class="btn compact" href="#member-role" data-access-member="{{ row.member.account_id }}">{{ shell.page.text("access.members.change_role") }}</a>
+                <form method="post" action="{{ root }}/members/{{ row.member.account_id }}/remove">
+                  {% call fields::csrf(shell.page) %}{% endcall %}
+                  <button class="btn compact danger">{{ shell.page.text("access.members.remove") }}</button>
+                </form>
+              </div>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          {% for row in invites %}
+          <tr role="row">
+            <td role="cell">{{ row.invite.email }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.role") }}</span>{{ row.role }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.status") }}</span>
+              <span class="status {% if row.editable %}pending{% else %}paused{% endif %}">{{ shell.page.text(row.status) }}</span>
+            </td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+              {% if row.editable %}
+              <div class="cluster">
+                <form method="post" action="{{ root }}/invitations/{{ row.invite.id }}/resend">
+                  {% call fields::csrf(shell.page) %}{% endcall %}
+                  <button class="btn compact">{{ shell.page.text("access.members.resend") }}</button>
+                </form>
+                <form method="post" action="{{ root }}/invitations/{{ row.invite.id }}/revoke">
+                  {% call fields::csrf(shell.page) %}{% endcall %}
+                  <button class="btn compact danger">{{ shell.page.text("access.revoke") }}</button>
+                </form>
+              </div>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if next_members.is_some() || next_invitations.is_some() %}
+    <nav class="cluster pad" aria-label="{{ shell.page.title }}">
+      {% if let Some(link) = next_members %}<a class="btn compact" href="{{ link }}">{{ shell.page.text("access.members.next") }}</a>{% endif %}
+      {% if let Some(link) = next_invitations %}<a class="btn compact" href="{{ link }}">{{ shell.page.text("access.invitations.next") }}</a>{% endif %}
+    </nav>
+    {% endif %}
+  </section>
+  <div class="columns">
+    <div class="stack">
+      <section class="panel pad stack" id="invite-member">
+        <h2>{{ shell.page.text("access.members.invite") }}</h2>
+        <form class="stack" method="post" action="{{ root }}/invitations">
+          {% call fields::csrf(shell.page) %}{% endcall %}
+          <div class="form-grid">
+            <div class="field"><label for="invite-email">{{ shell.page.text("access.members.invite_email") }}</label>
+              <input id="invite-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com"></div>
+            <div class="field"><label for="invite-role">{{ shell.page.text("access.role") }}</label>
+              <select id="invite-role" name="role">{% call fields::roles(options) %}{% endcall %}</select></div>
+          </div>
+          <div><button class="btn primary">{{ shell.page.text("access.members.send") }}</button></div>
+        </form>
+        {% if identity %}<a class="small" href="/app/invitations/accept">{{ shell.page.text("access.members.accept") }}</a>{% endif %}
+      </section>
+      <section class="panel pad stack" id="member-role">
+        <h2>{{ shell.page.text("access.members.change_role") }}</h2>
+        <form class="stack" method="post" action="{{ root }}/members/role">
+          {% call fields::csrf(shell.page) %}{% endcall %}
+          <div class="form-grid">
+            <div class="field"><label for="member-account">{{ shell.page.text("access.members.member") }}</label>
+              <select id="member-account" name="account_id" required data-access-member-select>
+                <option value="">{{ shell.page.text("access.members.choose_member") }}</option>
+                {% for row in members %}{% if row.editable %}<option value="{{ row.member.account_id }}">{{ row.member.email }}</option>{% endif %}{% endfor %}
+              </select>
+            </div>
+            <div class="field"><label for="member-role-value">{{ shell.page.text("access.members.new_role") }}</label>
+              <select id="member-role-value" name="role">{% call fields::roles(options) %}{% endcall %}</select></div>
+          </div>
+          <div><button class="btn primary">{{ shell.page.text("access.save") }}</button></div>
+        </form>
+      </section>
+    </div>
+    <section class="panel pad stack">
+      <h2>{{ shell.page.text("access.members.permissions") }}</h2>
+      <dl class="list-detail">
+        <div><dt><strong>{{ shell.page.text("access.role.owner") }}</strong></dt><dd>{{ shell.page.text("access.role.owner.detail") }}</dd></div>
+        <div><dt><strong>{{ shell.page.text("access.role.admin") }}</strong></dt><dd>{{ shell.page.text("access.role.admin.detail") }}</dd></div>
+        <div><dt><strong>{{ shell.page.text("access.role.editor") }}</strong></dt><dd>{{ shell.page.text("access.role.editor.detail") }}</dd></div>
+        <div><dt><strong>{{ shell.page.text("access.role.viewer") }}</strong></dt><dd>{{ shell.page.text("access.role.viewer.detail") }}</dd></div>
+      </dl>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block head %}<script defer src="/assets/admin/access.js"></script>{% endblock %}

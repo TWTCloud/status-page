@@ -1,0 +1,324 @@
+use super::super::contract::{Membership, Role};
+use super::super::{append_audit, AuditAction, AuditResource};
+use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
+use crate::error::{invalid, Error, Result};
+use crate::http::admin::{Actor, ApiProblem, Permission, SessionRequest};
+use crate::store::{OrgScope, Store};
+use chrono_tz::Tz;
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde::{Deserialize, Deserializer, Serialize};
+use tokio::{sync::watch, time};
+
+#[derive(Serialize)]
+pub(super) struct Settings {
+    pub id: i64,
+    pub slug: String,
+    pub name: String,
+    pub time_zone: String,
+    pub audit_retention_days: i64,
+    pub default_channel_id: Option<i64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UpdateSettings {
+    pub slug: Option<String>,
+    pub name: Option<String>,
+    pub time_zone: Option<String>,
+    pub audit_retention_days: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    pub default_channel_id: Option<Option<i64>>,
+}
+
+fn present<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(d).map(Some)
+}
+
+pub(super) fn settings(conn: &Connection, scope: OrgScope) -> Result<Settings> {
+    scoped(conn.query_row(
+        "SELECT o.id, o.slug, o.name, coalesce(p.time_zone, 'UTC'), coalesce(p.audit_retention_days, 365),
+                (SELECT min(id) FROM notification WHERE org_id = o.id AND is_default = 1 HAVING count(*) = 1)
+         FROM organization o LEFT JOIN organization_preference p ON p.org_id = o.id WHERE o.id = ?1",
+        [scope.org_id],
+        |row| {
+            Ok(Settings {
+                id: row.get(0)?,
+                slug: row.get(1)?,
+                name: row.get(2)?,
+                time_zone: row.get(3)?,
+                audit_retention_days: row.get(4)?,
+                default_channel_id: row.get(5)?,
+            })
+        },
+    ))
+}
+
+pub(super) fn channel(conn: &Connection, scope: OrgScope, id: i64) -> Result<()> {
+    scoped(conn.query_row(
+        "SELECT 1 FROM notification WHERE org_id = ?1 AND id = ?2",
+        params![scope.org_id, id],
+        |_| Ok(()),
+    ))
+}
+
+pub(super) fn validate_scope(conn: &Connection, scope: OrgScope, input: &UpdateSettings) -> Result<()> {
+    if let Some(Some(id)) = input.default_channel_id {
+        channel(conn, scope, id)?;
+    }
+    Ok(())
+}
+
+pub(super) fn update(
+    tx: &Transaction<'_>,
+    actor: &Actor,
+    input: UpdateSettings,
+    now: i64,
+) -> std::result::Result<Settings, ApiProblem> {
+    let scope = actor.scope();
+    validate_scope(tx, scope, &input)?;
+    require_current(tx, actor, Permission::ManageOrganisation, now)?;
+    let mut current = settings(tx, scope)?;
+    if let Some(name) = input.name {
+        current.name = label(name, "name")?;
+    }
+    if let Some(slug) = input.slug {
+        validate_slug(&slug)?;
+        current.slug = slug;
+    }
+    if let Some(zone) = input.time_zone {
+        current.time_zone = zone.parse::<Tz>().map_err(|_| invalid("time_zone"))?.name().into();
+    }
+    if let Some(days) = input.audit_retention_days {
+        if days <= 0 {
+            return Err(invalid("audit_retention_days").into());
+        }
+        current.audit_retention_days = days;
+    }
+    let written = tx
+        .execute(
+            "UPDATE organization SET name = ?2, slug = ?3 WHERE id = ?1
+         AND NOT EXISTS (SELECT 1 FROM organization WHERE slug = ?3 AND id <> ?1)",
+            params![scope.org_id, current.name, current.slug],
+        )
+        .map_err(Error::from)?;
+    if written == 0 {
+        return Err(ApiProblem::conflict("slug_in_use"));
+    }
+    tx.execute(
+        "INSERT INTO organization_preference (org_id, time_zone, audit_retention_days) VALUES (?1, ?2, ?3)
+         ON CONFLICT(org_id) DO UPDATE SET time_zone = excluded.time_zone,
+                                           audit_retention_days = excluded.audit_retention_days",
+        params![scope.org_id, current.time_zone, current.audit_retention_days],
+    )
+    .map_err(Error::from)?;
+    if let Some(default) = input.default_channel_id {
+        tx.execute(
+            "UPDATE notification SET is_default = CASE WHEN id = ?2 THEN 1 ELSE 0 END WHERE org_id = ?1",
+            params![scope.org_id, default],
+        )
+        .map_err(Error::from)?;
+        current.default_channel_id = default;
+    }
+    append_audit(
+        tx,
+        actor,
+        AuditResource::Organisation,
+        Some(scope.org_id),
+        AuditAction::Updated,
+        now,
+    )?;
+    Ok(current)
+}
+
+pub(super) fn label(value: String, field: &'static str) -> Result<String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 128 || value.chars().any(char::is_control) {
+        return Err(invalid(field));
+    }
+    Ok(value.to_owned())
+}
+
+fn validate_slug(slug: &str) -> Result<()> {
+    if slug.is_empty()
+        || slug.len() > 64
+        || slug.starts_with('-')
+        || slug.ends_with('-')
+        || !slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Err(invalid("slug"));
+    }
+    Ok(())
+}
+
+pub(super) async fn delete(
+    store: &Store,
+    actor: Actor,
+    confirm: String,
+    now: i64,
+) -> std::result::Result<Vec<i64>, ApiProblem> {
+    store
+        .write_with(move |tx| {
+            require_current(tx, &actor, Permission::DeleteOrganisation, now)?;
+            actor.require_recent_reauthentication(now)?;
+            let scope = actor.scope();
+            if settings(tx, scope)?.name != confirm {
+                return Err(invalid("confirm").into());
+            }
+            let mut query = tx
+                .prepare("SELECT id FROM monitor WHERE org_id = ?1")
+                .map_err(Error::from)?;
+            let monitors = query
+                .query_map([scope.org_id], |row| row.get(0))
+                .map_err(Error::from)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(Error::from)?;
+            // The Phase 1 parent rows are restrictive foreign keys. Their children
+            // cascade, including pending notifications, statistics and monitor tags.
+            tx.execute("DELETE FROM api_token WHERE org_id = ?1", [scope.org_id])
+                .map_err(Error::from)?;
+            tx.execute("DELETE FROM monitor WHERE org_id = ?1", [scope.org_id])
+                .map_err(Error::from)?;
+            tx.execute("DELETE FROM notification WHERE org_id = ?1", [scope.org_id])
+                .map_err(Error::from)?;
+            tx.execute("DELETE FROM location WHERE org_id = ?1", [scope.org_id])
+                .map_err(Error::from)?;
+            // Preferences, memberships, invitations, scoped mail and audit cascade.
+            // Preferred organisation is nulled on surviving account sessions.
+            tx.execute("DELETE FROM organization WHERE id = ?1", [scope.org_id])
+                .map_err(Error::from)?;
+            Ok(monitors)
+        })
+        .await
+}
+
+pub(super) struct Choice {
+    pub membership: Membership,
+    pub preferred: bool,
+}
+
+pub(super) async fn choices(store: &Store, session: &SessionRequest) -> Result<Vec<Choice>> {
+    let id = session.identity.account_id;
+    let digest = session.credential_digest();
+    store
+        .read(move |conn| {
+            let mut query = conn.prepare(
+                "SELECT o.id, o.slug, o.name, m.role, coalesce(o.id = s.preferred_org_id, 0)
+             FROM membership m JOIN organization o ON o.id = m.org_id
+             JOIN account a ON a.id = m.account_id AND a.disabled_at IS NULL
+             LEFT JOIN account_session s ON s.account_id = m.account_id AND s.token_hash = ?2
+                                        AND s.revoked_at IS NULL
+             WHERE m.account_id = ?1 AND o.suspended_at IS NULL
+             ORDER BY 5 DESC, o.name COLLATE NOCASE, o.id",
+            )?;
+            let rows = query.query_map(params![id, digest.as_slice()], |row| {
+                Ok(Choice {
+                    membership: Membership {
+                        organisation: read_organisation(row)?,
+                        role: read_role(row, 3)?,
+                    },
+                    preferred: row.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
+pub(super) async fn select(store: &Store, session: &SessionRequest, slug: String) -> Result<()> {
+    validate_slug(&slug).map_err(|_| Error::NotFound)?;
+    let id = session.identity.account_id;
+    let digest = session.credential_digest();
+    store
+        .write(move |tx| {
+            let membership = membership(tx, id, &slug)?.ok_or(Error::NotFound)?;
+            let updated = tx.execute(
+                "UPDATE account_session SET preferred_org_id = ?3
+             WHERE account_id = ?1 AND token_hash = ?2 AND revoked_at IS NULL",
+                params![id, digest.as_slice(), membership.organisation.scope.org_id],
+            )?;
+            if updated == 0 {
+                return Err(Error::NotFound);
+            }
+            Ok(())
+        })
+        .await
+}
+
+pub(super) async fn channels(store: &Store, scope: OrgScope) -> Result<Vec<(i64, String)>> {
+    store
+        .read(move |conn| {
+            let mut query = conn.prepare("SELECT id, name FROM notification WHERE org_id = ?1 ORDER BY name, id")?;
+            let rows = query.query_map([scope.org_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
+pub(super) fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Owner => "access.role.owner",
+        Role::Admin => "access.role.admin",
+        Role::Editor => "access.role.editor",
+        Role::Viewer => "access.role.viewer",
+    }
+}
+
+impl Access {
+    /// Prune one organisation using the retention policy current in the writer.
+    pub async fn prune_audit(&self, scope: OrgScope, now: i64) -> Result<usize> {
+        self.store
+            .write(move |tx| {
+                let days = tx
+                    .query_row(
+                        "SELECT coalesce(p.audit_retention_days, 365) FROM organization o
+                 LEFT JOIN organization_preference p ON p.org_id = o.id WHERE o.id = ?1",
+                        [scope.org_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?;
+                let Some(days) = days else { return Ok(0) };
+                let before = now.saturating_sub(days.saturating_mul(86_400));
+                Ok(tx.execute(
+                    "DELETE FROM audit_event WHERE org_id = ?1 AND occurred_at < ?2",
+                    params![scope.org_id, before],
+                )?)
+            })
+            .await
+    }
+
+    /// Start with the runtime's other background workers and stop with them.
+    pub async fn run_audit_retention(self, mut stop: watch::Receiver<bool>) {
+        let mut ticks = time::interval(std::time::Duration::from_secs(3_600));
+        ticks.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|requested| *requested) => return,
+                _ = ticks.tick() => {}
+            }
+            if self.prune_all(crate::clock::now(), &stop).await.is_err() {
+                tracing::warn!(event = "audit_retention_failed");
+            }
+        }
+    }
+
+    async fn prune_all(&self, now: i64, stop: &watch::Receiver<bool>) -> Result<()> {
+        let scopes = self
+            .store
+            .read(|conn| {
+                let mut query = conn.prepare("SELECT id FROM organization ORDER BY id")?;
+                let rows = query.query_map([], |row| Ok(OrgScope { org_id: row.get(0)? }))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await?;
+        for scope in scopes {
+            if *stop.borrow() {
+                break;
+            }
+            self.prune_audit(scope, now).await?;
+        }
+        Ok(())
+    }
+}

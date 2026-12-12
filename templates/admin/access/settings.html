@@ -1,0 +1,56 @@
+{% extends "admin/base.html" %}
+{% import "admin/access/fields.html" as fields %}
+{% block content %}
+<header class="page-head"><div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.settings.intro") }}</p></div></header>
+<div class="stack-lg content-narrow">
+  <section class="panel pad stack">
+    <h2>{{ shell.page.text("access.settings.preferences") }}</h2>
+    <form class="stack" action="{{ root }}/settings" method="post">
+      {% call fields::csrf(shell.page) %}{% endcall %}
+      <div class="form-grid">
+        <div class="field"><label for="org-name">{{ shell.page.text("access.settings.name") }}</label>
+          <input id="org-name" name="name" value="{{ settings.name }}" maxlength="128" required></div>
+        <div class="field"><label for="org-slug">{{ shell.page.text("access.settings.slug") }}</label>
+          <input id="org-slug" name="slug" value="{{ settings.slug }}" maxlength="64" required></div>
+        <div class="field"><label for="org-zone">{{ shell.page.text("access.settings.zone") }}</label>
+          <input id="org-zone" name="time_zone" value="{{ settings.time_zone }}" list="org-zones" required>
+          <datalist id="org-zones">{% for zone in zones %}<option value="{{ zone.name() }}"></option>{% endfor %}</datalist></div>
+        <div class="field"><label for="org-channel">{{ shell.page.text("access.settings.channel") }}</label>
+          <select id="org-channel" name="default_channel_id">
+            {% if settings.default_channel_id.is_none() %}<option value="keep" selected>{{ shell.page.text("access.settings.keep_channels") }}</option>{% endif %}
+            <option value="">{{ shell.page.text("access.none") }}</option>
+            {% for (id, name) in channels %}
+            <option value="{{ id }}"{% if settings.default_channel_id.as_ref() == Some(id) %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+          </select></div>
+        <div class="field"><label for="org-audit">{{ shell.page.text("access.settings.audit_days") }}</label>
+          <input type="number" id="org-audit" name="audit_retention_days" min="1" value="{{ settings.audit_retention_days }}" required></div>
+      </div>
+      <div><button class="btn primary">{{ shell.page.text("access.save") }}</button></div>
+    </form>
+  </section>
+  {% if owner %}
+  <section class="panel pad stack">
+    <h2>{{ shell.page.text("access.settings.delete") }}</h2>
+    <details>
+      <summary>{{ shell.page.text("access.settings.confirm_show") }}</summary>
+      <form class="stack" action="{{ root }}/settings/delete" method="post">
+        {% call fields::csrf(shell.page) %}{% endcall %}
+        <p class="muted">{{ shell.page.text("access.settings.delete_note") }}</p>
+        <div class="field"><label for="org-confirm">{{ shell.page.text("access.settings.confirm") }} <strong>{{ settings.name }}</strong></label>
+          <input id="org-confirm" name="confirm" required autocomplete="off"></div>
+        <fieldset class="inline-rule stack">
+          <legend>{{ shell.page.text("access.reauthenticate") }}</legend>
+          {% if fresh %}<p class="small muted">{{ shell.page.text("access.reauthenticated") }}</p>
+          {% else %}
+          <p class="muted">{{ shell.page.text("access.reauthentication_note") }}</p>
+          {% if let Some(url) = reauth %}<div><a class="btn" href="{{ url }}">{{ shell.page.text("access.reauthenticate") }}</a></div>{% endif %}
+          {% endif %}
+        </fieldset>
+        {% if fresh %}<div><button class="btn danger">{{ shell.page.text("access.settings.delete") }}</button></div>{% endif %}
+      </form>
+    </details>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

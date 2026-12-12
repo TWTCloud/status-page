@@ -1,0 +1,31 @@
+{% extends "admin/base.html" %}
+{% block content %}
+<header class="page-head"><div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.audit.intro") }}</p></div></header>
+<section class="panel">
+  <header class="panel-head"><h2>{{ shell.page.text("access.audit.recent") }}</h2><p class="muted small">{{ shell.page.text("access.audit.local_time") }}</p></header>
+  {% if events.is_empty() %}
+  <p class="pad muted">{{ shell.page.text("access.audit.empty") }}</p>
+  {% else %}
+  <div class="table-scroll" role="region" aria-label="{{ shell.page.text("access.audit.recent") }}" tabindex="0">
+    <table class="data-table" role="table">
+      <caption class="sr-only">{{ shell.page.title }}</caption>
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">{{ shell.page.text("access.audit.date") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.audit.resource") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.audit.outcome") }}</th>
+      </tr></thead>
+      <tbody role="rowgroup">{% for event in events %}
+        <tr role="row">
+          <td role="cell">{{ event.date }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>{{ event.action }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.resource") }}</span>{{ event.resource }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.outcome") }}</span>{{ shell.page.text("access.audit.success") }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% if let Some(cursor) = next %}<div class="pad"><a class="btn compact" href="?cursor={{ cursor }}">{{ shell.page.text("access.next") }}</a></div>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}
