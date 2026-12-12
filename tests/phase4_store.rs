@@ -7,6 +7,8 @@ use status_page::crypto::Key;
 use status_page::engine::retention::Cutoff;
 use status_page::engine::Sink;
 use status_page::store::{collectors::CollectorStore, OrgScope, Store, StoreSink};
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -17,6 +19,13 @@ const MONITOR_SQL: &str =
     "INSERT INTO monitor (id, org_id, name, location_id, active, kind, spec, interval, retry_interval,
                           max_retries, timeout, resend_interval, upside_down, expiry_notification)
      VALUES (?1, ?2, 'Probe', ?3, 1, ?4, x'00', 60, 60, 1, 30, 0, 0, 1)";
+
+fn private_dir() -> TempDir {
+    tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
 
 fn key() -> Key {
     Key::from_bytes(&[8; 32])
@@ -61,7 +70,7 @@ async fn populate(store: &Store) {
 }
 
 async fn fixture() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let store = Store::open(dir.path()).await.unwrap();
     populate(&store).await;
     (dir, store)
@@ -115,7 +124,7 @@ async fn counts(store: &Store) -> (i64, i64, i64, i64, i64) {
 
 #[tokio::test]
 async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let store = Store::open_phase_three_fixture(dir.path()).await.unwrap();
     store
         .write(|tx| {
@@ -164,7 +173,7 @@ async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
 
 #[tokio::test]
 async fn failed_migration_leaves_a_retryable_database_and_snapshot() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let store = Store::open_phase_three_fixture(dir.path()).await.unwrap();
     store
         .write(|tx| {
@@ -412,6 +421,18 @@ async fn replay_marker_retry_has_one_summary() {
     input.queue.dropped_total = 17;
     input.replay_id = Some(replay_id);
     repo.ingest(&grant, receive(NOW, input.clone())).await.unwrap();
+    // Age the committed receipts out before the completion marker arrives.
+    store
+        .write(|tx| {
+            Ok(tx.execute(
+                "UPDATE collector_receipt SET received_at = 0 WHERE collector_id = 20",
+                [],
+            )?)
+        })
+        .await
+        .unwrap();
+    repo.scan_offline(NOW).await.unwrap();
+    assert_eq!(counts(&store).await.0, 0);
     input.beats.clear();
     input.replay_complete = Some(ReplayCompletion { id: replay_id });
     store.write(|tx| {
