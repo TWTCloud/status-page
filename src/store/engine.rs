@@ -1,0 +1,373 @@
+use super::{monitors, OrgScope, Store};
+use crate::crypto::Key;
+use crate::engine::push::{PushError, PushGrant};
+use crate::engine::retention::{Cutoff, BATCH_SIZE};
+use crate::engine::stats::{Bucket, Stats};
+use crate::engine::{Beat, Checkpoint, Notify, Sink, Status};
+use crate::error::{Context, Error, Result};
+use crate::monitor::Monitor;
+use async_trait::async_trait;
+use rusqlite::{named_params, params, Connection, OptionalExtension, Row, Transaction};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct StoreSink {
+    store: Store,
+}
+
+pub struct EngineSettings {
+    pub max_concurrent_checks: usize,
+    pub keep_data_days: u16,
+}
+
+/// Durable handoff to the outbox worker. Channel secrets are loaded at delivery.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OutboxEvent {
+    pub beat: Beat,
+    pub notify: Notify,
+}
+
+impl Store {
+    pub async fn engine_settings(&self) -> Result<EngineSettings> {
+        self.read(|conn| {
+            let read = |key| -> Result<u16> {
+                let value: String = conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0))?;
+                value.parse().or_code("invalid engine setting")
+            };
+            let cap = read("max_concurrent_checks")?;
+            let days = read("keep_data_days")?;
+            if !(1..=512).contains(&cap) || days > 3650 {
+                return Err(Error::Code("engine settings are out of range"));
+            }
+            Ok(EngineSettings {
+                max_concurrent_checks: usize::from(cap),
+                keep_data_days: days,
+            })
+        })
+        .await
+    }
+
+    pub async fn local_monitors(&self, key: &Key) -> Result<Vec<Monitor>> {
+        let key = key.clone();
+        self.read(move |conn| {
+            let snapshot = conn.unchecked_transaction()?;
+            let mut statement =
+                snapshot.prepare("SELECT id FROM organization WHERE suspended_at IS NULL ORDER BY id")?;
+            let scopes = statement.query_map([], |row| Ok(OrgScope { org_id: row.get(0)? }))?;
+            let mut monitors = Vec::new();
+            for scope in scopes {
+                monitors.extend(monitors::list_active_local_in(&scope?, &snapshot, &key)?);
+            }
+            Ok(monitors)
+        })
+        .await
+    }
+
+    pub async fn has_encrypted_configuration(&self) -> Result<bool> {
+        self.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM monitor) OR EXISTS(SELECT 1 FROM notification)",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+    }
+}
+
+impl StoreSink {
+    pub fn new(store: Store) -> Self {
+        Self { store }
+    }
+
+    fn track_write(&self, scope: &OrgScope, id: i64, failed: bool) {
+        let mut errors = self.store.failed_heartbeats.lock().expect("heartbeat health mutex");
+        if failed {
+            errors.insert((scope.org_id, id));
+        } else {
+            errors.remove(&(scope.org_id, id));
+        }
+    }
+
+    pub async fn stats(&self, scope: &OrgScope, id: i64, bucket: Bucket, time: i64) -> Result<Stats> {
+        let scope = *scope;
+        self.store
+            .read(move |conn| {
+                let table = stat_table(bucket);
+                conn.query_row(
+                    &format!(
+                        "SELECT up, down, maintenance, ping_avg, ping_min, ping_max FROM {table}
+                     WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp = ?3"
+                    ),
+                    params![scope.org_id, id, bucket.start(time)],
+                    |row| {
+                        Ok(Stats {
+                            up: row.get(0)?,
+                            down: row.get(1)?,
+                            maintenance: row.get(2)?,
+                            ping_avg: row.get(3)?,
+                            ping_min: row.get(4)?,
+                            ping_max: row.get(5)?,
+                        })
+                    },
+                )
+                .optional()?
+                .ok_or(Error::NotFound)
+            })
+            .await
+    }
+}
+
+#[async_trait]
+impl Sink for StoreSink {
+    async fn record(&self, beat: Beat, notify: Option<Notify>) -> Result<()> {
+        if beat.uuid.is_nil() {
+            return Err(Error::Code("heartbeat UUID is missing"));
+        }
+        let scope = OrgScope { org_id: beat.org_id };
+        let id = beat.monitor_id;
+        let result = self.store.write(move |tx| record_in(&scope, tx, beat, notify)).await;
+        self.track_write(&scope, id, !matches!(result, Ok(()) | Err(Error::NotFound)));
+        result
+    }
+
+    async fn record_push(
+        &self,
+        beat: Beat,
+        notify: Option<Notify>,
+        grant: PushGrant,
+    ) -> std::result::Result<(), PushError> {
+        let scope = OrgScope { org_id: grant.org_id };
+        let id = grant.monitor_id;
+        if beat.org_id != scope.org_id || beat.monitor_id != id {
+            return Err(PushError::NotFound);
+        }
+        let recorded = self
+            .store
+            .write(move |tx| {
+                // A revoked token or a paused monitor may have changed while the push was queued.
+                match super::push::authorize(tx, grant.fingerprint, id)? {
+                    Ok(current) if current.org_id == scope.org_id => {}
+                    Ok(_) => return Ok(Err(PushError::NotFound)),
+                    Err(error) => return Ok(Err(error)),
+                }
+                tx.execute(
+                    "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3",
+                    params![scope.org_id, id, grant.fingerprint.as_slice(), beat.time],
+                )?;
+                record_in(&scope, tx, beat, notify)?;
+                Ok(Ok(()))
+            })
+            .await;
+        match recorded {
+            Ok(Ok(())) => {
+                self.track_write(&scope, id, false);
+                Ok(())
+            }
+            Ok(Err(error)) => Err(error),
+            Err(error) => {
+                self.track_write(&scope, id, true);
+                Err(PushError::Storage(error))
+            }
+        }
+    }
+
+    async fn last_beats(&self, monitor_ids: &[i64]) -> Result<Vec<Beat>> {
+        // Registry IDs are global. Resolve each owner before querying its history.
+        let ids = monitor_ids.to_vec();
+        self.store
+            .read(move |conn| {
+                let snapshot = conn.unchecked_transaction()?;
+                let mut owner = snapshot.prepare("SELECT org_id FROM monitor WHERE id = ?1")?;
+                let mut beats = Vec::new();
+                for id in ids {
+                    if let Some(scope) = owner
+                        .query_row([id], |r| Ok(OrgScope { org_id: r.get(0)? }))
+                        .optional()?
+                    {
+                        if let Some(beat) = last_beat(&scope, &snapshot, id)? {
+                            beats.push(beat);
+                        }
+                    }
+                }
+                Ok(beats)
+            })
+            .await
+    }
+
+    async fn restore(&self, monitor: &Monitor) -> Result<Checkpoint> {
+        let scope = OrgScope { org_id: monitor.org_id };
+        let id = monitor.id;
+        self.store
+            .read(move |conn| {
+                let snapshot = conn.unchecked_transaction()?;
+                let Some(beat) = last_beat(&scope, &snapshot, id)? else {
+                    return Ok(Checkpoint::default());
+                };
+                let mut checkpoint = Checkpoint::from_last(&beat);
+                if !beat.important {
+                    let important = snapshot
+                        .query_row(
+                            "SELECT time, status FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 AND important = 1
+                     ORDER BY rowid DESC LIMIT 1",
+                            params![scope.org_id, id],
+                            |r| Ok((r.get(0)?, r.get::<_, u8>(1)?)),
+                        )
+                        .optional()?;
+                    if let Some((time, status)) = important {
+                        checkpoint.state.last_important_at = Some(time);
+                        checkpoint.state.status = Some(Status::try_from(status)?);
+                    }
+                }
+                if beat.status == Status::Down {
+                    let count: i64 = snapshot.query_row(
+                        "SELECT count(*) FROM heartbeat
+                     WHERE org_id = ?1 AND monitor_id = ?2 AND rowid > coalesce(
+                       (SELECT rowid FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 AND status <> 0
+                        ORDER BY rowid DESC LIMIT 1), 0)",
+                        params![scope.org_id, id],
+                        |r| r.get(0),
+                    )?;
+                    checkpoint.state.down_count = u32::try_from(count).unwrap_or(u32::MAX);
+                }
+                Ok(checkpoint)
+            })
+            .await
+    }
+
+    async fn prune_batch(&self, cutoff: Cutoff) -> Result<usize> {
+        self.store
+            .write(move |tx| {
+                let (table, column, time) = match cutoff {
+                    Cutoff::Heartbeats(time) => ("heartbeat", "time", time),
+                    Cutoff::Stats(bucket, time) => (stat_table(bucket), "timestamp", time),
+                };
+                let mut orgs = tx.prepare("SELECT id FROM organization ORDER BY id")?;
+                let scopes = orgs.query_map([], |r| Ok(OrgScope { org_id: r.get(0)? }))?;
+                let mut delete = tx.prepare(&format!(
+                    "DELETE FROM {table} WHERE org_id = ?1 AND rowid IN
+                 (SELECT rowid FROM {table} WHERE org_id = ?1 AND {column} < ?2 ORDER BY {column} LIMIT ?3)"
+                ))?;
+                let mut total = 0;
+                for scope in scopes {
+                    total += delete.execute(params![scope?.org_id, time, (BATCH_SIZE - total) as i64])?;
+                    if total == BATCH_SIZE {
+                        break;
+                    }
+                }
+                Ok(total)
+            })
+            .await
+    }
+}
+
+fn last_beat(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Option<Beat>> {
+    // Insertion order survives wall-clock regressions and pushes in the same second.
+    let row = conn
+        .query_row(
+            "SELECT uuid, time, status, msg, ping_ms, important, duration_s, retries
+         FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 ORDER BY rowid DESC LIMIT 1",
+            params![scope.org_id, id],
+            |r| decode_beat(scope, id, r),
+        )
+        .optional()?;
+    row.transpose()
+}
+
+fn decode_beat(scope: &OrgScope, id: i64, row: &Row<'_>) -> rusqlite::Result<Result<Beat>> {
+    let uuid: String = row.get(0)?;
+    let status: u8 = row.get(2)?;
+    let mut beat = Beat {
+        uuid: Uuid::nil(),
+        org_id: scope.org_id,
+        monitor_id: id,
+        time: row.get(1)?,
+        status: Status::Down,
+        msg: row.get(3)?,
+        ping_ms: row.get(4)?,
+        important: row.get(5)?,
+        duration_s: row.get(6)?,
+        retries: row.get(7)?,
+    };
+    Ok((|| {
+        beat.uuid = Uuid::parse_str(&uuid).or_code("invalid heartbeat UUID")?;
+        beat.status = Status::try_from(status)?;
+        Ok(beat)
+    })())
+}
+
+fn record_in(scope: &OrgScope, tx: &Transaction<'_>, beat: Beat, notify: Option<Notify>) -> Result<()> {
+    let inserted = tx.execute(
+        "INSERT INTO heartbeat (uuid, org_id, monitor_id, time, status, msg, ping_ms, important, duration_s, retries)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+         FROM monitor WHERE org_id = ?2 AND id = ?3 AND active = 1
+         ON CONFLICT(uuid) DO NOTHING",
+        params![
+            beat.uuid.to_string(),
+            scope.org_id,
+            beat.monitor_id,
+            beat.time,
+            beat.status as u8,
+            beat.msg,
+            beat.ping_ms,
+            beat.important,
+            beat.duration_s,
+            beat.retries
+        ],
+    )?;
+    if inserted == 0 {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2 AND uuid = ?3)",
+            params![scope.org_id, beat.monitor_id, beat.uuid.to_string()],
+            |r| r.get(0),
+        )?;
+        return if exists { Ok(()) } else { Err(Error::NotFound) };
+    }
+    for bucket in Bucket::ALL {
+        add_stats(scope, tx, bucket, &beat)?;
+    }
+    if let Some(notify) = notify {
+        let (id, time) = (beat.monitor_id, beat.time);
+        let payload =
+            serde_json::to_string(&OutboxEvent { beat, notify }).or_code("cannot encode notification event")?;
+        tx.execute(
+            "INSERT INTO notification_outbox(org_id, monitor_id, notification_id, payload, created_at, next_attempt_at)
+             SELECT org_id, monitor_id, notification_id, ?3, ?4, ?4
+             FROM monitor_notification WHERE org_id = ?1 AND monitor_id = ?2",
+            params![scope.org_id, id, payload, time],
+        )?;
+    }
+    Ok(())
+}
+
+fn stat_table(bucket: Bucket) -> &'static str {
+    match bucket {
+        Bucket::Minute => "stat_minutely",
+        Bucket::Hour => "stat_hourly",
+        Bucket::Day => "stat_daily",
+    }
+}
+
+fn add_stats(scope: &OrgScope, tx: &Transaction<'_>, bucket: Bucket, beat: &Beat) -> Result<()> {
+    let table = stat_table(bucket);
+    let sample = Stats::for_beat(beat);
+    tx.prepare(&format!(
+        "INSERT INTO {table} (org_id, monitor_id, timestamp, up, down, maintenance, ping_avg, ping_min, ping_max)
+         VALUES (:org, :monitor, :time, :up, :down, :maintenance, :avg, :min, :max)
+         ON CONFLICT(monitor_id, timestamp) DO UPDATE SET
+          up = up + excluded.up, down = down + excluded.down, maintenance = maintenance + excluded.maintenance,
+          ping_avg = CASE WHEN excluded.up = 0 THEN ping_avg
+                         WHEN up = 0 THEN excluded.ping_avg
+                         ELSE (ping_avg * up + excluded.ping_avg) / (up + 1) END,
+          ping_min = coalesce(min(ping_min, excluded.ping_min), ping_min, excluded.ping_min),
+          ping_max = coalesce(max(ping_max, excluded.ping_max), ping_max, excluded.ping_max)
+         WHERE org_id = excluded.org_id"
+    ))?
+    .execute(named_params! {
+        ":org": scope.org_id, ":monitor": beat.monitor_id, ":time": bucket.start(beat.time),
+        ":up": sample.up, ":down": sample.down, ":maintenance": sample.maintenance,
+        ":avg": sample.ping_avg, ":min": sample.ping_min, ":max": sample.ping_max,
+    })?;
+    Ok(())
+}
