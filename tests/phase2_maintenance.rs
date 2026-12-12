@@ -10,7 +10,7 @@ use status_page::http::admin::contract::{
     TokenIdentity, TokenScope,
 };
 use status_page::http::admin::maintenance::{page_occurrence, PageTarget, Resolver};
-use status_page::http::admin::{self, AdminState, Locale};
+use status_page::http::admin::{self, AdminState, Locale, SESSION_COOKIE};
 use status_page::store::{OrgScope, Store};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -698,4 +698,43 @@ async fn page_occurrence_requires_current_scoped_coverage() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn browser_forms_use_the_same_scoped_commands_without_javascript() {
+    let fixture = Fixture::new("2026-12-11T14:00:00Z").await;
+    let get = |id| {
+        Request::get(APP)
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={}", session(id)))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let (status, html) = response_text(fixture.app.clone().oneshot(get(1)).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Planifier une maintenance"));
+    assert!(html.contains("Résolution du domaine"));
+    assert!(!html.contains("External fixture"));
+    let (_, html) = response_text(fixture.app.clone().oneshot(get(2)).await.unwrap()).await;
+    assert!(html.contains("<h1>Maintenance</h1>"));
+    assert!(!html.contains("data-maintenance-form"));
+
+    let submit = |csrf: &str| {
+        Request::post(APP)
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={}", session(1)))
+        .header(header::ORIGIN, "https://example.com")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf_token={csrf}&name=Routine&kind=weekdays&monitor_id=3&monitor_id=4&day=5&day=6&time=14%3A00&duration_minutes=15")))
+        .unwrap()
+    };
+    let invalid = fixture.app.clone().oneshot(submit("invalid")).await.unwrap();
+    assert_eq!(invalid.status(), StatusCode::FORBIDDEN);
+    let saved = fixture
+        .app
+        .clone()
+        .oneshot(submit(admin::csrf_token(&session(1)).expose()))
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
+    assert!(fixture.covered(3, "2026-12-11T14:00:00Z").await);
+    assert!(fixture.covered(4, "2026-12-12T14:00:00Z").await);
 }

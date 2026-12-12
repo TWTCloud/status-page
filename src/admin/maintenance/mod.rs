@@ -5,6 +5,7 @@ mod cron;
 mod openapi;
 mod repo;
 mod schedule;
+mod web;
 
 pub use openapi::openapi;
 pub use repo::{page_occurrence, PageTarget, Resolver};
@@ -13,8 +14,8 @@ pub use schedule::Window;
 use self::repo::{Command, Draft, Immediate};
 use crate::error::Error;
 use crate::http::admin::{
-    write_once, Actor, AdminState, ApiJson, ApiProblem, IdempotencyRequest, MutationResponse, OrgRequest, PageSize,
-    Permission,
+    embedded_asset, write_once, Actor, AdminState, ApiJson, ApiProblem, IdempotencyRequest, MutationResponse,
+    OrgRequest, PageSize, Permission,
 };
 use crate::store::OrgScope;
 use axum::body::{Body, Bytes};
@@ -45,6 +46,15 @@ pub fn routes() -> Router<AdminState> {
         .route(END, post(end))
         .route(NOW, post(immediate))
         .route(CALENDAR, get(weekly))
+        .route("/assets/admin/maintenance.js", get(asset))
+        .merge(web::routes())
+}
+
+async fn asset() -> Response {
+    embedded_asset(
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../assets/admin/maintenance.js"),
+    )
 }
 
 #[derive(Default, Deserialize)]
