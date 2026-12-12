@@ -4,7 +4,7 @@ use crate::clock::{self, DAY};
 use crate::engine::{stats::Stats, Status};
 use crate::error::{Error, FieldError, Result};
 use crate::public_json::{self as wire, history, policy, PagePublication, PublicProjection};
-use crate::store::{incidents, pages, OrgScope, Store};
+use crate::store::{collectors::remote_observation_in, incidents, pages, OrgScope, Store};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use http::uri::Authority;
@@ -19,6 +19,9 @@ use wire::{ComponentStatus as State, EventStatus, Indicator};
 const PAGE_SELECT: &str = "SELECT p.org_id, p.id, p.public_id, p.slug, p.revision, p.visibility = 'unlisted', p.locale, (SELECT value FROM setting WHERE key = 'snapshot_epoch')
     FROM status_page AS p JOIN organization AS o ON o.id = p.org_id
     WHERE p.lifecycle = 'published' AND o.suspended_at IS NULL";
+const MONITOR_SELECT: &str = "SELECT m.id, m.active, m.kind = 'group', m.interval, m.retry_interval, m.timeout,
+        CASE WHEN l.kind = 'agent' THEN l.id END, m.assignment_generation
+    FROM monitor AS m JOIN location AS l ON l.id = m.location_id AND (l.org_id IS NULL OR l.org_id = m.org_id)";
 const PAGE_SIZE: usize = 20;
 const MAX_FEED_UPDATES: u16 = 100;
 const MAX_MONITOR_GROUP_DEPTH: u8 = 5;
@@ -470,8 +473,7 @@ impl View<'_> {
     fn monitor(&self, id: i64) -> Result<Monitor> {
         self.conn
             .query_row(
-                "SELECT id, active, kind = 'group', interval, retry_interval, timeout
-             FROM monitor WHERE org_id = ?1 AND id = ?2",
+                &format!("{MONITOR_SELECT} WHERE m.org_id = ?1 AND m.id = ?2"),
                 params![self.page.scope.org_id, id],
                 monitor,
             )
@@ -483,12 +485,21 @@ impl View<'_> {
         if !monitor.active {
             return Ok(Observation::unknown());
         }
+        if monitor.collector_id.is_some() {
+            return self.observe_remote(monitor, threshold);
+        }
         if !monitor.group {
             let mut query = self.conn.prepare(
                 "SELECT time, status, ping_ms FROM heartbeat
-                 WHERE org_id = ?1 AND monitor_id = ?2 AND time <= ?3 ORDER BY time DESC, rowid DESC LIMIT 1",
+                 WHERE org_id = ?1 AND monitor_id = ?2 AND time <= ?3 AND assignment_generation = ?4
+                 ORDER BY time DESC, rowid DESC LIMIT 1",
             )?;
-            let mut beats = query.query(params![self.page.scope.org_id, monitor.id, self.now])?;
+            let mut beats = query.query(params![
+                self.page.scope.org_id,
+                monitor.id,
+                self.now,
+                monitor.generation
+            ])?;
             return Ok(match beats.next()? {
                 Some(beat) => Observation::from_sample(sample(beat)?, monitor.cadence, threshold, self.now),
                 None => Observation::unknown(),
@@ -499,8 +510,7 @@ impl View<'_> {
         }
         let children = rows(
             self.conn,
-            "SELECT id, active, kind = 'group', interval, retry_interval, timeout
-             FROM monitor WHERE org_id = ?1 AND parent = ?2 AND active = 1",
+            &format!("{MONITOR_SELECT} WHERE m.org_id = ?1 AND m.parent = ?2 AND m.active = 1"),
             params![self.page.scope.org_id, monitor.id],
             self::monitor,
         )?;
@@ -513,6 +523,63 @@ impl View<'_> {
             time: observations.iter().filter_map(|entry| entry.time).max(),
             delayed: observations.iter().any(|entry| entry.delayed),
             response_time_ms: None,
+        })
+    }
+
+    fn observe_remote(&self, monitor: Monitor, threshold: Option<u32>) -> Result<Observation> {
+        let remote = match remote_observation_in(self.conn, self.page.scope, monitor.id) {
+            Ok(remote) => remote,
+            // An unavailable placement (for example a suspended collector)
+            // still has a published component.
+            Err(Error::NotFound) => return Ok(Observation::unknown()),
+            Err(error) => return Err(error),
+        };
+        let freshness = remote.freshness_at(self.now);
+        let time = remote.sample.map(|sample| sample.observed_at.min(self.now));
+        let (Some(status), Some(sample)) = (freshness.observed, remote.sample) else {
+            return Ok(Observation {
+                time,
+                delayed: freshness.data_delayed,
+                ..Observation::unknown()
+            });
+        };
+        // The persisted watermark supplies status even when beat retention
+        // removed the corresponding latency. A replay at that timestamp is
+        // history and must not supply a public latency or change the status.
+        let ping_ms = self
+            .conn
+            .query_row(
+                "SELECT ping_ms FROM heartbeat
+             WHERE org_id = ?1 AND monitor_id = ?2 AND time = ?3 AND assignment_generation = ?4
+               AND incident_eligible = 1 AND status = ?5
+             ORDER BY rowid DESC LIMIT 1",
+                params![
+                    self.page.scope.org_id,
+                    monitor.id,
+                    sample.observed_at,
+                    monitor.generation,
+                    status as u8
+                ],
+                |row| row.get::<_, Option<u32>>(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(Observation {
+            status: policy::sample_status(
+                Sample {
+                    time: sample.observed_at,
+                    status,
+                    ping_ms,
+                },
+                threshold,
+            ),
+            time,
+            delayed: freshness.data_delayed,
+            response_time_ms: if freshness.current && status == Status::Up {
+                ping_ms
+            } else {
+                None
+            },
         })
     }
 
@@ -762,22 +829,39 @@ impl View<'_> {
             let mut stats = stats.into_iter().peekable();
             let mut observed =
                 history::ObservedHistory::new(first, monitor.cadence, component.fields.latency_threshold_ms);
+            let start = first - monitor.cadence.lookback();
+            let mut gaps = match monitor.collector_id {
+                Some(collector_id) => self.contact_losses(collector_id, start)?,
+                None => Vec::new(),
+            }
+            .into_iter()
+            .peekable();
             let mut query = self.conn.prepare(
-                "SELECT time, status, ping_ms FROM heartbeat
+                "SELECT time, status, ping_ms, assignment_generation FROM heartbeat
                  WHERE org_id = ?1 AND monitor_id = ?2 AND time BETWEEN ?3 AND ?4 ORDER BY time, rowid",
             )?;
-            let mut beats = query.query(params![
-                self.page.scope.org_id,
-                monitor.id,
-                first - monitor.cadence.lookback(),
-                self.now
-            ])?;
+            let mut beats = query.query(params![self.page.scope.org_id, monitor.id, start, self.now])?;
+            let mut previous_generation = None;
             while let Some(beat) = beats.next()? {
-                observed.observe(sample(beat)?);
+                let sample = sample(beat)?;
+                let generation: i64 = beat.get(3)?;
+                let mut crossed_gap = false;
+                while gaps.next_if(|at| *at <= sample.time).is_some() {
+                    crossed_gap = true;
+                }
+                if previous_generation.is_some_and(|previous| previous != generation)
+                    || (generation == monitor.generation && crossed_gap)
+                {
+                    observed.break_interval();
+                }
+                observed.observe(sample);
+                previous_generation = Some(generation);
             }
             let events = refs.get(&component.public_id).map(Vec::as_slice).unwrap_or_default();
+            // Remote history accounts for recorded observations, including
+            // backfill. Collector silence cannot extend an open outage.
             let days = observed
-                .finish(self.now, monitor.active)
+                .finish(self.now, monitor.active && monitor.collector_id.is_none())
                 .into_iter()
                 .enumerate()
                 .map(|(index, evidence)| {
@@ -807,6 +891,17 @@ impl View<'_> {
             page: self.metadata(),
             components,
         })
+    }
+
+    fn contact_losses(&self, collector_id: i64, start: i64) -> Result<Vec<i64>> {
+        rows(
+            self.conn,
+            "SELECT occurred_at FROM collector_event
+             WHERE org_id = ?1 AND collector_id = ?2 AND kind = 'collector_offline'
+               AND occurred_at BETWEEN ?3 AND ?4 ORDER BY occurred_at",
+            params![self.page.scope.org_id, collector_id, start, self.now],
+            |row| row.get(0),
+        )
     }
 
     fn history_events(&self, first: i64) -> Result<HashMap<String, Vec<HistoryLink>>> {
@@ -859,6 +954,8 @@ struct Monitor {
     active: bool,
     group: bool,
     cadence: Cadence,
+    collector_id: Option<i64>,
+    generation: i64,
 }
 
 fn monitor(row: &Row<'_>) -> rusqlite::Result<Monitor> {
@@ -871,6 +968,8 @@ fn monitor(row: &Row<'_>) -> rusqlite::Result<Monitor> {
             retry_interval: row.get(4)?,
             timeout: row.get(5)?,
         },
+        collector_id: row.get(6)?,
+        generation: row.get(7)?,
     })
 }
 

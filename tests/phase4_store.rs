@@ -378,6 +378,82 @@ async fn late_beats_update_only_history() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn recent_replay_cannot_set_or_replace_current_assignment_observation() {
+    use status_page::engine::Status;
+    use status_page::store::collectors::remote_observation_in;
+
+    let (_dir, store) = fixture().await;
+    let repo = adapter(&store);
+    let scope = OrgScope { org_id: 1 };
+    let grant = repo.authorize(PRIVATE, NOW).await.unwrap();
+    let previous = generation(&store, 1).await;
+    let before_move = batch(NOW, 1, previous, NOW);
+    repo.ingest(&grant, receive(NOW, before_move)).await.unwrap();
+    store
+        .write(|tx| Ok(tx.execute("UPDATE monitor SET spec = x'01' WHERE org_id = 1 AND id = 1", [])?))
+        .await
+        .unwrap();
+    let current = generation(&store, 1).await;
+    assert_ne!(current, previous);
+
+    let observation = async || {
+        store
+            .read(move |conn| remote_observation_in(conn, scope, 1))
+            .await
+            .unwrap()
+    };
+    let initial = observation().await;
+    assert_eq!(initial.interrupted_at, None);
+    assert_eq!(initial.sample, None);
+    let replay_id = Uuid::new_v4();
+    for (offset, replay, status) in [(1, true, "down"), (2, false, "up"), (3, true, "down")] {
+        let now = NOW + offset;
+        let before = counts(&store).await;
+        let mut input = serde_json::to_value(batch(now, 1, current, now)).unwrap();
+        input["beats"][0]["uuid"] = Uuid::new_v4().to_string().into();
+        input["beats"][0]["status"] = status.into();
+        input["beats"][0]["diagnostic"] = status.into();
+        if replay {
+            input["replay_id"] = serde_json::json!(replay_id);
+        }
+        let input: HeartbeatBatch = serde_json::from_value(input).unwrap();
+        assert!(input.beats[0].is_live_at(now));
+        let ack = repo.ingest(&grant, receive(now, input)).await.unwrap();
+        assert_eq!(ack.results[0].outcome, AckOutcome::Accepted);
+        let after = counts(&store).await;
+        assert_eq!((after.0, after.1, after.2), (before.0 + 1, before.1 + 1, before.2 + 1));
+        if replay {
+            assert_eq!((after.3, after.4), (before.3, before.4));
+        }
+        let latest = observation().await;
+        assert_eq!(latest.interrupted_at, None);
+        let fresh = latest.freshness_at(now);
+        if offset == 1 {
+            assert!(latest.sample.is_none());
+            assert!(!fresh.current);
+        } else {
+            assert_eq!(latest.sample.unwrap().observed_at, NOW + 2);
+            assert_eq!(fresh.observed, Some(Status::Up));
+            assert!(fresh.current);
+        }
+    }
+
+    store
+        .read(move |conn| {
+            let evidence: (i64, i64) = conn.query_row(
+                "SELECT count(*) FILTER (WHERE incident_eligible = 0), count(*) FILTER (WHERE incident_eligible = 1)
+                 FROM heartbeat WHERE org_id = 1 AND monitor_id = 1 AND assignment_generation = ?1",
+                [current],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(evidence, (2, 1));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 async fn event_counts(store: &Store) -> (i64, i64) {
     store.read(|conn| {
         Ok(conn.query_row(
