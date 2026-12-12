@@ -132,7 +132,15 @@ async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
             tx.execute_batch(
                 "INSERT INTO api_token (org_id, name, hash, scope, monitor_id, last_used_at)
                      VALUES (1, 'Push', zeroblob(32), 'push', 1, 23);
-                 INSERT INTO api_token (org_id, name, hash, scope) VALUES (1, 'Unbound', randomblob(32), 'agent');",
+                 INSERT INTO api_token (org_id, name, hash, scope) VALUES (1, 'Unbound', randomblob(32), 'agent');
+                 INSERT INTO account (id, email, password_hash, created_at) VALUES (1, 'owner@example.net', '', 1);
+                 INSERT INTO membership VALUES (1, 1, 'owner', 1);
+                 INSERT INTO location (id, org_id, name, kind) VALUES (10, 1, 'Private', 'agent');",
+            )?;
+            tx.execute(
+                "INSERT INTO api_token (org_id, name, hash, scope, agent_id, issued_by)
+                 VALUES (1, 'Bound', ?1, 'agent', 10, 1)",
+                [PRIVATE.as_slice()],
             )?;
             Ok(())
         })
@@ -158,7 +166,7 @@ async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
             )?;
             assert_eq!(push, (vec![0; 32], 1, 1, None, 23));
             assert!(!conn
-                .prepare("SELECT 1 FROM api_token WHERE scope = 'agent' AND revoked_at IS NULL")?
+                .prepare("SELECT 1 FROM api_token WHERE scope = 'agent' AND agent_id IS NULL AND revoked_at IS NULL")?
                 .exists([])?);
             assert!(!conn.prepare("PRAGMA foreign_key_check")?.exists([])?);
             Ok(())
@@ -169,6 +177,8 @@ async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
         adapter(&store).authorize([0; 32], NOW).await,
         Err(ProtocolError::Unauthorized)
     ));
+    let bound = adapter(&store).authorize(PRIVATE, NOW).await.unwrap();
+    assert_eq!(bound.principal.collector_id, 10);
 }
 
 #[tokio::test]

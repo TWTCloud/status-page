@@ -33,8 +33,22 @@ WHEN NEW.kind IN ('push', 'group') AND EXISTS (
 )
 BEGIN SELECT RAISE(ABORT, 'monitor requires local execution'); END;
 
--- No credential issued before collector pairing can authorize an agent.
-UPDATE api_token SET revoked_at = coalesce(revoked_at, unixepoch()) WHERE scope = 'agent';
+-- Only a correctly bound private grant can survive the upgrade. Keep one
+-- current credential per collector if old rows contain competing bindings.
+UPDATE api_token SET revoked_at = unixepoch()
+WHERE scope = 'agent' AND revoked_at IS NULL AND (
+    monitor_id IS NOT NULL OR issued_by IS NULL OR NOT EXISTS (
+        SELECT 1 FROM location WHERE id = api_token.agent_id AND kind = 'agent' AND org_id = api_token.org_id
+    ) OR id IN (
+        SELECT id FROM (
+            SELECT id, row_number() OVER (PARTITION BY org_id, agent_id ORDER BY created_at DESC, id DESC) AS position
+            FROM api_token t WHERE scope = 'agent' AND revoked_at IS NULL AND monitor_id IS NULL
+              AND issued_by IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM location WHERE id = t.agent_id AND kind = 'agent' AND org_id = t.org_id
+              )
+        ) WHERE position > 1
+    )
+);
 
 CREATE TABLE platform_agent_token (
     id           INTEGER PRIMARY KEY,
