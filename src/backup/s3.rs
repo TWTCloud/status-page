@@ -131,7 +131,7 @@ impl S3Storage {
         let response = self
             .request(
                 Method::PUT,
-                self.bucket.put_object(Some(&self.credentials), key),
+                self.bucket.put_object(None, key),
                 &[
                     ("if-none-match", "*"),
                     (CHECKSUM, &archive.checksum),
@@ -210,7 +210,7 @@ impl S3Storage {
         let response = self
             .request(
                 Method::PUT,
-                self.bucket.put_object(Some(&self.credentials), &marker),
+                self.bucket.put_object(None, &marker),
                 &[("if-none-match", "*")],
                 Payload::Bytes(checksum.as_bytes()),
                 &[StatusCode::OK, StatusCode::PRECONDITION_FAILED],
@@ -261,7 +261,7 @@ impl S3Storage {
         let mut continuation = None;
         let mut seen_tokens = BTreeSet::new();
         for _ in 0..MAX_PAGES {
-            let mut list = ListObjectsV2::new(&self.bucket, Some(&self.credentials));
+            let mut list = ListObjectsV2::new(&self.bucket, None);
             list.with_prefix(&self.prefix);
             if let Some(token) = continuation.as_deref() {
                 list.with_continuation_token(token);
@@ -303,7 +303,7 @@ impl S3Storage {
     async fn get(&self, key: &str, error: &'static str) -> Result<Response> {
         self.request(
             Method::GET,
-            self.bucket.get_object(Some(&self.credentials), key),
+            self.bucket.get_object(None, key),
             &[],
             Payload::Empty,
             &[StatusCode::OK, StatusCode::NOT_FOUND],
@@ -315,7 +315,7 @@ impl S3Storage {
     async fn delete(&self, key: &str) -> Result<()> {
         self.request(
             Method::DELETE,
-            self.bucket.delete_object(Some(&self.credentials), key),
+            self.bucket.delete_object(None, key),
             &[],
             Payload::Empty,
             &[StatusCode::NO_CONTENT, StatusCode::OK, StatusCode::NOT_FOUND],
@@ -328,23 +328,34 @@ impl S3Storage {
     async fn request<'a>(
         &self,
         method: Method,
-        mut action: impl S3Action<'a>,
+        action: impl S3Action<'a>,
         headers: &[(&str, &str)],
         payload: Payload<'_>,
         accepted: &[StatusCode],
         error: &'static str,
     ) -> Result<Response> {
-        for &(name, value) in headers {
-            action.headers_mut().insert(name.to_owned(), value.to_owned());
-        }
-        for attempt in 0..REQUEST_ATTEMPTS {
-            // Presigned URLs are credentials. Keep HTTP library diagnostics out of service logs.
-            let mut request = self
-                .client
-                .request(method.clone(), action.sign(Duration::from_secs(600)));
-            for &(name, value) in headers {
-                request = request.header(name, value);
+        let url = action.sign(Duration::ZERO);
+        let checksum = headers
+            .iter()
+            .find_map(|(name, value)| (*name == "x-amz-meta-sha256").then_some(*value));
+        let body_hash = match payload {
+            Payload::Empty => {
+                super::archive::digest_hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &[]).as_ref())
             }
+            Payload::Bytes(bytes) => {
+                super::archive::digest_hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes).as_ref())
+            }
+            Payload::File(..) => checksum
+                .ok_or(Error::Code("missing staged backup checksum"))?
+                .to_owned(),
+        };
+        let signer = crate::s3_auth::Signer {
+            region: self.bucket.region(),
+            credentials: &self.credentials,
+        };
+        for attempt in 0..REQUEST_ATTEMPTS {
+            let signed = signer.headers(&method, &url, headers, &body_hash)?;
+            let mut request = self.client.request(method.clone(), url.clone()).headers(signed);
             request = match payload {
                 Payload::Empty => request,
                 Payload::Bytes(bytes) => request.body(bytes.to_vec()),
@@ -420,7 +431,7 @@ struct CredentialsFile {
     session_token: Option<Secret>,
 }
 
-fn load_credentials(path: Option<&Path>) -> Result<Credentials> {
+pub(crate) fn load_credentials(path: Option<&Path>) -> Result<Credentials> {
     let credentials = if let Some(path) = path {
         const LIMIT: u64 = 16 * 1024;
         let mut bytes = Zeroizing::new(Vec::new());

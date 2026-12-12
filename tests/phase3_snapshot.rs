@@ -1,6 +1,3 @@
-#[path = "../src/public_snapshot/mod.rs"]
-pub mod public_snapshot;
-
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body, Bytes};
 use axum::response::Response;
@@ -14,7 +11,7 @@ use public_snapshot::{
 use serde_json::{json, Value};
 use status_page::error::{Error, Result};
 use status_page::store::OrgScope;
-use status_page::{clock, error, store};
+use status_page::{clock, public_snapshot};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::atomic::{AtomicI64, Ordering};

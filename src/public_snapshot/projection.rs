@@ -19,6 +19,7 @@ pub struct Publication {
     page_id: String,
     revision: i64,
     unlisted: bool,
+    storage_epoch: Option<String>,
 }
 
 impl Publication {
@@ -30,7 +31,20 @@ impl Publication {
             page_id: page_id.to_owned(),
             revision,
             unlisted,
+            storage_epoch: None,
         })
+    }
+
+    pub(crate) fn with_storage_epoch(mut self, epoch: &str) -> Result<Self> {
+        if !public_id(epoch) {
+            return Err(Error::Code("invalid snapshot storage epoch"));
+        }
+        self.storage_epoch = Some(epoch.to_owned());
+        Ok(self)
+    }
+
+    pub fn storage_epoch(&self) -> Option<&str> {
+        self.storage_epoch.as_deref()
     }
 
     pub fn page_id(&self) -> &str {

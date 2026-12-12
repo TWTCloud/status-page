@@ -734,7 +734,12 @@ pub struct OpenApiOperation {
 }
 
 pub fn router(state: AdminState) -> Router {
-    let (features, operations) = foundation::registered_features();
+    router_with_operations(state, Vec::new())
+}
+
+pub(super) fn router_with_operations(state: AdminState, additional: Vec<OpenApiOperation>) -> Router {
+    let (features, mut operations) = foundation::registered_features();
+    operations.extend(additional);
     let document = Arc::new(openapi_document(operations));
     features
         .route(
@@ -810,7 +815,7 @@ async fn asset_handler(Path(asset): Path<String>) -> Result<Response, ApiProblem
 #[derive(Clone, Default)]
 struct RateLimitSlot(Arc<Mutex<Option<RateLimit>>>);
 
-async fn admin_headers(mut request: Request, next: Next) -> Response {
+pub(super) async fn admin_headers(mut request: Request, next: Next) -> Response {
     let slot = RateLimitSlot::default();
     request.extensions_mut().insert(slot.clone());
     let mut response = next.run(request).await;

@@ -160,14 +160,25 @@ impl PublicIngress {
     }
 }
 
-struct JsonRouter<P> {
+type HtmlDetail<P> = fn(&P, &HeaderMap) -> Response;
+
+struct JsonRouter<P: PublicProjection> {
     projection: P,
     ingress: PublicIngress,
+    html_detail: Option<HtmlDetail<P::Page>>,
 }
 
 /// Mount at the root alongside the other public routers. Path and bound-host
 /// routes pass through the same gate and response policy.
 pub fn router<P: PublicProjection + 'static>(projection: P, ingress: PublicIngress) -> Router {
+    router_with_html(projection, ingress, None)
+}
+
+pub(crate) fn router_with_html<P: PublicProjection + 'static>(
+    projection: P,
+    ingress: PublicIngress,
+    html_detail: Option<HtmlDetail<P::Page>>,
+) -> Router {
     let mut router = Router::new();
     for path in [
         "/summary.json",
@@ -184,8 +195,12 @@ pub fn router<P: PublicProjection + 'static>(projection: P, ingress: PublicIngre
         router = router.route(path, get(project::<P>));
     }
     router
-        .method_not_allowed_fallback(|| async { problem(StatusCode::METHOD_NOT_ALLOWED, "method not allowed") })
-        .with_state(Arc::new(JsonRouter { projection, ingress }))
+        .method_not_allowed_fallback(|| async { method_not_allowed() })
+        .with_state(Arc::new(JsonRouter {
+            projection,
+            ingress,
+            html_detail,
+        }))
 }
 
 #[derive(Deserialize)]
@@ -229,7 +244,13 @@ async fn project<P: PublicProjection>(
     }
     if let Some(event) = params.get("event") {
         let Some(id) = event.strip_suffix(".json") else {
-            return error_response(Error::NotFound);
+            let Some(html_detail) = state.html_detail else {
+                return error_response(Error::NotFound);
+            };
+            return match state.projection.incident_detail(&page, now, event).await {
+                Ok(_) => html_detail(&page, headers),
+                Err(error) => error_response(error),
+            };
         };
         return json(
             state.projection.incident_detail(&page, now, id).await,
@@ -341,6 +362,10 @@ pub fn error_response(error: Error) -> Response {
         Error::Validation(_) => problem(StatusCode::BAD_REQUEST, "invalid query"),
         Error::Code(_) => problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
+}
+
+pub(crate) fn method_not_allowed() -> Response {
+    problem(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
 }
 
 fn problem(status: StatusCode, error: &'static str) -> Response {

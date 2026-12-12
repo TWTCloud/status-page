@@ -1,0 +1,119 @@
+//! Runtime assembly for published status pages and their background projections.
+
+use crate::crypto::Key;
+use crate::error::{Error, Result};
+use crate::public_json::PublicIngress;
+use crate::public_snapshot::{Clock, SnapshotJob, SnapshotProjection, SnapshotReport, SnapshotStorage};
+use crate::store::incidents::{DraftObserver, IncidentRepo, Ports};
+use crate::store::pages::PageRepo;
+use crate::store::public_status::PublicStatusRepo;
+use crate::store::{Phase3Store, Store};
+use ipnet::IpNet;
+use std::num::NonZeroU16;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+use url::Url;
+
+pub struct Phase3 {
+    pub(crate) pages: PageRepo,
+    pub(crate) incidents: IncidentRepo,
+    pub(crate) public: PublicStatusRepo,
+    pub(crate) ingress: PublicIngress,
+    pub(crate) snapshots: Option<Arc<SnapshotJob>>,
+    observer: DraftObserver,
+    store: Store,
+    clock: Clock,
+}
+
+impl Phase3 {
+    pub fn new(
+        store: Store,
+        key: &Key,
+        origin: Url,
+        trusted_proxies: Vec<IpNet>,
+        snapshot_storage: Option<Arc<dyn SnapshotStorage>>,
+        clock: Clock,
+    ) -> Result<Self> {
+        let adapter = Arc::new(Phase3Store::default());
+        let pages = PageRepo::new(store.clone(), key.clone(), adapter.clone());
+        let incidents = IncidentRepo::new(
+            store.clone(),
+            Ports {
+                pages: adapter.clone(),
+                audit: adapter.clone(),
+                snapshots: adapter.clone(),
+                maintenance: adapter.clone(),
+            },
+        );
+        let public = PublicStatusRepo::new(store.clone(), incidents.clone(), origin)?;
+        let snapshots = snapshot_storage.map(|storage| {
+            let job = Arc::new(SnapshotJob::new(Arc::new(public.clone()), storage, clock.clone()));
+            let _ = adapter.snapshot_job.set(Arc::downgrade(&job));
+            job
+        });
+        let ingress = PublicIngress::new(trusted_proxies, NonZeroU16::new(180).unwrap()).with_clock({
+            let clock = clock.clone();
+            move || clock()
+        });
+        let observer = DraftObserver::new(incidents.clone(), adapter);
+        Ok(Self {
+            pages,
+            incidents,
+            public,
+            ingress,
+            snapshots,
+            observer,
+            store,
+            clock,
+        })
+    }
+
+    pub fn snapshot_report(&self) -> Option<SnapshotReport> {
+        self.snapshots.as_ref().map(|job| job.reader().report())
+    }
+
+    pub async fn reconcile_drafts(&self) -> Result<()> {
+        for (scope, page, component) in Phase3Store::draft_targets(&self.store).await? {
+            match self.observer.reconcile(&scope, page, component, 100).await {
+                Ok(_) | Err(Error::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn publish_snapshots_once(&self) -> Result<()> {
+        let job = self.snapshots.as_ref().ok_or(Error::Code("snapshots are disabled"))?;
+        let now = (self.clock)();
+        for key in self.public.published_pages().await? {
+            if let Some(copy) = self.public.capture(key, now).await? {
+                job.publish_revision(&copy.publication, copy.documents, now).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn run(&self, shutdown: watch::Receiver<bool>) {
+        if let Some(job) = &self.snapshots {
+            tokio::join!(self.run_observer(shutdown.clone()), job.run_scheduled(shutdown));
+        } else {
+            self.run_observer(shutdown).await;
+        }
+    }
+
+    async fn run_observer(&self, mut shutdown: watch::Receiver<bool>) {
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|stop| *stop) => return,
+                _ = tick.tick() => {}
+            }
+            if let Err(error) = self.reconcile_drafts().await {
+                tracing::warn!(%error, "cannot reconcile incident drafts");
+            }
+        }
+    }
+}

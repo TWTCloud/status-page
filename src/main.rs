@@ -1,9 +1,12 @@
+use status_page::backup::{self, BackupJob, RestoreSource, S3Storage};
 use status_page::clock;
 use status_page::crypto::Key;
 use status_page::error::{Error, Result};
 use status_page::http::admin::runtime::{instance_identity, Runtime};
-use status_page::http::healthcheck;
+use status_page::http::{healthcheck, snapshot_gateway, ProjectionHealth};
 use status_page::import;
+use status_page::phase3::Phase3;
+use status_page::public_snapshot::SnapshotStorage;
 use status_page::settings::{load_settings, Mode, Settings};
 use status_page::store::Store;
 use std::ffi::OsString;
@@ -11,18 +14,21 @@ use std::io::{ErrorKind, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::watch;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page <server|healthcheck|check-settings|migrate|backup PATH|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]";
+const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]";
 
 enum Command {
     Server,
+    SnapshotGateway,
     Healthcheck,
     CheckSettings,
     Migrate,
     Backup(PathBuf),
+    Restore(OsString, Option<String>),
     Import(PathBuf),
     Export(String),
     CreateAdmin {
@@ -39,10 +45,12 @@ struct Args {
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     let mut command = match args.next()?.to_str()? {
         "server" => Command::Server,
+        "snapshot-gateway" => Command::SnapshotGateway,
         "healthcheck" => Command::Healthcheck,
         "check-settings" => Command::CheckSettings,
         "migrate" => Command::Migrate,
         "backup" => Command::Backup(args.next()?.into()),
+        "restore" => Command::Restore(args.next()?, None),
         "import" => Command::Import(args.next()?.into()),
         "export" => Command::Export("default".into()),
         "create-admin" => Command::CreateAdmin {
@@ -53,11 +61,15 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     };
     let mut settings = None;
     let mut organization = None;
+    let mut sha256 = None;
     while let Some(flag) = args.next() {
         match (flag.to_str()?, &mut command) {
             ("--settings", _) if settings.is_none() => settings = Some(PathBuf::from(args.next()?)),
             ("--organization", Command::Export(_)) if organization.is_none() => {
                 organization = Some(args.next()?.into_string().ok()?);
+            }
+            ("--sha256", Command::Restore(..)) if sha256.is_none() => {
+                sha256 = Some(args.next()?.into_string().ok()?);
             }
             ("--email", Command::CreateAdmin { email, .. }) if email.is_none() => {
                 *email = Some(args.next()?.into_string().ok()?);
@@ -70,6 +82,9 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     }
     if let Some(slug) = organization {
         command = Command::Export(slug);
+    }
+    if let Command::Restore(_, digest) = &mut command {
+        *digest = sha256;
     }
     if matches!(
         command,
@@ -126,6 +141,7 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             return Ok(());
         }
         Command::Healthcheck => return healthcheck(settings.listen).await,
+        Command::Restore(source, checksum) => return restore_database(&settings, source, checksum).await,
         Command::CreateAdmin { .. } if settings.mode != Mode::SelfHosted => {
             return Err(Error::Code("create-admin requires self-hosted mode"));
         }
@@ -137,6 +153,7 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
     } else {
         None
     };
+    let _database_guard = backup::lock_database(&settings.data_dir)?;
     let store = Store::open(&settings.data_dir).await?;
     match command {
         Command::Server => {
@@ -148,13 +165,29 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                 .map_err(|_| Error::Code("cannot bind listener"))?;
             status_page::probe::ping::warn_if_icmp_not_permitted();
             let key = engine_key(&store, &settings.secret_key_file).await?;
+            let phase3 = Arc::new(configure_phase3(store.clone(), &key, &settings)?);
+            let backup = settings
+                .backup
+                .as_ref()
+                .map(|config| BackupJob::new(config, &settings.data_dir, settings.snapshot_bucket()).map(Arc::new))
+                .transpose()?;
             let (stop_worker, requested) = watch::channel(false);
+            let phase3_worker = {
+                let (phase3, shutdown) = (phase3.clone(), stop_worker.subscribe());
+                tokio::spawn(async move { phase3.run(shutdown).await })
+            };
+            let backup_worker = backup.clone().map(|job| {
+                let (store, key, shutdown) = (store.clone(), key.clone(), stop_worker.subscribe());
+                tokio::spawn(async move { job.run_scheduled(&store, &key, shutdown).await })
+            });
             let runtime = Runtime::new(store, key, &settings, smtp)
                 .await?
                 .with_shutdown(requested.clone());
             runtime.start_checks().await?;
             let registry = runtime.registry().clone();
-            let app = runtime.router();
+            let app = runtime
+                .router_with_phase3(&phase3)
+                .layer(axum::Extension(ProjectionHealth { phase3, backup }));
             let workers = tokio::spawn(runtime.run_workers(requested));
             let signal_worker = stop_worker.clone();
             tracing::info!("server started");
@@ -173,9 +206,28 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             if workers.await.is_err() {
                 tracing::warn!("background workers failed");
             }
+            if phase3_worker.await.is_err() {
+                tracing::warn!("public projection worker failed");
+            }
+            if let Some(worker) = backup_worker {
+                if worker.await.is_err() {
+                    tracing::warn!("backup worker failed");
+                }
+            }
             served.map_err(|_| Error::Code("server failed"))?;
             tracing::info!("server stopped");
             Ok(())
+        }
+        Command::SnapshotGateway => {
+            let key = Key::load(&settings.secret_key_file)?;
+            let phase3 = configure_phase3(store, &key, &settings)?;
+            let app = snapshot_gateway(&phase3)?;
+            let listener = tokio::net::TcpListener::bind(settings.listen)
+                .await
+                .map_err(|_| Error::Code("cannot bind snapshot gateway"))?;
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+                .await
+                .map_err(|_| Error::Code("snapshot gateway failed"))
         }
         Command::Backup(path) => store.backup(&path).await,
         Command::CreateAdmin {
@@ -208,8 +260,63 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             );
             Ok(())
         }
-        Command::Migrate | Command::CheckSettings | Command::Healthcheck => Ok(()),
+        Command::Migrate | Command::CheckSettings | Command::Healthcheck | Command::Restore(..) => Ok(()),
     }
+}
+
+fn configure_phase3(store: Store, key: &Key, settings: &Settings) -> Result<Phase3> {
+    let storage = settings
+        .snapshot
+        .as_ref()
+        .map(|config| {
+            config
+                .storage(settings.backup_bucket())
+                .map(|storage| Arc::new(storage) as Arc<dyn SnapshotStorage>)
+        })
+        .transpose()?;
+    Phase3::new(
+        store,
+        key,
+        settings.status_origin().clone(),
+        settings.trusted_proxies.clone(),
+        storage,
+        Arc::new(status_page::clock::now),
+    )
+}
+
+async fn restore_database(settings: &Settings, source: OsString, checksum: Option<String>) -> Result<()> {
+    let path;
+    let storage;
+    let source = if let Some(checksum) = checksum.as_deref() {
+        path = PathBuf::from(source);
+        RestoreSource::File {
+            path: &path,
+            sha256: checksum,
+        }
+    } else {
+        let key = source.to_str().ok_or(Error::Code("invalid backup object key"))?;
+        let backup = settings
+            .backup
+            .as_ref()
+            .ok_or(Error::Code("S3 backups are not configured"))?;
+        storage = S3Storage::new(&backup.s3, settings.snapshot_bucket())?;
+        RestoreSource::Object { storage: &storage, key }
+    };
+    let report = backup::restore(
+        &settings.data_dir,
+        &settings.secret_key_file,
+        Store::SCHEMA_VERSION,
+        source,
+    )
+    .await?;
+    println!(
+        "{}",
+        serde_json::json!({"safety_copy": report.safety_copy, "directory_synced": report.directory_synced})
+    );
+    if !report.directory_synced {
+        return Err(Error::Code("restored database directory could not be synchronized"));
+    }
+    Ok(())
 }
 
 async fn engine_key(store: &Store, path: &Path) -> Result<Key> {

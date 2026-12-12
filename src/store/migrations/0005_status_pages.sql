@@ -101,3 +101,9 @@ CREATE TRIGGER page_component_delete_revise AFTER DELETE ON page_component BEGIN
     UPDATE status_page SET revision = revision + 1, updated_at = unixepoch()
     WHERE org_id = OLD.org_id AND id = OLD.page_id;
 END;
+
+-- Both suspension and reactivation invalidate a previous frozen generation.
+CREATE TRIGGER status_page_revise_organization AFTER UPDATE OF suspended_at ON organization
+WHEN NEW.suspended_at IS NOT OLD.suspended_at BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.id;
+END;

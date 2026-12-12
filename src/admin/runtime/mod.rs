@@ -11,8 +11,9 @@ use super::AdminState;
 use crate::crypto::Key;
 use crate::engine::Registry;
 use crate::error::{Context, Result};
-use crate::http::{router_with_admin, AppState};
+use crate::http::{router_with_admin, router_with_phase3, AppState};
 use crate::notify::Worker;
+use crate::phase3::Phase3;
 use crate::probe::ProbeCtx;
 use crate::settings::Settings;
 use crate::store::{Store, StoreSink};
@@ -106,6 +107,18 @@ impl Runtime {
                 store: self.admin.store.clone(),
             },
             self.admin.clone(),
+        )
+        .layer(Extension(self.identity.clone()))
+        .layer(Extension(self.registry.clone()))
+    }
+
+    pub fn router_with_phase3(&self, phase3: &Phase3) -> Router {
+        router_with_phase3(
+            AppState {
+                store: self.admin.store.clone(),
+            },
+            self.admin.clone(),
+            phase3,
         )
         .layer(Extension(self.identity.clone()))
         .layer(Extension(self.registry.clone()))

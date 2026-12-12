@@ -29,35 +29,51 @@ resumes. GET and HEAD have the same headers, including
 responses use `Cache-Control: no-store` and `CDN-Cache-Control: no-store`.
 Missing, expired and revoked data share an empty 404 response.
 
-## Server integration
+## Configure the publisher and gateway
 
-- Adapt P3-D's `resolve_page(host, Some(slug))` and `PagePublication` to
-  `PublicationGate`. A missing binding maps to `Ok(None)`. Carry its
-  globally unique public page ID, publication revision and visibility into
-  `Publication`. The same-origin router expects `TrustedHost` from the
-  public router's trusted authority middleware. Mount it behind the same
-  client rate limiting as the other public routes.
-- Enumerate scoped keys for active pages and implement
-  `SnapshotProjection::capture` as one committed read. Serialize the
-  `snapshot_documents` fields separately for the three required routes.
-  Capture any additional archive pages, incident details and embed states
-  using the same scoped transaction and live DTOs. This includes the route
-  keys accompanying the serialized bodies. A set of independent live HTTP
-  reads cannot supply a consistent capture.
-- Advance the revision in the authorizing transaction for public changes
-  that invalidate the copy. Include membership, publication and visibility
-  changes, organisation suspension and reactivation, and any host binding
-  changes that could reactivate older bytes. An old revision must never
-  become current again. Adapt the incident `SnapshotSink` so
-  `mark_dirty_in` fences the revision there, and `refresh_after_commit`
-  calls `SnapshotJob::refresh_after_commit` with the scoped key and
-  committed revision. Startup and the next minute tick recover missed
-  wakeups. Refreshes coalesce by page.
-- Construct one `SnapshotJob` per instance namespace, run `run_scheduled`
-  with the service shutdown receiver and mount `job.reader().router()` when
-  snapshots are configured. Feed `job.report()` into operator health.
-  Success and failure timestamps are independent so one healthy page
-  does not hide a different page's last publication failure.
+Set `public_origin` to the canonical status-page origin. Existing settings
+use the origin of `public_url`. The latter also configures administration
+links and browser session checks. The browser requests live and frozen JSON
+from the same origin as the shell.
+
+Add this optional block to the server's settings to publish frozen copies.
+
+```json
+{
+  "public_origin": "https://status.example.com",
+  "snapshot": {
+    "s3": {
+      "endpoint": "https://storage.example.net",
+      "bucket": "example-public-snapshots",
+      "region": "example-1",
+      "instance": "example-instance",
+      "credentials_file": "/etc/status-page/snapshot-publisher.json"
+    }
+  }
+}
+```
+
+The server refreshes active pages at startup and once a minute. Changes to
+published incidents also wake the publisher after commit. The `snapshot`
+field in `/healthz` reports redacted publication and read diagnostics.
+A frozen generation includes the overview, history, the first two pages of
+the default and current-month incident archives, and detail JSON for
+components and events in those documents.
+
+To keep the frozen endpoint reachable during a live server process outage,
+run `status-page snapshot-gateway --settings PATH` on a separate listener.
+Give that process the same authoritative database, public origin, bucket
+and instance label, and use an S3 identity with object GET only. Route
+`/p/{slug}/snapshot/*` to that listener at the public edge and forward the
+original Host. The ordinary server also serves the same routes for a
+single-process installation.
+
+An externally hosted copy of the shell uses the same URLs and assets.
+Serve the checked-in HTML and scripts at the documented paths and use the
+same host and route bindings for live JSON and gateway requests. A gateway
+sharing a database with the server covers a process outage. A deployment
+that must cover database or host outages needs an independently available
+authoritative binding source, as described below.
 
 ## Private storage
 
@@ -68,12 +84,13 @@ configuration. The reader needs object GET and the publisher needs object
 PUT. Configure bucket lifecycle expiration for objects in
 `public-snapshots/{instance}/`, including abandoned uploads and previous
 object versions if versioning is enabled. Two days gives headroom for the
-24-hour serving limit and storage lifecycle processing. Change the instance
-namespace if restoring an older database could reuse publication revisions.
+24-hour serving limit and storage lifecycle processing. Restores rotate a
+database-specific storage namespace so that a restored revision cannot
+reactivate an older generation.
 
 For a page and revision, the publisher uploads an immutable object to
 `{prefix}/{public_page_id}/{revision}/generations/{generation}` (where
-`prefix` is the instance path without a trailing slash). It then atomically
+`prefix` includes the instance path and database-specific namespace). It then atomically
 replaces `{prefix}/{public_page_id}/{revision}/manifest.json`. The private
 manifest stores the public page ID, revision, generation and capture time
 as UTC Unix seconds. Its document index describes byte ranges and SHA-256

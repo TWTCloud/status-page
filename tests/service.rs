@@ -56,7 +56,7 @@ async fn migrations_apply_on_empty_db_and_twice_is_a_no_op() {
                 )?;
                 assert_eq!(
                     (mode.as_str(), foreign_keys, version, organizations, locations),
-                    ("wal", 1, 4, 1, 1)
+                    ("wal", 1, i64::from(Store::SCHEMA_VERSION), 1, 1)
                 );
                 Ok(())
             })

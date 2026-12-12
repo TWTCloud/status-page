@@ -5,6 +5,7 @@ mod restore;
 mod s3;
 
 pub use restore::{lock_database, restore, DatabaseGuard, RestoreReport, RestoreSource};
+pub(crate) use s3::load_credentials;
 pub use s3::{S3Settings, S3Storage};
 
 use crate::clock;

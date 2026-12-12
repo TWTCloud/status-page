@@ -17,11 +17,21 @@ use std::sync::Arc;
 
 /// Merge into the public router under its trusted binding and rate-limit layers.
 pub fn router<P: Projection>(projection: Arc<P>) -> Router {
-    let routes = Router::new()
-        .route("/components/{file}", read_route(Endpoint::Embed))
+    routes(projection, true)
+}
+
+pub(crate) fn derivatives<P: Projection>(projection: Arc<P>) -> Router {
+    routes(projection, false)
+}
+
+fn routes<P: Projection>(projection: Arc<P>, include_embed: bool) -> Router {
+    let mut routes = Router::new()
         .route("/components/{id}/badge/{file}", read_route(Endpoint::Badge))
         .route("/rss.xml", read_route(Endpoint::Feed(Feed::Rss)))
         .route("/atom.xml", read_route(Endpoint::Feed(Feed::Atom)));
+    if include_embed {
+        routes = routes.route("/components/{file}", read_route(Endpoint::Embed));
+    }
     routes.clone().nest("/p/{slug}", routes).with_state(projection)
 }
 

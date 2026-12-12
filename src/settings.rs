@@ -1,7 +1,10 @@
+use crate::backup::{self, BackupSettings, S3Settings};
 use crate::error::{Context, Error, Result};
 use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
 use crate::monitor::valid_web_url;
+use crate::public_snapshot::S3SnapshotStorage;
 use ipnet::IpNet;
+use rusty_s3::{Bucket, UrlStyle};
 use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -13,6 +16,14 @@ pub struct Settings {
     pub listen: SocketAddr,
     pub data_dir: PathBuf,
     pub public_url: Url,
+    /// Ordinary public status origin. Older settings use public_url.
+    #[serde(default)]
+    pub public_origin: Option<Url>,
+    /// Private, independently provisioned public snapshot storage.
+    #[serde(default)]
+    pub snapshot: Option<SnapshotSettings>,
+    #[serde(default)]
+    pub backup: Option<BackupSettings>,
     pub secret_key_file: PathBuf,
     #[serde(default)]
     pub trusted_proxies: Vec<IpNet>,
@@ -40,6 +51,58 @@ impl Settings {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotSettings {
+    pub s3: S3Settings,
+}
+
+impl SnapshotSettings {
+    pub fn storage(&self, backup_bucket: Option<&str>) -> Result<S3SnapshotStorage> {
+        let s3 = &self.s3;
+        let endpoint = &s3.endpoint;
+        if !is_http_origin(endpoint) || endpoint.scheme() != "https" {
+            return Err(Error::Code("invalid public snapshot S3 origin"));
+        }
+        let credentials_file = s3
+            .credentials_file
+            .as_deref()
+            .ok_or(Error::Code("public snapshots require a separate S3 credentials file"))?;
+        let bucket = Bucket::new(endpoint.clone(), UrlStyle::Path, s3.bucket.clone(), s3.region.clone())
+            .or_code("invalid public snapshot storage bucket")?;
+        S3SnapshotStorage::new(
+            bucket,
+            backup::load_credentials(Some(credentials_file))?,
+            &s3.instance,
+            backup_bucket,
+        )
+    }
+}
+
+impl Settings {
+    pub fn status_origin(&self) -> &Url {
+        self.public_origin.as_ref().unwrap_or(&self.public_url)
+    }
+
+    pub fn snapshot_bucket(&self) -> Option<&str> {
+        self.snapshot.as_ref().map(|settings| settings.s3.bucket.as_str())
+    }
+
+    pub fn backup_bucket(&self) -> Option<&str> {
+        self.backup.as_ref().map(|settings| settings.s3.bucket.as_str())
+    }
+}
+
+fn is_http_origin(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
 fn default_log_level() -> String {
     "info".into()
 }
@@ -53,6 +116,27 @@ pub fn load_settings(path: &Path) -> Result<Settings> {
         || settings.public_url.password().is_some()
     {
         return Err(Error::Code("invalid public_url"));
+    }
+    if settings.public_origin.as_ref().is_some_and(|url| !is_http_origin(url)) {
+        return Err(Error::Code("invalid public_origin"));
+    }
+    if let Some(snapshot) = &settings.snapshot {
+        if snapshot.s3.endpoint.scheme() != "https" || !is_http_origin(&snapshot.s3.endpoint) {
+            return Err(Error::Code("invalid public snapshot S3 origin"));
+        }
+        if snapshot.s3.credentials_file.is_none() {
+            return Err(Error::Code("public snapshots require a separate S3 credentials file"));
+        }
+    }
+    if let Some(backup) = &settings.backup {
+        if settings.snapshot_bucket() == Some(backup.s3.bucket.as_str()) {
+            return Err(Error::Code(
+                "database backups and public snapshots require separate buckets",
+            ));
+        }
+        if backup.interval_seconds == 0 || backup.retain == 0 {
+            return Err(Error::Code("backup interval and retention must be positive"));
+        }
     }
     if settings.data_dir.as_os_str().is_empty() || settings.secret_key_file.as_os_str().is_empty() {
         return Err(Error::Code("settings paths must not be empty"));

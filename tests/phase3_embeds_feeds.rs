@@ -1,6 +1,3 @@
-#[path = "../src/public_extras/mod.rs"]
-mod public_extras;
-
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
 use axum::extract::{Path, Request, State};
@@ -11,10 +8,8 @@ use axum::Router;
 use public_extras::port::{Document, EmbedState, FeedPage, Projection, ProjectionError, PublishedUpdate};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use status_page::store::{
-    self,
-    pages::{ComponentStatus, Locale, Visibility},
-};
+use status_page::public_extras;
+use status_page::store::pages::{ComponentStatus, Locale, Visibility};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;

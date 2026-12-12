@@ -70,47 +70,52 @@ impl S3SnapshotStorage {
         })
     }
 
-    fn manifest_key(&self, publication: &Publication) -> String {
+    fn object_key(&self, publication: &Publication, name: &str) -> String {
+        let partition = publication
+            .storage_epoch()
+            .map_or_else(String::new, |epoch| format!("{epoch}/"));
         format!(
-            "{}{}/{}/manifest.json",
+            "{}{partition}{}/{}/{name}",
             self.prefix,
             publication.page_id(),
-            publication.revision(),
+            publication.revision()
         )
     }
 
+    fn manifest_key(&self, publication: &Publication) -> String {
+        self.object_key(publication, "manifest.json")
+    }
+
     fn generation_key(&self, publication: &Publication, generation: Uuid) -> String {
-        format!(
-            "{}{}/{}/generations/{generation}",
-            self.prefix,
-            publication.page_id(),
-            publication.revision(),
-        )
+        self.object_key(publication, &format!("generations/{generation}"))
     }
 
     async fn request<'a>(
         &self,
         method: Method,
-        mut action: impl S3Action<'a>,
+        action: impl S3Action<'a>,
         headers: &[(&str, &str)],
         body: Option<Bytes>,
     ) -> Result<Response> {
-        for &(name, value) in headers {
-            action.headers_mut().insert(name.to_owned(), value.to_owned());
-        }
+        let url = action.sign(Duration::ZERO);
+        let content = body.as_deref().unwrap_or_default();
+        let hash = crate::s3_auth::hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, content).as_ref());
+        let signer = crate::s3_auth::Signer {
+            region: self.bucket.region(),
+            credentials: &self.credentials,
+        };
         let timeout = Duration::from_secs(if method == Method::PUT { 8 } else { 4 });
         for attempt in 0..REQUEST_ATTEMPTS {
+            let signed = signer.headers(&method, &url, headers, &hash)?;
             let mut request = self
                 .client
-                .request(method.clone(), action.sign(Duration::from_secs(60)))
+                .request(method.clone(), url.clone())
+                .headers(signed)
                 .timeout(timeout);
-            for &(name, value) in headers {
-                request = request.header(name, value);
-            }
             if let Some(bytes) = &body {
                 request = request.body(bytes.clone());
             }
-            // Pre-signed requests contain credentials. Suppress library diagnostics on every attempt.
+            // Suppress HTTP library diagnostics for the authenticated request.
             match request.send().with_subscriber(tracing::Dispatch::none()).await {
                 Ok(response) if !retryable(response.status()) => return Ok(response),
                 Ok(_) => {}
@@ -126,12 +131,7 @@ impl S3SnapshotStorage {
 
     async fn put(&self, key: &str, headers: &[(&str, &str)], bytes: Bytes) -> Result<()> {
         let response = self
-            .request(
-                Method::PUT,
-                self.bucket.put_object(Some(&self.credentials), key),
-                headers,
-                Some(bytes),
-            )
+            .request(Method::PUT, self.bucket.put_object(None, key), headers, Some(bytes))
             .await?;
         if response.status() == StatusCode::OK {
             Ok(())
@@ -146,12 +146,7 @@ impl SnapshotStorage for S3SnapshotStorage {
     async fn manifest(&self, publication: &Publication) -> Result<Option<Bytes>> {
         let key = self.manifest_key(publication);
         let response = self
-            .request(
-                Method::GET,
-                self.bucket.get_object(Some(&self.credentials), &key),
-                &[],
-                None,
-            )
+            .request(Method::GET, self.bucket.get_object(None, &key), &[], None)
             .await?;
         match response.status() {
             StatusCode::OK => bounded_body(response, MAX_MANIFEST_BYTES).await.map(Some),
@@ -175,7 +170,7 @@ impl SnapshotStorage for S3SnapshotStorage {
         let response = self
             .request(
                 Method::GET,
-                self.bucket.get_object(Some(&self.credentials), &key),
+                self.bucket.get_object(None, &key),
                 &[("range", &request_range)],
                 None,
             )
