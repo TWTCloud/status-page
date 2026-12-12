@@ -1,0 +1,1090 @@
+//! SQLite adapter for the public publication gate and projections.
+
+use crate::clock::{self, DAY};
+use crate::engine::{stats::Stats, Status};
+use crate::error::{Error, FieldError, Result};
+use crate::public_json::{self as wire, history, policy, PagePublication, PublicProjection};
+use crate::store::{incidents, pages, OrgScope, Store};
+use async_trait::async_trait;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use http::uri::Authority;
+use incidents::{EventCursor, IncidentQuery, IncidentRepo, PublishedIncident, PublishedMaintenance, Window};
+use policy::{Cadence, Observation, Sample};
+use rusqlite::{params, Connection, OptionalExtension, Params, Row, Transaction};
+use std::collections::HashMap;
+use std::sync::Arc;
+use url::Url;
+use wire::{ComponentStatus as State, EventStatus, Indicator};
+
+const PAGE_SELECT: &str = "SELECT p.org_id, p.id, p.public_id, p.slug, p.revision, p.visibility = 'unlisted'
+    FROM status_page AS p JOIN organization AS o ON o.id = p.org_id
+    WHERE p.lifecycle = 'published' AND o.suspended_at IS NULL";
+const PAGE_SIZE: usize = 20;
+const MAX_FEED_UPDATES: u16 = 100;
+const MAX_MONITOR_GROUP_DEPTH: u8 = 5;
+const END_OF_RFC3339_RANGE: i64 = 253_402_300_800;
+
+pub struct HostBinding {
+    pub origin: Url,
+    pub page_public_id: String,
+}
+
+/// The trusted operator/host registry. Resolve only currently active bindings
+/// and use the provided read snapshot when backed by SQLite.
+pub trait HostBindings: Send + Sync {
+    fn active_binding(&self, tx: &Transaction<'_>, host: &str) -> Result<Option<HostBinding>>;
+}
+
+/// An opaque grant for one public page, authority and publication revision.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PublishedPage {
+    scope: OrgScope,
+    id: i64,
+    public_id: String,
+    slug: String,
+    revision: i64,
+    unlisted: bool,
+    canonical_url: String,
+    host: String,
+    requested_slug: Option<String>,
+}
+
+impl PagePublication for PublishedPage {
+    fn public_id(&self) -> &str {
+        &self.public_id
+    }
+
+    fn slug(&self) -> &str {
+        &self.slug
+    }
+
+    fn canonical_url(&self) -> &str {
+        &self.canonical_url
+    }
+
+    fn publication_revision(&self) -> i64 {
+        self.revision
+    }
+
+    fn is_unlisted(&self) -> bool {
+        self.unlisted
+    }
+}
+
+#[derive(Clone)]
+pub struct PublicStatusRepo {
+    store: Store,
+    incidents: IncidentRepo,
+    path_origin: Url,
+    hosts: Option<Arc<dyn HostBindings>>,
+}
+
+impl PublicStatusRepo {
+    pub fn new(store: Store, incidents: IncidentRepo, public_url: Url) -> Result<Self> {
+        let path_origin = origin(public_url).ok_or(Error::Code("invalid public origin"))?;
+        Ok(Self {
+            store,
+            incidents,
+            path_origin,
+            hosts: None,
+        })
+    }
+
+    pub fn with_host_bindings(mut self, hosts: Arc<dyn HostBindings>) -> Self {
+        self.hosts = Some(hosts);
+        self
+    }
+
+    fn resolve_in(&self, tx: &Transaction<'_>, host: &str, slug: Option<&str>) -> Result<PublishedPage> {
+        let authority = host.parse::<Authority>().map_err(|_| Error::NotFound)?;
+        if host.len() > 260
+            || host.contains('@')
+            || (authority.host() != host && authority.port().is_none())
+            || slug.is_some_and(|slug| !public_id(slug))
+        {
+            return Err(Error::NotFound);
+        }
+
+        let (condition, key, canonical_origin) = if matches_authority(&self.path_origin, &authority) {
+            ("p.slug", slug.ok_or(Error::NotFound)?.to_owned(), None)
+        } else {
+            let hosts = self.hosts.as_ref().ok_or(Error::NotFound)?;
+            let binding = hosts.active_binding(tx, &host.to_ascii_lowercase())?;
+            let binding = match binding {
+                None if authority.port().is_some() => {
+                    hosts.active_binding(tx, &authority.host().to_ascii_lowercase())?
+                }
+                binding => binding,
+            }
+            .ok_or(Error::NotFound)?;
+            let canonical_origin = origin(binding.origin)
+                .filter(|url| matches_authority(url, &authority))
+                .ok_or(Error::NotFound)?;
+            ("p.public_id", binding.page_public_id, Some(canonical_origin))
+        };
+        let mut page = tx
+            .query_row(&format!("{PAGE_SELECT} AND {condition} = ?1"), [key], |row| {
+                Ok(PublishedPage {
+                    scope: OrgScope { org_id: row.get(0)? },
+                    id: row.get(1)?,
+                    public_id: row.get(2)?,
+                    slug: row.get(3)?,
+                    revision: row.get(4)?,
+                    unlisted: row.get(5)?,
+                    canonical_url: String::new(),
+                    host: host.to_ascii_lowercase(),
+                    requested_slug: slug.map(str::to_owned),
+                })
+            })
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if slug.is_some_and(|slug| slug != page.slug) {
+            return Err(Error::NotFound);
+        }
+        let url = canonical_origin.unwrap_or_else(|| {
+            let mut url = self.path_origin.clone();
+            url.set_path(&format!("/p/{}/", page.slug));
+            url
+        });
+        page.canonical_url = url.into();
+        Ok(page)
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        page: &PublishedPage,
+        now: i64,
+        project: impl FnOnce(View<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let repo = self.clone();
+        let expected = page.clone();
+        self.store
+            .read(move |conn| {
+                let tx = conn.unchecked_transaction()?;
+                let current = repo.resolve_in(&tx, &expected.host, expected.requested_slug.as_deref())?;
+                if current != expected {
+                    return Err(Error::NotFound);
+                }
+                if !(0..END_OF_RFC3339_RANGE).contains(&now) {
+                    return Err(Error::Code("invalid public projection time"));
+                }
+                let layout = pages::PageRepo::published_layout_in(&current.scope, &tx, current.id)?;
+                project(View {
+                    conn: &tx,
+                    page: &current,
+                    layout,
+                    incidents: &repo.incidents,
+                    now,
+                })
+            })
+            .await
+    }
+}
+
+#[async_trait]
+impl PublicProjection for PublicStatusRepo {
+    type Page = PublishedPage;
+
+    async fn resolve_page(&self, host: &str, slug: Option<&str>) -> Result<PublishedPage> {
+        let (host, slug) = (host.to_owned(), slug.map(str::to_owned));
+        let repo = self.clone();
+        self.store
+            .read(move |conn| repo.resolve_in(&conn.unchecked_transaction()?, &host, slug.as_deref()))
+            .await
+    }
+
+    async fn summary(&self, page: &PublishedPage, now: i64) -> Result<wire::Summary> {
+        self.read(page, now, |view| view.summary(view.components()?)).await
+    }
+
+    async fn history(&self, page: &PublishedPage, now: i64) -> Result<wire::History> {
+        self.read(page, now, |view| view.history()).await
+    }
+
+    async fn incident_list(
+        &self,
+        page: &PublishedPage,
+        now: i64,
+        month: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<wire::IncidentList> {
+        let (month, cursor) = (month.map(str::to_owned), cursor.map(str::to_owned));
+        self.read(page, now, move |view| {
+            view.archive(&view.components()?, month.as_deref(), cursor.as_deref())
+        })
+        .await
+    }
+
+    async fn incident_detail(&self, page: &PublishedPage, now: i64, event_id: &str) -> Result<wire::IncidentDetail> {
+        let event_id = event_id.to_owned();
+        self.read(page, now, move |view| view.incident_detail(&event_id)).await
+    }
+
+    async fn embed_state(&self, page: &PublishedPage, now: i64, component_id: &str) -> Result<wire::EmbedState> {
+        let component_id = component_id.to_owned();
+        self.read(page, now, move |view| view.embed_state(&component_id)).await
+    }
+
+    async fn published_updates(&self, page: &PublishedPage, now: i64, limit: u16) -> Result<Vec<wire::FeedUpdate>> {
+        self.read(page, now, move |view| view.feed(limit.min(MAX_FEED_UPDATES)))
+            .await
+    }
+
+    async fn snapshot_documents(&self, page: &PublishedPage, now: i64) -> Result<wire::SnapshotDocuments> {
+        self.read(page, now, |view| {
+            let components = view.components()?;
+            let incident_list = view.archive(&components, None, None)?;
+            Ok(wire::SnapshotDocuments {
+                summary: view.summary(components)?,
+                history: view.history()?,
+                incident_list,
+            })
+        })
+        .await
+    }
+}
+
+fn origin(mut url: Url) -> Option<Url> {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    url.set_path("/");
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
+}
+
+fn matches_authority(origin: &Url, authority: &Authority) -> bool {
+    origin
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case(authority.host()))
+        && match authority.port_u16() {
+            Some(port) => origin.port_or_known_default() == Some(port),
+            None => origin.port().is_none(),
+        }
+}
+
+fn public_id(value: &str) -> bool {
+    let alphanumeric = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    value.len() <= 63
+        && value.bytes().next().is_some_and(alphanumeric)
+        && value.bytes().all(|b| alphanumeric(b) || b == b'-')
+}
+
+struct View<'a> {
+    conn: &'a Connection,
+    page: &'a PublishedPage,
+    layout: pages::PublishedLayout,
+    incidents: &'a IncidentRepo,
+    now: i64,
+}
+
+impl View<'_> {
+    fn locale(&self) -> wire::Locale {
+        match self.layout.page.fields.locale {
+            pages::Locale::En => wire::Locale::En,
+            pages::Locale::Fr => wire::Locale::Fr,
+        }
+    }
+
+    fn metadata(&self) -> wire::Page {
+        let page = &self.layout.page;
+        let fields = &page.fields;
+        wire::Page {
+            id: page.public_id.clone(),
+            name: fields.title.clone(),
+            url: self.page.canonical_url.clone(),
+            description: fields.description.clone(),
+            // Advance the history anchor at UTC midnight even when the page copy is unchanged.
+            updated_at: clock::stamp(page.updated_at.min(self.now).max(clock::day_start(self.now))),
+            time_zone: "Etc/UTC".into(),
+            locale: self.locale(),
+            logo_url: fields.logo_url.clone(),
+            favicon_url: fields.favicon_url.clone(),
+            accent_color: fields.accent_color.clone(),
+            footer_links: (!fields.footer_links.is_empty()).then(|| {
+                fields
+                    .footer_links
+                    .iter()
+                    .map(|link| wire::FooterLink {
+                        label: link.label.clone(),
+                        url: link.url.clone(),
+                    })
+                    .collect()
+            }),
+        }
+    }
+
+    fn summary(&self, components: Vec<wire::Component>) -> Result<wire::Summary> {
+        let scope = &self.page.scope;
+        let page_id = self.page.id;
+        let active_ids: Vec<String> = rows(
+            self.conn,
+            "SELECT public_id FROM incident WHERE org_id = ?1 AND page_id = ?2
+             AND published_at IS NOT NULL AND resolved_at IS NULL ORDER BY created_at DESC, public_id DESC",
+            params![scope.org_id, page_id],
+            |row| row.get(0),
+        )?;
+        let incidents: Vec<_> = active_ids
+            .into_iter()
+            .map(|id| {
+                self.incidents
+                    .published_incident_in(scope, self.conn, page_id, &id)
+                    .map(|event| incident(event, &components))
+            })
+            .collect::<Result<_>>()?;
+        let maintenances = self.maintenances(Window {
+            starts_at: self.now,
+            ends_at: i64::MAX,
+        })?;
+        let active_maintenance = maintenances.iter().any(|entry| entry.window.starts_at <= self.now);
+        let scheduled_maintenances = maintenances
+            .into_iter()
+            .map(|entry| maintenance(entry, &components))
+            .collect();
+        let component_indicator = components
+            .iter()
+            .map(|component| policy::indicator(component.status))
+            .max()
+            .unwrap_or(Indicator::Unknown);
+        let indicator = incidents
+            .iter()
+            .map(|event| policy::impact_indicator(event.impact))
+            .chain(active_maintenance.then_some(Indicator::Maintenance))
+            .fold(component_indicator, Indicator::max);
+        Ok(wire::Summary {
+            page: self.metadata(),
+            status: policy::overall(indicator, self.locale()),
+            components,
+            incidents,
+            scheduled_maintenances,
+        })
+    }
+
+    fn components(&self) -> Result<Vec<wire::Component>> {
+        let overrides = self.overrides()?;
+        let mut roots = Vec::new();
+        let mut grouped: HashMap<i64, Vec<wire::Component>> = HashMap::new();
+        for entry in &self.layout.components {
+            let source = &entry.component;
+            let (_, state) = self.component_state(source, &overrides)?;
+            let group = self.display_group(source);
+            let dto = wire::Component {
+                id: source.public_id.clone(),
+                name: source.fields.name.clone(),
+                description: source.fields.description.clone(),
+                status: state.status,
+                group: false,
+                group_id: group.map(|group| group.public_id.clone()),
+                position: source.fields.position,
+                updated_at: clock::stamp(state.time.unwrap_or(0).max(source.updated_at.min(self.now))),
+                data_delayed: state.delayed,
+            };
+            if let Some(group) = group {
+                grouped.entry(group.id).or_default().push(dto);
+            } else {
+                roots.push((dto, Vec::new()));
+            }
+        }
+        for group in &self.layout.groups {
+            let members = grouped.remove(&group.id).unwrap_or_default();
+            let group_time = clock::stamp(group.updated_at.min(self.now));
+            let updated_at = members
+                .iter()
+                .map(|member| &member.updated_at)
+                .chain(std::iter::once(&group_time))
+                .max()
+                .expect("group time")
+                .clone();
+            roots.push((
+                wire::Component {
+                    id: group.public_id.clone(),
+                    name: group.fields.name.clone(),
+                    description: group.fields.description.clone(),
+                    status: policy::aggregate(members.iter().map(|member| member.status)),
+                    group: true,
+                    group_id: None,
+                    position: group.fields.position,
+                    updated_at,
+                    data_delayed: members.iter().any(|entry| entry.data_delayed),
+                },
+                members,
+            ));
+        }
+        roots.sort_by(|(left, _), (right, _)| (left.position, &left.id).cmp(&(right.position, &right.id)));
+        Ok(roots
+            .into_iter()
+            .flat_map(|(root, members)| std::iter::once(root).chain(members))
+            .collect())
+    }
+
+    fn display_group(&self, component: &pages::Component) -> Option<&pages::PageGroup> {
+        component
+            .fields
+            .group_id
+            .and_then(|id| self.layout.groups.iter().find(|group| group.id == id))
+    }
+
+    fn overrides(&self) -> Result<HashMap<i64, State>> {
+        let mut overrides = HashMap::new();
+        for entry in self
+            .incidents
+            .active_overrides_in(&self.page.scope, self.conn, self.page.id)?
+        {
+            overrides
+                .entry(entry.component_id)
+                .or_insert_with(|| incident_state(entry.state));
+        }
+        Ok(overrides)
+    }
+
+    fn component_state(
+        &self,
+        component: &pages::Component,
+        overrides: &HashMap<i64, State>,
+    ) -> Result<(Monitor, Observation)> {
+        let monitor = self.monitor(component.fields.monitor_id)?;
+        let mut state = self.observe(monitor, component.fields.latency_threshold_ms, 0)?;
+        if let Some(override_state) = component
+            .operator_override
+            .map(operator_state)
+            .or_else(|| overrides.get(&component.id).copied())
+        {
+            state.status = override_state;
+        }
+        Ok((monitor, state))
+    }
+
+    fn monitor(&self, id: i64) -> Result<Monitor> {
+        self.conn
+            .query_row(
+                "SELECT id, active, kind = 'group', interval, retry_interval, timeout
+             FROM monitor WHERE org_id = ?1 AND id = ?2",
+                params![self.page.scope.org_id, id],
+                monitor,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    fn observe(&self, monitor: Monitor, threshold: Option<u32>, depth: u8) -> Result<Observation> {
+        if !monitor.active {
+            return Ok(Observation::unknown());
+        }
+        if !monitor.group {
+            let mut query = self.conn.prepare(
+                "SELECT time, status, ping_ms FROM heartbeat
+                 WHERE org_id = ?1 AND monitor_id = ?2 AND time <= ?3 ORDER BY time DESC, rowid DESC LIMIT 1",
+            )?;
+            let mut beats = query.query(params![self.page.scope.org_id, monitor.id, self.now])?;
+            return Ok(match beats.next()? {
+                Some(beat) => Observation::from_sample(sample(beat)?, monitor.cadence, threshold, self.now),
+                None => Observation::unknown(),
+            });
+        }
+        if depth >= MAX_MONITOR_GROUP_DEPTH {
+            return Ok(Observation::unknown());
+        }
+        let children = rows(
+            self.conn,
+            "SELECT id, active, kind = 'group', interval, retry_interval, timeout
+             FROM monitor WHERE org_id = ?1 AND parent = ?2 AND active = 1",
+            params![self.page.scope.org_id, monitor.id],
+            self::monitor,
+        )?;
+        let observations = children
+            .into_iter()
+            .map(|child| self.observe(child, None, depth + 1))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Observation {
+            status: policy::aggregate(observations.iter().map(|entry| entry.status)),
+            time: observations.iter().filter_map(|entry| entry.time).max(),
+            delayed: observations.iter().any(|entry| entry.delayed),
+            response_time_ms: None,
+        })
+    }
+
+    fn embed_state(&self, id: &str) -> Result<wire::EmbedState> {
+        if let Some(entry) = self
+            .layout
+            .components
+            .iter()
+            .find(|entry| entry.component.public_id == id)
+        {
+            let component = &entry.component;
+            let (monitor, state) = self.component_state(component, &self.overrides()?)?;
+            let uptime = if monitor.group {
+                None
+            } else {
+                history::percent(total(&self.stats(monitor.id)?))
+            };
+            let (label, color) = policy::badge(state.status, self.locale());
+            return Ok(wire::EmbedState {
+                id: id.into(),
+                name: component.fields.name.clone(),
+                status: state.status,
+                label: label.into(),
+                color: color.into(),
+                uptime_percent: uptime,
+                response_time_ms: state.response_time_ms,
+                data_delayed: state.delayed,
+            });
+        }
+        let group = self
+            .layout
+            .groups
+            .iter()
+            .find(|group| group.public_id == id)
+            .ok_or(Error::NotFound)?;
+        let overrides = self.overrides()?;
+        let states = self
+            .layout
+            .components
+            .iter()
+            .filter(|entry| entry.component.fields.group_id == Some(group.id))
+            .map(|entry| {
+                self.component_state(&entry.component, &overrides)
+                    .map(|(_, state)| state)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let status = policy::aggregate(states.iter().map(|entry| entry.status));
+        let (label, color) = policy::badge(status, self.locale());
+        Ok(wire::EmbedState {
+            id: id.into(),
+            name: group.fields.name.clone(),
+            status,
+            label: label.into(),
+            color: color.into(),
+            uptime_percent: None,
+            response_time_ms: None,
+            data_delayed: states.iter().any(|entry| entry.delayed),
+        })
+    }
+
+    fn maintenances(&self, range: Window) -> Result<Vec<PublishedMaintenance>> {
+        self.incidents
+            .published_maintenances_in(&self.page.scope, self.conn, self.page.id, range, self.now)
+    }
+
+    fn incident_detail(&self, id: &str) -> Result<wire::IncidentDetail> {
+        if !public_id(id) {
+            return Err(Error::NotFound);
+        }
+        let (scope, page) = (&self.page.scope, self.page.id);
+        let event = match self.incidents.published_incident_in(scope, self.conn, page, id) {
+            Ok(event) => incident(event, &self.components()?),
+            Err(Error::NotFound) => {
+                let event = self
+                    .incidents
+                    .published_maintenance_in(scope, self.conn, page, id, self.now)?;
+                maintenance(event, &self.components()?)
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(wire::IncidentDetail {
+            page: self.metadata(),
+            incident: event,
+        })
+    }
+
+    fn archive(
+        &self,
+        components: &[wire::Component],
+        month: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<wire::IncidentList> {
+        let window = month.map(month_window).transpose()?;
+        let before = cursor
+            .map(|cursor| ArchiveKey::decode(cursor, &self.page.public_id, month))
+            .transpose()?;
+        let after_filter = before.as_ref().map(|key| EventCursor {
+            created_at: key.time,
+            public_id: &key.id,
+        });
+        let incidents = self.incidents.published_incidents_in(
+            &self.page.scope,
+            self.conn,
+            self.page.id,
+            IncidentQuery::Resolved {
+                window,
+                before: after_filter,
+            },
+            (PAGE_SIZE + 1) as u16,
+        )?;
+        let range = window.unwrap_or(Window {
+            starts_at: 0,
+            ends_at: self.now + 1,
+        });
+        let maintenances = self.maintenances(range)?;
+        let mut events: Vec<_> = incidents
+            .into_iter()
+            .map(|event| {
+                (
+                    ArchiveKey {
+                        time: event.created_at,
+                        id: event.public_id.clone(),
+                    },
+                    incident(event, components),
+                )
+            })
+            .collect();
+        events.extend(maintenances.into_iter().filter_map(|event| {
+            let time = event.window.starts_at;
+            let key = ArchiveKey {
+                time,
+                id: event.public_id.clone(),
+            };
+            (event.status == incidents::MaintenanceStatus::Completed
+                && time >= range.starts_at
+                && before.as_ref().is_none_or(|before| key < *before))
+            .then(|| (key, maintenance(event, components)))
+        }));
+        events.sort_unstable_by(|(a, _), (b, _)| b.cmp(a));
+        let has_next = events.len() > PAGE_SIZE;
+        events.truncate(PAGE_SIZE);
+        let next_cursor = events
+            .last()
+            .filter(|_| has_next)
+            .map(|(key, _)| key.encode(&self.page.public_id, month));
+        let (incidents, scheduled_maintenances) = events
+            .into_iter()
+            .map(|(_, event)| event)
+            .partition(|event| event.status == EventStatus::Resolved);
+        Ok(wire::IncidentList {
+            page: self.metadata(),
+            incidents,
+            scheduled_maintenances,
+            next_cursor,
+        })
+    }
+
+    fn feed(&self, limit: u16) -> Result<Vec<wire::FeedUpdate>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut updates = rows(
+            self.conn,
+            "SELECT i.public_id, i.name, u.public_id, u.body_text, u.status, u.display_at
+             FROM incident AS i JOIN incident_update AS u ON (u.org_id, u.incident_id) = (i.org_id, i.id)
+             WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.published_at IS NOT NULL AND u.display_at <= ?3
+             ORDER BY u.display_at DESC, i.public_id DESC, u.public_id DESC LIMIT ?4",
+            params![self.page.scope.org_id, self.page.id, self.now, limit],
+            |row| {
+                Ok(wire::FeedUpdate {
+                    event_id: row.get(0)?,
+                    event_name: row.get(1)?,
+                    update: wire::EventUpdate {
+                        id: row.get(2)?,
+                        body: row.get(3)?,
+                        status: event_status(row.get(4)?),
+                        display_at: clock::stamp(row.get(5)?),
+                    },
+                })
+            },
+        )?;
+        for event in self.maintenances(Window {
+            starts_at: 0,
+            ends_at: i64::MAX,
+        })? {
+            updates.extend(
+                event
+                    .updates
+                    .into_iter()
+                    .filter(|update| update.display_at <= self.now)
+                    .map(|update| wire::FeedUpdate {
+                        event_id: event.public_id.clone(),
+                        event_name: event.name.clone(),
+                        update: maintenance_update(update.public_id, update.body, update.status, update.display_at),
+                    }),
+            );
+        }
+        updates.sort_unstable_by(|a, b| {
+            (&b.update.display_at, &b.event_id, &b.update.id).cmp(&(&a.update.display_at, &a.event_id, &a.update.id))
+        });
+        updates.truncate(usize::from(limit));
+        Ok(updates)
+    }
+
+    fn stats(&self, monitor: i64) -> Result<Vec<(i64, Stats)>> {
+        rows(
+            self.conn,
+            "SELECT timestamp, up, down, maintenance FROM stat_daily
+             WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp BETWEEN ?3 AND ?4 ORDER BY timestamp",
+            params![
+                self.page.scope.org_id,
+                monitor,
+                history::first_day(self.now),
+                clock::day_start(self.now)
+            ],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    Stats {
+                        up: row.get(1)?,
+                        down: row.get(2)?,
+                        maintenance: row.get(3)?,
+                        ..Stats::default()
+                    },
+                ))
+            },
+        )
+    }
+
+    fn history(&self) -> Result<wire::History> {
+        let first = history::first_day(self.now);
+        let refs = self.history_events(first)?;
+        let mut components = Vec::new();
+        let mut ordered: Vec<_> = self.layout.components.iter().map(|entry| &entry.component).collect();
+        ordered.sort_by_key(|component| {
+            let root = self
+                .display_group(component)
+                .map_or((component.fields.position, component.public_id.as_str()), |group| {
+                    (group.fields.position, group.public_id.as_str())
+                });
+            (root, component.fields.position, component.id)
+        });
+        for component in ordered {
+            let monitor = self.monitor(component.fields.monitor_id)?;
+            let stats = self.stats(monitor.id)?;
+            let uptime_percent = history::percent(total(&stats));
+            let mut stats = stats.into_iter().peekable();
+            let mut observed =
+                history::ObservedHistory::new(first, monitor.cadence, component.fields.latency_threshold_ms);
+            let mut query = self.conn.prepare(
+                "SELECT time, status, ping_ms FROM heartbeat
+                 WHERE org_id = ?1 AND monitor_id = ?2 AND time BETWEEN ?3 AND ?4 ORDER BY time, rowid",
+            )?;
+            let mut beats = query.query(params![
+                self.page.scope.org_id,
+                monitor.id,
+                first - monitor.cadence.lookback(),
+                self.now
+            ])?;
+            while let Some(beat) = beats.next()? {
+                observed.observe(sample(beat)?);
+            }
+            let events = refs.get(&component.public_id).map(Vec::as_slice).unwrap_or_default();
+            let days = observed
+                .finish(self.now, monitor.active)
+                .into_iter()
+                .enumerate()
+                .map(|(index, evidence)| {
+                    let day = first + index as i64 * DAY;
+                    let end = (day + DAY).min(self.now + 1);
+                    let incidents = events
+                        .iter()
+                        .filter(|event| event.start < end && event.end > day)
+                        .map(|event| event.reference.clone())
+                        .collect();
+                    let mut bucket = Stats::default();
+                    while let Some((timestamp, data)) = stats.next_if(|(timestamp, _)| *timestamp <= day) {
+                        if timestamp == day {
+                            bucket = data;
+                        }
+                    }
+                    evidence.project(day, bucket, incidents)
+                })
+                .collect();
+            components.push(wire::HistorySeries {
+                id: component.public_id.clone(),
+                uptime_percent,
+                days,
+            });
+        }
+        Ok(wire::History {
+            page: self.metadata(),
+            components,
+        })
+    }
+
+    fn history_events(&self, first: i64) -> Result<HashMap<String, Vec<HistoryLink>>> {
+        let end = self.now + 1;
+        let incidents: Vec<(String, HistoryLink)> = rows(self.conn,
+            "SELECT c.public_id, i.public_id, i.name, i.created_at, max(i.created_at + 1, coalesce(i.resolved_at, ?3))
+             FROM incident AS i
+             JOIN incident_component AS link ON (link.org_id, link.page_id, link.incident_id) = (i.org_id, i.page_id, i.id)
+             JOIN page_component AS c ON (c.org_id, c.page_id, c.id) = (link.org_id, link.page_id, link.component_id)
+             WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.published_at IS NOT NULL AND c.published = 1
+               AND i.created_at < ?3 AND max(i.created_at + 1, coalesce(i.resolved_at, ?3)) > ?4
+             ORDER BY i.created_at DESC, i.public_id DESC",
+            params![self.page.scope.org_id, self.page.id, end, first], |row| Ok((row.get(0)?, HistoryLink {
+                reference: wire::HistoryEvent { id: row.get(1)?, name: row.get(2)? },
+                start: row.get(3)?, end: row.get(4)?,
+            })),
+        )?;
+        let mut refs: HashMap<String, Vec<HistoryLink>> = HashMap::new();
+        for (component, event) in incidents {
+            refs.entry(component).or_default().push(event);
+        }
+        for event in self.maintenances(Window {
+            starts_at: first,
+            ends_at: end,
+        })? {
+            for component in event.component_ids {
+                refs.entry(component).or_default().push(HistoryLink {
+                    reference: wire::HistoryEvent {
+                        id: event.public_id.clone(),
+                        name: event.name.clone(),
+                    },
+                    start: event.window.starts_at,
+                    end: event.window.ends_at,
+                });
+            }
+        }
+        Ok(refs)
+    }
+}
+
+struct HistoryLink {
+    reference: wire::HistoryEvent,
+    start: i64,
+    end: i64,
+}
+
+#[derive(Clone, Copy)]
+struct Monitor {
+    id: i64,
+    active: bool,
+    group: bool,
+    cadence: Cadence,
+}
+
+fn monitor(row: &Row<'_>) -> rusqlite::Result<Monitor> {
+    Ok(Monitor {
+        id: row.get(0)?,
+        active: row.get(1)?,
+        group: row.get(2)?,
+        cadence: Cadence {
+            interval: row.get(3)?,
+            retry_interval: row.get(4)?,
+            timeout: row.get(5)?,
+        },
+    })
+}
+
+fn sample(row: &Row<'_>) -> Result<Sample> {
+    Ok(Sample {
+        time: row.get(0)?,
+        status: Status::try_from(row.get::<_, u8>(1)?)?,
+        ping_ms: row.get(2)?,
+    })
+}
+
+fn total(buckets: &[(i64, Stats)]) -> Stats {
+    buckets.iter().fold(Stats::default(), |mut sum, (_, day)| {
+        sum.up += day.up;
+        sum.down += day.down;
+        sum
+    })
+}
+
+fn rows<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+    decode: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut statement = conn.prepare(sql)?;
+    let items = statement.query_map(params, decode)?;
+    Ok(items.collect::<rusqlite::Result<_>>()?)
+}
+
+fn affected(ids: &[String], components: &[wire::Component]) -> Vec<wire::AffectedComponent> {
+    components
+        .iter()
+        .filter(|component| ids.contains(&component.id))
+        .map(|component| wire::AffectedComponent {
+            id: component.id.clone(),
+            name: component.name.clone(),
+            status: component.status,
+        })
+        .collect()
+}
+
+fn incident(event: PublishedIncident, components: &[wire::Component]) -> wire::Event {
+    wire::Event {
+        id: event.public_id,
+        name: event.name,
+        status: event_status(event.status),
+        impact: match event.impact {
+            incidents::Impact::None => wire::Impact::None,
+            incidents::Impact::Minor => wire::Impact::Minor,
+            incidents::Impact::Major => wire::Impact::Major,
+            incidents::Impact::Critical => wire::Impact::Critical,
+        },
+        created_at: clock::stamp(event.created_at),
+        updated_at: clock::stamp(event.updated_at),
+        resolved_at: event.resolved_at.map(clock::stamp),
+        scheduled_for: None,
+        scheduled_until: None,
+        components: affected(&event.component_ids, components),
+        incident_updates: event
+            .updates
+            .into_iter()
+            .map(|update| wire::EventUpdate {
+                id: update.public_id,
+                body: update.body,
+                status: event_status(update.status),
+                display_at: clock::stamp(update.display_at),
+            })
+            .collect(),
+    }
+}
+
+fn maintenance(event: PublishedMaintenance, components: &[wire::Component]) -> wire::Event {
+    wire::Event {
+        id: event.public_id,
+        name: event.name,
+        status: maintenance_status(event.status),
+        impact: wire::Impact::None,
+        created_at: clock::stamp(event.created_at),
+        updated_at: clock::stamp(event.updated_at),
+        resolved_at: None,
+        scheduled_for: Some(clock::stamp(event.window.starts_at)),
+        scheduled_until: Some(clock::stamp(event.window.ends_at)),
+        components: affected(&event.component_ids, components),
+        incident_updates: event
+            .updates
+            .into_iter()
+            .map(|update| maintenance_update(update.public_id, update.body, update.status, update.display_at))
+            .collect(),
+    }
+}
+
+// Map public statuses explicitly across the management and wire contracts.
+fn operator_state(state: pages::ComponentStatus) -> State {
+    use pages::ComponentStatus as Source;
+    match state {
+        Source::Operational => State::Operational,
+        Source::DegradedPerformance => State::DegradedPerformance,
+        Source::PartialOutage => State::PartialOutage,
+        Source::MajorOutage => State::MajorOutage,
+        Source::UnderMaintenance => State::UnderMaintenance,
+        Source::Unknown => State::Unknown,
+    }
+}
+
+fn incident_state(state: incidents::ComponentState) -> State {
+    use incidents::ComponentState as Source;
+    match state {
+        Source::Operational => State::Operational,
+        Source::DegradedPerformance => State::DegradedPerformance,
+        Source::PartialOutage => State::PartialOutage,
+        Source::MajorOutage => State::MajorOutage,
+        Source::UnderMaintenance => State::UnderMaintenance,
+        Source::Unknown => State::Unknown,
+    }
+}
+
+fn event_status(status: incidents::IncidentStatus) -> EventStatus {
+    use incidents::IncidentStatus as Source;
+    match status {
+        Source::Investigating => EventStatus::Investigating,
+        Source::Identified => EventStatus::Identified,
+        Source::Monitoring => EventStatus::Monitoring,
+        Source::Resolved => EventStatus::Resolved,
+    }
+}
+
+fn maintenance_status(status: incidents::MaintenanceStatus) -> EventStatus {
+    use incidents::MaintenanceStatus as Source;
+    match status {
+        Source::Scheduled => EventStatus::Scheduled,
+        Source::InProgress => EventStatus::InProgress,
+        Source::Completed => EventStatus::Completed,
+    }
+}
+
+fn maintenance_update(
+    id: String,
+    body: String,
+    status: incidents::MaintenanceStatus,
+    display_at: i64,
+) -> wire::EventUpdate {
+    wire::EventUpdate {
+        id,
+        body,
+        status: maintenance_status(status),
+        display_at: clock::stamp(display_at),
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ArchiveKey {
+    time: i64,
+    id: String,
+}
+
+impl ArchiveKey {
+    fn encode(&self, page: &str, month: Option<&str>) -> String {
+        // All fields are public. The scoped read still gates every use of a cursor.
+        URL_SAFE_NO_PAD.encode(format!(
+            "1:{page}:{}:{}:{}",
+            month.unwrap_or_default(),
+            self.time,
+            self.id
+        ))
+    }
+
+    fn decode(encoded: &str, page: &str, month: Option<&str>) -> Result<Self> {
+        if encoded.len() > 256 {
+            return Err(Error::NotFound);
+        }
+        let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| Error::NotFound)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| Error::NotFound)?;
+        let mut fields = text.split(':');
+        let (Some("1"), Some(scope), Some(filter), Some(time), Some(id), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return Err(Error::NotFound);
+        };
+        if scope != page || filter != month.unwrap_or_default() || !public_id(id) {
+            return Err(Error::NotFound);
+        }
+        Ok(Self {
+            time: time.parse().map_err(|_| Error::NotFound)?,
+            id: id.into(),
+        })
+    }
+}
+
+fn month_window(month: &str) -> Result<Window> {
+    let invalid = || {
+        Error::Validation(vec![FieldError {
+            field: "month",
+            code: "invalid",
+        }])
+    };
+    if month.len() != 7
+        || !month.bytes().enumerate().all(|(index, byte)| {
+            if index == 4 {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
+    {
+        return Err(invalid());
+    }
+    let year = month[..4].parse::<i64>().map_err(|_| invalid())?;
+    let month = month[5..].parse::<u32>().map_err(|_| invalid())?;
+    let start = clock::from_fields(year, month, 1, 0, 0, 0).ok_or_else(invalid)?;
+    let end = if month == 12 {
+        clock::from_fields(year + 1, 1, 1, 0, 0, 0).unwrap_or(END_OF_RFC3339_RANGE)
+    } else {
+        clock::from_fields(year, month + 1, 1, 0, 0, 0).ok_or_else(invalid)?
+    };
+    Ok(Window {
+        starts_at: start,
+        ends_at: end,
+    })
+}
