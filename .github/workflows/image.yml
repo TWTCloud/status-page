@@ -60,6 +60,8 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: bash .github/scripts/test-image.sh status-page:test "$ARCH"
+      - name: Validate the Compose example
+        run: docker compose -f examples/compose.yaml config --quiet
 
   publish:
     name: publish (${{ matrix.arch }})
