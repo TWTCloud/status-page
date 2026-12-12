@@ -10,6 +10,9 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
     && cargo build --release --locked \
     && rm -rf src
 COPY src ./src
+COPY build.rs ./
+COPY templates/admin ./templates/admin
+COPY assets/admin ./assets/admin
 RUN touch src/main.rs src/lib.rs \
     && cargo build --release --locked \
     && test -x ./target/release/status-page

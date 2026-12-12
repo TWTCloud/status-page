@@ -10,9 +10,13 @@ readme = "README.md"
 exclude = ["web/", ".github/"]
 
 [dependencies]
+askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 async-trait = { version = "0.1", default-features = false }
 aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "non-fips"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "original-uri", "tokio"] }
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = { version = "0.10", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio"] }
 http = { version = "1", default-features = false, features = ["std"] }
@@ -28,6 +32,7 @@ rusty-s3 = { version = "0.12", default-features = false, features = ["aws-lc-rs"
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 serde_json_path = { version = "0.7", default-features = false, features = ["functions", "regex"] }
+serde_urlencoded = { version = "0.7", default-features = false }
 socket2 = { version = "0.6", default-features = false }
 surge-ping = { version = "0.9", default-features = false }
 tempfile = { version = "3", default-features = false, features = ["getrandom"] }

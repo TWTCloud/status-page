@@ -31,8 +31,10 @@ impl OrgScope {
     }
 }
 
-const MIGRATION_STEPS: &[M<'_>] = &[M::up(include_str!("migrations/0001_init.sql"))];
-const MIGRATIONS: Migrations<'_> = Migrations::from_slice(MIGRATION_STEPS);
+const BOOTSTRAP: &str = include_str!("migrations/0001_init.sql");
+const ADMINISTRATION: &str = include_str!("migrations/0003_administration.sql");
+// Add 0003 here after Phase 1 G4 supplies the real 0002 in main.
+const MIGRATION_STEPS: &[M<'_>] = &[M::up(BOOTSTRAP)];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
 
@@ -53,12 +55,25 @@ struct ReadPool {
 impl Store {
     pub async fn open(data_dir: &Path) -> Result<Self> {
         let data_dir = data_dir.to_owned();
-        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir))
+        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir, MIGRATION_STEPS))
             .await
             .or_code("database startup task failed")?
     }
 
-    fn open_blocking(data_dir: &Path) -> Result<Self> {
+    /// Exercise the normal migration and snapshot machinery on a disposable database.
+    /// The caller supplies the Phase 1 certificate notice schema for migration 0002.
+    #[doc(hidden)]
+    pub async fn open_administration_fixture(data_dir: &Path, certificate_schema: &'static str) -> Result<Self> {
+        let data_dir = data_dir.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let steps = [M::up(BOOTSTRAP), M::up(certificate_schema), M::up(ADMINISTRATION)];
+            Self::open_blocking(&data_dir, &steps)
+        })
+        .await
+        .or_code("database startup task failed")?
+    }
+
+    fn open_blocking(data_dir: &Path, steps: &[M<'_>]) -> Result<Self> {
         files::private_dir(data_dir)?;
         let migration_lock = files::open_private(&data_dir.join(".migration-lock"), true)?;
         migration_lock.lock().or_code("cannot lock database for migration")?;
@@ -69,7 +84,7 @@ impl Store {
         writer.busy_timeout(DB_WAIT)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;
         writer.pragma_update(None, "foreign_keys", true)?;
-        migrate(&mut writer, data_dir)?;
+        migrate(&mut writer, data_dir, steps)?;
 
         let mut connections = Vec::with_capacity(READERS);
         for _ in 0..READERS {
@@ -101,13 +116,27 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.write_with(f).await
+    }
+
+    /// Like `write`, with a caller's error type so rejected commands roll back too.
+    pub(crate) async fn write_with<T, E>(
+        &self,
+        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<T, E> + Send + 'static,
+    ) -> std::result::Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<Error> + Send + 'static,
+    {
         let (send, receive) = oneshot::channel();
         self.writer
             .send(Box::new(move |conn| {
-                let result = (|| {
-                    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let result: std::result::Result<T, E> = (|| {
+                    let mut tx = conn
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(Error::from)?;
                     let value = f(&mut tx)?;
-                    tx.commit()?;
+                    tx.commit().map_err(Error::from)?;
                     Ok(value)
                 })();
                 let _ = send.send(result);
@@ -182,16 +211,17 @@ impl Store {
     }
 }
 
-fn migrate(conn: &mut Connection, data_dir: &Path) -> Result<()> {
-    let current = MIGRATIONS.current_version(conn).or_code("cannot read schema version")?;
+fn migrate(conn: &mut Connection, data_dir: &Path, steps: &[M<'_>]) -> Result<()> {
+    let migrations = Migrations::from_slice(steps);
+    let current = migrations.current_version(conn).or_code("cannot read schema version")?;
     let current = usize::from(current);
-    if current > MIGRATION_STEPS.len() {
+    if current > steps.len() {
         return Err(Error::Code("database schema is newer than this binary"));
     }
-    for next in current + 1..=MIGRATION_STEPS.len() {
+    for next in current + 1..=steps.len() {
         let snapshot = data_dir.join(format!("before-{next:04}.sqlite3"));
         backup_to(conn, &snapshot, true)?;
-        MIGRATIONS.to_version(conn, next).or_code("database migration failed")?;
+        migrations.to_version(conn, next).or_code("database migration failed")?;
     }
     Ok(())
 }

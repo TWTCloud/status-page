@@ -1,0 +1,17 @@
+{
+  "nav.account": "My account",
+  "nav.audit": "Audit log",
+  "nav.maintenance": "Maintenance",
+  "nav.members": "Members",
+  "nav.monitors": "Monitors",
+  "nav.notifications": "Notifications",
+  "nav.settings": "Settings",
+  "nav.tokens": "API tokens",
+  "shell.administration": "Administration",
+  "shell.breadcrumbs": "Breadcrumb",
+  "shell.menu": "Menu",
+  "shell.sign_out": "Sign out",
+  "shell.skip_link": "Skip to content",
+  "shell.switch_organisation": "Switch organisation",
+  "shell.workspace": "Workspace"
+}

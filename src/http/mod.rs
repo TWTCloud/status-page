@@ -5,6 +5,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
+pub mod admin;
 mod push;
 
 #[derive(Clone)]
@@ -13,6 +14,12 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    let admin = admin::AdminState::new(state.store.clone());
+    router_with_admin(state, admin)
+}
+
+/// Assemble the service with configured administration adapters.
+pub fn router_with_admin(state: AppState, admin: admin::AdminState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route(
@@ -20,6 +27,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(push::heartbeat).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .with_state(state)
+        .merge(admin::router(admin))
 }
 
 #[derive(Serialize)]
