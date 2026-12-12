@@ -1,0 +1,660 @@
+mod spec;
+mod ui;
+
+use super::challenges::{EmailSubject, InvitationAccount, InvitationInput};
+use super::factors::{Factor, SecurityAction, SecurityUpdate};
+use super::repository::Account;
+use super::{
+    rate, Decision, Denied, Digest, Identity, PreAuthentication, SessionGrant, SignIn, CODE_LIFETIME, PRE_SESSION_LIFETIME,
+};
+use crate::crypto::Secret;
+use crate::http::admin::contract::{IdentityLookup, MailKind};
+use crate::http::admin::{
+    credential_digest, credentials, csrf_token, AdminState, ApiJson, ApiProblem, BrowserForm, Credential, Locale,
+    PreSessionRequest, SessionRequest, PRE_SESSION_COOKIE, SESSION_COOKIE,
+};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post, MethodRouter};
+use axum::{Extension, Json, Router};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::json;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use ui::{AccountPanel, AuthPage, Notice};
+
+pub use spec::openapi;
+
+const BODY_LIMIT: usize = 16 * 1024;
+const ORGANISATIONS: &str = "/app/organisations";
+const PRE_SESSION_API: &str = "/api/v1/auth/pre-session";
+
+#[derive(Clone, Copy)]
+struct Paths {
+    web: &'static str,
+    api: &'static str,
+}
+
+const SIGN_IN: Paths = Paths { web: "/app/sign-in", api: "/api/v1/auth/sign-in" };
+const SECOND_FACTOR: Paths = Paths { web: "/app/sign-in/second-factor", api: "/api/v1/auth/second-factor" };
+const RECOVER: Paths = Paths { web: "/app/recover", api: "/api/v1/auth/recover" };
+const RESET: Paths = Paths { web: "/app/recover/confirm", api: "/api/v1/auth/recover/confirm" };
+const EMAIL_SIGN_IN: Paths = Paths { web: "/app/email-sign-in", api: "/api/v1/auth/email-sign-in" };
+const EMAIL_CONFIRM: Paths = Paths { web: "/app/email-sign-in/confirm", api: "/api/v1/auth/email-sign-in/confirm" };
+const SIGN_OUT: Paths = Paths { web: "/app/sign-out", api: "/api/v1/auth/sign-out" };
+const INVITE: Paths = Paths { web: "/app/invitations/accept", api: "/api/v1/auth/invitations/accept" };
+const INVITE_EXISTING: Paths = Paths { web: "/app/invitations/accept-existing", api: "/api/v1/account/invitations/accept" };
+const ACCOUNT: Paths = Paths { web: "/app/account", api: "/api/v1/account" };
+const PREFERENCES: Paths = Paths { web: "/app/account/preferences", api: "/api/v1/account/preferences" };
+const VERIFY_SEND: Paths = Paths { web: "/app/account/verification/send", api: "/api/v1/account/verification/send" };
+const VERIFY: Paths = Paths { web: "/app/account/verification", api: "/api/v1/account/verification" };
+const REAUTH: Paths = Paths { web: "/app/account/reauthenticate", api: "/api/v1/account/reauthenticate" };
+const TOTP_START: Paths = Paths { web: "/app/account/totp/start", api: "/api/v1/account/totp/start" };
+const TOTP_CONFIRM: Paths = Paths { web: "/app/account/totp/confirm", api: "/api/v1/account/totp/confirm" };
+const TOTP_DISABLE: Paths = Paths { web: "/app/account/totp/disable", api: "/api/v1/account/totp/disable" };
+
+pub fn routes() -> Router<AdminState> {
+    let router = Router::new()
+        .route(PRE_SESSION_API, get(pre_session_api))
+        .route(SIGN_IN.web, get(sign_in_page))
+        .route(SECOND_FACTOR.web, get(second_factor_page))
+        .route(RECOVER.web, get(recover_page))
+        .route(EMAIL_SIGN_IN.web, get(email_sign_in_page))
+        .route(INVITE.web, get(invitation_page))
+        .route(REAUTH.web, get(reauthentication_page));
+    let routes: [(Paths, MethodRouter<AdminState>); 17] = [
+        (SIGN_IN, post(sign_in)),
+        (SECOND_FACTOR, post(second_factor)),
+        (RECOVER, post(send_reset)),
+        (RESET, post(reset)),
+        (EMAIL_SIGN_IN, post(send_sign_in)),
+        (EMAIL_CONFIRM, post(email_sign_in)),
+        (SIGN_OUT, post(sign_out)),
+        (INVITE, post(accept_invitation)),
+        (INVITE_EXISTING, post(accept_existing)),
+        (ACCOUNT, get(account)),
+        (PREFERENCES, post(preferences)),
+        (VERIFY_SEND, post(send_verification)),
+        (VERIFY, post(verify_email)),
+        (REAUTH, post(reauthenticate)),
+        (TOTP_START, post(start_totp)),
+        (TOTP_CONFIRM, post(confirm_totp)),
+        (TOTP_DISABLE, post(disable_totp)),
+    ];
+    routes.into_iter().fold(router, |router, (paths, handler)| {
+        router.route(paths.web, handler.clone()).route(paths.api, handler)
+    })
+    .route_layer(middleware::from_fn(fixed_paths))
+    .layer(DefaultBodyLimit::max(BODY_LIMIT))
+}
+
+async fn fixed_paths(request: Request, next: Next) -> Response {
+    if request.uri().query().is_some() {
+        return ApiProblem::bad_request("identity_query_not_supported").into_response();
+    }
+    next.run(request).await
+}
+
+type Reply = Result<Response, ApiProblem>;
+
+struct Context {
+    identity: Arc<Identity>,
+    api: bool,
+    client: IpAddr,
+    locale: Locale,
+    session: Option<Secret>,
+    pre: Option<Secret>,
+}
+
+impl FromRequestParts<AdminState> for Context {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, Self::Rejection> {
+        state.instance_key()?;
+        let Extension(identity) = Extension::<Arc<Identity>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiProblem::unavailable())?;
+        let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiProblem::unavailable())?;
+        let cookie = |name| match credentials(&parts.headers, name) {
+            Ok(Credential::Cookie(secret)) => Ok(Some(Secret::new(secret))),
+            Ok(Credential::Bearer(_)) => Err(ApiProblem::unauthorized()),
+            Err(problem) if problem.status() == StatusCode::UNAUTHORIZED => Ok(None),
+            Err(problem) => Err(problem),
+        };
+        Ok(Self {
+            client: rate::address(peer.ip(), &identity.trusted_proxies, &parts.headers),
+            locale: ui::browser_locale(&parts.headers),
+            identity,
+            api: parts.uri.path().starts_with("/api/v1/"),
+            session: cookie(SESSION_COOKIE)?,
+            pre: cookie(PRE_SESSION_COOKIE)?,
+        })
+    }
+}
+
+impl Context {
+    fn session_digest(&self) -> Result<Digest, ApiProblem> {
+        self.session.as_ref().map(super::secret_digest).ok_or_else(ApiProblem::unauthorized)
+    }
+
+    fn pre_auth(&self, guard: &PreSessionRequest) -> PreAuthentication {
+        PreAuthentication { digest: guard.digest, previous: self.session.as_ref().map(super::secret_digest) }
+    }
+
+    async fn admit(&self, state: &AdminState) -> Result<Option<Denied>, ApiProblem> {
+        Ok(self.identity.admit(self.client, state.now()).await?)
+    }
+
+    fn status(&self, status: StatusCode, destination: &str) -> Response {
+        if self.api {
+            status.into_response()
+        } else {
+            Redirect::to(destination).into_response()
+        }
+    }
+
+    fn deny(&self, denied: Denied, render: impl FnOnce(StatusCode) -> Reply) -> Reply {
+        let status = match denied {
+            Denied::Invalid => StatusCode::UNAUTHORIZED,
+            Denied::Delayed(_) => StatusCode::TOO_MANY_REQUESTS,
+        };
+        let mut response = if self.api {
+            ApiProblem::new(status, "invalid_credentials").into_response()
+        } else {
+            render(status)?
+        };
+        if let Denied::Delayed(delay) = denied {
+            response.headers_mut().insert(header::RETRY_AFTER, delay.into());
+        }
+        Ok(response)
+    }
+
+    fn sign_in(&self, outcome: SignIn) -> Response {
+        match outcome {
+            SignIn::SecondFactor(token) => {
+                let mut response = if self.api {
+                    Json(json!({"next": "second_factor"})).into_response()
+                } else {
+                    Redirect::to(SECOND_FACTOR.web).into_response()
+                };
+                set_cookie(&mut response, PRE_SESSION_COOKIE, token.expose(), CODE_LIFETIME);
+                if self.session.is_some() {
+                    clear_cookie(&mut response, SESSION_COOKIE);
+                }
+                response
+            }
+            SignIn::Authenticated(grant) => {
+                let mut response = if self.api {
+                    Json(json!({"next": "authenticated"})).into_response()
+                } else {
+                    Redirect::to(ORGANISATIONS).into_response()
+                };
+                session_cookie(&mut response, grant);
+                clear_cookie(&mut response, PRE_SESSION_COOKIE);
+                response
+            }
+        }
+    }
+}
+
+// Choose the shared A0 guard for each transport. A normal form uses its hidden
+// CSRF field; the JSON representation uses the same guard with a CSRF header.
+struct Input<G, T>(G, T);
+
+impl<G, T> FromRequest<AdminState> for Input<G, T>
+where
+    G: FromRequestParts<AdminState, Rejection = ApiProblem> + Send,
+    T: DeserializeOwned + Send,
+    BrowserForm<G, T>: FromRequest<AdminState, Rejection = ApiProblem>,
+{
+    type Rejection = ApiProblem;
+
+    async fn from_request(request: Request, state: &AdminState) -> Result<Self, ApiProblem> {
+        if request.uri().path().starts_with("/api/v1/") {
+            let (mut parts, body) = request.into_parts();
+            let guard = G::from_request_parts(&mut parts, state).await?;
+            let ApiJson(input) = ApiJson::<T>::from_request(Request::from_parts(parts, body), state).await?;
+            Ok(Self(guard, input))
+        } else {
+            let BrowserForm { guard, form } = BrowserForm::<G, T>::from_request(request, state).await?;
+            Ok(Self(guard, form))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Empty {}
+
+#[derive(Deserialize)]
+struct EmailForm {
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct PasswordForm {
+    email: String,
+    password: Secret,
+}
+
+#[derive(Deserialize)]
+struct CodeForm {
+    code: Secret,
+}
+
+#[derive(Deserialize)]
+struct ResetForm {
+    code: Secret,
+    password: Secret,
+}
+
+#[derive(Deserialize)]
+struct TotpForm {
+    totp: Secret,
+}
+
+#[derive(Deserialize)]
+struct FactorForm {
+    totp: Option<Secret>,
+    recovery_code: Option<Secret>,
+}
+
+impl FactorForm {
+    fn factor(self) -> Result<Option<Factor>, ApiProblem> {
+        let totp = self.totp.filter(|code| !code.expose().trim().is_empty());
+        let recovery = self.recovery_code.filter(|code| !code.expose().trim().is_empty());
+        match (totp, recovery) {
+            (Some(code), None) => Ok(Some(Factor::Totp(code))),
+            (None, Some(code)) => Ok(Some(Factor::Recovery(code))),
+            (None, None) => Ok(None),
+            (Some(_), Some(_)) => Err(ApiProblem::bad_request("provide_one_second_factor")),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SecurityForm {
+    password: Secret,
+    #[serde(flatten)]
+    factor: FactorForm,
+}
+
+#[derive(Deserialize)]
+struct NewInvitationForm {
+    email: String,
+    code: Secret,
+    password: Secret,
+}
+
+#[derive(Deserialize)]
+struct ExistingInvitationForm {
+    email: String,
+    code: Secret,
+}
+
+#[derive(Deserialize)]
+struct PreferencesForm {
+    locale: Locale,
+    time_zone: String,
+}
+
+fn session_cookie(response: &mut Response, grant: SessionGrant) {
+    set_cookie(response, SESSION_COOKIE, grant.token.expose(), grant.max_age);
+}
+
+fn clear_cookie(response: &mut Response, name: &'static str) {
+    set_cookie(response, name, "", 0);
+}
+
+fn set_cookie(response: &mut Response, name: &'static str, token: &str, max_age: i64) {
+    let mut value = HeaderValue::from_str(&format!(
+        "{name}={token}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
+    )).expect("fixed cookie format with a base64url credential");
+    value.set_sensitive(true);
+    response.headers_mut().append(header::SET_COOKIE, value);
+}
+
+async fn open_pre_session(ctx: Context, state: &AdminState, page: AuthPage) -> Reply {
+    let mut issued = None;
+    let csrf = if let Some(token) = &ctx.pre {
+        let digest = super::secret_digest(token);
+        if ctx.identity.pre_session(digest, state.now()).await? {
+            Some(csrf_token(token.expose()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let csrf = match csrf {
+        Some(csrf) => csrf,
+        None => match ctx.identity.create_pre_session(ctx.client, state.now()).await? {
+            Ok(token) => {
+                let csrf = csrf_token(token.expose());
+                issued = Some(token);
+                csrf
+            }
+            Err(denied) => return ctx.deny(denied, |status| ui::auth(page, ctx.locale, None, Notice::Failure, status)),
+        },
+    };
+    let mut response = if ctx.api {
+        Json(json!({"csrf_token": csrf.expose()})).into_response()
+    } else {
+        ui::auth(page, ctx.locale, Some(&csrf), Notice::None, StatusCode::OK)?
+    };
+    if let Some(token) = issued {
+        set_cookie(&mut response, PRE_SESSION_COOKIE, token.expose(), PRE_SESSION_LIFETIME);
+    }
+    Ok(response)
+}
+
+async fn pre_session_api(ctx: Context, State(state): State<AdminState>) -> Reply {
+    open_pre_session(ctx, &state, AuthPage::SignIn).await
+}
+
+async fn sign_in_page(ctx: Context, State(state): State<AdminState>) -> Reply {
+    open_pre_session(ctx, &state, AuthPage::SignIn).await
+}
+
+async fn recover_page(ctx: Context, State(state): State<AdminState>) -> Reply {
+    open_pre_session(ctx, &state, AuthPage::Recover).await
+}
+
+async fn email_sign_in_page(ctx: Context, State(state): State<AdminState>) -> Reply {
+    open_pre_session(ctx, &state, AuthPage::EmailSignIn).await
+}
+
+async fn invitation_page(ctx: Context, State(state): State<AdminState>) -> Reply {
+    if let Some(session) = &ctx.session {
+        if let Some(identity) = state.identity.session(super::secret_digest(session), state.now()).await? {
+            return ui::auth(AuthPage::InviteExisting, identity.locale, Some(&csrf_token(session.expose())),
+                Notice::None, StatusCode::OK);
+        }
+    }
+    open_pre_session(ctx, &state, AuthPage::Invite).await
+}
+
+async fn second_factor_page(ctx: Context, State(state): State<AdminState>) -> Reply {
+    if let Some(cookie) = &ctx.pre {
+        if ctx.identity.has_pending_mfa(super::secret_digest(cookie), state.now()).await? {
+            return ui::auth(AuthPage::SecondFactor, ctx.locale, Some(&csrf_token(cookie.expose())),
+                Notice::None, StatusCode::OK);
+        }
+    }
+    Ok(ctx.status(StatusCode::UNAUTHORIZED, SIGN_IN.web))
+}
+
+fn pre_denied(ctx: &Context, csrf: &Secret, page: AuthPage, denied: Denied) -> Reply {
+    ctx.deny(denied, |status| ui::auth(page, ctx.locale, Some(csrf), Notice::Failure, status))
+}
+
+async fn sign_in(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, PasswordForm>) -> Reply {
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.password_sign_in(ctx.pre_auth(&guard), form.email, form.password, state.now()).await?,
+    };
+    finish_pre_auth(&ctx, &guard, AuthPage::SignIn, decision)
+}
+
+fn finish_pre_auth(ctx: &Context, guard: &PreSessionRequest, page: AuthPage, decision: Decision<SignIn>) -> Reply {
+    match decision {
+        Ok(outcome) => Ok(ctx.sign_in(outcome)),
+        Err(denied) => pre_denied(ctx, &guard.csrf_token(), page, denied),
+    }
+}
+
+async fn second_factor(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, FactorForm>) -> Reply {
+    let decision = match (ctx.admit(&state).await?, form.factor()?) {
+        (Some(denied), _) => Err(denied),
+        (None, Some(factor)) => ctx.identity.second_factor(guard.digest, factor, state.now()).await?.map(SignIn::Authenticated),
+        (None, None) => Err(Denied::Invalid),
+    };
+    finish_pre_auth(&ctx, &guard, AuthPage::SecondFactor, decision)
+}
+
+async fn send_reset(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, EmailForm>) -> Reply {
+    send_code(ctx, state, guard, form, MailKind::ResetPassword, AuthPage::Recover).await
+}
+
+async fn send_sign_in(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, EmailForm>) -> Reply {
+    send_code(ctx, state, guard, form, MailKind::EmailSignIn, AuthPage::EmailSignIn).await
+}
+
+async fn send_code(
+    ctx: Context, state: AdminState, guard: PreSessionRequest, form: EmailForm, kind: MailKind, page: AuthPage,
+) -> Reply {
+    if ctx.admit(&state).await?.is_none() {
+        ctx.identity.request_code(state.mail_queue.clone(), EmailSubject::Browser {
+            pre: guard.digest, email: form.email,
+        }, kind, state.now()).await?;
+    }
+    if ctx.api {
+        Ok((StatusCode::ACCEPTED, Json(json!({"result": "accepted"}))).into_response())
+    } else {
+        ui::auth(page, ctx.locale, Some(&guard.csrf_token()), Notice::CodeRequested, StatusCode::ACCEPTED)
+    }
+}
+
+async fn reset(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, ResetForm>) -> Reply {
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.reset_password(guard.digest, form.code, form.password, state.now()).await?,
+    };
+    if let Err(denied) = decision {
+        return pre_denied(&ctx, &guard.csrf_token(), AuthPage::Recover, denied);
+    }
+    let mut response = if ctx.api {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        ui::auth(AuthPage::ResetDone, ctx.locale, None, Notice::None, StatusCode::OK)?
+    };
+    clear_cookie(&mut response, SESSION_COOKIE);
+    clear_cookie(&mut response, PRE_SESSION_COOKIE);
+    Ok(response)
+}
+
+async fn email_sign_in(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, CodeForm>) -> Reply {
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.email_sign_in(ctx.pre_auth(&guard), form.code, state.now()).await?,
+    };
+    finish_pre_auth(&ctx, &guard, AuthPage::EmailSignIn, decision)
+}
+
+async fn accept_invitation(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, NewInvitationForm>,
+) -> Reply {
+    if ctx.identity.invitations.is_none() {
+        return Err(ApiProblem::unavailable());
+    }
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.accept_invitation(InvitationInput {
+            email: form.email, code: form.code,
+            account: InvitationAccount::New { password: form.password, pre: guard.digest, locale: ctx.locale },
+        }, state.now()).await?,
+    };
+    if let Err(denied) = decision {
+        return pre_denied(&ctx, &guard.csrf_token(), AuthPage::Invite, denied);
+    }
+    let mut response = ctx.status(StatusCode::NO_CONTENT, SIGN_IN.web);
+    clear_cookie(&mut response, PRE_SESSION_COOKIE);
+    Ok(response)
+}
+
+async fn accept_existing(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, ExistingInvitationForm>,
+) -> Reply {
+    if ctx.identity.invitations.is_none() {
+        return Err(ApiProblem::unavailable());
+    }
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.accept_invitation(InvitationInput {
+            email: form.email, code: form.code,
+            account: InvitationAccount::Existing(ctx.session_digest()?),
+        }, state.now()).await?,
+    };
+    match decision {
+        Ok(grant) => {
+            let mut response = ctx.status(StatusCode::NO_CONTENT, ORGANISATIONS);
+            if let Some(grant) = grant {
+                session_cookie(&mut response, grant);
+            }
+            Ok(response)
+        }
+        Err(denied) => ctx.deny(denied, |status| ui::auth(
+            AuthPage::InviteExisting, guard.identity.locale, Some(&guard.csrf_token()), Notice::Failure, status,
+        )),
+    }
+}
+
+async fn sign_out(ctx: Context, State(state): State<AdminState>, Input(_guard, _): Input<SessionRequest, Empty>) -> Reply {
+    ctx.identity.logout(ctx.session_digest()?, ctx.pre.as_ref().map(super::secret_digest), state.now()).await?;
+    let mut response = ctx.status(StatusCode::NO_CONTENT, SIGN_IN.web);
+    clear_cookie(&mut response, SESSION_COOKIE);
+    clear_cookie(&mut response, PRE_SESSION_COOKIE);
+    Ok(response)
+}
+
+async fn load_account(ctx: &Context, state: &AdminState) -> Result<Account, ApiProblem> {
+    ctx.identity.account(ctx.session_digest()?, state.now()).await?.ok_or_else(ApiProblem::unauthorized)
+}
+
+async fn account(ctx: Context, State(state): State<AdminState>, guard: SessionRequest) -> Reply {
+    let account = load_account(&ctx, &state).await?;
+    let csrf = guard.csrf_token();
+    if ctx.api {
+        Ok(Json(json!({
+            "email": account.email.expose(), "email_verified": account.verified, "locale": account.locale,
+            "time_zone": account.time_zone, "two_factor_enabled": account.seed.is_some(),
+            "reauthenticated": guard.identity.require_recent_reauthentication(state.now()).is_ok(),
+            "csrf_token": csrf.expose(),
+        })).into_response())
+    } else {
+        ui::account(&account, &csrf, AccountPanel::Settings(Notice::None), StatusCode::OK)
+    }
+}
+
+async fn preferences(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, PreferencesForm>,
+) -> Reply {
+    match ctx.identity.preferences(ctx.session_digest()?, form.locale, form.time_zone, state.now()).await? {
+        Ok(()) if ctx.api => Ok(StatusCode::NO_CONTENT.into_response()),
+        Ok(()) => ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(),
+            AccountPanel::Settings(Notice::PreferencesSaved), StatusCode::OK),
+        Err(_) => Err(ApiProblem::unauthorized()),
+    }
+}
+
+async fn send_verification(
+    ctx: Context, State(state): State<AdminState>, Input(guard, _): Input<SessionRequest, Empty>,
+) -> Reply {
+    if ctx.admit(&state).await?.is_none() {
+        ctx.identity.request_code(state.mail_queue.clone(), EmailSubject::Session(ctx.session_digest()?),
+            MailKind::VerifyEmail, state.now()).await?;
+    }
+    if ctx.api {
+        Ok((StatusCode::ACCEPTED, Json(json!({"result": "accepted"}))).into_response())
+    } else {
+        ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(),
+            AccountPanel::Settings(Notice::CodeRequested), StatusCode::ACCEPTED)
+    }
+}
+
+async fn verify_email(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, CodeForm>) -> Reply {
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.verify_email(ctx.session_digest()?, form.code, state.now()).await?,
+    };
+    match decision {
+        Ok(grant) => {
+            let mut response = ctx.status(StatusCode::NO_CONTENT, ACCOUNT.web);
+            session_cookie(&mut response, grant);
+            Ok(response)
+        }
+        Err(denied) => account_denied(&ctx, &state, &guard, AccountPanel::Settings(Notice::Failure), denied).await,
+    }
+}
+
+async fn reauthentication_page(ctx: Context, State(state): State<AdminState>, guard: SessionRequest) -> Reply {
+    ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(), AccountPanel::Reauthenticate(Notice::None), StatusCode::OK)
+}
+
+async fn reauthenticate(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, SecurityForm>,
+) -> Reply {
+    security(ctx, state, guard, form, SecurityAction::Reauthenticate).await
+}
+
+async fn start_totp(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, SecurityForm>,
+) -> Reply {
+    security(ctx, state, guard, form, SecurityAction::StartEnrolment).await
+}
+
+async fn disable_totp(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, SecurityForm>,
+) -> Reply {
+    security(ctx, state, guard, form, SecurityAction::Disable).await
+}
+
+async fn security(ctx: Context, state: AdminState, guard: SessionRequest, form: SecurityForm, action: SecurityAction) -> Reply {
+    let denied_panel = if matches!(action, SecurityAction::Reauthenticate) {
+        AccountPanel::Reauthenticate(Notice::Failure)
+    } else {
+        AccountPanel::Settings(Notice::Failure)
+    };
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.manage_security(ctx.session_digest()?, form.password, form.factor.factor()?, action, state.now()).await?,
+    };
+    match decision {
+        Ok(SecurityUpdate::Enrolment(seed)) if ctx.api => Ok(Json(json!({"setup_key": seed.expose()})).into_response()),
+        Ok(SecurityUpdate::Enrolment(seed)) => ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(),
+            AccountPanel::Enrolment { setup: Some(&seed), notice: Notice::None }, StatusCode::OK),
+        Ok(SecurityUpdate::Rotated(grant)) => {
+            let mut response = ctx.status(StatusCode::NO_CONTENT, ACCOUNT.web);
+            session_cookie(&mut response, grant);
+            Ok(response)
+        }
+        Err(denied) => account_denied(&ctx, &state, &guard, denied_panel, denied).await,
+    }
+}
+
+async fn confirm_totp(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, TotpForm>) -> Reply {
+    let decision = match ctx.admit(&state).await? {
+        Some(denied) => Err(denied),
+        None => ctx.identity.confirm_totp(ctx.session_digest()?, form.totp, state.now()).await?,
+    };
+    let (grant, codes) = match decision {
+        Ok(value) => value,
+        Err(denied) => return account_denied(&ctx, &state, &guard,
+            AccountPanel::Enrolment { setup: None, notice: Notice::Failure }, denied).await,
+    };
+    let mut response = if ctx.api {
+        let codes: Vec<_> = codes.iter().map(Secret::expose).collect();
+        Json(json!({"recovery_codes": codes})).into_response()
+    } else {
+        let account = ctx.identity.account(credential_digest(grant.token.expose()), state.now()).await?
+            .ok_or_else(ApiProblem::unauthorized)?;
+        ui::account(&account, &csrf_token(grant.token.expose()), AccountPanel::RecoveryCodes(&codes), StatusCode::OK)?
+    };
+    session_cookie(&mut response, grant);
+    Ok(response)
+}
+
+async fn account_denied(
+    ctx: &Context, state: &AdminState, guard: &SessionRequest, panel: AccountPanel<'_>, denied: Denied,
+) -> Reply {
+    if ctx.api {
+        return ctx.deny(denied, |_| unreachable!("HTML is rendered only for browser routes"));
+    }
+    let account = load_account(ctx, state).await?;
+    ctx.deny(denied, |status| ui::account(&account, &guard.csrf_token(), panel, status))
+}
