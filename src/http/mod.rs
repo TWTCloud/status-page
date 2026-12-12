@@ -4,12 +4,17 @@ use crate::store::Store;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::Serialize;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub mod admin;
+pub mod manage_incidents;
+pub mod manage_pages;
+mod manage_status;
+mod public_pages;
 mod push;
 
 const HEALTH_PATH: &str = "/healthz";
@@ -26,6 +31,33 @@ pub fn router(state: AppState) -> Router {
 
 /// Assemble the service with configured administration adapters.
 pub fn router_with_admin(state: AppState, admin: admin::AdminState) -> Router {
+    base_router(state).merge(admin::router(admin))
+}
+
+/// Mount Phase 3 on the same HTTP service and administration guards.
+pub fn router_with_phase3(state: AppState, admin: admin::AdminState, phase3: &crate::phase3::Phase3) -> Router {
+    let management = manage_status::router(&admin, phase3.pages.clone(), phase3.incidents.clone());
+    let public = public_pages::router(
+        phase3.public.clone(),
+        phase3.ingress.clone(),
+        phase3.snapshots.as_ref().map(|job| job.reader()),
+    );
+    base_router(state)
+        .merge(admin::router_with_operations(admin, manage_status::openapi()))
+        .merge(management)
+        .merge(public)
+}
+
+/// Serve only the revocable frozen projection from a separately routed process.
+pub fn snapshot_gateway(phase3: &crate::phase3::Phase3) -> Result<Router> {
+    let job = phase3
+        .snapshots
+        .as_ref()
+        .ok_or(Error::Code("public snapshots are not configured"))?;
+    Ok(public_pages::snapshot_gateway(job.reader(), phase3.ingress.clone()))
+}
+
+fn base_router(state: AppState) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(healthz))
         .route(
@@ -33,20 +65,46 @@ pub fn router_with_admin(state: AppState, admin: admin::AdminState) -> Router {
             axum::routing::post(push::heartbeat).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .with_state(state)
-        .merge(admin::router(admin))
+}
+
+#[derive(Clone)]
+pub struct ProjectionHealth {
+    pub phase3: Arc<crate::phase3::Phase3>,
+    pub backup: Option<Arc<crate::backup::BackupJob>>,
 }
 
 #[derive(Serialize)]
 struct Health {
     database: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup: Option<crate::backup::BackupReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot: Option<crate::public_snapshot::SnapshotReport>,
 }
 
-async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
-    if state.store.check().await.is_ok() {
-        (StatusCode::OK, Json(Health { database: "ok" }))
+async fn healthz(
+    State(state): State<AppState>,
+    projections: Option<Extension<ProjectionHealth>>,
+) -> (StatusCode, Json<Health>) {
+    let (status, database) = if state.store.check().await.is_ok() {
+        (StatusCode::OK, "ok")
     } else {
-        (StatusCode::SERVICE_UNAVAILABLE, Json(Health { database: "error" }))
-    }
+        (StatusCode::SERVICE_UNAVAILABLE, "error")
+    };
+    let (backup, snapshot) = projections.map_or((None, None), |Extension(projections)| {
+        (
+            projections.backup.as_ref().map(|job| job.report()),
+            projections.phase3.snapshot_report(),
+        )
+    });
+    (
+        status,
+        Json(Health {
+            database,
+            backup,
+            snapshot,
+        }),
+    )
 }
 
 /// Check the listening server from the same network namespace.

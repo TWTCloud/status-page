@@ -1,0 +1,225 @@
+use super::admin::{self, ActorId, AdminState, OpenApiOperation, OrgRequest, Permission};
+use super::{manage_incidents, manage_pages};
+use crate::store::{incidents, pages};
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::Router;
+use serde_json::{json, Value};
+
+pub(crate) fn router(state: &AdminState, pages: pages::PageRepo, incidents: incidents::IncidentRepo) -> Router {
+    manage_pages::router(pages)
+        .merge(manage_incidents::router(incidents))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authorize))
+        .route_layer(middleware::from_fn(admin::admin_headers))
+}
+
+async fn authorize(user: OrgRequest, mut request: Request, next: Next) -> Result<Response, admin::ApiProblem> {
+    let actor = user.actor();
+    actor.require(Permission::Read)?;
+    let scope = actor.scope();
+    let writer = match actor.id() {
+        ActorId::Account(id) => pages::AuditActor::Account(id),
+        ActorId::Token(id) => pages::AuditActor::Token(id),
+    };
+    let grant = if actor.allows(Permission::ManagePages) {
+        manage_pages::PageActor::writer(scope, writer)
+    } else {
+        manage_pages::PageActor::reader(scope)
+    };
+    let can_edit = actor.allows(Permission::ManageIncidents);
+    let authority = if actor.session().is_some() {
+        // OrgRequest already verified the origin and CSRF proof for unsafe methods.
+        incidents::Authority::Session {
+            can_edit,
+            csrf_verified: !request.method().is_safe(),
+        }
+    } else if can_edit {
+        incidents::Authority::Bearer(incidents::Grant::Write)
+    } else {
+        incidents::Authority::Bearer(incidents::Grant::Read)
+    };
+    let (kind, id) = actor.id().parts();
+    request.extensions_mut().insert(grant);
+    request.extensions_mut().insert(manage_incidents::Identity {
+        scope,
+        actor: incidents::Actor {
+            id: format!("{kind}:{id}"),
+            authority,
+        },
+    });
+    Ok(next.run(request).await)
+}
+
+pub(crate) fn openapi() -> Vec<OpenApiOperation> {
+    let path_ops = [
+        (
+            "/api/v1/pages",
+            &[(Method::GET, "List pages", 200), (Method::POST, "Create a page", 201)][..],
+        ),
+        (
+            "/api/v1/pages/{page}",
+            &[
+                (Method::GET, "Read a page", 200),
+                (Method::PUT, "Replace page copy", 200),
+                (Method::DELETE, "Delete a page", 204),
+            ],
+        ),
+        ("/api/v1/pages/{page}/publish", &[(Method::POST, "Publish a page", 200)]),
+        (
+            "/api/v1/pages/{page}/unpublish",
+            &[(Method::POST, "Unpublish a page", 200)],
+        ),
+        (
+            "/api/v1/pages/{page}/groups",
+            &[
+                (Method::GET, "List component groups", 200),
+                (Method::POST, "Create a component group", 201),
+            ],
+        ),
+        (
+            "/api/v1/pages/{page}/groups/reorder",
+            &[(Method::PUT, "Reorder component groups", 204)],
+        ),
+        (
+            "/api/v1/pages/{page}/groups/{group}",
+            &[
+                (Method::GET, "Read a component group", 200),
+                (Method::PUT, "Replace a component group", 200),
+                (Method::DELETE, "Delete a component group", 204),
+            ],
+        ),
+        (
+            "/api/v1/pages/{page}/components",
+            &[
+                (Method::GET, "List components", 200),
+                (Method::POST, "Create a component", 201),
+            ],
+        ),
+        (
+            "/api/v1/pages/{page}/components/reorder",
+            &[(Method::PUT, "Reorder components", 204)],
+        ),
+        (
+            "/api/v1/pages/{page}/components/overrides",
+            &[(Method::PUT, "Set component overrides", 204)],
+        ),
+        (
+            "/api/v1/pages/{page}/components/{component}",
+            &[
+                (Method::GET, "Read a component", 200),
+                (Method::PUT, "Replace a component", 200),
+                (Method::DELETE, "Delete a component", 204),
+            ],
+        ),
+        (
+            "/api/v1/incidents",
+            &[
+                (Method::GET, "List page incidents", 200),
+                (Method::POST, "Create a private incident draft", 201),
+            ],
+        ),
+        (
+            "/api/v1/incidents/{id}",
+            &[
+                (Method::GET, "Read an incident", 200),
+                (Method::PATCH, "Edit an incident", 200),
+            ],
+        ),
+        (
+            "/api/v1/incidents/{id}/updates",
+            &[
+                (Method::GET, "List incident updates", 200),
+                (Method::POST, "Append an incident update", 201),
+            ],
+        ),
+        (
+            "/api/v1/incidents/{id}/publish",
+            &[(Method::POST, "Publish an incident", 200)],
+        ),
+        (
+            "/api/v1/incidents/{id}/resolve",
+            &[(Method::POST, "Resolve an incident", 200)],
+        ),
+        (
+            "/api/v1/incident-templates",
+            &[
+                (Method::GET, "List incident templates", 200),
+                (Method::POST, "Create an incident template", 201),
+            ],
+        ),
+        (
+            "/api/v1/incident-templates/{id}",
+            &[(Method::PUT, "Replace an incident template", 200)],
+        ),
+        (
+            "/api/v1/maintenances/{id}/announcements",
+            &[(Method::POST, "Publish a maintenance announcement", 201)],
+        ),
+        (
+            "/api/v1/maintenances/{rule}/announcements/{id}",
+            &[
+                (Method::GET, "Read a maintenance announcement", 200),
+                (Method::DELETE, "Withdraw a maintenance announcement", 200),
+            ],
+        ),
+    ];
+    path_ops
+        .into_iter()
+        .flat_map(|(path, ops)| {
+            ops.iter()
+                .map(move |(method, summary, status)| operation(path, method.clone(), summary, *status))
+        })
+        .collect()
+}
+
+fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> OpenApiOperation {
+    let mut parameters = vec![json!({"$ref":"#/components/parameters/Organisation"})];
+    for segment in path.split('/') {
+        if let Some(name) = segment.strip_prefix('{').and_then(|param| param.strip_suffix('}')) {
+            parameters.push(parameter(name, "path", true));
+        }
+    }
+    let page_operation = path.starts_with("/api/v1/pages");
+    if !method.is_safe() {
+        parameters.push(json!({"$ref":"#/components/parameters/CsrfToken"}));
+        if !page_operation {
+            parameters.push(json!({"$ref":"#/components/parameters/IdempotencyKey"}));
+        }
+    }
+    if method == Method::GET && (path == "/api/v1/incidents" || path.ends_with("/updates")) {
+        if path == "/api/v1/incidents" {
+            parameters.push(parameter("page_id", "query", true));
+        }
+        parameters.push(parameter("cursor", "query", false));
+        parameters.push(parameter("limit", "query", false));
+    }
+    let mut operation = json!({
+        "summary": summary,
+        "tags": [if page_operation {"Status pages"} else {"Public incidents and maintenance"}],
+        "parameters": parameters,
+        "responses": {
+            (status.to_string()): {"description": StatusCode::from_u16(status).unwrap().canonical_reason().unwrap()},
+            "401": {"description": "Authentication required"},
+            "403": {"description": "Insufficient permission or invalid session CSRF proof"},
+            "404": {"description": "Resource unavailable in the selected organisation"},
+            "422": {"description": "Validation failed"}
+        }
+    });
+    if matches!(method, Method::PUT | Method::PATCH | Method::POST)
+        && !path.ends_with("/publish")
+        && !path.ends_with("/unpublish")
+    {
+        operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object"}}}});
+    }
+    OpenApiOperation {
+        method,
+        path,
+        operation,
+    }
+}
+
+fn parameter(name: &str, location: &str, required: bool) -> Value {
+    json!({"name":name, "in":location, "required":required, "schema":{"type":"integer","minimum":1}})
+}

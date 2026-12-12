@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use status_page::engine::{Beat, Sink, Status};
-use status_page::{clock, engine, error};
+use status_page::{clock, error};
 use std::net::SocketAddr;
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -15,17 +15,8 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use url::Url;
 
-#[path = "../src/store/incidents/mod.rs"]
-pub mod incidents;
-#[path = "../src/public_json/mod.rs"]
-pub mod public_json;
-#[path = "../src/store/public_status.rs"]
-pub mod public_status;
-
-mod store {
-    pub use super::incidents;
-    pub use status_page::store::{pages, OrgScope, Store, StoreSink};
-}
+use status_page::public_json;
+use status_page::store::{self, incidents, public_status};
 
 use error::{Error, Result};
 use incidents::{
@@ -223,8 +214,6 @@ impl Fixture {
         let now = clock::parse_stamp("2026-12-11T00:05:00Z").unwrap();
         store
             .write(move |tx| {
-                tx.execute_batch(store::pages::SCHEMA)?;
-                tx.execute_batch(incidents::SCHEMA)?;
                 tx.execute_batch(FIXTURE_SCHEMA)?;
                 tx.execute_batch(FIXTURE_ROWS)?;
                 let active = seed_incident(tx, (1, 101), "i-network", now - 218, None, true)?;

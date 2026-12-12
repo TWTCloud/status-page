@@ -6,7 +6,7 @@ use crate::monitor::wire::WireKind;
 use crate::monitor::{validate, Kind, Monitor, Timing};
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row};
 use serde::{Serialize, Serializer};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use zeroize::Zeroizing;
 
 const SELECT: &str = "SELECT m.id, m.name, m.description, m.active, m.location_id, m.kind, m.spec,
@@ -105,6 +105,29 @@ pub(super) fn list_active_local_in(scope: &OrgScope, conn: &Connection, key: &Ke
     ))?;
     let rows = statement.query_map([scope.org_id], |row| decode_row(scope, row))?;
     rows.map(|row| row?.open(scope, key)).collect()
+}
+
+pub(crate) async fn active_local_for_reconciliation(
+    scope: OrgScope,
+    store: &Store,
+    key: &Key,
+    ids: &BTreeSet<i64>,
+) -> Result<Vec<Monitor>> {
+    let ids = serde_json::to_string(ids).or_code("cannot encode monitor identifiers")?;
+    let key = key.clone();
+    store
+        .read(move |conn| {
+            let mut query = conn.prepare(&format!(
+                "{SELECT} AND m.active = 1
+                 AND m.id IN (SELECT value FROM json_each(?2))
+                 AND m.location_id IN (SELECT id FROM location WHERE org_id IS NULL AND kind = 'local')
+                 AND EXISTS (SELECT 1 FROM organization WHERE id = m.org_id AND suspended_at IS NULL)
+                 ORDER BY m.id"
+            ))?;
+            let rows = query.query_map(params![scope.org_id, ids], |row| decode_row(&scope, row))?;
+            rows.map(|row| row?.open(&scope, &key)).collect()
+        })
+        .await
 }
 
 fn exists(conn: &Connection, sql: &str, params: impl Params) -> Result<bool> {

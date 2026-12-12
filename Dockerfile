@@ -13,6 +13,7 @@ COPY src ./src
 COPY build.rs ./
 COPY templates/admin ./templates/admin
 COPY assets/admin ./assets/admin
+COPY web/public-status ./web/public-status
 RUN touch src/main.rs src/lib.rs \
     && cargo build --release --locked \
     && test -x ./target/release/status-page

@@ -63,8 +63,14 @@ impl<S: Sink> Task<S> {
                 }
             }
 
-            let (beat, notify, _) = apply(&mut self.checkpoint.state, &self.monitor, None, false, clock::now());
-            self.record(beat, notify, None).await;
+            let now = clock::now();
+            match self.in_maintenance(now).await {
+                Ok(in_maintenance) => {
+                    let (beat, notify, _) = apply(&mut self.checkpoint.state, &self.monitor, None, in_maintenance, now);
+                    self.record(beat, notify, None).await;
+                }
+                Err(_) => tracing::warn!("maintenance lookup failed"),
+            }
             wall_deadline = clock::now() + interval.as_secs() as i64;
             timer.as_mut().reset(Instant::now() + interval);
             self.clock_changes.borrow_and_update();
@@ -80,8 +86,17 @@ impl<S: Sink> Task<S> {
             let _ = request.reply.send(Err(PushError::RateLimited));
             return false;
         }
+        let now = clock::now();
+        let in_maintenance = match self.in_maintenance(now).await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::warn!("maintenance lookup failed");
+                let _ = request.reply.send(Err(PushError::Storage(error)));
+                return false;
+            }
+        };
         let mut state = self.checkpoint.state.clone();
-        let (mut beat, notify, _) = apply(&mut state, &self.monitor, Some(request.result), false, clock::now());
+        let (mut beat, notify, _) = apply(&mut state, &self.monitor, Some(request.result), in_maintenance, now);
         beat.uuid = Uuid::new_v4();
         let (status, time) = (beat.status, beat.time);
         let result = self.sink.record_push(beat, notify, request.grant).await;

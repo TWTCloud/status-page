@@ -125,10 +125,16 @@ async fn audit_page(state: &AdminState, actor: &Actor, pagination: Pagination) -
 }
 
 async fn delete_organisation(state: &AdminState, actor: Actor, confirm: String) -> CommandResult<()> {
-    let scope = actor.scope();
-    let monitors = super::organisations::delete(&state.store, actor, confirm, state.now()).await?;
-    if !monitors.is_empty() && state.monitor_runtime.reconcile(scope, monitors).await.is_err() {
-        tracing::warn!(event = "organisation_monitor_reconciliation_failed");
-    }
-    Ok(())
+    let state = state.clone();
+    // Complete the post-commit work when the client goes away during deletion.
+    tokio::spawn(async move {
+        let scope = actor.scope();
+        let monitors = super::organisations::delete(&state.store, actor, confirm, state.now()).await?;
+        if !monitors.is_empty() && state.monitor_runtime.reconcile(scope, monitors).await.is_err() {
+            tracing::warn!(event = "organisation_monitor_reconciliation_failed");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| ApiProblem::internal())?
 }

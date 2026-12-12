@@ -138,6 +138,14 @@ pub(super) fn prepare_database(mut input: NamedTempFile, key: &Key, latest_schem
     }
     let path = input.path().to_owned();
     check_database(input.as_file_mut(), &path, key, latest_schema)?;
+    // A restore can replay page revisions from an older database image.
+    // Rotate the frozen-copy namespace before the restored file becomes active.
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.execute(
+        "UPDATE setting SET value = lower(hex(randomblob(16))) WHERE key = 'snapshot_epoch'",
+        [],
+    )?;
+    drop(conn);
     input.as_file().sync_all().or_code("cannot sync restored SQLite file")?;
     Ok(input)
 }

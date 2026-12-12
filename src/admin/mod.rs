@@ -1,6 +1,7 @@
 //! Shared administration state, presentation helpers and scoped repositories.
 
 pub mod contract;
+pub mod runtime;
 
 use crate::clock;
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
@@ -20,6 +21,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::watch;
 use url::Url;
 
 include!(concat!(env!("OUT_DIR"), "/admin_features.rs"));
@@ -36,6 +38,7 @@ pub struct AdminState {
     security: Option<(Key, Url)>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     token_limits: Arc<Mutex<TokenLimits>>,
+    shutdown: Option<watch::Receiver<bool>>,
 }
 
 impl AdminState {
@@ -54,6 +57,7 @@ impl AdminState {
             security: None,
             clock: Arc::new(clock::now),
             token_limits: Arc::default(),
+            shutdown: None,
         }
     }
 
@@ -87,6 +91,18 @@ impl AdminState {
 
     pub fn now(&self) -> i64 {
         (self.clock)()
+    }
+
+    pub(crate) fn set_shutdown(&mut self, stop: watch::Receiver<bool>) {
+        self.shutdown = Some(stop);
+    }
+
+    pub(crate) async fn shutting_down(&self) {
+        if let Some(mut stop) = self.shutdown.clone() {
+            let _ = stop.wait_for(|requested| *requested).await;
+        } else {
+            std::future::pending().await
+        }
     }
 
     pub(crate) fn consume_token_quota(&self, digest: [u8; 32]) -> RateLimit {

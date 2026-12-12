@@ -299,7 +299,11 @@ fn events(
     let mut timer = interval(STREAM_PERIOD);
     timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let updates = stream::unfold((state, actor, query, timer, since), |(state, actor, query, mut timer, previous)| async move {
-        timer.tick().await;
+        tokio::select! {
+            biased;
+            _ = state.shutting_down() => return None,
+            _ = timer.tick() => {}
+        }
         let current = actor.revalidate(&state).await.ok()?;
         current.require(Permission::Read).ok()?;
         let revision = repo::revision(&state.store, current.scope()).await.ok()?;
@@ -505,6 +509,7 @@ async fn run_test(
             let code = match (result.up, result.code) {
                 (true, _) => "ok",
                 (false, "timeout") => "timeout",
+                (false, "maintenance") => "maintenance",
                 _ => "failed",
             };
             TestProbe { code, ..result }

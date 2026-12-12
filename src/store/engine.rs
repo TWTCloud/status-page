@@ -80,7 +80,11 @@ impl Store {
     pub async fn has_encrypted_configuration(&self) -> Result<bool> {
         self.read(|conn| {
             Ok(conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM monitor) OR EXISTS(SELECT 1 FROM notification)",
+                "SELECT EXISTS(SELECT 1 FROM monitor)
+                     OR EXISTS(SELECT 1 FROM notification)
+                     OR EXISTS(SELECT 1 FROM account WHERE totp_seed IS NOT NULL)
+                     OR EXISTS(SELECT 1 FROM account_challenge WHERE sealed_payload IS NOT NULL)
+                     OR EXISTS(SELECT 1 FROM mail_job WHERE payload IS NOT NULL)",
                 [],
                 |r| r.get(0),
             )?)

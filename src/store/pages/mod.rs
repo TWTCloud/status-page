@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub use repo::PageRepo;
 
 /// Apply after the Phase 1 monitor schema.
-pub const SCHEMA: &str = include_str!("schema.sql");
+pub const SCHEMA: &str = include_str!("../migrations/0005_status_pages.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

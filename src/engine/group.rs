@@ -1,4 +1,4 @@
-use super::{beat, Sink, Status, Task};
+use super::{apply, beat, Sink, Status, Task};
 use crate::clock;
 use crate::error::{invalid, Result};
 use crate::monitor::{Kind, Monitor};
@@ -24,7 +24,7 @@ pub(crate) fn validate_groups(parents: &HashMap<i64, Option<i64>>) -> Result<()>
     Ok(())
 }
 
-pub(super) fn children_first(monitors: &mut [Monitor]) {
+pub(crate) fn children_first(monitors: &mut [Monitor]) {
     let parents: HashMap<_, _> = monitors
         .iter()
         .filter(|monitor| matches!(monitor.kind, Kind::Group))
@@ -166,14 +166,31 @@ impl<S: Sink> Task<S> {
                 _ = &mut timer => None,
                 _ = self.clock_changes.changed() => None,
             };
-            let status = event.unwrap_or_else(|| {
-                self.groups
-                    .lock()
-                    .expect("group index mutex")
-                    .status(self.monitor.org_id, self.monitor.id)
-            });
-            let (beat, notify, _) = beat::apply_group(&mut self.checkpoint.state, &self.monitor, status, clock::now());
-            self.record(beat, notify, None).await;
+            let now = clock::now();
+            let outcome = match self.in_maintenance(now).await {
+                Ok(true) => Some(apply(&mut self.checkpoint.state, &self.monitor, None, true, now)),
+                Ok(false) => {
+                    let status = event.unwrap_or_else(|| {
+                        self.groups
+                            .lock()
+                            .expect("group index mutex")
+                            .status(self.monitor.org_id, self.monitor.id)
+                    });
+                    Some(beat::apply_group(
+                        &mut self.checkpoint.state,
+                        &self.monitor,
+                        status,
+                        now,
+                    ))
+                }
+                Err(_) => {
+                    tracing::warn!("maintenance lookup failed");
+                    None
+                }
+            };
+            if let Some((beat, notify, _)) = outcome {
+                self.record(beat, notify, None).await;
+            }
             if event.is_none() {
                 self.clock_changes.borrow_and_update();
                 timer.as_mut().reset(Instant::now() + interval);

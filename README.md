@@ -55,6 +55,27 @@ proxy, copy [settings.example.json](examples/settings.example.json) to
 The ping group range in the examples lets the container group open datagram
 ICMP sockets on Linux while all capabilities remain dropped.
 
+## Administration
+
+On a self-hosted instance, create the first administrator with the binary
+using the same settings, data directory and user as the server.
+
+```bash
+status-page create-admin --email admin@example.com --password-file ./admin-password --settings ./settings.json
+```
+
+The password file must be private and owned by the service user. The password
+must have at least 15 characters. Sign in at `/app/sign-in` and open the
+default organisation. Enrol a second factor in the account security settings
+to enable reauthentication for token creation and organisation deletion.
+
+Existing settings files default to `mode: "self-hosted"`. To enable account
+mail and email notifications, set `smtp` with `host`, `from`, and, for an
+authenticated relay, `username` and `password_file`. The default is required
+STARTTLS on port 587. Use `tls: "implicit"` for implicit TLS on port 465.
+Set `telegram_api` to the instance's Bot API base URL to enable Telegram
+delivery.
+
 ## Import, export and backup
 
 Start the server once to create the instance key. Adapt

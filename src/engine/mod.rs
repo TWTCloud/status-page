@@ -9,8 +9,10 @@ pub use beat::{apply, Beat, MonitorState, Notify, Status};
 
 use crate::clock;
 use crate::error::{Error, Result};
+use crate::http::admin::contract::MaintenanceLookup;
 use crate::monitor::{Kind, Monitor};
 use crate::probe::{self, HttpCheck, ProbeCtx, ProbeResult, TlsInfo};
+use crate::store::OrgScope;
 use async_trait::async_trait;
 use group::Groups;
 use push::{PushError, PushGrant, PushRequest};
@@ -89,12 +91,13 @@ pub struct Registry<S: Sink> {
     checks: Arc<Semaphore>,
     tasks: Mutex<HashMap<i64, Running>>,
     groups: Arc<SyncMutex<Groups>>,
+    maintenance: Option<Arc<dyn MaintenanceLookup>>,
     clock_changes: watch::Receiver<()>,
     clock_task: JoinHandle<()>,
 }
 
 struct Running {
-    org_id: i64,
+    monitor: Monitor,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<Checkpoint>,
     pushes: Option<mpsc::Sender<PushRequest>>,
@@ -134,9 +137,15 @@ impl<S: Sink> Registry<S> {
             checks: Arc::new(Semaphore::new(cap.clamp(1, 512))),
             tasks: Mutex::new(HashMap::new()),
             groups: Arc::default(),
+            maintenance: None,
             clock_changes,
             clock_task: tokio::spawn(watch_clock(clock)),
         }
+    }
+
+    pub fn with_maintenance(mut self, lookup: Arc<dyn MaintenanceLookup>) -> Self {
+        self.maintenance = Some(lookup);
+        self
     }
 
     pub async fn start(&self, monitor: Monitor) -> Result<()> {
@@ -152,14 +161,25 @@ impl<S: Sink> Registry<S> {
     }
 
     pub async fn restart(&self, monitor: Monitor) -> Result<()> {
+        self.replace(monitor, true).await
+    }
+
+    pub(crate) async fn reconcile_monitor(&self, monitor: Monitor) -> Result<()> {
+        self.replace(monitor, false).await
+    }
+
+    async fn replace(&self, monitor: Monitor, force: bool) -> Result<()> {
         // Keep the handle in the map while joining, even if a caller cancels a
         // restart mid-write. The replacement can only begin after that write.
         let mut tasks = self.tasks.lock().await;
         self.groups.lock().expect("group index mutex").validate(&monitor)?;
         let mut checkpoint = None;
         if let Some(running) = tasks.get_mut(&monitor.id) {
-            if running.org_id != monitor.org_id {
+            if running.monitor.org_id != monitor.org_id {
                 return Err(Error::NotFound);
+            }
+            if !force && running.monitor == monitor && running.stop.is_some() && !running.task.is_finished() {
+                return Ok(());
             }
             checkpoint = running.finish().await;
             tasks.remove(&monitor.id);
@@ -190,19 +210,20 @@ impl<S: Sink> Registry<S> {
             .insert(&monitor, checkpoint.observed, events);
         let (stop, receiver) = oneshot::channel();
         let task = Task {
-            monitor,
+            monitor: monitor.clone(),
             checkpoint,
             sink: self.sink.clone(),
             ctx: self.ctx.for_monitor(),
             checks: self.checks.clone(),
             stop: receiver,
             groups: self.groups.clone(),
+            maintenance: self.maintenance.clone(),
             clock_changes: self.clock_changes.clone(),
         };
         tasks.insert(
             id,
             Running {
-                org_id,
+                monitor,
                 stop: Some(stop),
                 task: tokio::spawn(task.run(input)),
                 pushes,
@@ -217,7 +238,7 @@ impl<S: Sink> Registry<S> {
             let tasks = self.tasks.lock().await;
             let sender = tasks
                 .get(&grant.monitor_id)
-                .filter(|running| running.org_id == grant.org_id)
+                .filter(|running| running.monitor.org_id == grant.org_id)
                 .and_then(|running| running.pushes.as_ref())
                 .ok_or(PushError::NotFound)?;
             sender
@@ -236,13 +257,24 @@ impl<S: Sink> Registry<S> {
     }
 
     pub async fn stop(&self, id: i64) {
+        self.stop_matching(id, None).await;
+    }
+
+    pub(crate) async fn stop_scoped(&self, scope: OrgScope, id: i64) {
+        self.stop_matching(id, Some(scope)).await;
+    }
+
+    async fn stop_matching(&self, id: i64, scope: Option<OrgScope>) {
         let mut tasks = self.tasks.lock().await;
-        if let Some(running) = tasks.get_mut(&id) {
+        if let Some(running) = tasks
+            .get_mut(&id)
+            .filter(|running| scope.is_none_or(|scope| scope.org_id == running.monitor.org_id))
+        {
             running.finish().await;
             self.groups
                 .lock()
                 .expect("group index mutex")
-                .remove(running.org_id, id);
+                .remove(running.monitor.org_id, id);
             tasks.remove(&id);
         }
     }
@@ -279,6 +311,7 @@ struct Task<S> {
     checks: Arc<Semaphore>,
     stop: oneshot::Receiver<()>,
     groups: Arc<SyncMutex<Groups>>,
+    maintenance: Option<Arc<dyn MaintenanceLookup>>,
     clock_changes: watch::Receiver<()>,
 }
 
@@ -294,20 +327,30 @@ impl<S: Sink> Task<S> {
 
     async fn run_probe(&mut self) {
         loop {
-            let mut result = tokio::select! {
+            let outcome = tokio::select! {
                 biased;
                 _ = &mut self.stop => break,
-                result = check(&self.monitor, &self.ctx, &self.checks) => result,
+                outcome = scheduled_check(&self.monitor, &self.ctx, &self.checks, self.maintenance.as_deref()) => outcome,
             };
-            let tls = result.tls.take();
-            let (beat, notify, delay) = apply(
-                &mut self.checkpoint.state,
-                &self.monitor,
-                Some(result),
-                false,
-                clock::now(),
-            );
-            self.record(beat, notify, tls).await;
+            let delay = match outcome {
+                Ok(mut result) => {
+                    let in_maintenance = result.is_none();
+                    let tls = result.as_mut().and_then(|result| result.tls.take());
+                    let (beat, notify, delay) = apply(
+                        &mut self.checkpoint.state,
+                        &self.monitor,
+                        result,
+                        in_maintenance,
+                        clock::now(),
+                    );
+                    self.record(beat, notify, tls).await;
+                    delay
+                }
+                Err(_) => {
+                    tracing::warn!("maintenance lookup failed");
+                    Duration::from_secs(u64::from(self.monitor.timing.interval))
+                }
+            };
 
             // After a check, wait a full delay from here. A late wakeup never
             // creates a backlog of checks or repeats a jump seen in flight.
@@ -319,6 +362,10 @@ impl<S: Sink> Task<S> {
                 _ = self.clock_changes.changed() => {},
             }
         }
+    }
+
+    async fn in_maintenance(&self, at: i64) -> Result<bool> {
+        in_maintenance(self.maintenance.as_deref(), &self.monitor, at).await
     }
 
     async fn record(&mut self, mut beat: Beat, notify: Option<Notify>, tls: Option<TlsInfo>) {
@@ -340,9 +387,28 @@ impl<S: Sink> Task<S> {
     }
 }
 
-async fn check(monitor: &Monitor, ctx: &ProbeCtx, checks: &Semaphore) -> ProbeResult {
-    let timeout = Duration::from_secs(u64::from(monitor.timing.timeout));
+async fn in_maintenance(lookup: Option<&dyn MaintenanceLookup>, monitor: &Monitor, at: i64) -> Result<bool> {
+    let Some(lookup) = lookup else { return Ok(false) };
+    lookup
+        .in_maintenance(OrgScope { org_id: monitor.org_id }, monitor.id, at)
+        .await
+}
+
+async fn scheduled_check(
+    monitor: &Monitor,
+    ctx: &ProbeCtx,
+    checks: &Semaphore,
+    maintenance: Option<&dyn MaintenanceLookup>,
+) -> Result<Option<ProbeResult>> {
     let _permit = checks.acquire().await.expect("the probe semaphore stays open");
+    if in_maintenance(maintenance, monitor, clock::now()).await? {
+        return Ok(None);
+    }
+    Ok(Some(check(monitor, ctx).await))
+}
+
+pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> ProbeResult {
+    let timeout = Duration::from_secs(u64::from(monitor.timing.timeout));
     match &monitor.kind {
         Kind::Http(spec) => probe::http(spec, HttpCheck::Status, timeout, ctx).await,
         Kind::Keyword(spec, keyword) => probe::http(spec, HttpCheck::Keyword(keyword), timeout, ctx).await,

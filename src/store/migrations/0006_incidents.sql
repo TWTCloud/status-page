@@ -127,3 +127,80 @@ CREATE TABLE incident_request (
     created_at  INTEGER NOT NULL,
     PRIMARY KEY (org_id, actor_kind, actor, operation, key_digest)
 );
+
+-- Live application adapters use a durable position independent of SQLite's
+-- reusable heartbeat rowids. Retention removes the index row with the beat.
+CREATE TABLE incident_important_beat (
+    position   INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id     INTEGER NOT NULL,
+    monitor_id INTEGER NOT NULL,
+    uuid       TEXT NOT NULL UNIQUE REFERENCES heartbeat(uuid) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, monitor_id) REFERENCES monitor(org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX incident_important_beat_order ON incident_important_beat(org_id, monitor_id, position);
+INSERT INTO incident_important_beat (org_id, monitor_id, uuid)
+    SELECT org_id, monitor_id, uuid FROM heartbeat WHERE important = 1 ORDER BY rowid;
+CREATE TRIGGER incident_important_beat_insert AFTER INSERT ON heartbeat
+WHEN NEW.important = 1 BEGIN
+    INSERT INTO incident_important_beat (org_id, monitor_id, uuid) VALUES (NEW.org_id, NEW.monitor_id, NEW.uuid);
+END;
+
+-- Scope scheduler edits to pages that have announcements for the affected rule.
+CREATE INDEX maintenance_announcement_by_rule ON maintenance_announcement(org_id, maintenance_id, page_id);
+CREATE TRIGGER maintenance_status_page_update AFTER UPDATE ON maintenance BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id AND maintenance_id = NEW.id
+    );
+END;
+CREATE TRIGGER maintenance_status_page_delete AFTER DELETE ON maintenance BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = OLD.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = OLD.org_id AND maintenance_id = OLD.id
+    );
+END;
+CREATE TRIGGER maintenance_target_status_page_insert AFTER INSERT ON maintenance_monitor BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id AND maintenance_id = NEW.maintenance_id
+    );
+END;
+CREATE TRIGGER maintenance_target_status_page_delete AFTER DELETE ON maintenance_monitor BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = OLD.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = OLD.org_id AND maintenance_id = OLD.maintenance_id
+    );
+END;
+CREATE TRIGGER maintenance_hierarchy_status_page_update AFTER UPDATE OF parent ON monitor
+WHEN NEW.parent IS NOT OLD.parent BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id
+    );
+END;
+
+CREATE TABLE incident_automation_audit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id      INTEGER NOT NULL REFERENCES organization(id) ON DELETE CASCADE,
+    incident_id INTEGER NOT NULL,
+    action      TEXT NOT NULL,
+    occurred_at INTEGER NOT NULL
+);
+CREATE INDEX incident_automation_audit_by_org_time ON incident_automation_audit(org_id, occurred_at);
+
+INSERT INTO setting (key, value) VALUES ('snapshot_epoch', lower(hex(randomblob(16)))) ON CONFLICT DO NOTHING;
+
+-- Recurrences use the organisation's time zone when resolving their UTC windows.
+CREATE TRIGGER maintenance_status_page_zone_change AFTER UPDATE OF time_zone ON organization_preference
+WHEN NEW.time_zone IS NOT OLD.time_zone BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id
+    );
+END;
+CREATE TRIGGER maintenance_status_page_zone_create AFTER INSERT ON organization_preference
+WHEN NEW.time_zone <> 'UTC' BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id
+    );
+END;
+CREATE TRIGGER maintenance_status_page_zone_remove AFTER DELETE ON organization_preference
+WHEN OLD.time_zone <> 'UTC' BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = OLD.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = OLD.org_id
+    );
+END;

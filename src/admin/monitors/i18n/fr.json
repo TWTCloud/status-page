@@ -132,6 +132,7 @@
   "monitors.tag": "Étiquette",
   "monitors.tcp_check": "Connexion TCP",
   "monitors.test.failed": "Échec du contrôle",
+  "monitors.test.maintenance": "Contrôle ignoré pendant la maintenance",
   "monitors.test.ok": "Contrôle réussi",
   "monitors.test.rate_limited": "Limite de tests atteinte. Réessayez après le délai d’attente.",
   "monitors.test.timeout": "Délai du contrôle dépassé",
