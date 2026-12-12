@@ -5,13 +5,21 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
+mod push;
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new().route("/healthz", get(healthz)).with_state(state)
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route(
+            "/api/v1/monitors/{id}/heartbeats",
+            axum::routing::post(push::heartbeat).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .with_state(state)
 }
 
 #[derive(Serialize)]

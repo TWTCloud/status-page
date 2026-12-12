@@ -3,6 +3,7 @@ use crate::files;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use rusqlite_migration::{Migrations, M};
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,11 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 
 pub(crate) mod configuration;
+mod engine;
 pub(crate) mod monitors;
+mod push;
+
+pub use engine::{EngineSettings, OutboxEvent, StoreSink};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgScope {
@@ -36,6 +41,7 @@ type WriteJob = Box<dyn FnOnce(&mut Connection) + Send>;
 pub struct Store {
     writer: mpsc::Sender<WriteJob>,
     readers: Arc<ReadPool>,
+    failed_heartbeats: Arc<Mutex<HashSet<(i64, i64)>>>,
 }
 
 struct ReadPool {
@@ -82,6 +88,7 @@ impl Store {
             .or_code("cannot start database writer")?;
         Ok(Self {
             writer: sender,
+            failed_heartbeats: Arc::default(),
             readers: Arc::new(ReadPool {
                 permits: Arc::new(Semaphore::new(READERS)),
                 connections: Mutex::new(connections),
@@ -143,7 +150,17 @@ impl Store {
             conn.query_row("SELECT EXISTS(SELECT 1 FROM setting)", [], |_| Ok(()))?;
             Ok(())
         })
-        .await
+        .await?;
+        if self
+            .failed_heartbeats
+            .lock()
+            .or_code("heartbeat health unavailable")?
+            .is_empty()
+        {
+            Ok(())
+        } else {
+            Err(Error::Code("heartbeat write failed"))
+        }
     }
 
     pub async fn organization(&self, slug: &str) -> Result<OrgScope> {

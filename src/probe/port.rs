@@ -1,7 +1,5 @@
-use super::{ProbeResult, TlsInfo, Verdict};
+use super::{tls, ProbeResult, TlsInfo, Verdict};
 use crate::monitor::PortSpec;
-use aws_lc_rs::digest::{digest, SHA256};
-use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::sync::{Arc, LazyLock};
@@ -13,7 +11,6 @@ use tokio_rustls::{
     TlsConnector,
 };
 use url::Host;
-use x509_parser::parse_x509_certificate;
 
 static TLS_CONNECTOR: LazyLock<TlsConnector> =
     LazyLock::new(|| tls_connector(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect()));
@@ -103,18 +100,7 @@ async fn tls_handshake(connector: &TlsConnector, host: &str, stream: TcpStream) 
         .peer_certificates()
         .and_then(|certificates| certificates.first())
         .ok_or("TLS certificate missing")?;
-    let (_, certificate) = parse_x509_certificate(leaf.as_ref()).map_err(|_| "TLS certificate invalid")?;
-    let fingerprint = digest(&SHA256, leaf.as_ref());
-    let mut fingerprint_sha256 = String::with_capacity(fingerprint.as_ref().len() * 2);
-    for byte in fingerprint.as_ref() {
-        write!(&mut fingerprint_sha256, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    Ok(TlsInfo {
-        not_after: certificate.validity().not_after.timestamp(),
-        fingerprint_sha256,
-        issuer: certificate.issuer().to_string(),
-        subject: certificate.subject().to_string(),
-    })
+    tls::info_from_der(leaf.as_ref()).ok_or("TLS certificate invalid")
 }
 
 fn down(msg: &'static str, ping_ms: Option<u32>) -> ProbeResult {
