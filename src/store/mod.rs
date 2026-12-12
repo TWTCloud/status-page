@@ -17,7 +17,7 @@ mod outbox;
 pub mod pages;
 mod push;
 
-pub use engine::{EngineSettings, OutboxEvent, StoreSink};
+pub use engine::{EngineSettings, ObservedCertificate, OutboxEvent, StoreSink};
 pub(crate) use outbox::PendingDelivery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
