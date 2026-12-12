@@ -8,8 +8,7 @@ cannot decrypt the restored monitor and notification configuration.
 
 ## Configure the backup job
 
-Phase 3 integration registers an optional `backup` block in the operator
-settings file. This example uses the defaults for schedule and retention.
+Set the optional `backup` block in the operator settings file. This example uses the defaults for schedule and retention.
 
 ```json
 {
@@ -79,10 +78,9 @@ last error using only a timestamp and display-safe messages.
 
 ## Restore a verified copy
 
-Stop the service and any command using the database. Keep the instance key file
+Stop the service, any snapshot gateway and any command using the database. Keep the instance key file
 available to the service user. Ensure the data filesystem has room for the
 staged backup, the expanded database and a safety copy of the active database.
-The examples below show the CLI contract wired during Phase 3 integration.
 
 For an S3 restore, supply the archive key in the configured private bucket.
 Use a copy whose `.verified` sibling exists.
@@ -116,6 +114,10 @@ renames the staged file into place. Record the reported safety copy path and its
 SHA-256 before restarting. If the command reports a directory sync problem,
 keep both files and resolve the storage error before restarting.
 
+The restore command writes a JSON report with `safety_copy` and
+`directory_synced`. A successful restore changes the snapshot storage
+namespace. The publisher creates fresh public copies after restart.
+
 Start the service and check health, expected data and access to a restored
 secret through the normal application path.
 
@@ -127,17 +129,3 @@ secret through the normal application path.
    and its original instance key. The rollback also saves a safety copy.
 3. Start the service and verify health, expected data and a sealed setting.
    Keep the safety copies until the recovery has been confirmed.
-
-## Phase 3 integration
-
-- Deserialize the optional `BackupSettings` in operator settings. Validate that
-  the backup and public-snapshot buckets differ and pass the snapshot bucket
-  to `BackupJob::new` and `S3Storage::new` whenever snapshots use S3.
-- Acquire `lock_database` before `Store::open` in the server and every CLI
-  command that opens the database. Retain the guard until database users and
-  the scheduler finish. The restore command calls `restore` directly with the
-  latest embedded migration version and does not open a `Store` first.
-- Load `Key` from the configured key file. Call `BackupJob::run_scheduled` with
-  the live store, the key and a shutdown receiver. Report `BackupJob::report`
-  through operator health. Exercise both `RestoreSource` variants and surface
-  `RestoreReport::safety_copy` and `RestoreReport::directory_synced` on restore.
