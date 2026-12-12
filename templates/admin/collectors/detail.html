@@ -1,0 +1,102 @@
+{% extends "admin/base.html" %}
+{% block head %}<script defer src="/assets/admin/collectors.js"></script>{% endblock %}
+{% block content %}
+<a class="back" href="{{ base }}">{{ shell.page.text("collectors.back") }}</a>
+<header class="page-head">
+  <div>
+    <h1>{{ row.label }}</h1>
+    <p>{{ shell.page.text(row.kind) }}{% if show_details %}{% if let Some(region) = region %} · {{ region }}{% endif %}{% endif %}</p>
+  </div>
+  {% if let Some(state) = row.state %}<span class="status {{ state.class() }}">{{ state.label(shell.page.locale) }}</span>{% endif %}
+</header>
+<div class="stack-lg">
+  {% if show_details %}
+  <section class="panel pad stack" aria-labelledby="collector-contact">
+    <h2 id="collector-contact">{{ shell.page.text("collectors.connection") }}</h2>
+    <dl class="metric-line collector-metrics">
+      <div><dt>{{ shell.page.text("collectors.contact") }}</dt><dd>
+        {% if let Some(contact) = row.contact %}<time datetime="{{ contact.iso }}">{{ contact.label }}</time>
+        {% else %}{{ shell.page.text("collectors.never") }}{% endif %}
+      </dd></div>
+      <div><dt>{{ shell.page.text("collectors.version") }}</dt><dd>{{ version }}</dd></div>
+      <div><dt>{{ shell.page.text("collectors.queue") }}</dt><dd>
+        {% if let Some(queue) = queue %}{{ queue }}{% else %}—{% endif %}
+      </dd>
+        {% if let Some(state) = row.state %}
+        {% if !matches!(state, StateCode::Online) && queue.is_some() %}<small class="muted">{{ shell.page.text("collectors.queue_stale") }}</small>{% endif %}
+        {% endif %}
+      </div>
+    </dl>
+    {% if let Some(state) = row.state %}
+    {% if matches!(state, StateCode::Offline) %}<p class="callout">{{ shell.page.text("collectors.offline_help") }}</p>{% endif %}
+    {% endif %}
+  </section>
+  {% endif %}
+  <section class="panel" aria-labelledby="collector-probes">
+    <div class="panel-head cluster spread">
+      <div><h2 id="collector-probes">{{ shell.page.text("collectors.assigned") }}</h2><p class="small muted">{{ row.assignments }}</p></div>
+      {% if let Some(href) = create_probe %}<a class="btn compact" href="{{ href }}">{{ shell.page.text("collectors.create_probe") }}</a>{% endif %}
+    </div>
+    {% if !probes.is_empty() %}
+    <div class="table-scroll">
+      <table class="data-table collector-table" role="table">
+        <thead role="rowgroup"><tr role="row">
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.probe") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.kind") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.state") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.last_beat") }}</th>
+        </tr></thead>
+        <tbody role="rowgroup">
+          {% for probe in probes %}
+          <tr role="row">
+            <td role="cell">{% if let Some(href) = probe.href %}<a href="{{ href }}">{{ probe.name }}</a>{% else %}{{ probe.name }}{% endif %}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.kind") }}</span>{{ probe.kind }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.state") }}</span><span class="status {{ probe.class }}">{{ probe.status }}</span></td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.last_beat") }}</span>{% if let Some(last) = probe.last %}<time datetime="{{ last.iso }}">{{ last.label }}</time>{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+  {% if can_manage %}
+  <section class="panel pad stack" aria-labelledby="collector-credentials">
+    <h2 id="collector-credentials">{{ shell.page.text("collectors.credential") }}</h2>
+    {% if !fresh %}
+    <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate">{{ shell.page.text("access.reauthenticate") }}</a></p>
+    {% else %}
+    <form class="stack" action="{{ href }}/{% if paired %}rotate{% else %}pair{% endif %}" method="post" autocomplete="off">
+      {% if let Some(csrf) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endif %}
+      <input type="hidden" name="request_key" value="{{ request_key }}">
+      <div class="field">
+        <label for="collector-expiry">{{ shell.page.text("collectors.expiry") }}</label>
+        <input id="collector-expiry" name="expires_on" type="date" aria-describedby="expiry-help">
+        <small id="expiry-help">{{ shell.page.text("collectors.expiry_help") }}</small>
+      </div>
+      {% if paired %}<p class="small muted">{{ shell.page.text("collectors.rotate_help") }}</p>{% endif %}
+      <noscript><p class="callout">{{ shell.page.text("collectors.enable_script") }}</p></noscript>
+      <div><button type="submit" class="btn" disabled data-enable-pairing>{% if paired %}{{ shell.page.text("collectors.rotate") }}{% else %}{{ shell.page.text("collectors.pair") }}{% endif %}</button></div>
+    </form>
+    {% if paired %}
+    <form action="{{ href }}/revoke" method="post">
+      {% if let Some(csrf) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endif %}
+      <button class="btn danger" type="submit">{{ shell.page.text("collectors.revoke") }}</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </section>
+  <section class="panel pad stack" aria-labelledby="collector-deletion">
+    <h2 id="collector-deletion">{{ shell.page.text("collectors.delete") }}</h2>
+    {% if !can_remove %}
+    <p class="small muted">{{ shell.page.text("collectors.error.assigned") }}</p>
+    {% else if fresh %}
+    <form action="{{ href }}/delete" method="post">
+      {% if let Some(csrf) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endif %}
+      <button class="btn danger" type="submit">{{ shell.page.text("collectors.delete") }}</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -48,7 +48,7 @@ impl Fixture {
                      (1, 'owner@example.org', '', 0, 1),
                      (2, 'viewer@example.org', '', 0, 1),
                      (3, 'operator@example.org', '', 1, 1);
-                     INSERT INTO membership VALUES (1, 1, 'owner', 1), (2, 1, 'viewer', 1), (2, 2, 'admin', 1);
+                     INSERT INTO membership VALUES (1, 1, 'owner', 1), (1, 2, 'viewer', 1), (2, 2, 'admin', 1);
                      INSERT INTO location (id, org_id, name, kind, region) VALUES
                      (10, 1, 'Private', 'agent', NULL), (11, 2, 'Foreign', 'agent', NULL),
                      (20, NULL, 'Platform inventory name', 'agent', 'North');
@@ -276,7 +276,7 @@ async fn lost_pairing_reply_can_be_recovered_only_through_a_fresh_rotation() {
         .split('<')
         .next()
         .unwrap();
-    assert_ne!(old, current);
+    assert!(old != current);
     assert!(f.collectors.authorize(old_digest, NOW).await.is_err());
     let digest = credential_digest(current);
     f.collectors.authorize(digest, NOW).await.unwrap();
@@ -306,4 +306,159 @@ async fn lost_pairing_reply_can_be_recovered_only_through_a_fresh_rotation() {
         .await
         .unwrap();
     assert_eq!(audit, 3);
+}
+
+#[tokio::test]
+async fn platform_pairing_replays_only_the_outcome() {
+    let f = Fixture::new().await;
+    let route = "/api/v1/platform/collectors/20/pair";
+    let issued = f
+        .api(
+            OPERATOR,
+            "default",
+            Method::POST,
+            route,
+            json!({"expires_at": NOW + 60}),
+        )
+        .await;
+    assert_eq!(issued.status(), StatusCode::CREATED);
+    assert_eq!(issued.headers()[header::CACHE_CONTROL], "no-store");
+    let issued = json_body(issued).await;
+    let token = issued["token"].as_str().unwrap();
+    let digest = credential_digest(token);
+    assert_eq!(
+        f.collectors
+            .authorize(digest, NOW)
+            .await
+            .unwrap()
+            .principal
+            .collector_id,
+        20
+    );
+    assert!(f.collectors.authorize(digest, NOW + 60).await.is_err());
+
+    let retry = f
+        .api(
+            OPERATOR,
+            "default",
+            Method::POST,
+            route,
+            json!({"expires_at": NOW + 60}),
+        )
+        .await;
+    assert_eq!(retry.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(retry).await,
+        json!({
+            "type":"about:blank", "title":"Conflict", "status":409, "code":"already_issued"
+        })
+    );
+    let changed = f.api(OPERATOR, "default", Method::POST, route, json!({})).await;
+    assert_eq!(json_body(changed).await["code"], "idempotency_conflict");
+    let safe = f.get(OPERATOR, "default", "/api/v1/platform/collectors/20").await;
+    assert!(!body(safe).await.contains(token));
+}
+
+#[tokio::test]
+async fn monitor_placement_checks_live_capabilities_and_keeps_remote_tests_out_of_runtime() {
+    use status_page::collector_contract::{AgentConfiguration, ConfigRevision, ProtocolOffer};
+
+    let f = Fixture::new().await;
+    let grant = f
+        .collectors
+        .authorize(credential_digest("fixture-agent"), NOW)
+        .await
+        .unwrap();
+    let capabilities = ProtocolOffer::parse("1", "1.2.3", "http", "").unwrap().capabilities;
+    let revision = f
+        .store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT config_revision FROM location WHERE org_id = 1 AND id = 10",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(f
+        .collectors
+        .record_contact_with_capabilities(&grant, ConfigRevision(revision), NOW, &capabilities)
+        .await
+        .unwrap());
+
+    let route = "/api/v1/monitors";
+    for (location_id, kind, expected) in [
+        (
+            10,
+            json!({"type":"dns","spec":{"host":"example.org","record_type":"A","servers":"192.0.2.1"}}),
+            "location_unsupported_kind",
+        ),
+        (10, json!({"type":"push"}), "location_local_only"),
+        (20, json!({"type":"group"}), "location_local_only"),
+    ] {
+        let response = f
+            .api(
+                OWNER,
+                "default",
+                Method::POST,
+                route,
+                json!({"name":"Example","location_id":location_id,"kind":kind}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            json_body(response).await["errors"][0],
+            json!({"field":"location_id","code":expected})
+        );
+    }
+
+    let create =
+        |id| json!({"name":"Example","location_id":id,"kind":{"type":"http","spec":{"url":"https://example.org/"}}});
+    let foreign = f.api(OWNER, "default", Method::POST, route, create(11)).await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    let response = f.api(OWNER, "default", Method::POST, route, create(10)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let result = json_body(response).await;
+    assert_eq!(result["location_id"], 10);
+    let id = result["id"].as_i64().unwrap();
+    let remote = f
+        .api(
+            OWNER,
+            "default",
+            Method::POST,
+            &format!("{route}/{id}/test"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(remote.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json_body(remote).await["code"], "remote_test_unavailable");
+
+    let edit = f
+        .get(OWNER, "default", &format!("/app/o/default/monitors/{id}/edit"))
+        .await;
+    assert_eq!(edit.status(), StatusCode::OK);
+    let edit = body(edit).await;
+    assert!(edit.contains("value=\"10\" data-location-reason=\"\" selected"));
+    assert!(edit.contains("saved on the local collector"));
+    assert!(!edit.contains("monitor-test-form"));
+    let new = f
+        .get(OWNER, "default", "/app/o/default/monitors/new?kind=dns&location_id=10")
+        .await;
+    assert_eq!(new.status(), StatusCode::OK);
+    assert!(body(new)
+        .await
+        .contains("The collector does not support this probe type."));
+    let no_test_effect = f
+        .store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM audit_event WHERE org_id = 1 AND resource = 'monitor' AND action = 'tested'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )? == 0)
+        })
+        .await
+        .unwrap();
+    assert!(no_test_effect);
 }

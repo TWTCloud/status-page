@@ -1,0 +1,63 @@
+{% extends "admin/base.html" %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ shell.page.text("nav.collectors") }}</h1>
+    <p>{% if platform %}{{ shell.page.text("collectors.platform_intro") }}{% else %}{{ shell.page.text("collectors.intro") }}{% endif %}</p>
+  </div>
+  {% if can_create %}
+  <a class="btn primary" href="{{ base }}/new">{% if platform %}{{ shell.page.text("collectors.create_shared") }}{% else %}{{ shell.page.text("collectors.create_private") }}{% endif %}</a>
+  {% endif %}
+</header>
+<div class="stack-lg">
+<section class="panel" aria-labelledby="collector-list">
+  <div class="panel-head"><h2 id="collector-list">{{ shell.page.text("collectors.locations") }}</h2></div>
+  {% if rows.is_empty() %}
+  <p class="pad muted">{{ shell.page.text("collectors.empty") }}</p>
+  {% else %}
+  <div class="table-scroll">
+    <table class="data-table collector-table" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.collector") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.kind") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.state") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.contact") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("collectors.probes") }}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for row in rows %}
+        <tr role="row">
+          <td role="cell">{% if let Some(href) = row.href %}<a href="{{ href }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.kind") }}</span>{{ shell.page.text(row.kind) }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.state") }}</span>
+            {% if let Some(state) = row.state %}<span class="status {{ state.class() }}">{{ state.label(shell.page.locale) }}</span>{% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.contact") }}</span>
+            {% if let Some(contact) = row.contact %}<time datetime="{{ contact.iso }}">{{ contact.label }}</time>
+            {% else if row.href.is_some() %}<span class="muted">{{ shell.page.text("collectors.never") }}</span>
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.probes") }}</span>{{ row.assignments }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% if !events.is_empty() %}
+<section class="panel pad stack" aria-labelledby="collector-events">
+  <h2 id="collector-events">{{ shell.page.text("collectors.events") }}</h2>
+  <ul class="stack">
+    {% for event in events %}
+    <li><strong>{{ event.name }}</strong> · {{ shell.page.text(event.label) }}{% if let Some(count) = event.count %} · {{ count }}{% endif %}
+      {% if let Some(time) = event.time %} · <time datetime="{{ time.iso }}">{{ time.label }}</time>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+{% endblock %}

@@ -39,6 +39,7 @@ pub(super) fn routes() -> Router<AdminState> {
 struct Workspace<'a> {
     request: &'a OrgRequest,
     base: String,
+    collectors: String,
     locale: Locale,
     zone: Tz,
     can_manage: bool,
@@ -52,6 +53,7 @@ impl<'a> Workspace<'a> {
         Ok(Self {
             request,
             base: format!("/app/o/{}/monitors", actor.organisation().slug),
+            collectors: format!("/app/o/{}/collectors", actor.organisation().slug),
             locale: identity.locale,
             zone: identity.time_zone.parse().unwrap_or(chrono_tz::UTC),
             can_manage: actor.allows(Permission::ManageMonitors),
@@ -94,8 +96,11 @@ impl<'a> Workspace<'a> {
         }
     }
 
-    fn navigation(&self) -> [NavigationLink<'_>; 1] {
-        [NavigationLink { href: &self.base, label: self.text("nav.monitors"), current: true }]
+    fn navigation(&self) -> [NavigationLink<'_>; 2] {
+        [
+            NavigationLink { href: &self.base, label: self.text("nav.monitors"), current: true },
+            NavigationLink { href: &self.collectors, label: self.text("nav.collectors"), current: false },
+        ]
     }
 
     fn breadcrumbs<'b>(&'b self, title: &'b str) -> [NavigationLink<'b>; 2] {
@@ -269,6 +274,8 @@ struct ProbeView {
     name: String,
     description: String,
     location_target: String,
+    placement: String,
+    remote: bool,
     kind: String,
     status: String,
     class: &'static str,
@@ -288,6 +295,7 @@ impl ProbeView {
         ws: &Workspace<'_>, detail: repo::Detail, report: &repo::Report, options: DetailOptions,
     ) -> Result<Self, ApiProblem> {
         let monitor = detail.monitor;
+        let remote = !detail.placement.is_local();
         let kind = monitor.kind.name();
         let latest = detail.recent.first();
         let health = if monitor.active { latest.map_or(Health::Unknown, |row| row.status) } else { Health::Paused };
@@ -323,12 +331,14 @@ impl ProbeView {
             name: monitor.name,
             description: monitor.description.unwrap_or_default(),
             location_target,
+            placement: detail.placement.label(ws.locale).into(),
+            remote,
             kind: ws.label("type", kind),
             status: ws.label("status", health.code()),
             class: health.class(),
             href,
             active: monitor.active,
-            testable: !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group),
+            testable: !remote && !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group),
             last,
             recent: detail.recent.iter().rev().map(beat).collect(),
             events: detail.events.iter().map(beat).collect(),
@@ -588,6 +598,14 @@ struct ChoiceView {
     checked: bool,
 }
 
+struct LocationChoice {
+    id: i64,
+    label: String,
+    local: bool,
+    selected: bool,
+    reason: String,
+}
+
 #[derive(Template)]
 #[template(path = "admin/monitors/form.html")]
 struct EditForm<'a> {
@@ -595,6 +613,11 @@ struct EditForm<'a> {
     base: &'a str,
     action: String,
     test: Option<String>,
+    remote: bool,
+    remote_source: bool,
+    collectors: &'a str,
+    locations: Vec<LocationChoice>,
+    location_reason: String,
     title: &'a str,
     submit: &'a str,
     type_focus: bool,
@@ -641,6 +664,7 @@ async fn previous(state: &AdminState, ws: &Workspace<'_>, mode: FormMode) -> Res
 #[serde(default)]
 struct FormQuery {
     kind: Option<String>,
+    location_id: Option<i64>,
 }
 
 async fn initial_form(
@@ -648,22 +672,28 @@ async fn initial_form(
 ) -> Result<Response, ApiProblem> {
     let ws = Workspace::new(org)?;
     let data = previous(state, &ws, mode).await?;
-    let kind = uri.map(query::<FormQuery>).transpose()?.and_then(|query| query.kind);
+    let query = uri.map(query::<FormQuery>).transpose()?.unwrap_or_default();
     let mut data = data.map(|detail| (detail.monitor, detail.tags, detail.children));
     if let (FormMode::Clone(_), Some((source, _, children))) = (mode, &mut data) {
         *source = clone_configuration(source.clone());
         source.name = format!("{} · {}", source.name, ws.text("monitors.copy"));
         children.clear();
     }
-    let kind = match kind.as_deref().or_else(|| data.as_ref().map(|(monitor, _, _)| monitor.kind.name())) {
+    let kind = match query.kind.as_deref().or_else(|| data.as_ref().map(|(monitor, _, _)| monitor.kind.name())) {
         Some(code) => parse_kind(code)?,
         None => MonitorType::Http,
     };
-    let draft = match data {
+    let mut draft = match data {
         Some((monitor, tags, children)) => Draft::from_monitor(kind, Some(&monitor), &tags, children),
         None => Draft::from_monitor(kind, None, &[], Vec::new()),
     };
     let options = repo::form_options(&state.store, ws.actor().scope()).await?;
+    if let Some(id) = query.location_id.filter(|_| matches!(mode, FormMode::New)) {
+        if !options.placements.iter().any(|choice| choice.location.id == id) {
+            return Err(ApiProblem::not_found());
+        }
+        draft.set_location(id);
+    }
     render_form(&ws, mode, draft, options, Vec::new(), false)
 }
 
@@ -693,10 +723,24 @@ fn render_form(
     let variant = draft.kind.code();
     let http = matches!(draft.kind, MonitorType::Http | MonitorType::Keyword | MonitorType::JsonQuery);
     let is_new = !matches!(mode, FormMode::Edit(_));
+    let remote_source = !is_new && draft.source_location.is_some_and(|id| id != options.local);
     let test = match mode {
-        FormMode::Edit(id) if !matches!(draft.kind, MonitorType::Push | MonitorType::Group) => Some(format!("{}/test", ws.path(id))),
+        FormMode::Edit(id) if !remote_source && !matches!(draft.kind, MonitorType::Push | MonitorType::Group) => {
+            Some(format!("{}/test", ws.path(id)))
+        }
         _ => None,
     };
+    let selected = draft.location().unwrap_or(options.local);
+    let remote = selected != options.local || remote_source;
+    let locations = options.placements.into_iter().map(|choice| {
+        let local = choice.is_local();
+        let reason = choice.check(variant)?.map_or_else(String::new, |code| ws.label("placement", code));
+        Ok::<_, ApiProblem>(LocationChoice {
+            id: choice.location.id, label: choice.label(ws.locale).into(), local,
+            selected: choice.location.id == selected, reason,
+        })
+    }).collect::<Result<Vec<_>, _>>()?;
+    let location_reason = locations.iter().find(|choice| choice.selected).map_or_else(String::new, |c| c.reason.clone());
     let id = mode.id();
     let parents = options.monitors.iter().filter(|choice| Some(choice.id) != id && choice.group).map(|choice| {
         ChoiceView { value: choice.id, label: choice.label.clone(), checked: draft.value("parent") == choice.id.to_string() }
@@ -721,7 +765,7 @@ fn render_form(
         shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &breadcrumbs),
         base: &ws.base,
         action: mode.path(ws),
-        test,
+        test, remote, remote_source, collectors: &ws.collectors, locations, location_reason,
         title,
         submit: if is_new { ws.text("monitors.create") } else { ws.text("monitors.save") },
         type_focus, kinds: kinds(ws), parents, children, channels, draft, errors, variant, http,
@@ -763,6 +807,9 @@ async fn save(
     };
     draft.overlay(&form, choosing_type);
     if choosing_type {
+        if matches!(kind, MonitorType::Push | MonitorType::Group) {
+            draft.set_location(options.local);
+        }
         return render_form(&ws, mode, draft, options, Vec::new(), true);
     }
     let input = match form::input(&form, previous.as_ref().map(|detail| &detail.monitor), options.local) {
@@ -774,7 +821,15 @@ async fn save(
     };
     match command(state, ws.actor(), Command::Save { id: mode.id(), input: Box::new(input) }, None).await {
         Ok(outcome) => Ok(Redirect::to(&ws.path(outcome.id.ok_or_else(ApiProblem::internal)?)).into_response()),
-        Err(problem) => render_form(&ws, mode, draft, options, error_fields(problem).await?, false),
+        Err(problem) => {
+            let fields = error_fields(problem).await?;
+            let options = if fields.iter().any(|field| field == "location_id") {
+                repo::form_options(&state.store, ws.actor().scope()).await?
+            } else {
+                options
+            };
+            render_form(&ws, mode, draft, options, fields, false)
+        }
     }
 }
 
@@ -854,6 +909,9 @@ async fn test_now(
         }
         Err(problem) if problem.status() == StatusCode::TOO_MANY_REQUESTS => {
             (problem.status(), ws.text("monitors.test.rate_limited").to_owned())
+        }
+        Err(problem) if problem.code() == "remote_test_unavailable" => {
+            (problem.status(), ws.text("monitors.test.remote").to_owned())
         }
         Err(error) => return Err(error),
     };

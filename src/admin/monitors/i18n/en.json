@@ -148,5 +148,14 @@
   "monitors.type.push": "Push",
   "monitors.uptime": "Uptime",
   "monitors.view_buckets": "View each interval",
-  "monitors.view_table": "View measurements as a table"
+  "monitors.view_table": "View measurements as a table",
+  "monitors.placement.help": "Each monitor runs in one location.",
+  "monitors.placement.collectors": "View collectors",
+  "monitors.placement.location_local_only": "Push monitors and groups require the local collector.",
+  "monitors.placement.location_policy": "This location does not allow this probe type or transport.",
+  "monitors.placement.location_unsupported_kind": "The collector does not support this probe type.",
+  "monitors.placement.location_unsupported_transport": "The collector does not support this transport.",
+  "monitors.placement.location_invalid_configuration": "The collector cannot run this configuration.",
+  "monitors.placement.location_suspended": "This collector is suspended.",
+  "monitors.test.remote": "Test now is available for monitors saved on the local collector."
 }
