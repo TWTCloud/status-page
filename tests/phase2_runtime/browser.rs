@@ -127,15 +127,30 @@ async fn browser_acceptance_en_fr() {
     browser.eval(&script).await;
     browser.key("Tab", 9).await;
     browser.until("document.activeElement.id === 'password'").await;
+    let button = browser
+        .eval("const rect = document.querySelector('form button[type=submit]').getBoundingClientRect(); return {x:rect.x + rect.width/2,y:rect.y + rect.height/2};")
+        .await;
     browser
         .cdp("Emulation.setScriptExecutionDisabled", json!({"value":true}))
         .await;
-    browser.key("Enter", 13).await;
-    // The native submission must succeed with JavaScript disabled.
+    for event in ["mousePressed", "mouseReleased"] {
+        browser
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type":event,"x":button["x"],"y":button["y"],"button":"left","clickCount":1}),
+            )
+            .await;
+    }
+    let chooser = format!("{origin}/app/organisations");
+    eventually(async || {
+        let history = browser.cdp("Page.getNavigationHistory", json!({})).await;
+        let current = history["currentIndex"].as_u64().unwrap() as usize;
+        history["entries"][current]["url"] == chooser
+    })
+    .await;
     browser
         .cdp("Emulation.setScriptExecutionDisabled", json!({"value":false}))
         .await;
-    browser.until("location.pathname === '/app/organisations'").await;
     browser.visit(&format!("{origin}/app/o/default/monitors")).await;
     browser.until("document.documentElement.lang === 'en' && document.querySelector('#monitor-dashboard')?.textContent.includes('Example heartbeat')").await;
     screenshot(&browser, "sondes-1280.png").await;
