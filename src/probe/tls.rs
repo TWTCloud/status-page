@@ -33,7 +33,7 @@ pub fn info_from_der(der: &[u8]) -> Option<TlsInfo> {
     })
 }
 
-pub(super) fn client_config(ignore_tls: bool) -> ClientConfig {
+pub(crate) fn client_config(ignore_tls: bool) -> ClientConfig {
     let provider = crypto::aws_lc_rs::default_provider();
     let algorithms = provider.signature_verification_algorithms;
     let builder = ClientConfig::builder_with_provider(provider.into())

@@ -2135,6 +2135,7 @@ dependencies = [
  "futures-util",
  "hickory-resolver",
  "http",
+ "httpdate",
  "ipnet",
  "jsonschema",
  "libc",

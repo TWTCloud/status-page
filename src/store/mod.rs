@@ -13,10 +13,12 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 pub(crate) mod configuration;
 mod engine;
 pub(crate) mod monitors;
+mod outbox;
 pub mod pages;
 mod push;
 
 pub use engine::{EngineSettings, OutboxEvent, StoreSink};
+pub(crate) use outbox::PendingDelivery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgScope {
