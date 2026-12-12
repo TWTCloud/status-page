@@ -91,6 +91,11 @@ impl Runtime {
         &self.identity
     }
 
+    pub fn with_shutdown(mut self, stop: watch::Receiver<bool>) -> Self {
+        self.admin.set_shutdown(stop);
+        self
+    }
+
     pub fn registry(&self) -> &Arc<Registry<StoreSink>> {
         &self.registry
     }

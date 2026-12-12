@@ -125,8 +125,10 @@ fn methods(set: &'static [(&'static str, &'static [&'static str])]) -> impl Iter
 
 #[tokio::test]
 async fn every_route_enforces_scope_and_permission() {
+    use futures_util::StreamExt as _;
     let fixture = Fixture::new(Value::Null).await;
-    let app = fixture.runtime().await.router();
+    let (stop, requested) = tokio::sync::watch::channel(false);
+    let app = fixture.runtime().await.with_shutdown(requested).router();
     let owner = fixture.session(Role::Owner).await;
     let viewer = fixture.session(Role::Viewer).await;
     let editor = fixture.session(Role::Editor).await;
@@ -232,6 +234,16 @@ async fn every_route_enforces_scope_and_permission() {
     )
     .await;
     assert_eq!(stream.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut stream = stream.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .unwrap();
+    assert!(first.unwrap().unwrap().starts_with(b"event: monitors"));
+    stop.send_replace(true);
+    assert!(tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

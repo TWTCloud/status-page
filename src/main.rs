@@ -148,11 +148,13 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                 .map_err(|_| Error::Code("cannot bind listener"))?;
             status_page::probe::ping::warn_if_icmp_not_permitted();
             let key = engine_key(&store, &settings.secret_key_file).await?;
-            let runtime = Runtime::new(store, key, &settings, smtp).await?;
+            let (stop_worker, requested) = watch::channel(false);
+            let runtime = Runtime::new(store, key, &settings, smtp)
+                .await?
+                .with_shutdown(requested.clone());
             runtime.start_checks().await?;
             let registry = runtime.registry().clone();
             let app = runtime.router();
-            let (stop_worker, requested) = watch::channel(false);
             let workers = tokio::spawn(runtime.run_workers(requested));
             let signal_worker = stop_worker.clone();
             tracing::info!("server started");
