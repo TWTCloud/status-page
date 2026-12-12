@@ -1024,6 +1024,18 @@ pub trait AgentConfiguration: Send + Sync {
     /// in the writer. Return false if the release cursor is obsolete so C3
     /// reads again before returning the response.
     async fn record_contact(&self, grant: &AgentGrant, revision: ConfigRevision, now: i64) -> ProtocolResult<bool>;
+
+    /// Record the version advertised on this poll together with its contact.
+    /// The default allows adapters that only track contact time.
+    async fn record_contact_with_capabilities(
+        &self,
+        grant: &AgentGrant,
+        revision: ConfigRevision,
+        now: i64,
+        _capabilities: &Capabilities,
+    ) -> ProtocolResult<bool> {
+        self.record_contact(grant, revision, now).await
+    }
 }
 
 #[async_trait]
