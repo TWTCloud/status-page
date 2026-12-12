@@ -1,0 +1,799 @@
+import { strings } from "./i18n.js";
+
+const view = document.querySelector("#view");
+const loading = document.querySelector("#loading");
+const screenTitle = document.querySelector("#screen-title");
+const headingRow = document.querySelector("#heading-row");
+const historyControls = document.querySelector("#history-controls");
+const publicId = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const snapshotLifetime = 24 * 60 * 60 * 1000;
+
+const route = pageRoute(location.pathname);
+const path = (endpoint = "") => route.scope + "/" + endpoint;
+const archiveFilter = readArchiveFilter(new URLSearchParams(location.search));
+let copy, formats;
+let activeChart;
+let expiresAt = 0;
+let expiryTimer;
+
+const componentStates = {
+  operational: ["ok", "check"],
+  degraded_performance: ["warn", "pulse"],
+  partial_outage: ["partial", "minus"],
+  major_outage: ["outage", "cross"],
+  under_maintenance: ["info", "clock"],
+  unknown: ["unknown", "question"],
+};
+const eventStates = {
+  investigating: ["info", "search"],
+  identified: ["warn", "target"],
+  monitoring: ["info", "pulse"],
+  resolved: ["ok", "check"],
+  scheduled: ["info", "clock"],
+  in_progress: ["info", "clock"],
+  verifying: ["info", "search"],
+  completed: ["ok", "check"],
+};
+const indicators = {
+  none: "operational",
+  minor: "degraded_performance",
+  major: "partial_outage",
+  critical: "major_outage",
+  maintenance: "under_maintenance",
+  unknown: "unknown",
+};
+
+const circle = "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z";
+const paths = {
+  check: circle + " M6.5 10 9 12.5l4.8-5",
+  pulse: circle + " M5.5 10.5h2.3l1.5-3 2 5 1.2-2h2",
+  minus: circle + " M6.5 10h7",
+  cross: circle + " M7.5 7.5l5 5m0-5-5 5",
+  clock: circle + " M10 6v4.3l2.7 1.6",
+  question: circle + " M8 7.5a2 2 0 1 1 3.2 1.7c-.8.6-1.2 1.2-1.2 2m0 2.7h.01",
+  info: circle + " M10 9v4.6m0-7.2h.01",
+  search: "M13.5 8.5a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1.5 3.5 4 4",
+  target: circle + " M12.7 10a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0Z",
+  chevron: "m5.5 8 4.5 4.5L14.5 8",
+  back: "m11 5-5 5 5 5m-5-5h10",
+};
+
+function pageRoute(pathname) {
+  const scope = pathname.match(/^\/p\/[a-z0-9][a-z0-9-]{0,62}(?=\/|$)/)?.[0] ?? "";
+  const relative = pathname.slice(scope.length).replace(/\/$/, "");
+  if (!relative) return { scope, screen: "summary" };
+  if (relative === "/history") return { scope, screen: "archive" };
+  const id = relative.match(/^\/incidents\/([^/]+)$/)?.[1];
+  if (id && publicId.test(id)) return { scope, screen: "detail", id };
+  return { scope, screen: "missing" };
+}
+
+function node(tag, className = "", content) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (content !== undefined) element.textContent = content;
+  return element;
+}
+
+function icon(name) {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const stroke = document.createElementNS(namespace, "path");
+  stroke.setAttribute("d", paths[name]);
+  svg.append(stroke);
+  return svg;
+}
+
+function useLanguage(locale) {
+  document.documentElement.lang = locale;
+  copy = strings[locale];
+  const date = (options) => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+  formats = {
+    dateTime: date({ dateStyle: "medium", timeStyle: "short" }),
+    fullDate: date({ dateStyle: "long" }),
+    shortDate: date({ day: "numeric", month: "short" }),
+    yearDate: date({ day: "numeric", month: "short", year: "numeric" }),
+    clock: date({ timeStyle: "short" }),
+    percent: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }),
+  };
+  document.querySelectorAll("[data-copy]").forEach((el) => { el.textContent = copy[el.dataset.copy]; });
+  document.querySelectorAll("[data-label]").forEach((el) => el.setAttribute("aria-label", copy[el.dataset.label]));
+  const archive = route.screen === "archive";
+  const detail = route.screen === "detail";
+  screenTitle.textContent = archive ? copy.archiveTitle : detail ? copy.detailTitle : copy.statusTitle;
+  screenTitle.classList.toggle("sr-only", !archive);
+  headingRow.classList.toggle("heading-row", archive);
+  headingRow.hidden = false;
+  const screenLink = document.querySelector("#screen-link");
+  screenLink.textContent = archive ? copy.statusTitle : copy.history;
+  screenLink.href = archive ? path() : path("history");
+  const back = document.querySelector("#back-link");
+  back.hidden = !detail;
+  back.href = path("history");
+  back.replaceChildren(icon("back"), copy.archiveTitle);
+  for (const feed of document.querySelectorAll("[data-feed]")) {
+    feed.href = path(feed.dataset.feed + ".xml");
+    if (feed.localName === "link") feed.title = copy[feed.dataset.feed];
+  }
+}
+
+function sameOriginAsset(value) {
+  return typeof value === "string" && /^\/(?!\/)[a-zA-Z0-9._/-]+$/.test(value) ? value : null;
+}
+
+function safeHttpUrl(value) {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? null : url;
+  } catch {
+    return null;
+  }
+}
+
+function luminance(color) {
+  const channels = color.slice(1).match(/../g).map((hex) => {
+    const value = parseInt(hex, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function setAccent(color) {
+  const style = document.documentElement.style;
+  const valid = typeof color === "string" && /^#[a-f0-9]{6}$/i.test(color);
+  for (const [mode, backgrounds] of [
+    ["light", ["#ffffff", "#fafafa", "#f7f8f6"]],
+    ["dark", ["#18251e", "#161616", "#1e1e1e", "#262626"]],
+  ]) {
+    const property = "--page-accent-" + mode;
+    style.removeProperty(property);
+    if (!valid) continue;
+    const accent = luminance(color);
+    if (backgrounds.every((background) => {
+      const base = luminance(background);
+      return (Math.max(base, accent) + 0.05) / (Math.min(base, accent) + 0.05) >= 4.5;
+    })) style.setProperty(property, color);
+  }
+}
+
+function applyPage(page) {
+  const name = page?.name ?? copy.statusTitle;
+  document.title = page ? screenTitle.textContent + " · " + name : screenTitle.textContent;
+  document.querySelector("[data-brand]").textContent = name;
+  document.querySelector("[data-public-host]").textContent = safeHttpUrl(page?.url)?.host ?? location.host;
+  document.querySelector('meta[name="description"]').content = page?.description ?? "";
+
+  const mark = document.querySelector(".brand-mark");
+  const initials = [...name.trim()][0]?.toLocaleUpperCase(document.documentElement.lang) ?? "";
+  mark.textContent = initials;
+  const logo = sameOriginAsset(page?.logo_url);
+  if (logo) {
+    const image = node("img");
+    image.alt = "";
+    image.addEventListener("error", () => { if (image.parentNode === mark) mark.textContent = initials; });
+    image.src = logo;
+    mark.replaceChildren(image);
+  }
+  document.querySelector('link[rel="icon"]')?.remove();
+  const favicon = sameOriginAsset(page?.favicon_url);
+  if (favicon) {
+    const link = node("link");
+    link.rel = "icon";
+    link.href = favicon;
+    document.head.append(link);
+  }
+  setAccent(page?.accent_color);
+
+  const links = document.querySelector(".footer-links");
+  links.replaceChildren();
+  for (const link of page?.footer_links ?? []) {
+    const href = safeHttpUrl(link.url);
+    if (!href) continue;
+    const anchor = node("a", "", link.label);
+    anchor.href = href.href;
+    anchor.rel = "noreferrer";
+    links.append(anchor);
+  }
+  links.hidden = !links.childElementCount;
+}
+
+function timestamp(value, formatter = formats.dateTime) {
+  const time = node("time", "", formatter.format(new Date(value)) + "\u00a0UTC");
+  time.dateTime = value;
+  return time;
+}
+
+function dateLabel(value, formatter = formats.yearDate) {
+  const time = node("time", "", formatter.format(new Date(value)));
+  time.dateTime = value;
+  return time;
+}
+
+function percent(value) {
+  return formats.percent.format(value / 100);
+}
+
+function banner(status, updatedAt) {
+  const [tone, symbol] = componentStates[indicators[status.indicator]] ?? componentStates.unknown;
+  const box = node("div", "card status-banner");
+  box.dataset.tone = tone;
+  const message = node("p", "status-line");
+  message.append(icon(symbol), node("span", "", status.description));
+  box.append(message);
+  if (updatedAt) {
+    const meta = node("p", "meta");
+    meta.append(copy.updatedAt + " ", timestamp(updatedAt));
+    box.append(meta);
+  }
+  return box;
+}
+
+function eventLink(event) {
+  if (typeof event.id !== "string" || !publicId.test(event.id)) return node("span", "", event.name);
+  const anchor = node("a", "", event.name);
+  anchor.href = path("incidents/" + event.id);
+  return anchor;
+}
+
+function eventWhen(event) {
+  const when = node("span");
+  if (!event.scheduled_for) {
+    when.append(timestamp(event.created_at));
+  } else if (event.scheduled_for.slice(0, 10) === event.scheduled_until.slice(0, 10)) {
+    when.append(
+      dateLabel(event.scheduled_for.slice(0, 10)),
+      copy.timeOn, timestamp(event.scheduled_for, formats.clock), copy.until, timestamp(event.scheduled_until, formats.clock),
+    );
+  } else {
+    when.append(copy.from + " ", timestamp(event.scheduled_for), " " + copy.to.toLowerCase() + " ", timestamp(event.scheduled_until));
+  }
+  return when;
+}
+
+function eventTag(status) {
+  const [tone, symbol] = eventStates[status];
+  const tag = node("span", "event-tag");
+  tag.dataset.tone = tone;
+  tag.append(icon(symbol), node("span", "", copy.event[status]));
+  return tag;
+}
+
+function eventTimeline(event, isDetail) {
+  const sequence = node("div", "event-timeline");
+  if (isDetail) sequence.append(node("h2", "", copy.timeline));
+  const list = node("ol", "timeline");
+  list.setAttribute("role", "list");
+  list.setAttribute("aria-label", copy.updateOrder);
+  for (const update of event.incident_updates) {
+    const [tone, symbol] = eventStates[update.status];
+    const marker = node("span", "timeline-marker");
+    marker.dataset.tone = tone;
+    marker.setAttribute("aria-hidden", "true");
+    marker.append(icon(symbol));
+    const time = timestamp(update.display_at);
+    time.className = "meta";
+    const step = node("li", "timeline-step");
+    step.append(marker, node(isDetail ? "h3" : "h4", "", copy.event[update.status]), time, node("p", "", update.body));
+    list.append(step);
+  }
+  sequence.append(list);
+  return sequence;
+}
+
+function eventCard(event, mode) {
+  const isDetail = mode === "detail";
+  const card = node("article", mode === "summary" ? "card event-card" : "card event-card timeline-card");
+  const heading = node("header", "event-heading");
+  const headerText = node("div");
+  const title = node(isDetail ? "h1" : "h3");
+  if (isDetail) title.textContent = event.name;
+  else title.append(eventLink(event));
+  const when = node("p", "meta event-meta");
+  when.append(eventWhen(event));
+  if (isDetail) when.append(node("span", "", copy.impact[event.impact]));
+  headerText.append(title, when);
+  if (event.components.length) {
+    const affected = node("p", "meta affected");
+    const names = event.components.map((component) => isDetail
+      ? component.name + " (" + copy.component[component.status] + ")"
+      : component.name);
+    affected.append(node("strong", "", copy.affected), node("span", "", " · " + names.join(", ")));
+    headerText.append(affected);
+  }
+  heading.append(headerText, eventTag(event.status));
+  card.append(heading);
+  if (mode === "summary") {
+    card.append(node("p", "event-excerpt", event.incident_updates[0].body));
+  } else {
+    card.append(eventTimeline(event, isDetail));
+  }
+  return card;
+}
+
+function activeSection(title, events) {
+  const section = node("section", "page-section");
+  const cards = node("div", "events");
+  for (const event of events) cards.append(eventCard(event, "summary"));
+  section.append(node("h2", "", title), cards);
+  return section;
+}
+
+function chart(service, series) {
+  const scrubber = node("div", "scrubber");
+  const bars = node("div", "daily-bars");
+  bars.setAttribute("aria-hidden", "true");
+  const days = series.days.map((day) => {
+    const bar = node("span", "day-bar");
+    bar.dataset.tone = componentStates[day.status][0];
+    return bar;
+  });
+  bars.append(...days);
+
+  const control = node("input", "day-input");
+  control.type = "range";
+  control.min = "0";
+  control.max = String(days.length - 1);
+  control.setAttribute("aria-label", copy.dailyAvailability + " · " + service.name);
+
+  const tooltip = node("div", "day-tooltip");
+  tooltip.hidden = true;
+  tooltip.setAttribute("aria-hidden", "true");
+  let activeBar;
+  let mouseInside = false;
+  const current = { element: scrubber, dismiss };
+
+  function dismiss() {
+    activeBar?.classList.remove("is-selected");
+    tooltip.hidden = true;
+    if (activeChart === current) activeChart = undefined;
+  }
+
+  function select(index, show) {
+    const day = series.days[index];
+    const date = formats.fullDate.format(new Date(day.date));
+    const tone = componentStates[day.status][0];
+    const state = copy.component[day.status];
+    const uptime = day.uptime_percent == null ? copy.unknownAvailability : copy.measuredAvailability(percent(day.uptime_percent));
+    const downtime = copy.downtime + " · " + (day.downtime_minutes == null ? copy.unknownDuration : day.downtime_minutes + " min");
+    const incidents = day.incidents.map((incident) => incident.name).join(", ") || copy.noEvents;
+    control.value = String(index);
+    control.setAttribute("aria-valuetext", [date, state, uptime, downtime, incidents].join(". "));
+    if (!show) return;
+
+    activeChart?.dismiss();
+    activeChart = current;
+    activeBar = days[index];
+    activeBar.classList.add("is-selected");
+    tooltip.hidden = false;
+    tooltip.dataset.tone = tone;
+    tooltip.style.setProperty("--bar-position", 100 * (index + 0.5) / days.length + "%");
+    tooltip.replaceChildren(
+      node("strong", "", date),
+      node("span", "day-state", state),
+      node("span", "", uptime + " · " + downtime),
+      node("span", "", incidents),
+    );
+  }
+
+  function selectAtPointer(event) {
+    const rect = bars.getBoundingClientRect();
+    const relative = Math.floor((event.clientX - rect.left) / rect.width * days.length);
+    select(Math.max(0, Math.min(relative, days.length - 1)), true);
+  }
+
+  const showSelected = () => select(control.valueAsNumber, true);
+  control.addEventListener("input", showSelected);
+  control.addEventListener("focus", showSelected);
+  control.addEventListener("blur", () => { if (!mouseInside) dismiss(); });
+  control.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") {
+      mouseInside = true;
+      selectAtPointer(event);
+    }
+  });
+  control.addEventListener("pointerup", selectAtPointer);
+  control.addEventListener("pointercancel", dismiss);
+  scrubber.addEventListener("pointerleave", (event) => {
+    if (event.pointerType !== "mouse") return;
+    mouseInside = false;
+    if (!control.matches(":focus-visible")) dismiss();
+  });
+  select(days.length - 1, false);
+  scrubber.append(bars, control, tooltip);
+  return scrubber;
+}
+
+function stateLabel(component) {
+  const label = copy.component[component.status];
+  return component.data_delayed ? label + " · " + copy.delayed : label;
+}
+
+function componentRow(component, series) {
+  const [tone, symbol] = componentStates[component.status];
+  const status = stateLabel(component);
+  const row = node("article", "component-row");
+  row.dataset.component = component.id;
+  const heading = node("div", "component-heading");
+  const name = node("div", "component-label");
+  name.dataset.tone = tone;
+  const title = node("h3", "", component.name);
+  title.append(node("span", "sr-only", " · " + status));
+
+  const info = node("details", "component-info");
+  info.name = "component-information";
+  const trigger = node("summary");
+  trigger.append(icon("info"), node("span", "sr-only", copy.details(component.name)));
+  const popover = node("div", "component-popover");
+  popover.append(node("strong", "", status));
+  if (component.description) popover.append(node("p", "", component.description));
+  info.append(trigger, popover);
+  info.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") info.open = false;
+  });
+  name.append(icon(symbol), title, info);
+  const availability = series?.uptime_percent == null ? copy.unknownAvailability : copy.availability(percent(series.uptime_percent));
+  heading.append(name, node("p", "availability", availability));
+  row.append(heading);
+  if (series) row.append(chart(component, series));
+  return row;
+}
+
+function systemPanel(summary, history) {
+  const section = node("section", "system-panel");
+  section.setAttribute("aria-labelledby", "system-title");
+  const panel = node("div", "card");
+  const header = node("div", "system-heading");
+  const heading = node("h2", "", copy.system);
+  heading.id = "system-title";
+  header.append(heading);
+  const seriesById = new Map((history?.components ?? []).map((series) => [series.id, series]));
+  const historyDays = history?.components[0]?.days;
+  if (historyDays) {
+    const from = historyDays[0].date;
+    const to = historyDays.at(-1).date;
+    const date = node("p", "period");
+    date.append(
+      node("span", "sr-only", copy.utcPeriod + " · "),
+      dateLabel(from, from.slice(0, 4) === to.slice(0, 4) ? formats.shortDate : formats.yearDate),
+      " – ", dateLabel(to),
+    );
+    header.append(date);
+  } else if (summary.components.some((component) => !component.group)) {
+    header.append(node("p", "meta history-unavailable", copy.historyUnavailable));
+  }
+  panel.append(header);
+
+  const components = [...summary.components].sort((a, b) => a.position - b.position);
+  const members = new Map();
+  for (const component of components) {
+    if (!members.has(component.group_id)) members.set(component.group_id, []);
+    members.get(component.group_id).push(component);
+  }
+  for (const entry of members.get(null) ?? []) {
+    if (!entry.group) {
+      panel.append(componentRow(entry, seriesById.get(entry.id)));
+      continue;
+    }
+    const children = members.get(entry.id) ?? [];
+    const group = node("details", "component-group");
+    group.open = true;
+    const label = node("summary");
+    const [tone, symbol] = componentStates[entry.status];
+    const state = node("span", "meta group-state");
+    state.dataset.tone = tone;
+    state.append(icon(symbol), stateLabel(entry));
+    label.append(node("strong", "", entry.name), icon("chevron"), node("span", "meta", copy.componentCount(children.length)), state);
+    group.append(label);
+    if (entry.description) group.append(node("p", "meta group-description", entry.description));
+    for (const child of children) group.append(componentRow(child, seriesById.get(child.id)));
+    panel.append(group);
+  }
+
+  section.append(panel);
+  if (historyDays) {
+    const legend = node("ul", "legend");
+    legend.setAttribute("role", "list");
+    legend.setAttribute("aria-label", copy.legend);
+    for (const [status, [tone]] of Object.entries(componentStates)) {
+      const entry = node("li");
+      entry.dataset.tone = tone;
+      const bar = node("i");
+      bar.setAttribute("aria-hidden", "true");
+      entry.append(bar, copy.component[status]);
+      legend.append(entry);
+    }
+    section.append(legend);
+  }
+  return section;
+}
+
+function showSummary(summary, history, frozen) {
+  view.append(banner(summary.status, frozen ? null : summary.page.updated_at));
+  if (summary.incidents.length) view.append(activeSection(copy.activeIncidents, summary.incidents));
+  if (summary.scheduled_maintenances.length) {
+    view.append(activeSection(copy.upcomingMaintenance, summary.scheduled_maintenances));
+  }
+  view.append(systemPanel(summary, history));
+}
+
+function calendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : "";
+}
+
+function readArchiveFilter(params) {
+  const month = params.get("month") ?? "";
+  const from = calendarDate(params.get("from"));
+  const to = calendarDate(params.get("to"));
+  return {
+    month: /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : monthOfRange(from, to),
+    cursor: params.get("cursor") ?? "",
+    from,
+    to,
+  };
+}
+
+function monthOfRange(from, to) {
+  return from && to && from.slice(0, 7) === to.slice(0, 7) ? from.slice(0, 7) : "";
+}
+
+function withQuery(endpoint, params) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  return query.size ? endpoint + "?" + query : endpoint;
+}
+
+function archiveUrl(filter) {
+  return withQuery(path("history"), filter);
+}
+
+function dateField(name, text, value) {
+  const label = node("label", "", text);
+  const input = node("input");
+  input.type = "date";
+  input.name = name;
+  input.value = value;
+  label.append(input);
+  return { label, input };
+}
+
+function buildDateFilter({ from, to }) {
+  const form = node("form", "history-filter");
+  form.setAttribute("aria-label", copy.dateFilter);
+  const start = dateField("from", copy.from, from);
+  const end = dateField("to", copy.to, to);
+  const apply = node("button", "button button-outline", copy.applyFilter);
+  apply.type = "submit";
+  form.append(start.label, end.label, apply);
+  form.addEventListener("input", () => end.input.setCustomValidity(""));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const from = start.input.value;
+    const to = end.input.value;
+    if (from && to && from > to) {
+      end.input.setCustomValidity(copy.invalidRange);
+      end.input.reportValidity();
+      return;
+    }
+    location.assign(archiveUrl({ month: monthOfRange(from, to), from, to }));
+  });
+  historyControls.replaceChildren(form);
+  historyControls.hidden = false;
+}
+
+function eventDate(event) {
+  return event.scheduled_for ?? event.created_at;
+}
+
+function archive(list) {
+  const byDay = new Map();
+  const events = [...list.incidents, ...list.scheduled_maintenances]
+    .sort((a, b) => Date.parse(eventDate(b)) - Date.parse(eventDate(a)));
+  const { from, to, cursor } = archiveFilter;
+  for (const event of events) {
+    const day = eventDate(event).slice(0, 10);
+    if ((from && day < from) || (to && day > to)) continue;
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(event);
+  }
+
+  buildDateFilter(archiveFilter);
+  for (const [day, entries] of byDay) {
+    const section = node("section", "day-group");
+    const heading = node("h2", "day-heading");
+    heading.append(dateLabel(day));
+    const cards = node("div", "events");
+    for (const event of entries) cards.append(eventCard(event, "archive"));
+    section.append(heading, cards);
+    view.append(section);
+  }
+  if (!byDay.size) {
+    const message = from && to && from > to ? copy.invalidRange : list.next_cursor || cursor ? copy.emptyPage : copy.emptyPeriod;
+    const feedback = node("p", "card message", message);
+    feedback.setAttribute("role", "status");
+    view.append(feedback);
+  }
+  if (cursor || list.next_cursor) {
+    const pager = node("nav", "archive-pager");
+    pager.setAttribute("aria-label", copy.pagination);
+    if (cursor) {
+      const first = node("a", "button button-outline", copy.firstPage);
+      first.href = archiveUrl({ ...archiveFilter, cursor: "" });
+      pager.append(first);
+    }
+    if (list.next_cursor) {
+      const next = node("a", "button button-outline archive-next", copy.nextPage);
+      next.href = archiveUrl({ ...archiveFilter, cursor: list.next_cursor });
+      pager.append(next);
+    }
+    view.append(pager);
+  }
+}
+
+class OriginUnavailable extends Error {}
+
+async function readJson(url, cache = "default") {
+  const signal = AbortSignal.timeout(8000);
+  let response;
+  try {
+    response = await fetch(url, {
+      cache, credentials: "omit", mode: "same-origin", redirect: "manual", signal,
+    });
+  } catch {
+    throw new OriginUnavailable();
+  }
+  if (response.status >= 500) throw new OriginUnavailable();
+  if (!response.ok) throw new Error("Public data request failed");
+  try {
+    return await response.json();
+  } catch (error) {
+    if (signal.aborted || error instanceof TypeError) throw new OriginUnavailable();
+    throw error;
+  }
+}
+
+function usableHistory(history, pageId) {
+  if (history?.page?.id !== pageId || !Array.isArray(history.components)) return null;
+  const components = history.components.filter((series) =>
+    series?.days?.length === 90 && Array.isArray(series.days) && series.days.every((day) =>
+      day && calendarDate(day.date) && Object.hasOwn(componentStates, day.status) && Array.isArray(day.incidents),
+    ),
+  );
+  return { components };
+}
+
+async function livePage(endpoint) {
+  const history = route.screen === "summary" ? readJson(path("history.json")).catch(() => null) : null;
+  const data = await readJson(path(endpoint));
+  return { data, history: await history };
+}
+
+async function loadPage(endpoint) {
+  try {
+    return await livePage(endpoint);
+  } catch (error) {
+    if (!(error instanceof OriginUnavailable)) throw error;
+  }
+
+  // The gateway serves immutable documents behind a revocable manifest.
+  const manifest = await readJson(path("snapshot/manifest.json"), "no-store");
+  const captured = Date.parse(manifest.generated_at);
+  const deadline = Math.min(captured + snapshotLifetime, Date.parse(manifest.expires_at));
+  if (typeof manifest.generation !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(manifest.generation) ||
+      !Number.isFinite(deadline) || Date.now() < captured || Date.now() >= deadline) {
+    throw new Error("Frozen public data is unavailable");
+  }
+  const base = path("snapshot/" + manifest.generation + "/");
+  const [data, history] = await Promise.all([
+    readJson(base + endpoint, "no-store"),
+    route.screen === "summary" ? readJson(base + "history.json", "no-store") : null,
+  ]);
+  if (Date.now() >= deadline || (history && history.page.id !== data.page.id)) {
+    throw new Error("Frozen public data is unavailable");
+  }
+  return { data, history, frozen: { capturedAt: manifest.generated_at, deadline } };
+}
+
+function unavailable() {
+  activeChart?.dismiss();
+  applyPage(null);
+  screenTitle.hidden = false;
+  historyControls.hidden = true;
+  const box = node("div", "card message unavailable");
+  const feedback = node("div");
+  feedback.setAttribute("role", "status");
+  feedback.append(node("h2", "", copy.unavailable), node("p", "", copy.failure));
+  const retry = node("button", "button button-outline", copy.retry);
+  retry.type = "button";
+  retry.addEventListener("click", () => {
+    document.querySelector("#main").focus({ preventScroll: true });
+    start();
+  });
+  box.append(feedback, retry);
+  view.replaceChildren(box);
+}
+
+function checkExpiry() {
+  clearTimeout(expiryTimer);
+  if (!expiresAt) return;
+  const remaining = expiresAt - Date.now();
+  if (remaining <= 0) {
+    expiresAt = 0;
+    unavailable();
+  } else {
+    expiryTimer = setTimeout(checkExpiry, Math.min(remaining, 60_000));
+  }
+}
+
+function frozenNotice(capturedAt) {
+  const notice = node("div", "frozen");
+  notice.setAttribute("role", "status");
+  const text = node("p");
+  text.append(node("strong", "", copy.frozen), " · " + copy.frozenAt + " ", timestamp(capturedAt));
+  notice.append(icon("clock"), text);
+  return notice;
+}
+
+async function start() {
+  expiresAt = 0;
+  checkExpiry();
+  const { screen } = route;
+  loading.textContent = copy.loading;
+  loading.hidden = false;
+  view.replaceChildren();
+  view.setAttribute("aria-busy", "true");
+  try {
+    let endpoint;
+    if (screen === "summary") endpoint = "summary.json";
+    else if (screen === "detail") endpoint = "incidents/" + route.id + ".json";
+    else if (screen === "archive") {
+      const { month, cursor } = archiveFilter;
+      endpoint = withQuery("incidents.json", { cursor, month });
+    } else throw new Error("Unknown public page path");
+
+    const { data, history, frozen } = await loadPage(endpoint);
+    useLanguage(data.page.locale === "fr" ? "fr" : "en");
+    applyPage(data.page);
+    const historyForPage = usableHistory(history, data.page.id);
+    if (frozen && screen === "summary" && !historyForPage) throw new Error("Missing frozen history");
+    if (frozen) view.append(frozenNotice(frozen.capturedAt));
+    if (screen === "summary") showSummary(data, historyForPage, frozen);
+    else if (screen === "archive") archive(data);
+    else {
+      screenTitle.hidden = true;
+      document.title = data.incident.name + " · " + data.page.name;
+      view.append(eventCard(data.incident, "detail"));
+    }
+    if (frozen) {
+      expiresAt = frozen.deadline;
+      checkExpiry();
+    }
+  } catch {
+    unavailable();
+  } finally {
+    loading.hidden = true;
+    view.setAttribute("aria-busy", "false");
+  }
+}
+
+document.querySelector("#home-link").href = path();
+document.querySelector("#subscribe-link").href = path() + "#subscriptions";
+document.querySelector("#subscriptions").hidden = route.screen !== "summary";
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") activeChart?.dismiss();
+});
+document.addEventListener("pointerdown", (event) => {
+  if (activeChart && !activeChart.element.contains(event.target)) activeChart.dismiss();
+});
+document.addEventListener("visibilitychange", checkExpiry);
+window.addEventListener("pageshow", checkExpiry);
+window.addEventListener("focus", checkExpiry);
+useLanguage(navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en");
+applyPage(null);
+start();
