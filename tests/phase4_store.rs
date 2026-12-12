@@ -148,7 +148,7 @@ async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
         .unwrap();
     drop(store);
     let store = Store::open(dir.path()).await.unwrap();
-    assert_eq!(Store::SCHEMA_VERSION, 8);
+    assert_eq!(Store::SCHEMA_VERSION, 9);
     store
         .read(|conn| {
             let push = conn.query_row(

@@ -1,0 +1,51 @@
+{% extends "admin/collectors/base.html" %}
+{% block content %}
+<a class="back" href="{{ base }}">{{ shell.page.text("collectors.back") }}</a>
+<header class="page-head"><h1>{{ shell.page.title }}</h1></header>
+<noscript><p class="callout">{{ shell.page.text("collectors.enable_script") }} <a href="{{ done }}">{{ shell.page.text("collectors.done") }}</a></p></noscript>
+<div class="columns pairing-columns" data-pairing-return="{{ done }}">
+  <div class="stack">
+    <section class="panel pad stack" aria-labelledby="pairing-token-heading">
+      <h2 id="pairing-token-heading">{{ shell.page.text("collectors.pairing_token") }}</h2>
+      <p class="callout">{{ shell.page.text("collectors.one_view") }}</p>
+      <template data-pairing-secret><code id="pairing-token">{{ token }}</code></template>
+      <div class="cluster spread"><span data-pairing-target></span>
+        <button type="button" class="btn compact" data-collector-copy="pairing-token" hidden>{{ shell.page.text("collectors.copy_token") }}</button>
+      </div>
+      <p class="small muted">{{ shell.page.text("collectors.token_file_help") }}</p>
+    </section>
+    <section class="panel pad stack" aria-labelledby="pairing-wait-heading">
+      <h2 id="pairing-wait-heading">{{ shell.page.text("collectors.first_contact") }}</h2>
+      <p>{{ shell.page.text("collectors.first_contact_help") }}</p>
+      <div><a class="btn primary" href="{{ done }}">{{ shell.page.text("collectors.done") }}</a></div>
+    </section>
+  </div>
+  <section class="panel pad stack" data-copy-success="{{ shell.page.text("collectors.copied") }}" data-copy-failed="{{ shell.page.text("collectors.copy_failed") }}">
+    <h2>{{ shell.page.text("collectors.start_agent") }}</h2>
+    <p class="small muted">{{ shell.page.text("collectors.commands_help") }}</p>
+    <div>
+      <div class="cluster spread"><h3>{{ shell.page.text("collectors.binary") }}</h3>
+        <button type="button" class="btn compact" data-collector-copy="pairing-binary" aria-label="{{ shell.page.text("collectors.copy_binary") }}" hidden>{{ shell.page.text("collectors.copy") }}</button>
+      </div>
+      <pre class="command-sample"><code id="pairing-binary">status-page agent \
+  --server-url https://status.example.com \
+  --token-file ./agent-token \
+  --data-dir ./agent-data</code></pre>
+    </div>
+    <div>
+      <div class="cluster spread"><h3>Docker</h3>
+        <button type="button" class="btn compact" data-collector-copy="pairing-docker" aria-label="{{ shell.page.text("collectors.copy_docker") }}" hidden>{{ shell.page.text("collectors.copy") }}</button>
+      </div>
+      <pre class="command-sample"><code id="pairing-docker">docker run -d --restart unless-stopped \
+  --no-healthcheck --read-only \
+  -v "$PWD/agent-token:/run/secrets/agent-token:ro" \
+  -v agent-data:/var/lib/status-page \
+  example.com/status-page:VERSION agent \
+  --server-url https://status.example.com \
+  --token-file /run/secrets/agent-token \
+  --data-dir /var/lib/status-page</code></pre>
+    </div>
+    <p class="small" role="status" data-collector-copy-result></p>
+  </section>
+</div>
+{% endblock %}

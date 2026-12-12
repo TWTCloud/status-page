@@ -1,0 +1,36 @@
+{% extends "admin/collectors/base.html" %}
+{% block content %}
+<a class="back" href="{{ base }}">{{ shell.page.text("collectors.back") }}</a>
+<header class="page-head">
+  <div><h1>{{ shell.page.title }}</h1>
+    <p>{% if platform %}{{ shell.page.text("collectors.platform_intro") }}{% else %}{{ shell.page.text("collectors.create_intro") }}{% endif %}</p>
+  </div>
+</header>
+{% if invalid %}<p role="alert" class="callout">{{ shell.page.text("collectors.error.create") }}</p>{% endif %}
+<form class="panel pad stack content-narrow" method="post" action="{{ base }}/new" autocomplete="off">
+  {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+  <input type="hidden" name="request_key" value="{{ request_key }}">
+  <div class="field"><label for="collector-name">{{ shell.page.text("collectors.name") }}</label>
+    <input id="collector-name" name="name" type="text" required maxlength="120" value="{{ name }}">
+  </div>
+  {% if platform %}
+  <div class="field"><label for="collector-region">{{ shell.page.text("collectors.region") }}</label>
+    <input id="collector-region" name="region" type="text" required maxlength="120" value="{{ region }}">
+  </div>
+  {% endif %}
+  <div class="field">
+    <label for="collector-expiry">{{ shell.page.text("collectors.expiry") }}</label>
+    <input id="collector-expiry" name="expires_on" type="date" value="{{ expires_on }}" aria-describedby="expiry-help">
+    <small id="expiry-help">{{ shell.page.text("collectors.expiry_help") }}</small>
+  </div>
+  {% if !fresh %}
+  <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate">{{ shell.page.text("access.reauthenticate") }}</a></p>
+  {% else %}
+  <noscript><p class="callout">{{ shell.page.text("collectors.enable_script") }}</p></noscript>
+  {% endif %}
+  <div class="cluster form-actions">
+    <button type="submit" class="btn primary" disabled{% if fresh %} data-enable-pairing{% endif %}>{{ shell.page.text("collectors.create_and_pair") }}</button>
+    <a href="{{ base }}">{{ shell.page.text("collectors.cancel") }}</a>
+  </div>
+</form>
+{% endblock %}

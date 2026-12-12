@@ -542,3 +542,22 @@ details[open] > summary { margin-block-end: 10px; }
   .rail nav a[aria-current], .btn[aria-pressed="true"], .monitor-link[aria-current] { outline: 1px solid Highlight; }
   .dot, .status::before, .beat-strip span, .monitor-mini span { border: 1px solid CanvasText; }
 }
+
+/* Collectors */
+.collector-table th { text-align: start; }
+.pairing-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); }
+.command-sample {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: .8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#pairing-token { overflow-wrap: anywhere; }
+.collector-metrics dd { white-space: normal; }
+@media (max-width: 700px) {
+  .pairing-columns { grid-template-columns: minmax(0, 1fr); }
+}

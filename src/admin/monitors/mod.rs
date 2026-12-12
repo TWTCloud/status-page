@@ -62,7 +62,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         (Method::POST, "/api/v1/monitors/{id}/pause", "pauseMonitor", "Pause a monitor or group", 200),
         (Method::POST, "/api/v1/monitors/{id}/resume", "resumeMonitor", "Resume a monitor or group", 200),
         (Method::POST, "/api/v1/monitors/{id}/clone", "cloneMonitor", "Copy configuration into a paused monitor with empty credentials", 201),
-        (Method::POST, "/api/v1/monitors/{id}/test", "testMonitor", "Test a saved monitor at most once per 30 seconds and ten times per minute per organisation", 200),
+        (Method::POST, "/api/v1/monitors/{id}/test", "testMonitor", "Test a saved local monitor at most once per 30 seconds and ten times per minute per organisation", 200),
         (Method::GET, "/api/v1/monitors/{id}/heartbeats", "monitorHeartbeats", "List recent or important heartbeats", 200),
         (Method::GET, "/api/v1/monitors/{id}/stats", "monitorStatistics", "Get uptime and response time for a period", 200),
     ]
@@ -126,7 +126,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                         "spec": {"type": "object", "description": "Phase 1 settings for the selected type. HTTP credential strings are write-only. Submit a set marker to retain an existing value at the same origin."}
                     }},
                     "active": {"type": "boolean"},
-                    "location_id": {"type": "integer"},
+                    "location_id": {"type": "integer", "minimum": 1, "description": "One organisation-visible location from GET /api/v1/collectors. Push and group monitors require the built-in location."},
                     "interval": {"type": "integer"},
                     "retry_interval": {"type": "integer"},
                     "max_retries": {"type": "integer"},
@@ -148,6 +148,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             })),
             _ => None,
         };
+        if operation_id == "testMonitor" {
+            operation["responses"]["422"] = json!({"description": "Immediate testing is unavailable for remote, push and group monitors. Remote locations return code remote_test_unavailable."});
+        }
         if let Some(schema) = input {
             operation["requestBody"] = json!({
                 "required": true, "content": {"application/json": {"schema": schema}}
@@ -486,6 +489,9 @@ async fn run_test(
     let clock = state.clone();
     let still_authorised = actor.clone();
     write_once(&state.store, idempotency, state.now(), move |tx| {
+        if !repo::test_is_local(tx, scope, id)? {
+            return Err(ApiProblem::new(StatusCode::UNPROCESSABLE_ENTITY, "remote_test_unavailable"));
+        }
         let monitor = repo::test_candidate(tx, scope, &key, id)?;
         if matches!(monitor.kind, Kind::Push | Kind::Group) {
             return Err(invalid("kind").into());

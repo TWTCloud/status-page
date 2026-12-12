@@ -19,6 +19,9 @@
 {% macro flag(field) %}
 <label class="check"><input type="checkbox" name="{{ field }}"{% if draft.checked(field) %} checked{% endif %}> <span>{{ self.field_name(field) }}</span></label>
 {% endmacro %}
+{% macro location_option(location) %}
+<option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %}>{{ location.label }}</option>
+{% endmacro %}
 {% block content %}
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
 <header class="page-head"><h1>{{ title }}</h1></header>
@@ -28,7 +31,7 @@
   <ul>{% for field in errors %}<li>{{ self.field_name(field) }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
-<form id="monitor-form" class="stack" method="post" action="{{ action }}" data-monitor-form>
+<form id="monitor-form" class="stack" method="post" action="{{ action }}" data-monitor-form{% if remote_source %} data-remote-source{% endif %}>
   {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
   <input type="hidden" name="display_kind" value="{{ variant }}">
   <div class="columns">
@@ -46,7 +49,23 @@
             <div><button class="btn compact" type="submit" name="intent" value="choose_type" formnovalidate data-kind-submit>{{ shell.page.text("monitors.choose_type") }}</button></div>
           </div>
           <div class="field full"><label for="field-description">{{ self.field_name("description") }}</label><textarea id="field-description" name="description">{{ draft.value("description") }}</textarea></div>
-          <div class="field"><label for="field-location">{{ self.field_name("location_id") }}</label><select id="field-location"><option>{{ shell.page.text("monitors.local") }}</option></select></div>
+          <div class="field">
+            <label for="field-location">{{ self.field_name("location_id") }}</label>
+            <select id="field-location" name="location_id" data-location required
+              aria-describedby="location-help location-reason{% if self.invalid("location_id") && location_reason.is_empty() %} location_id-error{% endif %}"{% if self.invalid("location_id") %} aria-invalid="true"{% if self.focus("location_id") %} autofocus{% endif %}{% endif %}>
+              {% for location in locations %}{% if location.local %}{{ location_option(location) }}{% endif %}{% endfor %}
+              {% for (group, label) in [("shared", "monitors.placement.shared"), ("private", "monitors.placement.private")] %}
+                {% if self.has_locations(group) %}
+                  <optgroup label="{{ shell.page.text(label) }}">
+                    {% for location in locations %}{% if location.group == *group %}{{ location_option(location) }}{% endif %}{% endfor %}
+                  </optgroup>
+                {% endif %}
+              {% endfor %}
+            </select>
+            <small id="location-help">{{ shell.page.text("monitors.placement.help") }} <a href="{{ collectors }}">{{ shell.page.text("monitors.placement.collectors") }}</a></small>
+            <small id="location-reason" role="status" data-location-reason-output>{{ location_reason }}</small>
+            {% if location_reason.is_empty() %}{{ error("location_id") }}{% endif %}
+          </div>
           <div class="field">
             <label for="field-parent">{{ self.field_name("parent") }}</label>
             <select id="field-parent" name="parent"{{ invalid("parent") }}>
@@ -191,12 +210,15 @@
     </div>
   </div>
   <div class="cluster form-actions">
-    <button class="btn primary" type="submit" name="intent" value="save">{{ submit }}</button>
-    {% if test.is_some() %}
-    <button class="btn" type="submit" form="monitor-test-form">{{ shell.page.text("monitors.test_now") }}</button>
-    {% else if is_new && variant != "group" && variant != "push" %}
-    <button class="btn" type="button" disabled aria-describedby="test-first-save">{{ shell.page.text("monitors.test_now") }}</button>
-    <span id="test-first-save" class="small muted">{{ shell.page.text("monitors.save_to_test") }}</span>
+    <button class="btn primary" type="submit" name="intent" value="save" data-save-monitor>{{ submit }}</button>
+    {% if variant != "group" && variant != "push" %}
+      {% if test.is_some() %}
+      <button class="btn" type="submit" form="monitor-test-form" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
+      {% else if !remote_source %}
+      <button class="btn" type="button" disabled aria-describedby="test-first-save" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
+      <span id="test-first-save" class="small muted" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.save_to_test") }}</span>
+      {% endif %}
+      <span class="small muted" data-remote-test-note{% if !remote %} hidden{% endif %}>{{ shell.page.text("monitors.test.remote") }}</span>
     {% endif %}
     <a href="{{ base }}">{{ shell.page.text("monitors.cancel") }}</a>
   </div>
