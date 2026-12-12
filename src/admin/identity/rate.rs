@@ -1,0 +1,144 @@
+use super::{Digest, Denied};
+use crate::error::Result;
+use crate::http::admin::credential_digest;
+use axum::http::HeaderMap;
+use ipnet::IpNet;
+use rusqlite::{params, Connection, Transaction};
+use std::net::IpAddr;
+
+const WINDOW: i64 = 15 * 60;
+const ADDRESS_ATTEMPTS: i64 = 30;
+const MAX_PROXY_HOPS: usize = 16;
+const FAILURE_THRESHOLD: usize = 5;
+const MAX_BACKOFF_EXPONENT: u32 = 8;
+
+pub(super) fn address(peer: IpAddr, trusted_proxies: &[IpNet], headers: &HeaderMap) -> IpAddr {
+    let peer = peer.to_canonical();
+    let trusted = |ip: &IpAddr| trusted_proxies.iter().any(|net| net.contains(ip));
+    if !trusted(&peer) {
+        return peer;
+    }
+    // A configured proxy appends its peer. Stop at the first untrusted hop.
+    let hops = headers.get_all("x-forwarded-for").iter().rev().flat_map(|value| {
+        value.to_str().unwrap_or_default().rsplit(',')
+    });
+    for hop in hops.take(MAX_PROXY_HOPS) {
+        let Ok(ip) = hop.trim().parse::<IpAddr>() else { return peer };
+        let ip = ip.to_canonical();
+        if !trusted(&ip) {
+            return ip;
+        }
+    }
+    peer
+}
+
+pub(super) fn admit_address(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    bucket(tx, "address", &format!("auth/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+}
+
+pub(super) fn admit_pre_session(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    bucket(tx, "address", &format!("pre/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+}
+
+pub(super) fn admit_mail(tx: &Transaction<'_>, purpose: &str, email: &str, now: i64) -> Result<bool> {
+    Ok(bucket(tx, "account", &format!("mail/{purpose}/{email}"), now, 60, 1)?.is_none())
+}
+
+fn bucket(
+    tx: &Transaction<'_>,
+    subject_type: &'static str,
+    subject: &str,
+    now: i64,
+    window: i64,
+    quota: i64,
+) -> Result<Option<i64>> {
+    let hash = credential_digest(subject);
+    let allowed = tx.execute(
+        "INSERT INTO login_throttle (subject_type, subject_hash, window_start, failures, next_attempt_at)
+         VALUES (?1, ?2, ?3, 1, ?4)
+         ON CONFLICT (subject_type, subject_hash) DO UPDATE SET
+          window_start = CASE WHEN next_attempt_at <= ?3 THEN ?3 ELSE window_start END,
+          failures = CASE WHEN next_attempt_at <= ?3 THEN 1 ELSE failures + 1 END,
+          next_attempt_at = CASE WHEN next_attempt_at <= ?3 THEN ?4 ELSE next_attempt_at END
+         WHERE next_attempt_at <= ?3 OR failures < ?5",
+        params![subject_type, hash, now, now + window, quota],
+    )?;
+    if allowed == 1 {
+        Ok(None)
+    } else {
+        Ok(Some(tx.query_row(
+            "SELECT next_attempt_at - ?3 FROM login_throttle WHERE subject_type = ?1 AND subject_hash = ?2",
+            params![subject_type, hash, now],
+            |row| row.get(0),
+        )?))
+    }
+}
+
+/// Five digest-keyed slots retain exact failure times in the existing throttle
+/// table. Age each failure independently, including across old window boundaries.
+#[derive(Clone, Copy)]
+pub(super) struct LoginFailures([Digest; FAILURE_THRESHOLD]);
+
+impl LoginFailures {
+    pub fn for_email(email: &str) -> Self {
+        Self(std::array::from_fn(|slot| {
+            credential_digest(&format!("login/{slot}/{email}"))
+        }))
+    }
+
+    pub fn blocked(&self, db: &Connection, now: i64) -> Result<Option<Denied>> {
+        let next: Option<i64> = db.query_row(
+            "SELECT MAX(next_attempt_at) FROM login_throttle
+             WHERE subject_type = 'account' AND subject_hash IN (?1, ?2, ?3, ?4, ?5) AND next_attempt_at > ?6",
+            self.params(now),
+            |row| row.get(0),
+        )?;
+        Ok(next.map(|at| Denied::Delayed(at - now)))
+    }
+
+    pub fn record(&self, tx: &Transaction<'_>, now: i64) -> Result<()> {
+        let mut query = tx.prepare(
+            "SELECT subject_hash, failures FROM login_throttle
+             WHERE subject_type = 'account' AND subject_hash IN (?1, ?2, ?3, ?4, ?5) AND window_start > ?6
+             ORDER BY window_start, failures"
+        )?;
+        let recent = query.query_map(self.params(now.saturating_sub(WINDOW)), |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, u32>(1)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let slot = self.0.iter().find(|hash| !recent.iter().any(|(used, _)| used.as_slice() == **hash))
+            .map_or_else(|| recent[0].0.as_slice(), |hash| hash.as_slice());
+        let reached = recent.len() >= FAILURE_THRESHOLD - 1;
+        let exponent = recent.last().map_or(0, |row| row.1).saturating_sub(FAILURE_THRESHOLD as u32 - 1);
+        let exponent = exponent.min(MAX_BACKOFF_EXPONENT);
+        let failures = if reached { FAILURE_THRESHOLD as u32 + exponent } else { recent.len() as u32 + 1 };
+        let delay = if reached { 1 << exponent } else { 0 };
+        tx.execute(
+            "INSERT INTO login_throttle (subject_type, subject_hash, window_start, failures, next_attempt_at)
+             VALUES ('account', ?1, ?2, ?3, ?4)
+             ON CONFLICT (subject_type, subject_hash) DO UPDATE SET
+                window_start = excluded.window_start, failures = excluded.failures, next_attempt_at = excluded.next_attempt_at",
+            params![slot, now, failures, now + delay],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear(&self, tx: &Transaction<'_>) -> Result<()> {
+        tx.execute(
+            "DELETE FROM login_throttle WHERE subject_type = 'account' AND subject_hash IN (?1, ?2, ?3, ?4, ?5)",
+            params![self.0[0], self.0[1], self.0[2], self.0[3], self.0[4]],
+        )?;
+        Ok(())
+    }
+
+    fn params(&self, time: i64) -> impl rusqlite::Params {
+        (self.0[0], self.0[1], self.0[2], self.0[3], self.0[4], time)
+    }
+}
+
+pub(super) fn purge(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    tx.execute(
+        "DELETE FROM login_throttle WHERE window_start <= ?1 AND next_attempt_at <= ?2",
+        params![now.saturating_sub(WINDOW), now],
+    )?;
+    Ok(())
+}
