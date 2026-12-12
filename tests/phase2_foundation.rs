@@ -458,7 +458,7 @@ fn catalogues_cover_the_same_keys() {
 }
 
 async fn json_body(response: axum::response::Response) -> Value {
-    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
 }
 
 #[tokio::test]
