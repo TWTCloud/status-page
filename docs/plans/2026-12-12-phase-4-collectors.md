@@ -24,8 +24,8 @@ Build on the [engine](2026-12-11-phase-1-engine.md),
 [administration](2026-12-11-phase-2-administration.md) and
 [public status pages](2026-12-11-phase-3-status-pages.md).
 [Phase 5](2026-12-11-phase-5-monitors.md) consumes the contracts below.
-[Administration mockups](../mockups/admin/index.html) are for William's
-approval before UI implementation.
+[Administration mockups](../mockups/admin/index.html) were approved by
+William on 12/12/2026.
 
 ## Global constraints
 
@@ -101,8 +101,9 @@ other groups' adapters.
 
 ## Order and parallel work
 
-The file ownership below is proposed. Confirm it and the referenced Rust
-symbols against `main` once PR #38 has merged, before starting C0.
+PR #38 (phase 2 runtime and phase 3 integration) is merged. C0 confirms
+the file ownership below and the referenced Rust symbols against `main`
+before it starts.
 
 | Group (pull request) | Tasks | Start after | Owned files |
 |---|---|---|---|
@@ -111,7 +112,7 @@ symbols against `main` once PR #38 has merged, before starting C0.
 | C2 | 4.3 Scheduling and freshness | C0 | `src/engine/`, `src/probe/mod.rs`, `src/admin/runtime/monitors.rs`, `tests/phase4_scheduler.rs` |
 | C3 | 4.4 Agent HTTP protocol | C0 | `src/http/agents/`, `tests/phase4_agent_api.rs` |
 | C4 | 4.5 Agent, queue and client | C0 | `src/agent/`, `tests/phase4_agent.rs` |
-| C5 | 4.6 Management and forms | C0; William's mockup approval for UI | `src/admin/{access,collectors,mail,monitors}/`, `templates/admin/{base.html,collectors/,monitors/}`, `assets/admin/{collectors.js,monitors.js}`, `tests/phase4_admin.rs` |
+| C5 | 4.6 Management and forms | C0 (mockups approved) | `src/admin/{access,collectors,mail,monitors}/`, `templates/admin/{base.html,collectors/,monitors/}`, `assets/admin/{collectors.js,monitors.js}`, `tests/phase4_admin.rs` |
 | C6 | 4.7 Public freshness | C0 | `src/store/public_status.rs`, `src/public_json/`, `src/public_extras/`, `web/public-status/`, `tests/phase4_public.rs` |
 | C7 | 4.8 Integration and release qualification | C1–C6 | `src/{main,settings,phase3,import}.rs`, `src/http/mod.rs`, `src/admin/runtime/mod.rs`, `README.md`, `tests/phase4_acceptance.rs` |
 
@@ -410,9 +411,11 @@ Phase 3 public projections and the versioned SQLite upgrade path.
   resource use, and graceful shutdown during upload. Check OpenAPI
   inventory, both locale catalogues and the approved administration flow.
 
-## Open decisions
+## Decisions
 
-| Decision for William | Recommendation |
+Approved by William on 12/12/2026, as recommended.
+
+| Question | Decision |
 |---|---|
 | How much platform UI ships in phase 4? | Include a collectors-only platform screen and API protected by the existing platform-admin flag. Use the same pairing flow and require a shared region. Leave the wider platform console to phase 6. |
 | What credential lifetime and replacement flow should pairing use? | Issue one file-based agent credential per collector with optional expiry. Default to no expiry for unattended operation. Require recent reauthentication and revoke the previous credential atomically when issuing a replacement. |
