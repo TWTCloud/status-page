@@ -136,6 +136,32 @@ impl CollectorStore {
 }
 
 pub fn assignment_freshness_in(conn: &Connection, scope: OrgScope, monitor_id: i64, now: i64) -> Result<FreshnessView> {
+    Ok(remote_observation_in(conn, scope, monitor_id)?.freshness_at(now))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemoteObservation {
+    pub generation: AssignmentGeneration,
+    pub last_contact_at: Option<i64>,
+    pub sample: Option<LiveObservation>,
+    pub interrupted_at: Option<i64>,
+}
+
+impl RemoteObservation {
+    pub fn freshness_at(self, now: i64) -> FreshnessView {
+        FreshnessView::remote(
+            CollectorContact::at(self.last_contact_at, now),
+            self.generation,
+            self.sample,
+            self.interrupted_at,
+            now,
+        )
+    }
+}
+
+/// Read the persisted remote watermark and contact together, including when
+/// composing a scoped scheduler or public snapshot in an existing transaction.
+pub fn remote_observation_in(conn: &Connection, scope: OrgScope, monitor_id: i64) -> Result<RemoteObservation> {
     let (generation, last, observed, status, interrupted) = conn
         .query_row(
             "SELECT m.assignment_generation, c.last_contact_at, x.observed_at, x.status, x.interrupted_at
@@ -167,13 +193,12 @@ pub fn assignment_freshness_in(conn: &Connection, scope: OrgScope, monitor_id: i
         }),
         None => None,
     };
-    Ok(FreshnessView::remote(
-        CollectorContact::at(last, now),
+    Ok(RemoteObservation {
         generation,
-        observation,
-        interrupted,
-        now,
-    ))
+        last_contact_at: last,
+        sample: observation,
+        interrupted_at: interrupted,
+    })
 }
 
 pub(super) fn prune_receipts_in(tx: &Transaction<'_>, now: i64) -> Result<()> {

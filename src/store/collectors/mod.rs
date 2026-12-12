@@ -15,7 +15,9 @@ use crate::error::{Context, Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row};
 use std::sync::Arc;
 
-pub use episodes::{assignment_freshness_in, CollectorEvent, CollectorEventKind};
+pub use episodes::{
+    assignment_freshness_in, remote_observation_in, CollectorEvent, CollectorEventKind, RemoteObservation,
+};
 
 #[derive(Clone)]
 pub struct CollectorStore {

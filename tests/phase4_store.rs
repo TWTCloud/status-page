@@ -305,9 +305,35 @@ async fn stale_assignment_cannot_commit() {
         duration_s: 0,
         retries: 0,
     };
+    let sink = StoreSink::new(store.clone());
     assert_eq!(
-        StoreSink::new(store.clone())
-            .record(stale_local, Some(status_page::engine::Notify::Down))
+        sink.record(stale_local.clone(), Some(status_page::engine::Notify::Down))
+            .await,
+        Err(status_page::error::Error::NotFound),
+    );
+    let scope = OrgScope { org_id: 1 };
+    store
+        .write(|tx| Ok(tx.execute("UPDATE monitor SET location_id = 1 WHERE id = 1", [])?))
+        .await
+        .unwrap();
+    let assignment = repo.assignment(scope, 1).await.unwrap();
+    assert!(sink.is_current_local(assignment).await.unwrap());
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE monitor SET location_id = 10 WHERE id = 1; UPDATE monitor SET location_id = 1 WHERE id = 1;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(!sink.is_current_local(assignment).await.unwrap());
+    assert!(matches!(
+        sink.restore_local_assignment(assignment).await,
+        Err(status_page::error::Error::NotFound)
+    ));
+    assert_eq!(
+        sink.record_local_assignment(assignment, stale_local, Some(status_page::engine::Notify::Down), None)
             .await,
         Err(status_page::error::Error::NotFound),
     );
