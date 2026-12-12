@@ -1,7 +1,9 @@
 //! Multi-organisation monitoring and status pages.
 
+pub mod backup;
 pub mod clock;
 pub mod crypto;
+pub mod engine;
 pub mod error;
 pub(crate) mod files;
 pub mod http;
