@@ -118,6 +118,9 @@ impl FromRequestParts<AdminState> for Caller {
     type Rejection = ApiProblem;
 
     async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiProblem> {
+        if !state.collectors.is_available() {
+            return Err(ApiProblem::not_found());
+        }
         if is_platform(parts.uri.path()) {
             Self::platform(SessionRequest::from_request_parts(parts, state).await?)
         } else {

@@ -1139,6 +1139,11 @@ pub enum CollectorChange {
 
 #[async_trait]
 pub trait CollectorAdministration: Send + Sync {
+    /// The HTTP surface remains dormant until an administration adapter is installed.
+    fn is_available(&self) -> bool {
+        true
+    }
+
     /// Scope assignments and counts for organisation views, including shared regions.
     async fn list(
         &self,

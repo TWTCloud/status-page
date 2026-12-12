@@ -463,6 +463,9 @@ impl FromRequest<AdminState> for FormPost {
     type Rejection = ApiProblem;
 
     async fn from_request(request: Request, state: &AdminState) -> Result<Self, ApiProblem> {
+        if !state.collectors.is_available() {
+            return Err(ApiProblem::not_found());
+        }
         let (caller, form) = if super::is_platform(request.uri().path()) {
             let BrowserForm { guard, form } = BrowserForm::<SessionRequest, Form>::from_request(request, state).await?;
             (Caller::platform(guard)?, form)

@@ -151,6 +151,10 @@ struct Unavailable;
 
 #[async_trait::async_trait]
 impl CollectorAdministration for Unavailable {
+    fn is_available(&self) -> bool {
+        false
+    }
+
     async fn list(&self, _: CollectorAdminActor<'_>, _: i64) -> std::result::Result<Vec<CollectorSummary>, ApiProblem> {
         Err(ApiProblem::unavailable())
     }
