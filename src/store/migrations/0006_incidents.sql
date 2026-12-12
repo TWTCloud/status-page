@@ -184,3 +184,23 @@ CREATE TABLE incident_automation_audit (
 CREATE INDEX incident_automation_audit_by_org_time ON incident_automation_audit(org_id, occurred_at);
 
 INSERT INTO setting (key, value) VALUES ('snapshot_epoch', lower(hex(randomblob(16)))) ON CONFLICT DO NOTHING;
+
+-- Recurrences use the organisation's time zone when resolving their UTC windows.
+CREATE TRIGGER maintenance_status_page_zone_change AFTER UPDATE OF time_zone ON organization_preference
+WHEN NEW.time_zone IS NOT OLD.time_zone BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id
+    );
+END;
+CREATE TRIGGER maintenance_status_page_zone_create AFTER INSERT ON organization_preference
+WHEN NEW.time_zone <> 'UTC' BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = NEW.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = NEW.org_id
+    );
+END;
+CREATE TRIGGER maintenance_status_page_zone_remove AFTER DELETE ON organization_preference
+WHEN OLD.time_zone <> 'UTC' BEGIN
+    UPDATE status_page SET revision = revision + 1 WHERE org_id = OLD.org_id AND id IN (
+        SELECT page_id FROM maintenance_announcement WHERE org_id = OLD.org_id
+    );
+END;

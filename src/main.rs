@@ -168,8 +168,10 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             };
             let mut admin = AdminState::new(store.clone()).with_security(key.clone(), settings.public_url.clone());
             admin.access = Arc::new(Access::new(store.clone()));
-            admin.identity = Arc::new(Identity::new(store.clone(), key, settings.trusted_proxies));
+            let identity = Arc::new(Identity::new(store.clone(), key, settings.trusted_proxies));
+            admin.identity = identity.clone();
             let app = router_with_phase3(AppState { store }, admin, &phase3)
+                .layer(axum::Extension(identity))
                 .layer(axum::Extension(ProjectionHealth { phase3, backup }))
                 .layer(axum::Extension(registry.clone()));
             let served = axum::serve(

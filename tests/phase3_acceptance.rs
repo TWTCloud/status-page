@@ -145,12 +145,14 @@ impl Fixture {
         .unwrap();
         let mut admin = AdminState::new(store.clone()).with_security(key.clone(), url);
         admin.access = Arc::new(status_page::http::admin::access::Access::new(store.clone()));
-        admin.identity = Arc::new(status_page::http::admin::identity::Identity::new(
+        let identity = Arc::new(status_page::http::admin::identity::Identity::new(
             store.clone(),
             key,
             vec![],
         ));
-        let app = router_with_phase3(AppState { store: store.clone() }, admin, &phase3);
+        admin.identity = identity.clone();
+        let app =
+            router_with_phase3(AppState { store: store.clone() }, admin, &phase3).layer(axum::Extension(identity));
         Self {
             directory,
             store,
@@ -371,6 +373,17 @@ async fn two_orgs_never_share_public_payloads() {
             StatusCode::NOT_FOUND
         );
     }
+    fixture.phase3.publish_snapshots_once().await.unwrap();
+    let north = fixture.get_json("/p/north/snapshot/manifest.json").await;
+    let north_generation = north["generation"].as_str().unwrap();
+    let foreign_snapshot = format!("/p/south/snapshot/{north_generation}/summary.json");
+    assert_eq!(
+        fixture
+            .request(Method::GET, &foreign_snapshot, None, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         fixture
             .request(Method::GET, &format!("/api/v1/pages/{page}"), Some(OTHER), Value::Null)
@@ -432,14 +445,15 @@ async fn engine_beat_to_public_incident_lifecycle() {
         fixture.request(Method::GET, &path, None, Value::Null).await.0,
         StatusCode::NOT_FOUND
     );
-    fixture
-        .write(
-            Method::POST,
-            &format!("/api/v1/incidents/{id}/publish"),
-            WRITER,
-            Value::Null,
-        )
-        .await;
+    let publish = format!("/api/v1/incidents/{id}/publish");
+    assert_eq!(
+        fixture
+            .request(Method::POST, &publish, Some(WRITER), Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    fixture.write(Method::POST, &publish, "session", Value::Null).await;
     assert_eq!(fixture.get_json(&path).await["incident"]["status"], "investigating");
     fixture
         .write(
@@ -496,7 +510,8 @@ async fn server_and_static_assets_use_the_same_contract() {
 
 #[tokio::test]
 async fn full_frozen_copy_and_restore_drill() {
-    let fixture = Fixture::new(Some(Arc::new(MemorySnapshots::default()))).await;
+    let storage = Arc::new(MemorySnapshots::default());
+    let fixture = Fixture::new(Some(storage.clone())).await;
     let (page, component) = fixture.page("example", "Example Status", WRITER, 1).await;
     fixture.phase3.publish_snapshots_once().await.unwrap();
     let manifest = "/p/example/snapshot/manifest.json";
@@ -555,6 +570,32 @@ async fn full_frozen_copy_and_restore_drill() {
         )? == "Example Status"))
         .await
         .unwrap());
+    let recovered_projection = Phase3::new(
+        restored,
+        &Key::from_bytes(&[7; 32]),
+        Url::parse(ORIGIN).unwrap(),
+        Vec::new(),
+        Some(storage),
+        Arc::new(clock::now),
+    )
+    .unwrap();
+    let mut request = Request::get(manifest)
+        .header(header::HOST, HOST)
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo("192.0.2.10:12345".parse::<SocketAddr>().unwrap()));
+    let response = status_page::http::snapshot_gateway(&recovered_projection)
+        .unwrap()
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "a restored revision must not revive the old generation"
+    );
     fixture.now.fetch_add(MAX_AGE_SECONDS, Ordering::Relaxed);
     assert_eq!(
         fixture.request(Method::GET, manifest, None, Value::Null).await.0,
@@ -644,4 +685,52 @@ async fn phase_two_database_upgrades_without_losing_data() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn maintenance_announcements_require_the_scoped_phase_two_occurrence() {
+    let fixture = Fixture::new(None).await;
+    let (page, _) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let (foreign_page, _) = fixture.page("other", "Other Status", OTHER, 2).await;
+    let components = fixture
+        .write(
+            Method::GET,
+            &format!("/api/v1/pages/{page}/components"),
+            WRITER,
+            Value::Null,
+        )
+        .await;
+    let component = components[0]["id"].as_i64().unwrap();
+    let start = (clock::now() + clock::DAY).div_euclid(60) * 60;
+    let starts = clock::stamp(start);
+    let rule = fixture
+        .write(
+            Method::POST,
+            "/api/v1/maintenances",
+            WRITER,
+            json!({
+                "name":"private rule name","monitor_ids":[1],
+                "schedule":{"kind":"single","starts":&starts[..16],"duration_minutes":30}
+            }),
+        )
+        .await;
+    let rule = rule["id"].as_i64().unwrap();
+    let route = format!("/api/v1/maintenances/{rule}/announcements");
+    let payload = json!({
+        "page_id":page,"occurrence":start.to_string(),"component_ids":[component],
+        "name":"Scheduled update","body_markdown":"We will update the service."
+    });
+    let mut foreign = payload.clone();
+    foreign["page_id"] = json!(foreign_page);
+    assert_eq!(
+        fixture.request(Method::POST, &route, Some(WRITER), foreign).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let announcement = fixture.write(Method::POST, &route, WRITER, payload).await;
+    let event = announcement["public_id"].as_str().unwrap();
+    let detail = fixture.get_json(&format!("/p/example/incidents/{event}.json")).await;
+    assert_eq!(detail["incident"]["name"], "Scheduled update");
+    assert_eq!(detail["incident"]["scheduled_for"], starts);
+    assert_eq!(detail["incident"]["scheduled_until"], clock::stamp(start + 1800));
+    assert!(!detail.to_string().contains("private rule name"));
 }
