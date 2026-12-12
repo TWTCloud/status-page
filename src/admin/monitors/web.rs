@@ -1,0 +1,853 @@
+#[path = "form.rs"]
+mod form;
+
+use super::model::{clone_configuration, parse_kind, Filters, Health, MonitorType, Period};
+use super::{
+    active_command, command, events, query, run_test, AdminState, ApiProblem, ListQuery, OrgRequest, Permission,
+    StatsQuery,
+};
+use crate::error::Error;
+use crate::http::admin::{Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
+use crate::store::monitor_administration::{self as repo, Command};
+use askama::Template;
+use axum::body::to_bytes;
+use axum::extract::{OriginalUri, Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
+use form::{Draft, Form};
+use serde::Deserialize;
+
+pub(super) fn routes() -> Router<AdminState> {
+    Router::new()
+        .route("/app/o/{slug}/monitors", get(dashboard))
+        .route("/app/o/{slug}/monitors/events", get(browser_events))
+        .route("/app/o/{slug}/monitors/new", get(new_monitor).post(create_monitor))
+        .route("/app/o/{slug}/monitors/bulk", post(bulk))
+        .route("/app/o/{slug}/monitors/{id}", get(detail))
+        .route("/app/o/{slug}/monitors/{id}/edit", get(edit_monitor).post(update_monitor))
+        .route("/app/o/{slug}/monitors/{id}/clone", get(clone_monitor))
+        .route("/app/o/{slug}/monitors/{id}/pause", post(pause))
+        .route("/app/o/{slug}/monitors/{id}/resume", post(resume))
+        .route("/app/o/{slug}/monitors/{id}/delete", post(remove))
+        .route("/app/o/{slug}/monitors/{id}/test", post(test_now))
+}
+
+struct Workspace<'a> {
+    request: &'a OrgRequest,
+    base: String,
+    locale: Locale,
+    zone: Tz,
+    can_manage: bool,
+    can_operate: bool,
+}
+
+impl<'a> Workspace<'a> {
+    fn new(request: &'a OrgRequest) -> Result<Self, ApiProblem> {
+        let actor = request.actor();
+        let identity = actor.session().ok_or_else(ApiProblem::unauthorized)?;
+        Ok(Self {
+            request,
+            base: format!("/app/o/{}/monitors", actor.organisation().slug),
+            locale: identity.locale,
+            zone: identity.time_zone.parse().unwrap_or(chrono_tz::UTC),
+            can_manage: actor.allows(Permission::ManageMonitors),
+            can_operate: actor.allows(Permission::OperateMonitors),
+        })
+    }
+
+    fn actor(&self) -> &Actor {
+        self.request.actor()
+    }
+
+    fn text<'b>(&self, key: &'b str) -> &'b str {
+        self.locale.text(key)
+    }
+
+    fn label(&self, category: &str, code: &str) -> String {
+        self.text(&format!("monitors.{category}.{code}")).to_owned()
+    }
+
+    fn shell<'b>(
+        &'b self, title: &'b str, token: Option<&'b str>, navigation: &'b [NavigationLink<'b>],
+        breadcrumbs: &'b [NavigationLink<'b>],
+    ) -> AppShell<'b> {
+        AppShell {
+            page: Shell {
+                locale: self.locale,
+                title,
+                home_href: &self.base,
+                csrf_token: token,
+            },
+            organisation: Some(NavigationLink {
+                href: &self.base,
+                label: &self.actor().organisation().name,
+                current: false,
+            }),
+            navigation,
+            breadcrumbs,
+            account: None,
+            sign_out: None,
+        }
+    }
+
+    fn navigation(&self) -> [NavigationLink<'_>; 1] {
+        [NavigationLink { href: &self.base, label: self.text("nav.monitors"), current: true }]
+    }
+
+    fn breadcrumbs<'b>(&'b self, title: &'b str) -> [NavigationLink<'b>; 2] {
+        [
+            NavigationLink { href: &self.base, label: self.text("nav.monitors"), current: false },
+            NavigationLink { href: &self.base, label: title, current: true },
+        ]
+    }
+
+    fn number(&self, value: f64, decimals: usize) -> String {
+        let text = format!("{value:.decimals$}");
+        if self.locale == Locale::Fr { text.replace('.', ",") } else { text }
+    }
+
+    fn uptime(&self, value: Option<f64>) -> String {
+        value.map_or_else(|| self.text("monitors.no_data").to_owned(), |value| {
+            let separator = if self.locale == Locale::Fr { "\u{a0}" } else { "" };
+            format!("{}{separator}%", self.number(value * 100.0, 2))
+        })
+    }
+
+    fn latency(&self, value: Option<f64>) -> String {
+        value.map_or_else(|| self.text("monitors.no_data").to_owned(), |value| format!("{}\u{a0}ms", self.number(value, 0)))
+    }
+
+    fn time(&self, seconds: i64) -> TimeView {
+        TimeView {
+            label: self.locale.format_datetime(seconds, self.zone).unwrap_or_default(),
+            iso: DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339()).unwrap_or_default(),
+        }
+    }
+
+    fn path(&self, id: i64) -> String {
+        format!("{}/{id}", self.base)
+    }
+}
+
+fn render(template: impl Template, status: StatusCode) -> Result<Response, ApiProblem> {
+    Ok((status, Html(template.render().map_err(|_| ApiProblem::internal())?)).into_response())
+}
+
+#[derive(Clone)]
+struct OptionLabel {
+    value: String,
+    label: String,
+}
+
+struct RowView {
+    id: i64,
+    name: String,
+    label: String,
+    status: String,
+    class: &'static str,
+    uptime: String,
+    history: Vec<&'static str>,
+    selected: bool,
+    href: String,
+    tags: String,
+}
+
+struct CountView {
+    class: &'static str,
+    label: String,
+    count: String,
+}
+
+struct TimeView {
+    iso: String,
+    label: String,
+}
+
+struct BeatView {
+    class: &'static str,
+    label: String,
+    time: TimeView,
+    latency: String,
+}
+
+struct SeriesRow {
+    time: TimeView,
+    latency: String,
+    uptime: String,
+}
+
+struct SummaryRow {
+    label: String,
+    average: String,
+    peak: String,
+}
+
+struct PeriodLink {
+    href: String,
+    label: String,
+    pressed: bool,
+}
+
+struct ChartView {
+    data: String,
+    has_data: bool,
+    zone: Tz,
+    height: u16,
+    peak: String,
+    label: String,
+    metrics: Vec<(String, String)>,
+    summary: Vec<SummaryRow>,
+    periods: Vec<PeriodLink>,
+    table_href: String,
+    details: Vec<SeriesRow>,
+}
+
+impl ChartView {
+    fn new(
+        ws: &Workspace<'_>, href: &str, selected: Period, report: &repo::Report, compact: bool, show_table: bool,
+    ) -> Result<Self, ApiProblem> {
+        let timestamps: Vec<_> = report.buckets.iter().map(|point| point.timestamp).collect();
+        let values: Vec<_> = report.buckets.iter().map(|point| point.ping_avg).collect();
+        let data = serde_json::to_string(&(timestamps, &values)).map_err(|_| ApiProblem::internal())?;
+        let has_data = values.iter().any(Option::is_some);
+        let metrics = Period::UPTIME.iter().map(|period| {
+            (ws.label("period", period.code()), ws.uptime(report.uptime.get(period.code()).copied().flatten()))
+        }).collect();
+        let summary = report.summaries.iter().map(|summary| SummaryRow {
+            label: ws.label("period", summary.period),
+            average: ws.latency(summary.average),
+            peak: ws.latency(summary.peak.map(f64::from)),
+        }).collect();
+        let peak = report.summaries.iter().find(|row| row.period == selected.code())
+            .and_then(|row| row.peak).map(f64::from);
+        let periods = if compact {
+            Vec::new()
+        } else {
+            Period::ALL.iter().map(|period| PeriodLink {
+                href: format!("{href}?period={}", period.code()),
+                label: ws.label("period", period.code()),
+                pressed: *period == selected,
+            }).collect()
+        };
+        let details = if show_table {
+            report.buckets.iter().map(|point| SeriesRow {
+                time: ws.time(point.timestamp),
+                latency: ws.latency(point.ping_avg),
+                uptime: ws.uptime(point.uptime),
+            }).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            data,
+            has_data,
+            zone: ws.zone,
+            height: if compact { 166 } else { 218 },
+            peak: ws.latency(peak),
+            label: ws.label("period", selected.code()),
+            metrics,
+            summary,
+            periods,
+            table_href: format!("{href}?period={}&table=true#series-table", selected.code()),
+            details,
+        })
+    }
+}
+
+struct Certificate {
+    subject: String,
+    issuer: String,
+    expiry: TimeView,
+    expired: bool,
+}
+
+struct ProbeView {
+    name: String,
+    description: String,
+    location_target: String,
+    kind: String,
+    status: String,
+    class: &'static str,
+    href: String,
+    active: bool,
+    testable: bool,
+    last: Option<TimeView>,
+    recent: Vec<BeatView>,
+    events: Vec<BeatView>,
+    certificate: Option<Certificate>,
+    show_certificate: bool,
+    chart: ChartView,
+}
+
+impl ProbeView {
+    fn new(
+        ws: &Workspace<'_>, detail: repo::Detail, report: &repo::Report, options: DetailOptions,
+    ) -> Result<Self, ApiProblem> {
+        let monitor = detail.monitor;
+        let kind = monitor.kind.name();
+        let latest = detail.recent.first();
+        let health = if monitor.active { latest.map_or(Health::Unknown, |row| row.status) } else { Health::Paused };
+        let last = latest.map(|beat| ws.time(beat.time));
+        let beat = |beat: &repo::BeatView| BeatView {
+            class: beat.status.class(),
+            label: ws.label("status", beat.status.code()),
+            time: ws.time(beat.time),
+            latency: ws.latency(beat.ping_ms.map(f64::from)),
+        };
+        let href = ws.path(monitor.id);
+        let chart = ChartView::new(ws, &href, options.period, report, options.compact, options.table)?;
+        let certificate = detail.certificate.map(|certificate| Certificate {
+            subject: certificate.info.subject,
+            issuer: certificate.info.issuer,
+            expiry: ws.time(certificate.info.not_after),
+            expired: certificate.info.not_after <= options.now,
+        });
+        let (location_target, show_certificate) = match &monitor.kind {
+            crate::monitor::Kind::Http(http)
+            | crate::monitor::Kind::Keyword(http, _)
+            | crate::monitor::Kind::JsonQuery(http, _) => (http.url.to_string(), http.url.scheme() == "https"),
+            crate::monitor::Kind::Dns(spec) => (spec.host.clone(), false),
+            crate::monitor::Kind::Port(spec) => (format!("{} · {}", spec.host, spec.port), spec.tls),
+            crate::monitor::Kind::Ping(spec) => (spec.host.clone(), false),
+            crate::monitor::Kind::Group => {
+                let count = ws.locale.format_count(detail.children.len() as u64);
+                (format!("{count} {}", ws.text("monitors.children")), false)
+            }
+            crate::monitor::Kind::Push => (String::new(), false),
+        };
+        let view = Self {
+            name: monitor.name,
+            description: monitor.description.unwrap_or_default(),
+            location_target,
+            kind: ws.label("type", kind),
+            status: ws.label("status", health.code()),
+            class: health.class(),
+            href,
+            active: monitor.active,
+            testable: !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group),
+            last,
+            recent: detail.recent.iter().rev().map(beat).collect(),
+            events: detail.events.iter().map(beat).collect(),
+            show_certificate: show_certificate || certificate.is_some(),
+            certificate,
+            chart,
+        };
+        Ok(view)
+    }
+}
+
+struct DetailOptions {
+    period: Period,
+    compact: bool,
+    table: bool,
+    now: i64,
+}
+
+async fn probe(
+    state: &AdminState, ws: &Workspace<'_>, id: i64, options: DetailOptions,
+) -> Result<ProbeView, ApiProblem> {
+    let scope = ws.actor().scope();
+    repo::exists(&state.store, scope, id).await?;
+    ws.actor().require(Permission::Read)?;
+    let detail = repo::detail(&state.store, scope, state.instance_key()?, id).await?;
+    let report = repo::report(&state.store, scope, id, options.period, options.now).await?;
+    ProbeView::new(ws, detail, &report, options)
+}
+
+#[derive(Template)]
+#[template(path = "admin/monitors/dashboard.html")]
+struct Dashboard<'a> {
+    shell: AppShell<'a>,
+    base: &'a str,
+    revision: String,
+    counts: Vec<CountView>,
+    total: String,
+    matching: String,
+    rows: Vec<RowView>,
+    can_manage: bool,
+    can_operate: bool,
+    filters: Filters,
+    kinds: Vec<OptionLabel>,
+    statuses: Vec<OptionLabel>,
+    tags: Vec<String>,
+    preview: Option<ProbeView>,
+    next: Option<String>,
+    can_reset: bool,
+    feedback: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DashboardQuery {
+    preview: Option<i64>,
+    completed: Option<u32>,
+    action: Option<String>,
+}
+
+fn listing_href(base: &str, filters: &Filters, preview: Option<i64>, cursor: Option<&str>, limit: Option<u32>) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    for (field, value) in [("search", &filters.search), ("kind", &filters.kind), ("status", &filters.status), ("tag", &filters.tag)] {
+        if !value.is_empty() {
+            query.append_pair(field, value);
+        }
+    }
+    if let Some(preview) = preview {
+        query.append_pair("preview", &preview.to_string());
+    }
+    if let Some(cursor) = cursor {
+        query.append_pair("cursor", cursor);
+    }
+    if let Some(limit) = limit {
+        query.append_pair("limit", &limit.to_string());
+    }
+    let encoded = query.finish();
+    if encoded.is_empty() { base.to_owned() } else { format!("{base}?{encoded}") }
+}
+
+fn kinds(ws: &Workspace<'_>) -> Vec<OptionLabel> {
+    MonitorType::ALL.into_iter().map(|kind| OptionLabel {
+        value: kind.code().into(), label: ws.label("type", kind.code()),
+    }).collect()
+}
+
+async fn dashboard(
+    State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
+) -> Result<Response, ApiProblem> {
+    let ws = Workspace::new(&org)?;
+    let selection: DashboardQuery = query(&uri)?;
+    let list: ListQuery = query(&uri)?;
+    let filters = list.filters()?;
+    let (revision, audit) = repo::revision(&state.store, ws.actor().scope()).await?;
+    let (page, cursor) = list.listing(&state, ws.actor()).await?;
+
+    let selected = selection.preview.or_else(|| page.items.first().map(|first| first.id));
+    let preview = if let Some(id) = selected {
+        let options = DetailOptions { period: Period::Day, compact: true, table: false, now: state.now() };
+        Some(probe(&state, &ws, id, options).await?)
+    } else {
+        None
+    };
+    let rows = page.items.into_iter().map(|item| RowView {
+        id: item.id,
+        name: item.name,
+        label: ws.label("type", &item.kind),
+        status: ws.label("status", item.status.code()),
+        class: item.status.class(),
+        uptime: ws.uptime(item.uptime_24h),
+        history: item.recent.into_iter().map(Health::class).collect(),
+        selected: Some(item.id) == selected,
+        href: listing_href(&ws.base, &filters, Some(item.id), list.cursor.as_deref(), list.limit),
+        tags: item.tags.join(", "),
+    }).collect();
+    let statuses = Health::ALL.into_iter().map(|status| OptionLabel {
+        value: status.code().into(), label: ws.label("status", status.code()),
+    }).collect();
+    let counts = page.counts.into_iter().map(|(status, count)| CountView {
+        class: status.class(),
+        label: ws.label("status", status.code()),
+        count: ws.locale.format_count(count),
+    }).collect();
+    let feedback = selection.completed.zip(selection.action.as_deref()).and_then(|(count, action)| {
+        let label = match action {
+            "pause" => ws.text("monitors.bulk_paused"),
+            "resume" => ws.text("monitors.bulk_resumed"),
+            "delete" => ws.text("monitors.deleted"),
+            _ => return None,
+        };
+        Some(if action == "delete" { label.to_owned() } else { format!("{count} / {count} · {label}") })
+    });
+    let token = org.csrf_token();
+    let nav = ws.navigation();
+    let title = ws.text("nav.monitors");
+    let can_reset = list.cursor.is_some() || !filters.search.is_empty() || !filters.status.is_empty()
+        || !filters.kind.is_empty() || !filters.tag.is_empty();
+    let template = Dashboard {
+        shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &[]),
+        base: &ws.base,
+        revision: format!("{revision}:{audit}"),
+        counts,
+        total: ws.locale.format_count(page.total as u64),
+        matching: ws.locale.format_count(page.matching as u64),
+        rows,
+        can_manage: ws.can_manage,
+        can_operate: ws.can_operate,
+        kinds: kinds(&ws),
+        statuses,
+        tags: page.tags,
+        preview,
+        next: cursor.as_deref().map(|cursor| listing_href(&ws.base, &filters, None, Some(cursor), list.limit)),
+        can_reset,
+        feedback,
+        filters,
+    };
+    render(template, StatusCode::OK)
+}
+
+async fn browser_events(
+    State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
+) -> Result<Response, ApiProblem> {
+    let workspace = Workspace::new(&org)?;
+    events(state, workspace.actor().clone(), query(&uri)?)
+}
+
+#[derive(Template)]
+#[template(path = "admin/monitors/detail.html")]
+struct Detail<'a> {
+    shell: AppShell<'a>,
+    base: &'a str,
+    view: ProbeView,
+    can_manage: bool,
+    can_operate: bool,
+    feedback: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DetailQuery {
+    period: Option<String>,
+    table: bool,
+}
+
+async fn detail(
+    State(state): State<AdminState>, org: OrgRequest, Path((_, id)): Path<(String, i64)>, OriginalUri(uri): OriginalUri,
+) -> Result<Response, ApiProblem> {
+    let input: DetailQuery = query(&uri)?;
+    let period = StatsQuery { period: input.period }.period()?;
+    render_detail(&state, &org, id, period, input.table, (StatusCode::OK, String::new())).await
+}
+
+async fn render_detail(
+    state: &AdminState, org: &OrgRequest, id: i64, period: Period, table: bool, feedback: (StatusCode, String),
+) -> Result<Response, ApiProblem> {
+    let ws = Workspace::new(org)?;
+    let view = probe(state, &ws, id, DetailOptions { period, compact: false, table, now: state.now() }).await?;
+    let title = view.name.clone();
+    let nav = ws.navigation();
+    let breadcrumbs = ws.breadcrumbs(&title);
+    let token = org.csrf_token();
+    render(Detail {
+        shell: ws.shell(&title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &breadcrumbs),
+        base: &ws.base,
+        view,
+        can_manage: ws.can_manage,
+        can_operate: ws.can_operate,
+        feedback: feedback.1,
+    }, feedback.0)
+}
+
+#[derive(Clone, Copy)]
+enum FormMode {
+    New,
+    Edit(i64),
+    Clone(i64),
+}
+
+impl FormMode {
+    fn id(self) -> Option<i64> {
+        match self {
+            Self::New => None,
+            Self::Edit(id) | Self::Clone(id) => Some(id),
+        }
+    }
+
+    fn path(self, ws: &Workspace<'_>) -> String {
+        match self {
+            Self::New | Self::Clone(_) => format!("{}/new", ws.base),
+            Self::Edit(id) => format!("{}/edit", ws.path(id)),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::New => "monitors.new",
+            Self::Edit(_) => "monitors.edit",
+            Self::Clone(_) => "monitors.clone",
+        }
+    }
+}
+
+struct ChoiceView {
+    value: i64,
+    label: String,
+    checked: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin/monitors/form.html")]
+struct EditForm<'a> {
+    shell: AppShell<'a>,
+    base: &'a str,
+    action: String,
+    test: Option<String>,
+    title: &'a str,
+    submit: &'a str,
+    type_focus: bool,
+    kinds: Vec<OptionLabel>,
+    parents: Vec<ChoiceView>,
+    children: Vec<ChoiceView>,
+    channels: Vec<ChoiceView>,
+    draft: Draft,
+    errors: Vec<String>,
+    variant: &'static str,
+    http: bool,
+    tls: bool,
+    is_new: bool,
+    push_path: String,
+}
+
+impl EditForm<'_> {
+    fn invalid(&self, field: &str) -> bool {
+        self.errors.iter().any(|entry| entry == field)
+    }
+
+    fn field_name(&self, field: &str) -> String {
+        self.shell.page.text(&format!("monitors.field.{field}")).to_owned()
+    }
+
+    fn focus(&self, field: &str) -> bool {
+        self.errors.first().is_some_and(|entry| entry == field)
+    }
+}
+
+async fn previous(state: &AdminState, ws: &Workspace<'_>, mode: FormMode) -> Result<Option<repo::Detail>, ApiProblem> {
+    let scope = ws.actor().scope();
+    if let Some(id) = mode.id() {
+        repo::exists(&state.store, scope, id).await?;
+    }
+    ws.actor().require(Permission::ManageMonitors)?;
+    match mode.id() {
+        Some(id) => Ok(Some(repo::detail(&state.store, scope, state.instance_key()?, id).await?)),
+        None => Ok(None),
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FormQuery {
+    kind: Option<String>,
+}
+
+async fn initial_form(
+    state: &AdminState, org: &OrgRequest, mode: FormMode, uri: Option<&Uri>,
+) -> Result<Response, ApiProblem> {
+    let ws = Workspace::new(org)?;
+    let data = previous(state, &ws, mode).await?;
+    let kind = uri.map(query::<FormQuery>).transpose()?.and_then(|query| query.kind);
+    let mut data = data.map(|detail| (detail.monitor, detail.tags, detail.children));
+    if let (FormMode::Clone(_), Some((source, _, children))) = (mode, &mut data) {
+        *source = clone_configuration(source.clone());
+        source.name = format!("{} · {}", source.name, ws.text("monitors.copy"));
+        children.clear();
+    }
+    let kind = match kind.as_deref().or_else(|| data.as_ref().map(|(monitor, _, _)| monitor.kind.name())) {
+        Some(code) => parse_kind(code)?,
+        None => MonitorType::Http,
+    };
+    let draft = match data {
+        Some((monitor, tags, children)) => Draft::from_monitor(kind, Some(&monitor), &tags, children),
+        None => Draft::from_monitor(kind, None, &[], Vec::new()),
+    };
+    let options = repo::form_options(&state.store, ws.actor().scope()).await?;
+    render_form(&ws, mode, draft, options, Vec::new(), false)
+}
+
+async fn new_monitor(State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri) -> Result<Response, ApiProblem> {
+    initial_form(&state, &org, FormMode::New, Some(&uri)).await
+}
+
+async fn edit_monitor(
+    State(state): State<AdminState>, org: OrgRequest, Path((_, id)): Path<(String, i64)>, OriginalUri(uri): OriginalUri,
+) -> Result<Response, ApiProblem> {
+    initial_form(&state, &org, FormMode::Edit(id), Some(&uri)).await
+}
+
+async fn clone_monitor(
+    State(state): State<AdminState>, org: OrgRequest, Path((_, id)): Path<(String, i64)>,
+) -> Result<Response, ApiProblem> {
+    initial_form(&state, &org, FormMode::Clone(id), None).await
+}
+
+fn render_form(
+    ws: &Workspace<'_>, mode: FormMode, draft: Draft, options: repo::FormOptions, errors: Vec<String>, type_focus: bool,
+) -> Result<Response, ApiProblem> {
+    let title = ws.text(mode.label());
+    let breadcrumbs = ws.breadcrumbs(title);
+    let nav = ws.navigation();
+    let token = ws.request.csrf_token();
+    let variant = draft.kind.code();
+    let http = matches!(draft.kind, MonitorType::Http | MonitorType::Keyword | MonitorType::JsonQuery);
+    let is_new = !matches!(mode, FormMode::Edit(_));
+    let test = match mode {
+        FormMode::Edit(id) if !matches!(draft.kind, MonitorType::Push | MonitorType::Group) => Some(format!("{}/test", ws.path(id))),
+        _ => None,
+    };
+    let id = mode.id();
+    let parents = options.monitors.iter().filter(|choice| Some(choice.id) != id && choice.group).map(|choice| {
+        ChoiceView { value: choice.id, label: choice.label.clone(), checked: draft.value("parent") == choice.id.to_string() }
+    }).collect();
+    let children = options.monitors.into_iter().filter(|choice| Some(choice.id) != id).map(|choice| {
+        let label = if choice.parent.is_some() && choice.parent != id {
+            format!("{} · {}", choice.label, ws.text("monitors.other_group"))
+        } else {
+            choice.label
+        };
+        ChoiceView { value: choice.id, label, checked: draft.children.contains(&choice.id) }
+    }).collect();
+    let channels = options.channels.into_iter().map(|choice| {
+        ChoiceView { value: choice.id, label: choice.label, checked: draft.notifications.contains(&choice.id) }
+    }).collect();
+    let push_path = match mode {
+        FormMode::Edit(id) => format!("/api/v1/monitors/{id}/heartbeats"),
+        _ => "/api/v1/monitors/{id}/heartbeats".into(),
+    };
+    let status = if errors.is_empty() { StatusCode::OK } else { StatusCode::UNPROCESSABLE_ENTITY };
+    render(EditForm {
+        shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &breadcrumbs),
+        base: &ws.base,
+        action: mode.path(ws),
+        test,
+        title,
+        submit: if is_new { ws.text("monitors.create") } else { ws.text("monitors.save") },
+        type_focus, kinds: kinds(ws), parents, children, channels, draft, errors, variant, http,
+        tls: http || variant == "port", is_new, push_path,
+    }, status)
+}
+
+#[derive(Deserialize)]
+struct ValidationProblem {
+    errors: Vec<ValidationField>,
+}
+
+#[derive(Deserialize)]
+struct ValidationField {
+    field: String,
+}
+
+async fn error_fields(problem: ApiProblem) -> Result<Vec<String>, ApiProblem> {
+    if problem.status() != StatusCode::UNPROCESSABLE_ENTITY {
+        return Err(problem);
+    }
+    let bytes = to_bytes(problem.into_response().into_body(), 4096).await.map_err(|_| ApiProblem::internal())?;
+    let problem: ValidationProblem = serde_json::from_slice(&bytes).map_err(|_| ApiProblem::internal())?;
+    Ok(problem.errors.into_iter().map(|item| item.field).collect())
+}
+
+async fn save(
+    state: &AdminState, org: &OrgRequest, mode: FormMode, form: Form,
+) -> Result<Response, ApiProblem> {
+    let ws = Workspace::new(org)?;
+    let previous = previous(state, &ws, mode).await?;
+    let options = repo::form_options(&state.store, ws.actor().scope()).await?;
+    let kind = parse_kind(form::value(&form, "kind"))?;
+    let choosing_type = form::value(&form, "intent") == "choose_type"
+        || form.get("display_kind").is_some_and(|original| original.expose() != kind.code());
+    let mut draft = match &previous {
+        Some(detail) => Draft::from_monitor(kind, Some(&detail.monitor), &detail.tags, detail.children.clone()),
+        None => Draft::from_monitor(kind, None, &[], Vec::new()),
+    };
+    draft.overlay(&form, choosing_type);
+    if choosing_type {
+        return render_form(&ws, mode, draft, options, Vec::new(), true);
+    }
+    let input = match form::input(&form, previous.as_ref().map(|detail| &detail.monitor), options.local) {
+        Ok(input) => input,
+        Err(Error::Validation(fields)) => {
+            return render_form(&ws, mode, draft, options, fields.into_iter().map(|item| item.field.into()).collect(), false);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    match command(state, ws.actor(), Command::Save { id: mode.id(), input: Box::new(input) }, None).await {
+        Ok(outcome) => Ok(Redirect::to(&ws.path(outcome.id.ok_or_else(ApiProblem::internal)?)).into_response()),
+        Err(problem) => render_form(&ws, mode, draft, options, error_fields(problem).await?, false),
+    }
+}
+
+async fn create_monitor(
+    State(state): State<AdminState>, BrowserForm { guard, form }: BrowserForm<OrgRequest, Form>,
+) -> Result<Response, ApiProblem> {
+    save(&state, &guard, FormMode::New, form).await
+}
+
+async fn update_monitor(
+    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    BrowserForm { guard, form }: BrowserForm<OrgRequest, Form>,
+) -> Result<Response, ApiProblem> {
+    save(&state, &guard, FormMode::Edit(id), form).await
+}
+
+async fn bulk(
+    State(state): State<AdminState>, BrowserForm { guard, form }: BrowserForm<OrgRequest, Form>,
+) -> Result<Response, ApiProblem> {
+    let ws = Workspace::new(&guard)?;
+    let action = form::value(&form, "intent");
+    let active = match action {
+        "pause" => false,
+        "resume" => true,
+        _ => return Err(ApiProblem::bad_request("invalid_monitor_action")),
+    };
+    let ids = form::choices(&form, "monitor.");
+    let outcome = command(&state, ws.actor(), active_command(ids, active)?, None).await?;
+    Ok(Redirect::to(&format!("{}?completed={}&action={action}", ws.base, outcome.completed)).into_response())
+}
+
+async fn pause(
+    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
+) -> Result<Redirect, ApiProblem> {
+    let ws = Workspace::new(&guard)?;
+    command(&state, ws.actor(), active_command(vec![id], false)?, None).await?;
+    Ok(Redirect::to(&ws.path(id)))
+}
+
+async fn resume(
+    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
+) -> Result<Redirect, ApiProblem> {
+    let ws = Workspace::new(&guard)?;
+    command(&state, ws.actor(), active_command(vec![id], true)?, None).await?;
+    Ok(Redirect::to(&ws.path(id)))
+}
+
+async fn remove(
+    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>,
+    BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
+) -> Result<Redirect, ApiProblem> {
+    let ws = Workspace::new(&guard)?;
+    command(&state, ws.actor(), Command::Delete { id }, None).await?;
+    Ok(Redirect::to(&format!("{}?completed=1&action=delete", ws.base)))
+}
+
+#[derive(Template)]
+#[template(path = "admin/monitors/test_result.html")]
+struct TestResult<'a> {
+    feedback: &'a str,
+}
+
+async fn test_now(
+    State(state): State<AdminState>, Path((_, id)): Path<(String, i64)>, headers: HeaderMap,
+    BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
+) -> Result<Response, ApiProblem> {
+    let ws = Workspace::new(&guard)?;
+    let (status, feedback) = match run_test(&state, ws.actor(), id, None).await {
+        Ok(result) => {
+            let mut feedback = ws.label("test", result.code);
+            if let Some(elapsed) = result.ping_ms {
+                feedback.push_str(&format!(" · {}", ws.latency(Some(f64::from(elapsed)))));
+            }
+            (StatusCode::OK, feedback)
+        }
+        Err(problem) if problem.status() == StatusCode::TOO_MANY_REQUESTS => {
+            (problem.status(), ws.text("monitors.test.rate_limited").to_owned())
+        }
+        Err(error) => return Err(error),
+    };
+    if headers.get("hx-request").is_some_and(|header| header == "true") {
+        render(TestResult { feedback: &feedback }, status)
+    } else {
+        render_detail(&state, &guard, id, Period::Day, false, (status, feedback)).await
+    }
+}

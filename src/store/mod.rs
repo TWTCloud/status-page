@@ -12,6 +12,8 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 
 pub(crate) mod configuration;
 mod engine;
+#[path = "../admin/monitors/repo.rs"]
+pub(crate) mod monitor_administration;
 pub(crate) mod monitors;
 mod outbox;
 pub mod pages;

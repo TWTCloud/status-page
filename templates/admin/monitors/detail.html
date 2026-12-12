@@ -1,0 +1,91 @@
+{% extends "admin/base.html" %}
+{% block head %}
+<meta name="referrer" content="same-origin">
+{% include "admin/monitors/assets.html" %}
+{% endblock %}
+{% block content %}
+<a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
+<header class="page-head">
+  <div><h1>{{ view.name }}</h1>
+    <p>{% if !view.location_target.is_empty() %}{{ view.location_target }} · {% endif %}{{ view.kind }} · {{ shell.page.text("monitors.local") }}</p>
+    {% if !view.description.is_empty() %}<p>{{ view.description }}</p>{% endif %}
+  </div>
+  {% if can_manage %}
+  <div class="cluster">
+    <a class="btn" href="{{ view.href }}/clone">{{ shell.page.text("monitors.clone") }}</a>
+    <a class="btn primary" href="{{ view.href }}/edit">{{ shell.page.text("monitors.edit") }}</a>
+  </div>
+  {% endif %}
+</header>
+<div class="columns">
+  <section class="panel pad stack">
+    <div class="cluster spread">
+      <div class="cluster">
+        <span class="status {{ view.class }}">{{ view.status }}</span>
+        {% if let Some(last) = view.last %}<span class="small muted">{{ shell.page.text("monitors.last_check") }} <time datetime="{{ last.iso }}">{{ last.label }}</time></span>{% endif %}
+      </div>
+      <div class="cluster">
+        {% if can_manage && view.testable %}
+        <form method="post" action="{{ view.href }}/test" hx-post="{{ view.href }}/test" hx-target="#monitor-test-result" hx-swap="outerHTML">
+          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+          <button type="submit" class="btn compact">{{ shell.page.text("monitors.test_now") }}</button>
+        </form>
+        {% endif %}
+        {% if can_operate %}
+        <form method="post" action="{{ view.href }}/{% if view.active %}pause{% else %}resume{% endif %}">
+          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+          <button type="submit" class="btn compact">{% if view.active %}{{ shell.page.text("monitors.pause") }}{% else %}{{ shell.page.text("monitors.resume") }}{% endif %}</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% include "admin/monitors/test_result.html" %}
+    {% let chart = view.chart %}
+    {% include "admin/monitors/chart.html" %}
+    {% let recent = view.recent %}
+    {% include "admin/monitors/recent.html" %}
+  </section>
+  <div class="stack">
+    {% if view.show_certificate %}
+    <section class="panel pad stack">
+      <div class="cluster spread"><h2>{{ shell.page.text("monitors.tls_certificate") }}</h2>
+        {% if let Some(certificate) = view.certificate %}
+        {% if certificate.expired %}<span class="status down">{{ shell.page.text("monitors.expired") }}</span>
+        {% else %}<span class="status up">{{ shell.page.text("monitors.not_expired") }}</span>{% endif %}
+        {% endif %}
+      </div>
+      {% if let Some(certificate) = view.certificate %}
+      <dl class="list-detail">
+        <div><dt>{{ shell.page.text("monitors.subject") }}</dt><dd>{{ certificate.subject }}</dd></div>
+        <div><dt>{{ shell.page.text("monitors.issuer") }}</dt><dd>{{ certificate.issuer }}</dd></div>
+        <div><dt>{{ shell.page.text("monitors.expires_at") }}</dt><dd><time datetime="{{ certificate.expiry.iso }}">{{ certificate.expiry.label }}</time></dd></div>
+      </dl>
+      {% else %}
+      <p class="muted small">{{ shell.page.text("monitors.no_certificate") }}</p>
+      {% endif %}
+    </section>
+    {% endif %}
+    <section class="panel pad stack">
+      <h2>{{ shell.page.text("monitors.important") }}</h2>
+      {% if view.events.is_empty() %}<p class="muted small">{{ shell.page.text("monitors.no_events") }}</p>
+      {% else %}
+      <ul class="list-detail">{% for event in view.events %}
+        <li><span class="status {{ event.class }}">{{ event.label }}</span><time datetime="{{ event.time.iso }}">{{ event.time.label }}</time></li>
+      {% endfor %}</ul>
+      {% endif %}
+    </section>
+    {% if can_manage %}
+    <section class="panel pad">
+      <details>
+        <summary>{{ shell.page.text("monitors.delete") }}</summary>
+        <form method="post" action="{{ view.href }}/delete" class="stack inline-rule">
+          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+          <p>{{ shell.page.text("monitors.delete_prompt") }}</p>
+          <div><button type="submit" class="btn">{{ shell.page.text("monitors.delete") }}</button></div>
+        </form>
+      </details>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

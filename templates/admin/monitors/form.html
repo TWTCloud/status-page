@@ -1,0 +1,210 @@
+{% extends "admin/base.html" %}
+{% block head %}
+<meta name="referrer" content="same-origin">
+<script defer src="/assets/admin/monitors.js"></script>
+{% endblock %}
+{% macro invalid(field) %}
+{% if self.invalid(field) %} aria-invalid="true" aria-describedby="{{ field }}-error"{% if self.focus(field) %} autofocus{% endif %}{% endif %}
+{% endmacro %}
+{% macro error(field) %}
+{% if self.invalid(field) %}<small id="{{ field }}-error">{{ shell.page.text("monitors.invalid_field") }}</small>{% endif %}
+{% endmacro %}
+{% macro entry(id, field, type, placeholder) %}
+<div class="field">
+  <label for="{{ id }}">{{ self.field_name(field) }}</label>
+  <input id="{{ id }}" name="{{ field }}" type="{{ type }}" value="{{ draft.value(field) }}" placeholder="{{ placeholder }}"{{ invalid(field) }}>
+  {{ error(field) }}
+</div>
+{% endmacro %}
+{% macro flag(field) %}
+<label class="check"><input type="checkbox" name="{{ field }}"{% if draft.checked(field) %} checked{% endif %}> <span>{{ self.field_name(field) }}</span></label>
+{% endmacro %}
+{% block content %}
+<a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
+<header class="page-head"><h1>{{ title }}</h1></header>
+{% if !errors.is_empty() %}
+<div class="callout" role="alert">
+  <p>{{ shell.page.text("monitors.invalid_form") }}</p>
+  <ul>{% for field in errors %}<li>{{ self.field_name(field) }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<form id="monitor-form" class="stack" method="post" action="{{ action }}" data-monitor-form>
+  {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+  <input type="hidden" name="display_kind" value="{{ variant }}">
+  <div class="columns">
+    <div class="stack">
+      <section class="panel pad stack">
+        <h2>{{ shell.page.text("monitors.identification") }}</h2>
+        <div class="form-grid">
+          {{ entry("field-name", "name", "text", "") }}
+          <div class="field">
+            <label for="monitor-kind">{{ self.field_name("kind") }}</label>
+            <select id="monitor-kind" name="kind" data-choose-kind{% if type_focus %} autofocus{% endif %}{{ invalid("kind") }}>
+              {% for kind in kinds %}<option value="{{ kind.value }}"{% if variant == kind.value %} selected{% endif %}>{{ kind.label }}</option>{% endfor %}
+            </select>
+            {{ error("kind") }}
+            <div><button class="btn compact" type="submit" name="intent" value="choose_type" formnovalidate data-kind-submit>{{ shell.page.text("monitors.choose_type") }}</button></div>
+          </div>
+          <div class="field full"><label for="field-description">{{ self.field_name("description") }}</label><textarea id="field-description" name="description">{{ draft.value("description") }}</textarea></div>
+          <div class="field"><label for="field-location">{{ self.field_name("location_id") }}</label><select id="field-location"><option>{{ shell.page.text("monitors.local") }}</option></select></div>
+          <div class="field">
+            <label for="field-parent">{{ self.field_name("parent") }}</label>
+            <select id="field-parent" name="parent"{{ invalid("parent") }}>
+              <option value="">{{ shell.page.text("monitors.no_parent") }}</option>
+              {% for parent in parents %}<option value="{{ parent.value }}"{% if parent.checked %} selected{% endif %}>{{ parent.label }}</option>{% endfor %}
+            </select>
+            {{ error("parent") }}
+          </div>
+          {{ entry("field-tags", "tags", "text", "") }}
+          {{ flag("active") }}
+        </div>
+      </section>
+      <section class="panel pad stack" aria-labelledby="probe-settings">
+        <h2 id="probe-settings">{{ shell.page.text("monitors.probe_settings") }}</h2>
+        {% if http %}
+        <fieldset class="stack">
+          <legend>{{ shell.page.text("monitors.http_request") }}</legend>
+          <div class="form-grid">
+            {{ entry("http-url", "url", "url", "https://example.com/") }}
+            {{ entry("http-method", "method", "text", "GET") }}
+            {{ entry("http-codes", "accepted_status_codes", "text", "200-299") }}
+            {{ entry("http-redirects", "max_redirects", "number", "10") }}
+            {{ flag("ignore_tls") }}
+            <div class="field full"><label for="http-headers">{{ self.field_name("headers") }}</label>
+              <textarea id="http-headers" name="headers" autocomplete="off" placeholder="Accept: application/json"{{ invalid("headers") }}></textarea>{{ error("headers") }}
+            </div>
+            <div class="field full"><label for="http-body">{{ self.field_name("body") }}</label>
+              <textarea id="http-body" name="body" autocomplete="off"{{ invalid("body") }}></textarea>{{ error("body") }}
+            </div>
+            <div class="field full"><label for="http-query">{{ self.field_name("query") }}</label>
+              <input id="http-query" name="query" type="password" autocomplete="off"{{ invalid("query") }}>{{ error("query") }}
+            </div>
+            <div class="field"><label for="basic-user">{{ self.field_name("username") }}</label>
+              <input id="basic-user" name="username" type="text" autocomplete="off"{{ invalid("basic_auth") }}>{{ error("basic_auth") }}
+            </div>
+            <div class="field"><label for="basic-password">{{ self.field_name("password") }}</label>
+              <input id="basic-password" name="password" type="password" autocomplete="new-password">
+            </div>
+            {% if draft.credentials_set %}
+            <p class="small muted full">{{ shell.page.text("monitors.credentials_set") }}</p>
+            <label class="check full"><input type="checkbox" name="clear_credentials"> <span>{{ shell.page.text("monitors.clear_credentials") }}</span></label>
+            {% endif %}
+          </div>
+        </fieldset>
+        {% endif %}
+        {% if variant == "keyword" %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.keyword_check") }}</legend><div class="form-grid">
+          {{ entry("http-keyword", "keyword", "text", "") }}
+          {{ flag("inverted") }}
+        </div></fieldset>
+        {% endif %}
+        {% if variant == "json-query" %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.json_check") }}</legend><div class="form-grid">
+          {{ entry("json-path", "json_path", "text", "$.status") }}
+          <div class="field"><label for="json-operator">{{ self.field_name("operator") }}</label>
+            <select id="json-operator" name="operator"{{ invalid("operator") }}>
+              {% for operator in ["==", "!=", "<", "<=", ">", ">=", "contains"] %}<option value="{{ operator }}"{% if draft.value("operator") == *operator %} selected{% endif %}>{{ operator }}</option>{% endfor %}
+            </select>{{ error("operator") }}
+          </div>
+          {{ entry("json-expected", "expected", "text", "true") }}
+        </div></fieldset>
+        {% endif %}
+        {% if variant == "dns" %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.dns_check") }}</legend><div class="form-grid">
+          {{ entry("dns-host", "host", "text", "example.com") }}
+          <div class="field"><label for="dns-record">{{ self.field_name("record_type") }}</label>
+            <select id="dns-record" name="record_type"{{ invalid("record_type") }}>
+              {% for record in ["A", "AAAA", "CAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"] %}<option value="{{ record }}"{% if draft.value("record_type") == *record %} selected{% endif %}>{{ record }}</option>{% endfor %}
+            </select>{{ error("record_type") }}
+          </div>
+          {{ entry("dns-servers", "servers", "text", "192.0.2.53") }}
+          {{ entry("dns-port", "port", "number", "53") }}
+          <div class="field full"><label for="dns-conditions">{{ self.field_name("conditions") }}</label>
+            <textarea id="dns-conditions" name="conditions" placeholder="contains example.com"{{ invalid("conditions") }}>{{ draft.value("conditions") }}</textarea>{{ error("conditions") }}
+          </div>
+        </div></fieldset>
+        {% endif %}
+        {% if variant == "port" %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.tcp_check") }}</legend><div class="form-grid">
+          {{ entry("tcp-host", "host", "text", "example.com") }}
+          {{ entry("tcp-port", "port", "number", "443") }}
+          {{ flag("tls") }}
+        </div></fieldset>
+        {% endif %}
+        {% if variant == "ping" %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.ping_check") }}</legend><div class="form-grid">
+          {{ entry("icmp-host", "host", "text", "example.net") }}
+          <div class="field"><label for="ip-family">{{ self.field_name("ip_family") }}</label>
+            <select id="ip-family" name="ip_family"{{ invalid("ip_family") }}>
+              <option value="auto">{{ shell.page.text("monitors.automatic") }}</option>
+              <option value="v4"{% if draft.value("ip_family") == "v4" %} selected{% endif %}>IPv4</option>
+              <option value="v6"{% if draft.value("ip_family") == "v6" %} selected{% endif %}>IPv6</option>
+            </select>
+            <small>{{ shell.page.text("monitors.family_help") }}</small>{{ error("ip_family") }}
+          </div>
+          {{ entry("icmp-count", "packet_count", "number", "3") }}
+        </div></fieldset>
+        {% endif %}
+        {% if variant == "push" %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.push_check") }}</legend>
+          <p>{{ shell.page.text("monitors.push_setup") }}</p>
+          <p><code>POST {{ push_path }}</code></p>
+          <p><code>Authorization: Bearer …</code><br><code>Content-Type: application/json</code><br><code>{"status":"up"}</code></p>
+          <p class="small muted">{{ shell.page.text("monitors.push_auth") }}</p>
+        </fieldset>
+        {% endif %}
+        {% if variant == "group" %}
+        <fieldset class="stack"{{ invalid("children") }}><legend>{{ shell.page.text("monitors.children") }}</legend>
+          {% if children.is_empty() %}<p class="muted small">{{ shell.page.text("monitors.no_children") }}</p>{% else %}
+          <div class="form-grid">{% for child in children %}
+            <label class="check"><input type="checkbox" name="child.{{ child.value }}"{% if child.checked %} checked{% endif %}> <span>{{ child.label }}</span></label>
+          {% endfor %}</div>
+          {% endif %}
+          {{ error("children") }}
+        </fieldset>
+        {% endif %}
+        {% if tls %}
+        <fieldset class="stack"><legend>{{ shell.page.text("monitors.expires_at") }}</legend>{{ flag("expiry_notification") }}</fieldset>
+        {% endif %}
+      </section>
+    </div>
+    <div class="stack">
+      <section class="panel pad stack">
+        <h2>{{ shell.page.text("monitors.frequency") }}</h2>
+        <div class="form-grid">
+          {{ entry("timing-interval", "interval", "number", "60") }}
+          {{ entry("timing-timeout", "timeout", "number", "48") }}
+          {{ entry("timing-retry", "retry_interval", "number", "60") }}
+          {{ entry("timing-attempts", "max_retries", "number", "0") }}
+          {{ entry("timing-resend", "resend_interval", "number", "0") }}
+        </div>
+        {{ flag("upside_down") }}
+      </section>
+      <fieldset class="panel pad stack">
+        <legend class="sr-only">{{ shell.page.text("nav.notifications") }}</legend>
+        <h2>{{ shell.page.text("nav.notifications") }}</h2>
+        {% if channels.is_empty() %}<p class="small muted">{{ shell.page.text("monitors.no_channels") }}</p>{% endif %}
+        {% for channel in channels %}
+        <label class="check"><input type="checkbox" name="channel.{{ channel.value }}"{% if channel.checked %} checked{% endif %}> <span>{{ channel.label }}</span></label>
+        {% endfor %}
+      </fieldset>
+    </div>
+  </div>
+  <div class="cluster form-actions">
+    <button class="btn primary" type="submit" name="intent" value="save">{{ submit }}</button>
+    {% if test.is_some() %}
+    <button class="btn" type="submit" form="monitor-test-form">{{ shell.page.text("monitors.test_now") }}</button>
+    {% else if is_new && variant != "group" && variant != "push" %}
+    <button class="btn" type="button" disabled aria-describedby="test-first-save">{{ shell.page.text("monitors.test_now") }}</button>
+    <span id="test-first-save" class="small muted">{{ shell.page.text("monitors.save_to_test") }}</span>
+    {% endif %}
+    <a href="{{ base }}">{{ shell.page.text("monitors.cancel") }}</a>
+  </div>
+</form>
+{% if let Some(path) = test %}
+<form id="monitor-test-form" method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#monitor-test-result" hx-swap="outerHTML">
+  {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+</form>
+<p id="monitor-test-result" role="status"></p>
+{% endif %}
+{% endblock %}
