@@ -11,6 +11,50 @@ pub use openapi::openapi;
 pub use repo::{page_occurrence, PageTarget, Resolver};
 pub use schedule::Window;
 
+/// An effective execution rule compiled with the administration calendar.
+pub(crate) struct ExecutionMaintenance(schedule::Timing);
+
+impl ExecutionMaintenance {
+    pub(crate) fn compile(rule: &crate::collector_contract::MaintenanceRule) -> crate::error::Result<Self> {
+        use crate::collector_contract::MaintenanceSchedule;
+        use schedule::Schedule;
+
+        let schedule = match &rule.schedule {
+            MaintenanceSchedule::Manual => Schedule::Manual,
+            MaintenanceSchedule::Single { starts, duration_minutes } => Schedule::Single {
+                starts: starts.clone(),
+                duration_minutes: *duration_minutes,
+            },
+            MaintenanceSchedule::Interval { starts, every_days, duration_minutes } => Schedule::Interval {
+                starts: starts.clone(),
+                every_days: *every_days,
+                duration_minutes: *duration_minutes,
+            },
+            MaintenanceSchedule::Weekdays { days, time, duration_minutes } => Schedule::Weekdays {
+                days: days.clone(),
+                time: time.clone(),
+                duration_minutes: *duration_minutes,
+            },
+            MaintenanceSchedule::Monthdays { days, time, duration_minutes } => Schedule::Monthdays {
+                days: days.clone(),
+                time: time.clone(),
+                duration_minutes: *duration_minutes,
+            },
+            MaintenanceSchedule::Cron { expression, duration_minutes } => Schedule::Cron {
+                expression: expression.clone(),
+                duration_minutes: *duration_minutes,
+            },
+        };
+        let invalid = |_| Error::Code("invalid execution maintenance rule");
+        let zone = rule.time_zone.parse().map_err(|_| Error::Code("invalid execution maintenance zone"))?;
+        schedule.compile(zone, rule.started_at, rule.ended_at).map(Self).map_err(invalid)
+    }
+
+    pub(crate) fn active(&self, at: i64) -> bool {
+        self.0.active(at).is_some()
+    }
+}
+
 use self::repo::{Command, Draft, Immediate};
 use crate::error::Error;
 use crate::http::admin::{

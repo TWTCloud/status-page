@@ -1,4 +1,4 @@
-use super::{apply, beat, Sink, Status, Task};
+use super::{apply, beat, RemoteChild, Status, Task};
 use crate::clock;
 use crate::error::{invalid, Result};
 use crate::monitor::{Kind, Monitor};
@@ -50,10 +50,18 @@ pub(super) struct Groups {
     children: HashMap<(i64, i64), HashSet<i64>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Observation {
+    Awaiting,
+    Known(Status),
+    NoData,
+}
+
 struct Member {
     parent: Option<i64>,
-    status: Option<Status>,
-    events: Option<mpsc::UnboundedSender<Status>>,
+    observation: Observation,
+    events: Option<mpsc::UnboundedSender<Option<Status>>>,
+    remote: bool,
 }
 
 impl Groups {
@@ -71,27 +79,117 @@ impl Groups {
         Ok(())
     }
 
-    pub fn insert(&mut self, monitor: &Monitor, status: Option<Status>, events: Option<mpsc::UnboundedSender<Status>>) {
+    pub fn insert(
+        &mut self,
+        monitor: &Monitor,
+        status: Option<Status>,
+        events: Option<mpsc::UnboundedSender<Option<Status>>>,
+    ) {
         let org = monitor.org_id;
-        let status = status.or_else(|| events.as_ref().map(|_| self.status(org, monitor.id)));
-        let old_parent = self.unlink(org, monitor.id);
-        self.members.insert(
-            (org, monitor.id),
+        let observation = if events.is_some() {
+            match self.status(org, monitor.id) {
+                Some(aggregate) => Observation::Known(status.unwrap_or(aggregate)),
+                None => Observation::NoData,
+            }
+        } else {
+            status.map_or(Observation::Awaiting, Observation::Known)
+        };
+        let old_parent = self.set(
+            org,
+            monitor.id,
             Member {
                 parent: monitor.parent,
-                status,
+                observation,
                 events,
+                remote: false,
             },
         );
         if let Some(parent) = monitor.parent {
-            self.children.entry((org, parent)).or_default().insert(monitor.id);
-            if status.is_some() {
+            if observation != Observation::Awaiting {
                 self.dispatch(org, parent);
             }
         }
         if let Some(parent) = old_parent.filter(|parent| Some(*parent) != monitor.parent) {
             self.dispatch(org, parent);
         }
+    }
+
+    fn set(&mut self, org: i64, id: i64, member: Member) -> Option<i64> {
+        let old_parent = self.unlink(org, id);
+        if let Some(parent) = member.parent {
+            self.children.entry((org, parent)).or_default().insert(id);
+        }
+        self.members.insert((org, id), member);
+        old_parent
+    }
+
+    pub fn reconcile_remote(&mut self, org: i64, local: &HashSet<i64>, children: Vec<RemoteChild>, now: i64) {
+        let desired: HashSet<_> = children.iter().map(|child| child.monitor_id).collect();
+        let removed: Vec<_> = self
+            .members
+            .iter()
+            .filter(|((owner, id), _)| *owner == org && !local.contains(id) && !desired.contains(id))
+            .map(|((_, id), _)| *id)
+            .collect();
+        let mut previous = HashMap::new();
+        for id in removed {
+            if let Some(parent) = self.members[&(org, id)].parent {
+                previous.entry(parent).or_insert_with(|| self.status(org, parent));
+            }
+            self.unlink(org, id);
+        }
+        for id in local {
+            let Some(member) = self.members.get(&(org, *id)) else {
+                continue;
+            };
+            if member.remote && member.observation != Observation::NoData {
+                if let Some(parent) = member.parent {
+                    previous.entry(parent).or_insert_with(|| self.status(org, parent));
+                }
+                self.members
+                    .get_mut(&(org, *id))
+                    .expect("registered member")
+                    .observation = Observation::NoData;
+            }
+        }
+        for child in children {
+            let freshness = child.freshness_at(now);
+            let observation = match freshness.observed {
+                Some(status) if freshness.current => Observation::Known(status),
+                _ => Observation::NoData,
+            };
+            if let Some(member) = self.members.get(&(org, child.monitor_id)) {
+                if member.remote && member.parent == Some(child.parent) && member.observation == observation {
+                    continue;
+                }
+                if let Some(parent) = member.parent {
+                    previous.entry(parent).or_insert_with(|| self.status(org, parent));
+                }
+            }
+            previous
+                .entry(child.parent)
+                .or_insert_with(|| self.status(org, child.parent));
+            self.set(
+                org,
+                child.monitor_id,
+                Member {
+                    parent: Some(child.parent),
+                    observation,
+                    events: None,
+                    remote: true,
+                },
+            );
+        }
+        for (parent, before) in previous {
+            if self.status(org, parent) != before {
+                self.dispatch(org, parent);
+            }
+        }
+    }
+
+    pub fn observation(&self, org: i64, id: i64) -> Option<Status> {
+        self.members.get(&(org, id))?.events.as_ref()?;
+        self.status(org, id)
     }
 
     pub fn remove(&mut self, org: i64, id: i64) {
@@ -111,9 +209,12 @@ impl Groups {
         Some(parent)
     }
 
-    pub fn record(&mut self, org: i64, id: i64, status: Status) {
+    pub fn record(&mut self, org: i64, id: i64, observation: Observation) {
         if let Some(member) = self.members.get_mut(&(org, id)) {
-            member.status = Some(status);
+            if observation == Observation::NoData && member.observation == observation {
+                return;
+            }
+            member.observation = observation;
             if let Some(parent) = member.parent {
                 // Capture the aggregate at this child beat so a later recovery
                 // cannot hide a DOWN event while the parent is writing.
@@ -132,26 +233,29 @@ impl Groups {
         }
     }
 
-    fn status(&self, org: i64, parent: i64) -> Status {
+    fn status(&self, org: i64, parent: i64) -> Option<Status> {
         let Some(children) = self.children.get(&(org, parent)) else {
-            return Status::Up;
+            return Some(Status::Up);
         };
         let mut status = Status::Maintenance;
+        let mut missing = false;
         for child in children {
-            match self.members.get(&(org, *child)).and_then(|member| member.status) {
-                Some(Status::Down) => return Status::Down,
-                Some(Status::Pending) => status = Status::Pending,
-                Some(Status::Maintenance) => {}
+            match self.members.get(&(org, *child)).map(|member| member.observation) {
+                Some(Observation::Known(Status::Down)) => return Some(Status::Down),
+                Some(Observation::Known(Status::Pending)) => status = Status::Pending,
+                Some(Observation::Known(Status::Maintenance)) => {}
+                Some(Observation::NoData) => missing = true,
                 _ if status == Status::Maintenance => status = Status::Up,
                 _ => {}
             }
         }
-        status
+        (!missing).then_some(status)
     }
 }
 
-impl<S: Sink> Task<S> {
-    pub(super) async fn run_group(&mut self, mut events: mpsc::UnboundedReceiver<Status>) {
+impl Task {
+    pub(super) async fn run_group(&mut self, mut events: mpsc::UnboundedReceiver<Option<Status>>) {
+        let groups = self.groups.clone().expect("a group runs on the server");
         let interval = Duration::from_secs(u64::from(self.monitor.timing.interval));
         let timer = sleep_until(Instant::now());
         tokio::pin!(timer);
@@ -171,17 +275,28 @@ impl<S: Sink> Task<S> {
                 Ok(true) => Some(apply(&mut self.checkpoint.state, &self.monitor, None, true, now)),
                 Ok(false) => {
                     let status = event.unwrap_or_else(|| {
-                        self.groups
+                        groups
                             .lock()
                             .expect("group index mutex")
                             .status(self.monitor.org_id, self.monitor.id)
                     });
-                    Some(beat::apply_group(
-                        &mut self.checkpoint.state,
-                        &self.monitor,
-                        status,
-                        now,
-                    ))
+                    if let Some(status) = status {
+                        Some(beat::apply_group(
+                            &mut self.checkpoint.state,
+                            &self.monitor,
+                            status,
+                            now,
+                        ))
+                    } else {
+                        // No service observation means no synthetic beat or statistics.
+                        self.checkpoint.observed = None;
+                        groups.lock().expect("group index mutex").record(
+                            self.monitor.org_id,
+                            self.monitor.id,
+                            Observation::NoData,
+                        );
+                        None
+                    }
                 }
                 Err(_) => {
                     tracing::warn!("maintenance lookup failed");
