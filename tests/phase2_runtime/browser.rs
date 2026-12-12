@@ -32,6 +32,7 @@ async fn screenshot(browser: &webdriver::Browser, name: &str) {
 }
 
 #[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn browser_acceptance_en_fr() {
     let _slot = webdriver::BROWSER_SLOT.lock().await;
     let Some(browser) = webdriver::Browser::start().await else {
