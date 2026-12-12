@@ -126,38 +126,26 @@ impl Drop for FakeS3 {
     }
 }
 
-fn verify_signature(request: &Request, query: &HashMap<String, String>) -> bool {
-    if query.keys().any(|key| key.to_ascii_lowercase().starts_with("x-amz-"))
-        || request
-            .headers()
-            .get("x-amz-security-token")
-            .and_then(|value| value.to_str().ok())
-            != Some(TOKEN)
-    {
-        return false;
-    }
+fn verified_headers<'a>(request: &'a Request, query: &HashMap<String, String>) -> Option<&'a str> {
     let get = |name| request.headers().get(name).and_then(|value| value.to_str().ok());
-    let Some(authorization) = get("authorization").and_then(|value| value.strip_prefix("AWS4-HMAC-SHA256 Credential="))
-    else {
-        return false;
-    };
-    let Some((credential, fields)) = authorization.split_once(",SignedHeaders=") else {
-        return false;
-    };
-    let Some((signed, signature)) = fields.split_once(",Signature=") else {
-        return false;
-    };
-    let (Some(date), Some(checksum)) = (get("x-amz-date"), get("x-amz-content-sha256")) else {
-        return false;
-    };
-    let Some(day) = date.get(..8) else { return false };
+    if query.keys().any(|key| key.to_ascii_lowercase().starts_with("x-amz-"))
+        || get("x-amz-security-token") != Some(TOKEN)
+    {
+        return None;
+    }
+    let authorization = get("authorization")?.strip_prefix("AWS4-HMAC-SHA256 Credential=")?;
+    let (credential, fields) = authorization.split_once(",SignedHeaders=")?;
+    let (signed, signature) = fields.split_once(",Signature=")?;
+    let date = get("x-amz-date")?;
+    let checksum = get("x-amz-content-sha256")?;
+    let day = date.get(..8)?;
     let scope = format!("{day}/{REGION}/s3/aws4_request");
     if credential != format!("{ACCESS}/{scope}") {
-        return false;
+        return None;
     }
     let mut headers = String::new();
     for name in signed.split(';') {
-        let Some(value) = get(name) else { return false };
+        let value = get(name)?;
         headers.push_str(&format!("{name}:{value}\n"));
     }
     let mut query: Vec<_> = request.uri().query().unwrap_or_default().split('&').collect();
@@ -174,7 +162,7 @@ fn verify_signature(request: &Request, query: &HashMap<String, String>) -> bool 
     let region_key = sign(day_key.as_ref(), REGION);
     let service_key = sign(region_key.as_ref(), "s3");
     let signing_key = sign(service_key.as_ref(), "aws4_request");
-    signature == hex(sign(signing_key.as_ref(), &to_sign).as_ref())
+    (signature == hex(sign(signing_key.as_ref(), &to_sign).as_ref())).then_some(signed)
 }
 
 async fn s3(State(bucket): State<Arc<Mutex<FakeBucket>>>, request: Request) -> Response {
@@ -182,9 +170,9 @@ async fn s3(State(bucket): State<Arc<Mutex<FakeBucket>>>, request: Request) -> R
     let query: HashMap<_, _> = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .into_owned()
         .collect();
-    if !verify_signature(&request, &query) {
+    let Some(signed) = verified_headers(&request, &query) else {
         return StatusCode::FORBIDDEN.into_response();
-    }
+    };
     let bucket_path = format!("/{BUCKET}");
     if request.method() == Method::GET && uri.path().trim_end_matches('/') == bucket_path {
         if query.get("prefix").map(String::as_str) != Some(PREFIX)
@@ -220,12 +208,16 @@ async fn s3(State(bucket): State<Arc<Mutex<FakeBucket>>>, request: Request) -> R
             let is_archive = !key.ends_with(".verified");
             let conditional = request.headers().get("if-none-match").is_some_and(|value| value == "*");
             let checksum = request.headers().get("x-amz-meta-sha256").cloned();
-            let signed = &query["X-Amz-SignedHeaders"];
+            let has_signed_checksum = signed.split(';').any(|name| name == "x-amz-meta-sha256");
+            let payload_hash = request.headers().get("x-amz-content-sha256").cloned();
             if !conditional || !signed.split(';').any(|name| name == "if-none-match") {
                 return StatusCode::BAD_REQUEST.into_response();
             }
             let bytes = to_bytes(request.into_body(), 2_000_000).await.unwrap();
             let object = Object::new(bytes);
+            if payload_hash.as_ref().and_then(|value| value.to_str().ok()) != Some(&object.checksum) {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
             let mut bucket = bucket.lock().unwrap();
             if is_archive {
                 bucket.archive_puts += 1;
@@ -233,7 +225,7 @@ async fn s3(State(bucket): State<Arc<Mutex<FakeBucket>>>, request: Request) -> R
                     return (StatusCode::SERVICE_UNAVAILABLE, format!("{ACCESS} {SECRET} {TOKEN}")).into_response();
                 }
                 if checksum.as_ref().and_then(|value| value.to_str().ok()) != Some(&object.checksum)
-                    || !signed.split(';').any(|name| name == "x-amz-meta-sha256")
+                    || !has_signed_checksum
                 {
                     return StatusCode::BAD_REQUEST.into_response();
                 }
