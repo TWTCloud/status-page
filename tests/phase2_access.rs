@@ -1,0 +1,898 @@
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Method, Request, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Extension, Router};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use rusqlite::{params, Transaction};
+use serde_json::{json, Value};
+use status_page::crypto::{Key, Secret};
+use status_page::engine::Registry;
+use status_page::error::Result;
+use status_page::http::admin::access::{accept_invitation, Access};
+use status_page::http::admin::contract::{
+    AccessLookup, AccountMail, AdapterFuture, IdentityLookup, MailKind, MailQueue, Role, SessionIdentity,
+};
+use status_page::http::admin::{
+    credential_digest, csrf_token, AdminState, ApiProblem, Locale, OrgRequest, Permission, SESSION_COOKIE,
+};
+use status_page::http::{router_with_admin, AppState};
+use status_page::probe::ProbeCtx;
+use status_page::store::{OrgScope, Store, StoreSink};
+use std::io::Write;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+use url::Url;
+
+const NOW: i64 = 1_800_000_000;
+const DAY: i64 = 86_400;
+const DEFAULT: OrgScope = OrgScope { org_id: 1 };
+const OTHER: OrgScope = OrgScope { org_id: 2 };
+const ORIGIN: &str = "https://example.com";
+
+fn session_cookie(account: i64) -> String {
+    format!("fixture-session-{account}")
+}
+
+struct Identity;
+
+impl IdentityLookup for Identity {
+    fn session(&self, digest: [u8; 32], now: i64) -> AdapterFuture<'_, Option<SessionIdentity>> {
+        Box::pin(async move {
+            let identity = (1..=7)
+                .find(|id| credential_digest(&session_cookie(*id)) == digest)
+                .map(|account_id| SessionIdentity {
+                    account_id,
+                    locale: if account_id == 1 { Locale::Fr } else { Locale::En },
+                    time_zone: "UTC".into(),
+                    platform_admin: false,
+                    verified_email: (account_id != 7).then(|| Secret::new(email(account_id))),
+                    reauthenticated_at: (account_id != 5).then_some(now),
+                });
+            Ok(identity)
+        })
+    }
+
+    fn pre_session(&self, _: [u8; 32], _: i64) -> AdapterFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+fn email(account: i64) -> String {
+    format!("member{account}@example.com")
+}
+
+#[derive(Default)]
+struct Mail(Mutex<Vec<Secret>>);
+
+impl MailQueue for Mail {
+    fn enqueue(&self, tx: &Transaction<'_>, mail: AccountMail<'_>) -> Result<i64> {
+        assert_eq!(mail.kind, MailKind::Invitation);
+        assert_eq!(mail.expires_at - mail.created_at, 7 * DAY);
+        tx.execute(
+            "INSERT INTO mail_job (org_id, kind, payload, created_at, expires_at, next_attempt_at)
+             VALUES (?1, 'invitation', X'01', ?2, ?3, ?2)",
+            params![mail.scope.unwrap().org_id, mail.created_at, mail.expires_at],
+        )?;
+        self.0.lock().unwrap().push(mail.code.clone());
+        Ok(tx.last_insert_rowid())
+    }
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    store: Store,
+    access: Arc<Access>,
+    mail: Arc<Mail>,
+    now: Arc<AtomicI64>,
+    app: Router,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).await.unwrap();
+        store
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO organization VALUES (2, 'other', 'Other', 1, NULL);
+                     INSERT INTO organization VALUES (3, 'foreign', 'Foreign', 1, NULL);
+                     INSERT INTO monitor
+                       (id, org_id, name, active, location_id, kind, spec, interval, retry_interval,
+                        max_retries, timeout, resend_interval, upside_down, expiry_notification)
+                     VALUES (1, 1, 'Daily backup', 1, 1, 'push', '{}', 60, 30, 0, 10, 0, 0, 0),
+                            (2, 1, 'Daily report', 1, 1, 'push', '{}', 60, 30, 0, 10, 0, 0, 0),
+                            (3, 2, 'Other report', 1, 1, 'push', '{}', 60, 30, 0, 10, 0, 0, 0);",
+                )?;
+                for id in 1..=7 {
+                    tx.execute(
+                        "INSERT INTO account (id, email, password_hash, created_at, email_verified_at)
+                         VALUES (?1, ?2, 'fixture', ?3, ?4)",
+                        params![id, email(id), NOW, (id != 7).then_some(NOW)],
+                    )?;
+                    let digest = credential_digest(&session_cookie(id));
+                    tx.execute(
+                        "INSERT INTO account_session
+                           (account_id, token_hash, authenticated_at, created_at, last_seen_at)
+                         VALUES (?1, ?2, ?3, ?3, ?3)",
+                        params![id, digest.as_slice(), NOW],
+                    )?;
+                }
+                tx.execute_batch(
+                    "INSERT INTO membership VALUES
+                       (1, 1, 'owner', 1), (1, 2, 'admin', 1), (1, 3, 'editor', 1),
+                       (1, 4, 'viewer', 1), (1, 5, 'admin', 1), (2, 1, 'owner', 1),
+                       (2, 6, 'admin', 1), (3, 6, 'owner', 1);",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let now = Arc::new(AtomicI64::new(NOW));
+        let access = Arc::new(Access::new(store.clone()));
+        let mail = Arc::new(Mail::default());
+        let key = Key::from_bytes(&[17; 32]);
+        let mut state = AdminState::new(store.clone())
+            .with_security(key.clone(), Url::parse(ORIGIN).unwrap())
+            .with_clock({
+                let now = now.clone();
+                move || now.load(Ordering::Relaxed)
+            });
+        state.identity = Arc::new(Identity);
+        state.access = access.clone();
+        state.mail_queue = mail.clone();
+        let registry = Arc::new(Registry::new(
+            StoreSink::new(store.clone()),
+            4,
+            ProbeCtx::new(key).unwrap(),
+        ));
+        // Mount an operational guard in the test while A3 and A4 are in flight.
+        let guard = Router::new()
+            .route(
+                "/fixture/permissions",
+                get(|request: OrgRequest| async move {
+                    let actor = request.actor();
+                    axum::Json(
+                        [
+                            Permission::Read,
+                            Permission::OperateMonitors,
+                            Permission::ManageMonitors,
+                            Permission::ManageMaintenance,
+                            Permission::ManageIncidents,
+                            Permission::ManageMembers,
+                            Permission::ReadTokens,
+                            Permission::ManageOrganisation,
+                            Permission::GrantOwner,
+                            Permission::DeleteOrganisation,
+                        ]
+                        .map(|permission| actor.allows(permission)),
+                    )
+                }),
+            )
+            .route(
+                "/fixture/read",
+                get(|request: OrgRequest| async move {
+                    request.actor().require(Permission::Read)?;
+                    Ok::<_, ApiProblem>(StatusCode::NO_CONTENT)
+                }),
+            )
+            .with_state(state.clone());
+        let app = router_with_admin(AppState { store: store.clone() }, state)
+            .merge(guard)
+            .layer(Extension(registry));
+        Self {
+            _dir: dir,
+            store,
+            access,
+            mail,
+            now,
+            app,
+        }
+    }
+
+    async fn request(&self, request: Request<Body>) -> Response {
+        self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    async fn session(&self, account: i64, slug: &str, method: Method, path: &str, body: Value) -> Response {
+        let cookie = session_cookie(account);
+        self.request(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+                .header(header::ORIGIN, ORIGIN)
+                .header("x-csrf-token", csrf_token(&cookie).expose())
+                .header("x-organisation", slug)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    async fn bearer(&self, token: &str, slug: Option<&str>, method: Method, path: &str, body: Value) -> Response {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(slug) = slug {
+            request = request.header("x-organisation", slug);
+        }
+        self.request(request.body(Body::from(body.to_string())).unwrap()).await
+    }
+
+    async fn browser(&self, account: i64, method: Method, path: &str, fields: &[(&str, &str)], csrf: bool) -> Response {
+        let cookie = session_cookie(account);
+        let mut form = fields.to_vec();
+        let token = csrf_token(&cookie);
+        if csrf {
+            form.push(("csrf_token", token.expose()));
+        }
+        self.request(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(serde_urlencoded::to_string(form).unwrap()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    async fn issue(&self, scope: &str, extras: Value) -> (i64, String) {
+        let mut body = json!({"name": "Fixture key", "scope": scope});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extras.as_object().unwrap().clone());
+        let response = self.session(1, "default", Method::POST, "/api/v1/tokens", body).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = json_body(response).await;
+        (body["id"].as_i64().unwrap(), body["secret"].as_str().unwrap().into())
+    }
+
+    async fn set_role(&self, target: i64, role: Role) {
+        assert_eq!(
+            self.session(
+                1,
+                "default",
+                Method::PATCH,
+                &format!("/api/v1/members/{target}"),
+                json!({"role": role}),
+            )
+            .await
+            .status(),
+            StatusCode::OK,
+        );
+    }
+
+    async fn invite(&self, account_id: i64) -> Secret {
+        let response = self
+            .session(
+                1,
+                "default",
+                Method::POST,
+                "/api/v1/invitations",
+                json!({"email": email(account_id), "role": "viewer"}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let code = self.mail.0.lock().unwrap().last().unwrap().clone();
+        assert!(!body_text(response).await.contains(code.expose()));
+        code
+    }
+
+    async fn accept(&self, account: i64, claimed_email: String, code: Secret, now: i64) -> bool {
+        self.store
+            .write(move |tx| {
+                accept_invitation(
+                    tx,
+                    account,
+                    &Secret::new(claimed_email),
+                    credential_digest(code.expose()),
+                    now,
+                )
+            })
+            .await
+            .unwrap()
+    }
+}
+
+async fn body_text(response: Response) -> String {
+    String::from_utf8(to_bytes(response.into_body(), 128 * 1024).await.unwrap().to_vec()).unwrap()
+}
+
+async fn json_body(response: Response) -> Value {
+    serde_json::from_str(&body_text(response).await).unwrap()
+}
+
+#[tokio::test]
+async fn cannot_drop_last_owner_concurrently() {
+    let f = Fixture::new().await;
+    f.set_role(2, Role::Owner).await;
+    let (a, b) = tokio::join!(
+        f.session(
+            1,
+            "default",
+            Method::PATCH,
+            "/api/v1/members/1",
+            json!({"role": "admin"})
+        ),
+        f.session(2, "default", Method::DELETE, "/api/v1/members/2", Value::Null),
+    );
+    let statuses = [a.status(), b.status()];
+    assert_eq!(statuses.iter().filter(|s| s.is_success()).count(), 1);
+    assert!(statuses.contains(&StatusCode::CONFLICT));
+    let owners = f
+        .store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM membership WHERE org_id = 1 AND role = 'owner'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(owners, 1);
+    let response = f
+        .session(
+            5,
+            "default",
+            Method::PATCH,
+            "/api/v1/members/3",
+            json!({"role": "owner"}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn invite_requires_matching_verified_address() {
+    let f = Fixture::new().await;
+    let code = f.invite(6).await;
+    assert!(!f.accept(4, email(6), code.clone(), NOW).await);
+    assert!(!f.accept(6, email(7), code.clone(), NOW).await);
+    assert!(
+        f.accept(6, email(6).to_ascii_uppercase(), code.clone(), NOW + 7 * DAY - 1)
+            .await
+    );
+    assert!(!f.accept(6, email(6), code, NOW + 7 * DAY - 1).await);
+    assert_eq!(
+        f.access.membership(6, "default", NOW).await.unwrap().unwrap().role,
+        Role::Viewer
+    );
+    let unverified = f.invite(7).await;
+    assert!(!f.accept(7, email(7), unverified.clone(), NOW + 1).await);
+    f.store
+        .write(|tx| {
+            tx.execute("UPDATE account SET email_verified_at = ?1 WHERE id = 7", [NOW])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(!f.accept(7, email(7), unverified, NOW + 7 * DAY).await);
+}
+
+#[tokio::test]
+async fn org_selection_is_membership_scoped() {
+    let f = Fixture::new().await;
+    let path = "/app/organisations";
+    let select = |slug| {
+        let f = &f;
+        async move { f.browser(1, Method::POST, path, &[("slug", slug)], true).await }
+    };
+    let list = f.browser(1, Method::GET, path, &[], false).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let html = body_text(list).await;
+    assert!(html.contains("Default") && html.contains("Other") && !html.contains("Foreign"));
+    assert_eq!(
+        f.browser(1, Method::POST, path, &[("slug", "default")], false)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let foreign = select("foreign").await;
+    let missing = select("absent").await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_text(foreign).await, body_text(missing).await);
+    assert_eq!(select("other").await.headers()[header::LOCATION], "/app/o/other");
+    assert_eq!(select("default").await.headers()[header::LOCATION], "/app/o/default");
+    let other_tab = f.browser(1, Method::GET, "/app/o/other/settings", &[], false).await;
+    let default_tab = f.browser(1, Method::GET, "/app/o/default/settings", &[], false).await;
+    assert_eq!(other_tab.status(), StatusCode::OK);
+    assert_eq!(default_tab.status(), StatusCode::OK);
+    assert!(body_text(other_tab).await.contains("value=\"Other\""));
+    assert!(body_text(default_tab).await.contains("value=\"Default\""));
+}
+
+#[tokio::test]
+async fn bearer_scope_and_binding_are_enforced() {
+    let f = Fixture::new().await;
+    let (read_id, read) = f.issue("read", json!({"expires_at": NOW + 1})).await;
+    let (_, admin) = f.issue("admin", json!({})).await;
+    let (push_id, push) = f.issue("push", json!({"monitor_id": 1})).await;
+    let legacy = format!("sp_{}", "a".repeat(43));
+    let legacy_hash = credential_digest(&legacy);
+    f.store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO api_token (org_id, hash, name, scope, monitor_id) VALUES (1, ?1, 'Imported', 'push', 2)",
+                [legacy_hash.as_slice()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let headers = |id| format!("/api/v1/monitors/{id}/heartbeats");
+    assert_eq!(
+        f.bearer(&push, None, Method::GET, "/api/v1/tokens", Value::Null)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    // Without a running monitor task, the ingest adapter rejects an authorised grant downstream.
+    assert_eq!(
+        f.bearer(&push, None, Method::POST, &headers(2), json!({}))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.bearer(&push, None, Method::POST, &headers(3), json!({}))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.bearer(&push, None, Method::POST, &headers(999), json!({}))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    for (token, monitor) in [(&push, 1), (&legacy, 2)] {
+        let result = f
+            .bearer(
+                token,
+                None,
+                Method::POST,
+                &headers(monitor),
+                json!({"ping_ms": "invalid"}),
+            )
+            .await;
+        assert!(matches!(
+            result.status(),
+            StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+        ));
+    }
+    assert_eq!(
+        f.bearer(&read, None, Method::GET, "/fixture/read", Value::Null)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    for slug in ["other", "absent"] {
+        assert_eq!(
+            f.bearer(&read, Some(slug), Method::GET, "/fixture/read", Value::Null)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    f.now.store(NOW + 1, Ordering::Relaxed);
+    assert_eq!(
+        f.bearer(&read, None, Method::GET, "/fixture/read", Value::Null)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.bearer(&admin, None, Method::GET, "/api/v1/members", Value::Null)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/api/v1/tokens",
+            json!({"name": "Forbidden", "scope": "read"}),
+        ),
+        (Method::DELETE, "/api/v1/organisation", json!({"confirm": "Default"})),
+        (Method::PATCH, "/api/v1/members/4", json!({"role": "owner"})),
+        (Method::DELETE, "/api/v1/members/1", Value::Null),
+    ] {
+        assert_eq!(
+            f.bearer(&admin, None, method, path, body).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let foreign = f
+        .bearer(&admin, None, Method::DELETE, "/api/v1/members/6", Value::Null)
+        .await;
+    let missing = f
+        .bearer(&admin, None, Method::DELETE, "/api/v1/members/99", Value::Null)
+        .await;
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_text(foreign).await, body_text(missing).await);
+    f.set_role(2, Role::Owner).await;
+    assert_eq!(
+        f.session(
+            1,
+            "default",
+            Method::PATCH,
+            "/api/v1/members/1",
+            json!({"role": "editor"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.bearer(&admin, None, Method::GET, "/api/v1/members", Value::Null)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        f.bearer(&admin, None, Method::GET, "/fixture/read", Value::Null)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        f.bearer(&push, None, Method::POST, &headers(1), json!({}))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.session(
+            2,
+            "default",
+            Method::DELETE,
+            &format!("/api/v1/tokens/{push_id}"),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        f.session(
+            2,
+            "default",
+            Method::DELETE,
+            &format!("/api/v1/tokens/{read_id}"),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        f.session(
+            2,
+            "default",
+            Method::PATCH,
+            "/api/v1/members/1",
+            json!({"role": "admin"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.bearer(&push, None, Method::POST, &headers(1), json!({}))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(f.access.bearer(credential_digest(&read), NOW).await.unwrap().is_none());
+    let import = |token: &str| {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        write!(
+            file,
+            "{}",
+            json!({"monitors": [
+                {"name": "Imported heartbeat", "kind": {"type": "push"}, "token": token}
+            ]})
+        )
+        .unwrap();
+        file
+    };
+    let key = Key::from_bytes(&[17; 32]);
+    let first = format!("sp_{}", "b".repeat(43));
+    let replacement = format!("sp_{}", "c".repeat(43));
+    status_page::import::import(&f.store, &key, import(&first).path())
+        .await
+        .unwrap();
+    let identity = f.access.bearer(credential_digest(&first), NOW).await.unwrap().unwrap();
+    assert!(identity.issuer_role.is_none());
+    assert_eq!(
+        f.session(
+            2,
+            "default",
+            Method::DELETE,
+            &format!("/api/v1/tokens/{}", identity.id),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT,
+    );
+    status_page::import::import(&f.store, &key, import(&replacement).path())
+        .await
+        .unwrap();
+    assert!(f.access.bearer(credential_digest(&first), NOW).await.unwrap().is_none());
+    assert!(f
+        .access
+        .bearer(credential_digest(&replacement), NOW)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn write_scope_matches_editor() {
+    let f = Fixture::new().await;
+    let (_, token) = f.issue("write", json!({})).await;
+    let path = "/fixture/permissions";
+    let editor = f.session(3, "default", Method::GET, path, Value::Null).await;
+    let bearer = f.bearer(&token, None, Method::GET, path, Value::Null).await;
+    let expected = json!([true, true, false, true, true, false, false, false, false, false]);
+    assert_eq!(json_body(editor).await, expected);
+    assert_eq!(json_body(bearer).await, expected);
+    for path in ["/api/v1/members", "/api/v1/tokens", "/api/v1/organisation"] {
+        assert_eq!(
+            f.bearer(&token, None, Method::GET, path, Value::Null).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+}
+
+#[tokio::test]
+async fn audit_retention_is_configurable() {
+    let f = Fixture::new().await;
+    let path = "/api/v1/organisation";
+    let initial = f.session(1, "default", Method::GET, path, Value::Null).await;
+    let initial = json_body(initial).await;
+    assert_eq!(initial["audit_retention_days"], 365);
+    assert_eq!(initial["time_zone"], "UTC");
+    f.store
+        .write(|tx| {
+            for org in [DEFAULT, OTHER] {
+                for days in [365, 366, 45, 10] {
+                    tx.execute(
+                        "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, action, occurred_at)
+                     VALUES (?1, 'account', 1, 'organisation', 'updated', ?2)",
+                        params![org.org_id, NOW - days * DAY],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(f.access.prune_audit(DEFAULT, NOW).await.unwrap(), 1);
+    let updated = f
+        .session(
+            1,
+            "default",
+            Method::PATCH,
+            path,
+            json!({"audit_retention_days": 30, "time_zone": "Europe/Paris"}),
+        )
+        .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    assert_eq!(json_body(updated).await["time_zone"], "Europe/Paris");
+    assert_eq!(f.access.prune_audit(DEFAULT, NOW).await.unwrap(), 2);
+    assert_eq!(f.access.prune_audit(OTHER, NOW).await.unwrap(), 1);
+    let a = json_body(f.session(1, "default", Method::GET, "/api/v1/audit", Value::Null).await).await;
+    let b = json_body(f.session(1, "other", Method::GET, "/api/v1/audit", Value::Null).await).await;
+    assert_eq!(a["items"].as_array().unwrap().len(), 2);
+    assert_eq!(b["items"].as_array().unwrap().len(), 3);
+    let first = json_body(
+        f.session(1, "default", Method::GET, "/api/v1/audit?limit=1", Value::Null)
+            .await,
+    )
+    .await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let next = format!("/api/v1/audit?limit=1&cursor={cursor}");
+    assert_eq!(
+        f.session(1, "default", Method::GET, &next, Value::Null).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.session(1, "other", Method::GET, &next, Value::Null).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn issued_secret_is_only_returned_once() {
+    let f = Fixture::new().await;
+    let request = |name| {
+        let cookie = session_cookie(1);
+        Request::post("/api/v1/tokens")
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+            .header(header::ORIGIN, ORIGIN)
+            .header("x-csrf-token", csrf_token(&cookie).expose())
+            .header("x-organisation", "default")
+            .header("idempotency-key", "fixture-once")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"name": name, "scope": "read"}).to_string()))
+            .unwrap()
+    };
+    let (a, b) = tokio::join!(f.request(request("Fixture")), f.request(request("Fixture")));
+    let (issued, replay) = if a.status().is_success() { (a, b) } else { (b, a) };
+    assert_eq!(issued.status(), StatusCode::CREATED);
+    assert_eq!(issued.headers()[header::CACHE_CONTROL], "no-store");
+    let issued = json_body(issued).await;
+    let secret = issued["secret"].as_str().unwrap();
+    assert_eq!(
+        URL_SAFE_NO_PAD
+            .decode(secret.strip_prefix("sp_").unwrap())
+            .unwrap()
+            .len(),
+        32
+    );
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(replay).await["code"], "already_issued");
+    let conflict = f.request(request("Changed")).await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(conflict).await["code"], "idempotency_conflict");
+    let digest = credential_digest(secret);
+    f.store
+        .read(move |conn| {
+            let stored: Vec<u8> =
+                conn.query_row("SELECT hash FROM api_token WHERE org_id = 1", [], |row| row.get(0))?;
+            assert_eq!(stored, digest);
+            let count: i64 = conn.query_row(
+                "SELECT count(*) FROM idempotency_record WHERE org_id = 1
+            AND response_json IS NULL AND one_time = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(count, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for path in ["/api/v1/tokens", "/api/v1/audit"] {
+        let response = f.session(1, "default", Method::GET, path, Value::Null).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        assert!(!body.contains(secret) && !body.contains("fixture-once"));
+    }
+    let stale = f
+        .session(
+            5,
+            "default",
+            Method::POST,
+            "/api/v1/tokens",
+            json!({"name": "Denied", "scope": "read"}),
+        )
+        .await;
+    assert_eq!(stale.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(stale).await["code"], "reauthentication_required");
+    let form = [
+        ("name", "Browser fixture"),
+        ("scope", "read"),
+        ("expires_on", ""),
+        ("request_key", "fixture-form-once"),
+    ];
+    let path = "/app/o/default/tokens";
+    let issued = f.browser(1, Method::POST, path, &form, true).await;
+    assert_eq!(issued.status(), StatusCode::CREATED);
+    assert_eq!(issued.headers()[header::CACHE_CONTROL], "no-store");
+    let issued = body_text(issued).await;
+    let (_, tail) = issued.split_once("<code>").unwrap();
+    let (secret, _) = tail.split_once("</code>").unwrap();
+    assert!(secret.starts_with("sp_"));
+    let replay = f.browser(1, Method::POST, path, &form, true).await;
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
+    assert!(!body_text(replay).await.contains(secret));
+    let listing = f.browser(1, Method::GET, path, &[], false).await;
+    let listing = body_text(listing).await;
+    assert!(listing.contains("Jetons d’API") && listing.contains("Browser fixture"));
+    assert!(!listing.contains(secret));
+}
+
+#[tokio::test]
+async fn query_credentials_are_refused() {
+    let f = Fixture::new().await;
+    let (_, admin) = f.issue("admin", json!({})).await;
+    let value = "fixture-secret-in-query";
+    for key in ["token", "%61ccess_token", "code", "Password", "secret"] {
+        let api = format!("/api/v1/tokens?{key}={value}");
+        let web = format!("/app/o/default/tokens?{key}={value}");
+        let push = format!("/api/v1/monitors/1/heartbeats?{key}={value}");
+        for response in [
+            f.bearer(&admin, None, Method::GET, &api, Value::Null).await,
+            f.browser(1, Method::GET, &web, &[], false).await,
+            f.bearer(&admin, None, Method::POST, &push, json!({})).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert!(!body_text(response).await.contains(value));
+        }
+    }
+}
+
+#[tokio::test]
+async fn deleting_org_preserves_other_memberships() {
+    let f = Fixture::new().await;
+    f.invite(7).await;
+    f.issue("read", json!({})).await;
+    f.store
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO notification (id, org_id, name, kind, config)
+               VALUES (1, 1, 'Ops', 'email', X'01'), (2, 2, 'Ops', 'email', X'01');
+             INSERT INTO notification_outbox
+               (org_id, notification_id, payload, created_at, next_attempt_at)
+               VALUES (1, 1, '{}', 1, 1), (2, 2, '{}', 1, 1);
+             UPDATE account_session SET preferred_org_id = 1 WHERE account_id = 1;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = "/api/v1/organisation";
+    let input = json!({"confirm": "Default"});
+    assert_eq!(
+        f.session(2, "default", Method::DELETE, path, input.clone())
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    f.set_role(5, Role::Owner).await;
+    let stale = f.session(5, "default", Method::DELETE, path, input.clone()).await;
+    assert_eq!(stale.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(stale).await["code"], "reauthentication_required");
+    assert_eq!(
+        f.session(1, "default", Method::DELETE, path, input).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    f.store
+        .read(|conn| {
+            let orgs: i64 = conn.query_row("SELECT count(*) FROM organization WHERE id = 1", [], |r| r.get(0))?;
+            assert_eq!(orgs, 0);
+            for table in [
+                "monitor",
+                "membership",
+                "mail_job",
+                "notification_outbox",
+                "invitation",
+                "api_token",
+            ] {
+                let count: i64 =
+                    conn.query_row(&format!("SELECT count(*) FROM {table} WHERE org_id = 1"), [], |r| {
+                        r.get(0)
+                    })?;
+                assert_eq!(count, 0, "{table}");
+            }
+            let other: i64 = conn.query_row("SELECT count(*) FROM notification_outbox WHERE org_id = 2", [], |r| {
+                r.get(0)
+            })?;
+            assert_eq!(other, 1);
+            let pref: Option<i64> = conn.query_row(
+                "SELECT preferred_org_id FROM account_session WHERE account_id = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert!(pref.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(f.access.membership(1, "default", NOW).await.unwrap().is_none());
+    assert_eq!(
+        f.access.membership(1, "other", NOW).await.unwrap().unwrap().role,
+        Role::Owner
+    );
+}

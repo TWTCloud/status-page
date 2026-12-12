@@ -340,11 +340,16 @@ impl OrgRequest {
 pub struct SessionRequest {
     pub identity: SessionIdentity,
     csrf: Csrf,
+    digest: [u8; 32],
 }
 
 impl SessionRequest {
     pub fn csrf_token(&self) -> Secret {
         self.csrf.token()
+    }
+
+    pub(crate) fn credential_digest(&self) -> [u8; 32] {
+        self.digest
     }
 }
 
@@ -487,7 +492,7 @@ impl Guard for SessionRequest {
             .session(digest, state.now())
             .await?
             .ok_or_else(ApiProblem::unauthorized)?;
-        Ok(Self { identity, csrf })
+        Ok(Self { identity, csrf, digest })
     }
 
     fn csrf(&self) -> Option<&Csrf> {
@@ -604,10 +609,12 @@ pub fn reject_query_credentials(parts: &Parts) -> Result<(), ApiProblem> {
                 | "api_token"
                 | "auth_token"
                 | "authorization"
+                | "secret"
                 | "session"
                 | "session_token"
                 | "code"
                 | "challenge"
+                | "invitation_code"
                 | "csrf_token"
                 | "recovery_code"
                 | "password"

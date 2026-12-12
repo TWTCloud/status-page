@@ -1,0 +1,74 @@
+<section class="panel pad stack content-narrow" id="new-channel">
+  {% if !editing %}<h2>{{ shell.page.text("channels.new") }}</h2>{% endif %}
+  {% if let Some(token) = shell.page.csrf_token %}
+  {% if editing %}
+    {% if let Some(problem) = problem %}<p class="callout" role="alert">{{ problem }}</p>{% endif %}
+  {% endif %}
+  <form class="stack" method="post" action="{{ base }}{% if let Some(id) = form.id %}/{{ id }}{% endif %}">
+    <input type="hidden" name="csrf_token" value="{{ token }}">
+    <div class="form-grid">
+      <div class="field">
+        <label for="channel-name">{{ shell.page.text("channels.form_name") }}</label>
+        <input id="channel-name" name="name" type="text" maxlength="100" value="{{ form.name }}" required>
+      </div>
+      <div class="field">
+        <label for="channel-type">{{ shell.page.text("channels.type") }}</label>
+        <select id="channel-type" name="type" data-channel-variants>
+          {% for kind in form.kinds %}<option value="{{ kind.code }}"{% if kind.selected %} selected{% endif %}>{{ kind.label }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    {% for group in form.groups %}
+    <fieldset class="stack" data-channel-provider="{{ group.kinds }}">
+      <legend>{{ group.legend }}</legend>
+      <div class="form-grid">
+        {% for input in group.inputs %}
+        <div class="field">
+          <label for="channel-{{ input.code }}">{{ input.label }}</label>
+          <input id="channel-{{ input.code }}" name="{{ input.code }}" type="password" maxlength="4096"
+            inputmode="{{ input.input_mode }}" autocomplete="new-password" spellcheck="false"
+            aria-describedby="channel-privacy{% if input.configured %} channel-{{ input.code }}-configured{% endif %}"
+            {% if !input.placeholder.is_empty() %}placeholder="{{ input.placeholder }}"{% endif %}>
+          {% if input.configured %}
+          <div data-channel-configured>
+            <small id="channel-{{ input.code }}-configured">{{ shell.page.text("channels.configured") }}</small>
+            <label class="check"><input name="clear_{{ input.code }}" type="checkbox" value="1"> <span>{{ shell.page.text("channels.clear") }}</span></label>
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+    <small id="channel-privacy" class="muted">{{ shell.page.text("channels.privacy") }}</small>
+    <div class="stack">
+      <label class="check"><input name="is_default" type="checkbox" value="1"{% if form.is_default %} checked{% endif %}> <span>{{ shell.page.text("channels.form_default") }}</span></label>
+      <label class="check"><input name="enabled" type="checkbox" value="1"{% if form.enabled %} checked{% endif %}> <span>{{ shell.page.text("channels.enabled") }}</span></label>
+    </div>
+    {% if !form.monitors.is_empty() %}
+    <fieldset class="stack">
+      <legend>{{ shell.page.text("channels.assigned_monitors") }}</legend>
+      <input type="hidden" name="edit_assignments" value="1">
+      <div class="form-grid">
+        {% for monitor in form.monitors %}
+        <label class="check"><input name="monitor_{{ monitor.id }}" type="checkbox" value="1"{% if monitor.selected %} checked{% endif %}> <span>{{ monitor.name }}</span></label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endif %}
+    <div class="cluster">
+      <button type="submit" class="btn primary">{% if editing %}{{ shell.page.text("channels.save") }}{% else %}{{ shell.page.text("channels.add") }}{% endif %}</button>
+    </div>
+  </form>
+  {% if let Some(id) = form.id %}
+  <details>
+    <summary>{{ shell.page.text("channels.delete") }}</summary>
+    <form class="stack" method="post" action="{{ base }}/{{ id }}/delete">
+      <input type="hidden" name="csrf_token" value="{{ token }}">
+      <p class="muted small">{{ shell.page.text("channels.delete_help") }}</p>
+      <div class="cluster"><button type="submit" class="btn">{{ shell.page.text("channels.delete") }}</button></div>
+    </form>
+  </details>
+  {% endif %}
+  {% endif %}
+</section>

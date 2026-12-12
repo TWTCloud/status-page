@@ -1,0 +1,663 @@
+//! Scoped projections and commands that share the Phase 1 store transaction.
+
+use super::{engine, monitors, ObservedCertificate, OrgScope, Store};
+use crate::clock::DAY;
+use crate::crypto::Key;
+use crate::engine::stats::{Bucket, Stats};
+use crate::error::{invalid, Context, Error, Result};
+use crate::http::admin::monitors::model::{
+    clone_configuration, configuration, normalize_tags, CloneInput, Filters, Health, MonitorInput, Period, Point,
+};
+use crate::http::admin::{append_audit, Actor, AuditAction, AuditResource, MutationResponse, PageSize};
+use crate::monitor::{Kind, Monitor};
+use axum::http::StatusCode;
+use rusqlite::{named_params, params, Connection, OptionalExtension, Row, Transaction};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const BATCH_LIMIT: usize = 100;
+pub(crate) const RECENT_BEATS: u32 = 40;
+
+pub(crate) async fn exists(store: &Store, scope: OrgScope, id: i64) -> Result<()> {
+    store.read(move |conn| require_monitor(conn, scope, id)).await
+}
+
+fn require_monitor(conn: &Connection, scope: OrgScope, id: i64) -> Result<()> {
+    require_row(conn, "SELECT 1 FROM monitor WHERE org_id = ?1 AND id = ?2", scope, id)
+}
+
+fn require_row(conn: &Connection, sql: &str, scope: OrgScope, id: i64) -> Result<()> {
+    if conn
+        .query_row(sql, [scope.org_id, id], |_| Ok(()))
+        .optional()?
+        .is_some()
+    {
+        Ok(())
+    } else {
+        Err(Error::NotFound)
+    }
+}
+
+pub(crate) enum Command {
+    Save { id: Option<i64>, input: Box<MonitorInput> },
+    Clone { id: i64, input: CloneInput },
+    SetActive { ids: Vec<i64>, active: bool },
+    Delete { id: i64 },
+}
+
+#[derive(Default)]
+pub(crate) struct References {
+    monitors: BTreeSet<i64>,
+    channels: Vec<i64>,
+    location: Option<i64>,
+}
+
+impl Command {
+    pub(crate) fn references(&self) -> References {
+        let mut refs = References::default();
+        match self {
+            Self::Save { id, input } => {
+                refs.monitors.extend(*id);
+                refs.monitors.extend(input.parent);
+                refs.monitors.extend(input.children.iter().flatten());
+                refs.channels = input.notifications.clone().unwrap_or_default();
+                refs.location = input.location_id;
+            }
+            Self::Clone { id, .. } | Self::Delete { id } => {
+                refs.monitors.insert(*id);
+            }
+            Self::SetActive { ids, .. } => refs.monitors.extend(ids),
+        }
+        refs
+    }
+}
+
+impl References {
+    pub(crate) async fn check(&self, store: &Store, scope: OrgScope) -> Result<()> {
+        let refs = Self {
+            monitors: self.monitors.clone(),
+            channels: self.channels.clone(),
+            location: self.location,
+        };
+        store.read(move |conn| refs.check_in(conn, scope)).await
+    }
+
+    fn check_in(&self, conn: &Connection, scope: OrgScope) -> Result<()> {
+        for &id in &self.monitors {
+            require_monitor(conn, scope, id)?;
+        }
+        for &id in &self.channels {
+            require_row(
+                conn,
+                "SELECT 1 FROM notification WHERE org_id = ?1 AND id = ?2",
+                scope,
+                id,
+            )?;
+        }
+        if let Some(id) = self.location {
+            require_row(
+                conn,
+                "SELECT 1 FROM location WHERE (org_id = ?1 OR org_id IS NULL) AND id = ?2",
+                scope,
+                id,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Applied {
+    pub id: Option<i64>,
+    pub affected: Vec<i64>,
+    pub completed: usize,
+    pub reply: MutationResponse,
+}
+
+pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command: Command, now: i64) -> Result<Applied> {
+    let scope = actor.scope();
+    command.references().check_in(tx, scope)?;
+    let mut affected = BTreeSet::new();
+    let (id, completed, reply) = match command {
+        Command::Save { id, input } => {
+            let previous = id.map(|id| monitors::get_in(&scope, tx, key, id)).transpose()?;
+            let children = input.children.clone();
+            let tags = input.tags.clone().map(normalize_tags).transpose()?;
+            let local = local_id(tx)?;
+            let monitor = input.into_monitor(scope, previous.as_ref(), local)?;
+            affected.extend(monitor.parent);
+            affected.extend(previous.as_ref().and_then(|row| row.parent));
+            if let Some(children) = &children {
+                if !matches!(monitor.kind, Kind::Group) && !children.is_empty() {
+                    return Err(invalid("children"));
+                }
+                if let Some(id) = id {
+                    let chosen: BTreeSet<_> = children.iter().copied().collect();
+                    for child in child_ids(tx, scope, id)?
+                        .into_iter()
+                        .filter(|child| !chosen.contains(child))
+                    {
+                        monitors::set_parent(&scope, tx, child, None)?;
+                        affected.insert(child);
+                    }
+                }
+            }
+
+            let saved = monitors::save(&scope, tx, key, monitor, id.is_some())?;
+            if let Some(children) = children {
+                for child in children.into_iter().collect::<BTreeSet<_>>() {
+                    let old_parent = parent(tx, scope, child)?;
+                    if old_parent != Some(saved.id) {
+                        monitors::set_parent(&scope, tx, child, Some(saved.id))?;
+                        affected.insert(child);
+                        affected.extend(old_parent);
+                    }
+                }
+            }
+            if let Some(tags) = tags {
+                save_tags(tx, scope, saved.id, &tags)?;
+            }
+            let (action, status) = if id.is_some() {
+                (AuditAction::Updated, StatusCode::OK)
+            } else {
+                (AuditAction::Created, StatusCode::CREATED)
+            };
+            saved_reply(tx, actor, saved, action, status, now)?
+        }
+        Command::Clone { id, input } => {
+            let source = monitors::get_in(&scope, tx, key, id)?;
+            let mut clone = clone_configuration(source);
+            clone.name = input.name;
+            affected.extend(clone.parent);
+            let saved = monitors::save(&scope, tx, key, clone, false)?;
+            save_tags(tx, scope, saved.id, &tags(tx, scope, id)?)?;
+            saved_reply(tx, actor, saved, AuditAction::Created, StatusCode::CREATED, now)?
+        }
+        Command::SetActive { ids, active } => {
+            let action = if active {
+                AuditAction::Resumed
+            } else {
+                AuditAction::Paused
+            };
+            for &id in &ids {
+                let kind = kind_at(tx, scope, id)?;
+                affected.insert(id);
+                affected.extend(parent(tx, scope, id)?);
+                tx.execute(
+                    "UPDATE monitor SET active = ?3 WHERE org_id = ?1 AND id = ?2",
+                    params![scope.org_id, id, active],
+                )?;
+                append_audit(tx, actor, resource(&kind), Some(id), action, now)?;
+            }
+            let reply = MutationResponse::json(
+                StatusCode::OK,
+                json!({"ids": ids, "active": active, "completed": ids.len(), "total": ids.len()}),
+            );
+            (None, ids.len(), reply)
+        }
+        Command::Delete { id } => {
+            let kind = kind_at(tx, scope, id)?;
+            affected.extend(parent(tx, scope, id)?);
+            for child in child_ids(tx, scope, id)? {
+                monitors::set_parent(&scope, tx, child, None)?;
+                affected.insert(child);
+            }
+            tx.execute("DELETE FROM monitor WHERE org_id = ?1 AND id = ?2", [scope.org_id, id])?;
+            append_audit(tx, actor, resource(&kind), Some(id), AuditAction::Deleted, now)?;
+            (Some(id), 1, MutationResponse::no_content())
+        }
+    };
+    affected.extend(id);
+    Ok(Applied {
+        id,
+        affected: affected.into_iter().collect(),
+        completed,
+        reply,
+    })
+}
+
+fn resource(kind: &str) -> AuditResource {
+    if kind == "group" {
+        AuditResource::Group
+    } else {
+        AuditResource::Monitor
+    }
+}
+
+fn saved_reply(
+    conn: &Transaction<'_>,
+    actor: &Actor,
+    saved: Monitor,
+    action: AuditAction,
+    status: StatusCode,
+    now: i64,
+) -> Result<(Option<i64>, usize, MutationResponse)> {
+    let id = saved.id;
+    let scope = actor.scope();
+    append_audit(conn, actor, resource(saved.kind.name()), Some(id), action, now)?;
+    let body = configuration(saved, tags(conn, scope, id)?, child_ids(conn, scope, id)?);
+    Ok((Some(id), 1, MutationResponse::json(status, body)))
+}
+
+fn kind_at(conn: &Connection, scope: OrgScope, id: i64) -> Result<String> {
+    Ok(conn.query_row(
+        "SELECT kind FROM monitor WHERE org_id = ?1 AND id = ?2",
+        [scope.org_id, id],
+        |row| row.get(0),
+    )?)
+}
+
+fn parent(conn: &Connection, scope: OrgScope, id: i64) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT parent FROM monitor WHERE org_id = ?1 AND id = ?2",
+        [scope.org_id, id],
+        |row| row.get(0),
+    )?)
+}
+
+fn child_ids(conn: &Connection, scope: OrgScope, id: i64) -> Result<Vec<i64>> {
+    let mut statement = conn.prepare("SELECT id FROM monitor WHERE org_id = ?1 AND parent = ?2 ORDER BY id")?;
+    let children = statement
+        .query_map([scope.org_id, id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(children)
+}
+
+fn tags(conn: &Connection, scope: OrgScope, id: i64) -> Result<Vec<String>> {
+    let mut statement =
+        conn.prepare("SELECT tag FROM monitor_tag WHERE org_id = ?1 AND monitor_id = ?2 ORDER BY tag")?;
+    let tags = statement
+        .query_map([scope.org_id, id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(tags)
+}
+
+fn save_tags(tx: &Transaction<'_>, scope: OrgScope, id: i64, tags: &[String]) -> Result<()> {
+    tx.execute(
+        "DELETE FROM monitor_tag WHERE org_id = ?1 AND monitor_id = ?2",
+        [scope.org_id, id],
+    )?;
+    let mut insert = tx.prepare("INSERT INTO monitor_tag (org_id, monitor_id, tag) VALUES (?1, ?2, ?3)")?;
+    for tag in tags {
+        insert.execute(params![scope.org_id, id, tag])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn test_candidate(tx: &Transaction<'_>, scope: OrgScope, key: &Key, id: i64) -> Result<Monitor> {
+    monitors::get_in(&scope, tx, key, id)
+}
+
+pub(crate) fn test_allowed(tx: &Transaction<'_>, scope: OrgScope, id: i64, now: i64) -> Result<bool> {
+    let mut query = tx.prepare(
+        "SELECT resource_id, occurred_at FROM audit_event
+         WHERE org_id = ?1 AND occurred_at > ?2 AND resource = 'monitor' AND action = 'tested'
+         ORDER BY occurred_at DESC, id DESC LIMIT 10",
+    )?;
+    let recent = query
+        .query_map([scope.org_id, now.saturating_sub(60)], |row| {
+            Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(recent.len() < 10
+        && !recent
+            .iter()
+            .any(|&(monitor, at)| monitor == Some(id) && at > now.saturating_sub(30)))
+}
+
+pub(crate) struct Choice {
+    pub id: i64,
+    pub label: String,
+    pub parent: Option<i64>,
+    pub group: bool,
+}
+
+pub(crate) struct FormOptions {
+    pub local: i64,
+    pub monitors: Vec<Choice>,
+    pub channels: Vec<Choice>,
+}
+
+fn local_id(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT id FROM location WHERE org_id IS NULL AND kind = 'local'",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormOptions> {
+    store
+        .read(move |conn| {
+            let db = conn.unchecked_transaction()?;
+            let mut monitors =
+                db.prepare("SELECT id, name, parent, kind = 'group' FROM monitor WHERE org_id = ?1 ORDER BY name, id")?;
+            let mut channels =
+                db.prepare("SELECT id, name, NULL, 0 FROM notification WHERE org_id = ?1 ORDER BY name, id")?;
+            let read = |row: &Row<'_>| {
+                Ok(Choice {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    parent: row.get(2)?,
+                    group: row.get(3)?,
+                })
+            };
+            let options = FormOptions {
+                local: local_id(&db)?,
+                monitors: monitors
+                    .query_map([scope.org_id], read)?
+                    .collect::<rusqlite::Result<_>>()?,
+                channels: channels
+                    .query_map([scope.org_id], read)?
+                    .collect::<rusqlite::Result<_>>()?,
+            };
+            Ok(options)
+        })
+        .await
+}
+
+#[derive(Serialize)]
+pub(crate) struct Card {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub status: Health,
+    pub parent: Option<i64>,
+    pub tags: Vec<String>,
+    pub uptime_24h: Option<f64>,
+    pub recent: Vec<Health>,
+}
+
+pub(crate) struct Listing {
+    pub items: Vec<Card>,
+    pub total: usize,
+    pub matching: usize,
+    pub counts: Vec<(Health, u64)>,
+    pub tags: Vec<String>,
+    pub next: Option<i64>,
+}
+
+const OVERVIEW: &str = "WITH overview AS (
+    SELECT m.id, m.name, m.kind, m.parent, CASE WHEN NOT m.active THEN 'paused' ELSE
+        coalesce((SELECT CASE h.status WHEN 0 THEN 'down' WHEN 1 THEN 'up' WHEN 2 THEN 'pending'
+                  WHEN 3 THEN 'maintenance' END
+                  FROM heartbeat h WHERE h.org_id = m.org_id AND h.monitor_id = m.id
+                  ORDER BY h.rowid DESC LIMIT 1), 'unknown') END AS status
+    FROM monitor m WHERE m.org_id = :org
+)";
+const MATCHING: &str = "WHERE (:search = '' OR instr(lower(o.name), lower(:search)) > 0)
+     AND (:status = '' OR o.status = :status) AND (:kind = '' OR o.kind = :kind)
+     AND (:tag = '' OR EXISTS(SELECT 1 FROM monitor_tag t
+         WHERE t.org_id = :org AND t.monitor_id = o.id AND t.tag = :tag))";
+
+pub(crate) async fn listing(
+    store: &Store,
+    scope: OrgScope,
+    filters: Filters,
+    after: Option<i64>,
+    size: PageSize,
+    now: i64,
+) -> Result<Listing> {
+    store
+        .read(move |conn| {
+            let db = conn.unchecked_transaction()?;
+            let mut statement = db.prepare(&format!(
+                "{OVERVIEW} SELECT o.id, o.name, o.kind, o.parent, o.status
+                 FROM overview o {MATCHING} AND o.id > :after ORDER BY o.id LIMIT :limit"
+            ))?;
+            let rows = statement
+                .query_map(
+                    named_params! {
+                        ":org": scope.org_id, ":search": filters.search, ":status": filters.status,
+                        ":kind": filters.kind, ":tag": filters.tag, ":after": after.unwrap_or(0), ":limit": size.get() + 1,
+                    },
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, String>(4)?)),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let has_more = rows.len() > size.get() as usize;
+            let mut items = Vec::with_capacity(rows.len().min(size.get() as usize));
+            for (id, name, kind, parent, status) in rows.into_iter().take(size.get() as usize) {
+                let status = Health::parse(&status).ok_or(Error::Code("invalid monitor state"))?;
+                let recent = beats(&db, scope, id, None, 12, false)?.into_iter().rev().map(|beat| beat.status).collect();
+                items.push(Card {
+                    id, name, kind, status, parent, tags: tags(&db, scope, id)?, recent,
+                    uptime_24h: summary(&db, scope, id, Period::Day, now)?.uptime,
+                });
+            }
+
+            let matching = db.query_row(
+                &format!("{OVERVIEW} SELECT count(*) FROM overview o {MATCHING}"),
+                named_params! {
+                    ":org": scope.org_id, ":search": filters.search, ":status": filters.status,
+                    ":kind": filters.kind, ":tag": filters.tag,
+                },
+                |row| Ok(row.get::<_, i64>(0)? as usize),
+            )?;
+            let raw_counts = db.prepare(&format!("{OVERVIEW} SELECT status, count(*) FROM overview GROUP BY status"))?
+                .query_map(named_params! { ":org": scope.org_id }, |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64)))?
+                .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+            let total = raw_counts.values().sum::<u64>() as usize;
+            let counts = Health::ALL.into_iter()
+                .map(|status| (status, raw_counts.get(status.code()).copied().unwrap_or(0))).collect();
+            let tags = db.prepare("SELECT DISTINCT tag FROM monitor_tag WHERE org_id = ?1 ORDER BY tag")?
+                .query_map([scope.org_id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let next = if has_more { items.last().map(|item| item.id) } else { None };
+            Ok(Listing { items, total, matching, counts, tags, next })
+        })
+        .await
+}
+
+#[derive(Serialize)]
+pub(crate) struct BeatView {
+    #[serde(skip)]
+    pub order: i64,
+    pub time: i64,
+    pub status: Health,
+    pub ping_ms: Option<u32>,
+    pub important: bool,
+}
+
+fn beats(
+    conn: &Connection,
+    scope: OrgScope,
+    id: i64,
+    before: Option<i64>,
+    size: u32,
+    important: bool,
+) -> Result<Vec<BeatView>> {
+    let mut query = conn.prepare(
+        "SELECT rowid, time, status, ping_ms, important FROM heartbeat
+         WHERE org_id = ?1 AND monitor_id = ?2 AND (?3 IS NULL OR rowid < ?3) AND (NOT ?4 OR important)
+         ORDER BY rowid DESC LIMIT ?5",
+    )?;
+    let rows = query
+        .query_map(params![scope.org_id, id, before, important, size], |row| {
+            let status = match row.get::<_, u8>(2)? {
+                0 => Health::Down,
+                1 => Health::Up,
+                2 => Health::Pending,
+                3 => Health::Maintenance,
+                _ => Health::Unknown,
+            };
+            Ok(BeatView {
+                order: row.get(0)?,
+                time: row.get(1)?,
+                status,
+                ping_ms: row.get(3)?,
+                important: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub(crate) async fn heartbeat_page(
+    store: &Store,
+    scope: OrgScope,
+    id: i64,
+    before: Option<i64>,
+    size: PageSize,
+    important: bool,
+) -> Result<Vec<BeatView>> {
+    store
+        .read(move |conn| {
+            let db = conn.unchecked_transaction()?;
+            require_monitor(&db, scope, id)?;
+            beats(&db, scope, id, before, size.get() + 1, important)
+        })
+        .await
+}
+
+pub(crate) struct Detail {
+    pub monitor: Monitor,
+    pub tags: Vec<String>,
+    pub children: Vec<i64>,
+    pub recent: Vec<BeatView>,
+    pub events: Vec<BeatView>,
+    pub certificate: Option<ObservedCertificate>,
+}
+
+pub(crate) async fn detail(store: &Store, scope: OrgScope, key: &Key, id: i64) -> Result<Detail> {
+    let key = key.clone();
+    store
+        .read(move |conn| {
+            let db = conn.unchecked_transaction()?;
+            Ok(Detail {
+                monitor: monitors::get_in(&scope, &db, &key, id)?,
+                tags: tags(&db, scope, id)?,
+                children: child_ids(&db, scope, id)?,
+                recent: beats(&db, scope, id, None, RECENT_BEATS, false)?,
+                events: beats(&db, scope, id, None, 10, true)?,
+                certificate: engine::latest_certificate_in(&scope, &db, id)?,
+            })
+        })
+        .await
+}
+
+fn period_window(period: Period, now: i64) -> (&'static str, i64, i64, usize) {
+    let (table, width) = match period.bucket() {
+        Bucket::Minute => ("stat_minutely", 60),
+        Bucket::Hour => ("stat_hourly", 3600),
+        Bucket::Day => ("stat_daily", DAY),
+    };
+    let last = period.bucket().start(now);
+    let first = last - period.seconds() + width;
+    (table, first, last, width as usize)
+}
+
+#[derive(Serialize)]
+pub(crate) struct PeriodSummary {
+    pub period: &'static str,
+    pub uptime: Option<f64>,
+    pub average: Option<f64>,
+    pub peak: Option<u32>,
+}
+
+fn summary(conn: &Connection, scope: OrgScope, id: i64, period: Period, now: i64) -> Result<PeriodSummary> {
+    let (table, first, last, _) = period_window(period, now);
+    Ok(conn.query_row(
+        &format!(
+            "SELECT coalesce(sum(up), 0), coalesce(sum(down), 0),
+                    sum(ping_avg * up) / nullif(sum(up), 0), max(ping_max)
+             FROM {table} WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp BETWEEN ?3 AND ?4"
+        ),
+        params![scope.org_id, id, first, last],
+        |row| {
+            let stats = Stats {
+                up: row.get(0)?,
+                down: row.get(1)?,
+                ..Stats::default()
+            };
+            Ok(PeriodSummary {
+                period: period.code(),
+                uptime: stats.uptime(),
+                average: row.get(2)?,
+                peak: row.get(3)?,
+            })
+        },
+    )?)
+}
+
+#[derive(Serialize)]
+pub(crate) struct Report {
+    pub period: &'static str,
+    pub uptime: BTreeMap<&'static str, Option<f64>>,
+    pub summaries: Vec<PeriodSummary>,
+    pub buckets: Vec<Point>,
+}
+
+pub(crate) async fn report(store: &Store, scope: OrgScope, id: i64, selected: Period, now: i64) -> Result<Report> {
+    store
+        .read(move |conn| {
+            let db = conn.unchecked_transaction()?;
+            require_monitor(&db, scope, id)?;
+            let summaries = Period::ALL
+                .into_iter()
+                .map(|period| summary(&db, scope, id, period, now))
+                .collect::<Result<Vec<_>>>()?;
+            let uptime = summaries
+                .iter()
+                .filter(|entry| Period::UPTIME.iter().any(|p| p.code() == entry.period))
+                .map(|entry| (entry.period, entry.uptime))
+                .collect();
+            let (table, first, last, width) = period_window(selected, now);
+            let mut statement = db.prepare(&format!(
+                "SELECT timestamp, up, down, maintenance, ping_avg, ping_min, ping_max FROM {table}
+             WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp BETWEEN ?3 AND ?4"
+            ))?;
+            let mut data = statement
+                .query_map(params![scope.org_id, id, first, last], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        Stats {
+                            up: row.get(1)?,
+                            down: row.get(2)?,
+                            maintenance: row.get(3)?,
+                            ping_avg: row.get(4)?,
+                            ping_min: row.get(5)?,
+                            ping_max: row.get(6)?,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+            let buckets = (first..=last)
+                .step_by(width)
+                .map(|time| Point::from_stats(time, data.remove(&time).unwrap_or_default()))
+                .collect();
+            Ok(Report {
+                period: selected.code(),
+                uptime,
+                summaries,
+                buckets,
+            })
+        })
+        .await
+}
+
+pub(crate) fn certificate_json(observed: &ObservedCertificate) -> Value {
+    json!({
+        "subject": observed.info.subject,
+        "issuer": observed.info.issuer,
+        "not_after": observed.info.not_after,
+        "fingerprint_sha256": observed.info.fingerprint_sha256,
+        "observed_at": observed.observed_at,
+    })
+}
+
+pub(crate) async fn revision(store: &Store, scope: OrgScope) -> Result<(i64, i64)> {
+    store
+        .read(move |conn| {
+            conn.query_row(
+                "SELECT coalesce(max((
+                            SELECT h.rowid FROM heartbeat h WHERE h.org_id = m.org_id AND h.monitor_id = m.id
+                            ORDER BY h.rowid DESC LIMIT 1
+                        )), 0),
+                        (SELECT coalesce(max(id), 0) FROM audit_event WHERE org_id = ?1)
+                 FROM monitor m WHERE m.org_id = ?1",
+                [scope.org_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .or_code("cannot read monitor revision")
+        })
+        .await
+}

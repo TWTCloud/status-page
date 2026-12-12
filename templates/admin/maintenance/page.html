@@ -1,0 +1,116 @@
+{% extends "admin/base.html" %}
+
+{% block head %}
+<script defer src="/assets/admin/maintenance.js"></script>
+{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ shell.page.title }}</h1>
+    {% if week.is_some() %}<p>{{ shell.page.text("maintenance.intro") }}</p>{% endif %}
+  </div>
+  {% if week.is_some() %}
+    {% if editor.is_some() %}<a class="btn primary" href="#planifier">{{ shell.page.text("maintenance.plan") }}</a>{% endif %}
+  {% else %}
+    <a class="btn" href="{{ base }}">{{ shell.page.text("maintenance.back") }}</a>
+  {% endif %}
+</header>
+
+<div class="stack-lg">
+  {% if let Some(week) = week %}
+  <section class="panel pad stack">
+    <div class="cluster spread">
+      <div>
+        <h2>{{ week.title }}</h2>
+        <p class="muted small">{{ shell.page.text("maintenance.org_zone") }} · {{ org_zone }}</p>
+      </div>
+      <nav class="cluster" aria-label="{{ shell.page.text("maintenance.week_nav") }}">
+        {% if let Some(previous) = week.previous %}<a class="btn compact" href="{{ previous }}">{{ shell.page.text("maintenance.previous") }}</a>{% endif %}
+        {% if let Some(following) = week.following %}<a class="btn compact" href="{{ following }}">{{ shell.page.text("maintenance.following") }}</a>{% endif %}
+      </nav>
+    </div>
+    <dl class="calendar" aria-label="{{ week.title }}">
+      {% for day in week.days %}
+      <dt>{{ shell.page.text(day.weekday) }}</dt>
+      <dd>{{ day.date }}
+        {% if day.active %}<span class="status maintenance">{{ shell.page.text("maintenance.active") }}</span>{% endif %}
+        {% if day.scheduled %}<span class="status pending">{{ shell.page.text("maintenance.scheduled") }}</span>{% endif %}
+      </dd>
+      {% endfor %}
+    </dl>
+    {% if week.rows.is_empty() %}
+      <p class="muted">{{ shell.page.text("maintenance.empty") }}</p>
+    {% else %}
+    <ul class="list-detail">
+      {% for row in week.rows %}
+      <li>
+        <div>
+          <span class="status {{ row.style }}">{{ shell.page.text(row.status) }}</span>
+          <strong>{{ row.name }}</strong>
+          <p class="muted small">
+            {% if row.targets.is_empty() %}{{ shell.page.text("maintenance.no_targets") }}{% else %}{{ row.targets }}{% endif %}
+            {% if let Some(start) = row.start %} · {{ start }}{% endif %}
+            {% if let Some(end) = row.end %} – {{ end }}{% endif %}
+          </p>
+        </div>
+        {% if let Some(csrf) = shell.page.csrf_token %}
+          {% if editor.is_some() %}
+          <div class="cluster">
+            {% if let Some((action, label)) = row.action %}
+              <form action="{{ base }}/{{ row.id }}/{{ action }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                <button class="btn" type="submit" aria-label="{{ shell.page.text(label) }} · {{ row.name }}">{{ shell.page.text(label) }}</button>
+              </form>
+            {% endif %}
+            <a class="btn compact" href="{{ base }}/{{ row.id }}/edit" aria-label="{{ shell.page.text("maintenance.edit") }} · {{ row.name }}">{{ shell.page.text("maintenance.edit") }}</a>
+          </div>
+          {% endif %}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if let Some(next) = week.next_page %}
+      <a class="btn" href="{{ next }}">{{ shell.page.text("maintenance.more") }}</a>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if let Some(csrf) = shell.page.csrf_token %}
+  {% if let Some(editor) = editor %}
+  <div{% if quick.is_some() %} class="columns"{% endif %}>
+    {% include "admin/maintenance/form.html" %}
+    {% if let Some(quick) = quick %}
+      <section class="panel pad stack" id="maintenant">
+        <h2>{{ shell.page.text("maintenance.now") }}</h2>
+        {% if let Some(error) = quick.error %}<p class="callout" role="alert" tabindex="-1" data-maintenance-error>{{ error }}</p>{% endif %}
+        {% if quick.options.is_empty() %}
+        <p class="muted">{{ shell.page.text("maintenance.no_options") }}</p>
+        {% else %}
+        <form class="stack" action="{{ base }}/now" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <div class="form-grid">
+            <div class="field">
+              <label for="now-target">{{ shell.page.text("maintenance.target") }}</label>
+              <select id="now-target" name="monitor_id" required>
+                {% for option in quick.options %}
+                  <option value="{{ option.id }}"{% if option.selected %} selected{% endif %}>{% if option.group %}{{ shell.page.text("maintenance.group") }}{% else %}{{ shell.page.text("maintenance.monitor") }}{% endif %} · {{ option.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="now-duration">{{ shell.page.text("maintenance.minutes") }}</label>
+              <input id="now-duration" name="duration_minutes" type="number" value="{{ quick.duration }}" min="1" max="1440" required>
+            </div>
+          </div>
+          <button type="submit" class="btn primary">{{ shell.page.text("maintenance.start_now") }}</button>
+        </form>
+        {% endif %}
+      </section>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+<section class="stack inline-rule">
+  <h3>{{ shell.page.text("monitors.recent") }}</h3>
+  {% if recent.is_empty() %}
+  <p class="small muted">{{ shell.page.text("monitors.no_beats") }}</p>
+  {% else %}
+  <div class="beat-strip" aria-hidden="true">
+    {% for beat in recent %}<span class="{{ beat.class }}" title="{{ beat.time.label }} · {{ beat.label }} · {{ beat.latency }}"></span>{% endfor %}
+  </div>
+  <details class="small">
+    <summary>{{ shell.page.text("monitors.beat_history") }}</summary>
+    <ul class="list-detail">{% for beat in recent %}
+      <li><span class="status {{ beat.class }}">{{ beat.label }}</span><span>{{ beat.latency }}</span><time datetime="{{ beat.time.iso }}">{{ beat.time.label }}</time></li>
+    {% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>

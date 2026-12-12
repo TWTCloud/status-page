@@ -177,12 +177,15 @@ fn apply_push_token(
                 return Err(invalid("token"));
             }
             let hash = digest(&SHA256, value.expose().as_bytes());
+            // A different secret is a new grant. Keep metadata on unchanged imports,
+            // including revocation, and give replacements fresh legacy credentials.
+            tx.execute(
+                "DELETE FROM api_token WHERE org_id = ?1 AND monitor_id = ?2 AND scope = 'push' AND hash <> ?3",
+                params![scope.org_id, monitor.id, hash.as_ref()],
+            )?;
             let update = tx.execute(
                 "INSERT INTO api_token (org_id, monitor_id, hash, name, scope) VALUES (?1, ?2, ?3, ?4, 'push')
-                 ON CONFLICT(org_id, monitor_id) WHERE scope = 'push' DO UPDATE
-                 SET hash = excluded.hash, name = excluded.name,
-                     last_used_at = CASE WHEN api_token.hash = excluded.hash THEN api_token.last_used_at END,
-                     expires_at = CASE WHEN api_token.hash = excluded.hash THEN api_token.expires_at END",
+                 ON CONFLICT(org_id, monitor_id) WHERE scope = 'push' DO UPDATE SET name = excluded.name",
                 params![scope.org_id, monitor.id, hash.as_ref(), monitor.name],
             );
             match update {

@@ -1,0 +1,1060 @@
+use status_page::crypto::Key;
+use status_page::engine::{Beat, Sink, Status};
+use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+use status_page::probe::TlsInfo;
+use status_page::store::{OrgScope, Store, StoreSink};
+use uuid::Uuid;
+
+const DEFAULT: OrgScope = OrgScope { org_id: 1 };
+const OTHER: OrgScope = OrgScope { org_id: 2 };
+const NOW: i64 = 1_767_268_800;
+
+fn key() -> Key {
+    Key::from_bytes(&[7; 32])
+}
+
+async fn create_monitor(store: &Store, scope: OrgScope, name: &str, kind: Kind) -> Monitor {
+    repo::create(
+        &scope,
+        store,
+        &key(),
+        Monitor {
+            id: 0,
+            org_id: scope.org_id,
+            name: name.into(),
+            description: None,
+            active: true,
+            location_id: 1,
+            kind,
+            timing: Timing::default(),
+            parent: None,
+            upside_down: false,
+            expiry_notification: false,
+            notifications: Vec::new(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn http_kind() -> Kind {
+    Kind::Http(HttpSpec::new("https://example.com/".parse().unwrap()))
+}
+
+fn certificate(domain: &str, digit: &str) -> TlsInfo {
+    TlsInfo {
+        subject: format!("CN={domain}"),
+        issuer: "CN=Example CA".into(),
+        not_after: NOW + 86_400,
+        fingerprint_sha256: digit.repeat(64),
+    }
+}
+
+async fn record_beat(store: &Store, monitor: &Monitor, time: i64, tls: Option<TlsInfo>) {
+    StoreSink::new(store.clone())
+        .record_with_tls(
+            Beat {
+                uuid: Uuid::new_v4(),
+                org_id: monitor.org_id,
+                monitor_id: monitor.id,
+                time,
+                status: Status::Up,
+                msg: "HTTP 200".into(),
+                ping_ms: Some(12),
+                important: true,
+                duration_s: 0,
+                retries: 0,
+            },
+            None,
+            tls,
+        )
+        .await
+        .unwrap();
+}
+
+async fn read_certificate(store: &Store, scope: OrgScope, id: i64) -> Option<(TlsInfo, i64)> {
+    store
+        .latest_certificate(&scope, id)
+        .await
+        .unwrap()
+        .map(|certificate| (certificate.info, certificate.observed_at))
+}
+
+#[tokio::test]
+async fn latest_certificate_is_kept_per_monitor() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("data")).await.unwrap();
+    let monitor = create_monitor(&store, DEFAULT, "Website", http_kind()).await;
+    let other = create_monitor(&store, DEFAULT, "Secondary website", http_kind()).await;
+    let previous = certificate("example.com", "a");
+    let latest = certificate("www.example.com", "b");
+
+    record_beat(&store, &monitor, NOW, Some(previous.clone())).await;
+    record_beat(&store, &other, NOW, Some(previous.clone())).await;
+    record_beat(&store, &monitor, NOW + 1, Some(latest.clone())).await;
+
+    assert_eq!(
+        read_certificate(&store, DEFAULT, monitor.id).await,
+        Some((latest, NOW + 1))
+    );
+    assert_eq!(read_certificate(&store, DEFAULT, other.id).await, Some((previous, NOW)));
+    let id = monitor.id;
+    let count: i64 = store
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM monitor_tls WHERE org_id = ?1 AND monitor_id = ?2",
+                [DEFAULT.org_id, id],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn certificate_survives_a_beat_without_tls() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("data")).await.unwrap();
+    let monitor = create_monitor(&store, DEFAULT, "Website", http_kind()).await;
+    let tls = certificate("example.com", "c");
+
+    record_beat(&store, &monitor, NOW, Some(tls.clone())).await;
+    record_beat(&store, &monitor, NOW + 1, None).await;
+
+    assert_eq!(read_certificate(&store, DEFAULT, monitor.id).await, Some((tls, NOW)));
+}
+
+#[tokio::test]
+async fn certificate_is_scoped_to_the_organisation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("data")).await.unwrap();
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO organization (id, slug, name, created_at) VALUES (?1, 'other', 'Other', ?2)",
+                [OTHER.org_id, NOW],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let monitor = create_monitor(&store, DEFAULT, "Website", http_kind()).await;
+    let tls = certificate("example.com", "d");
+
+    record_beat(&store, &monitor, NOW, Some(tls.clone())).await;
+
+    assert_eq!(read_certificate(&store, DEFAULT, monitor.id).await, Some((tls, NOW)));
+    assert_eq!(
+        read_certificate(&store, OTHER, monitor.id).await,
+        read_certificate(&store, OTHER, monitor.id + 1).await
+    );
+    assert_eq!(read_certificate(&store, OTHER, monitor.id).await, None);
+}
+
+#[tokio::test]
+async fn certificate_is_deleted_with_its_monitor() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("data")).await.unwrap();
+    let monitor = create_monitor(&store, DEFAULT, "Website", http_kind()).await;
+    record_beat(&store, &monitor, NOW, Some(certificate("example.com", "e"))).await;
+    assert!(read_certificate(&store, DEFAULT, monitor.id).await.is_some());
+
+    repo::delete(&DEFAULT, &store, monitor.id).await.unwrap();
+
+    let id = monitor.id;
+    let count: i64 = store
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM monitor_tls WHERE org_id = ?1 AND monitor_id = ?2",
+                [DEFAULT.org_id, id],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(read_certificate(&store, DEFAULT, monitor.id).await, None);
+}
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Method, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use status_page::http::admin::contract::{
+    AccessLookup, AdapterFuture, IdentityLookup, Membership, MonitorRuntime, Organisation, Role, SessionIdentity,
+    TestProbe, TokenIdentity, TokenScope,
+};
+use status_page::http::admin::{self, AdminState, Locale, SESSION_COOKIE};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tower::ServiceExt;
+
+const API: &str = "/api/v1/monitors";
+const WEB: &str = "/app/o/default/monitors";
+const COOKIE: &str = "fixture-admin-session";
+const OTHER_COOKIE: &str = "fixture-other-session";
+const BEARER: &str = "fixture-admin-api";
+const ORIGIN: &str = "https://example.org";
+
+struct Adapters {
+    role: Mutex<Option<Role>>,
+    tests: Mutex<Vec<(OrgScope, i64)>>,
+    reconciliations: Mutex<Vec<(OrgScope, Vec<i64>)>>,
+    stall: AtomicBool,
+}
+
+fn organisation(scope: OrgScope) -> Organisation {
+    let (slug, name) = if scope == DEFAULT {
+        ("default", "Workshop")
+    } else {
+        ("other", "Other")
+    };
+    Organisation {
+        scope,
+        slug: slug.into(),
+        name: name.into(),
+    }
+}
+
+impl IdentityLookup for Adapters {
+    fn session(&self, digest: [u8; 32], _: i64) -> AdapterFuture<'_, Option<SessionIdentity>> {
+        Box::pin(async move {
+            let account_id = if digest == admin::credential_digest(COOKIE) {
+                1
+            } else if digest == admin::credential_digest(OTHER_COOKIE) {
+                2
+            } else {
+                return Ok(None);
+            };
+            Ok(Some(SessionIdentity {
+                account_id,
+                locale: Locale::Fr,
+                time_zone: "Europe/Paris".into(),
+                platform_admin: false,
+                verified_email: None,
+                reauthenticated_at: None,
+            }))
+        })
+    }
+
+    fn pre_session(&self, _: [u8; 32], _: i64) -> AdapterFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+impl AccessLookup for Adapters {
+    fn membership(&self, account: i64, slug: &str, _: i64) -> AdapterFuture<'_, Option<Membership>> {
+        let role = *self.role.lock().unwrap();
+        let scoped = match (account, slug) {
+            (1, "default") => role.map(|role| (DEFAULT, role)),
+            (2, "other") => Some((OTHER, Role::Admin)),
+            _ => None,
+        };
+        Box::pin(async move {
+            Ok(scoped.map(|(scope, role)| Membership {
+                organisation: organisation(scope),
+                role,
+            }))
+        })
+    }
+
+    fn bearer(&self, digest: [u8; 32], _: i64) -> AdapterFuture<'_, Option<TokenIdentity>> {
+        let role = *self.role.lock().unwrap();
+        Box::pin(async move {
+            Ok(role
+                .filter(|_| digest == admin::credential_digest(BEARER))
+                .map(|role| TokenIdentity {
+                    id: 1,
+                    organisation: organisation(DEFAULT),
+                    scope: TokenScope::Admin,
+                    issuer_role: Some(role),
+                }))
+        })
+    }
+}
+
+impl MonitorRuntime for Adapters {
+    fn reconcile(&self, scope: OrgScope, ids: Vec<i64>) -> AdapterFuture<'_, ()> {
+        self.reconciliations.lock().unwrap().push((scope, ids));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn test_now(&self, scope: OrgScope, monitor: Monitor) -> AdapterFuture<'_, TestProbe> {
+        self.tests.lock().unwrap().push((scope, monitor.id));
+        Box::pin(async move {
+            if self.stall.load(Ordering::Relaxed) {
+                std::future::pending::<()>().await;
+            }
+            Ok(TestProbe {
+                up: true,
+                code: "ok",
+                ping_ms: Some(12),
+            })
+        })
+    }
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    store: Store,
+    app: Router,
+    adapters: Arc<Adapters>,
+    now: Arc<AtomicI64>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        Self::at_origin(ORIGIN).await
+    }
+
+    async fn at_origin(origin: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).await.unwrap();
+        store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO organization (id, slug, name, created_at) VALUES (?1, 'other', 'Other', ?2)",
+                    [OTHER.org_id, NOW],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let adapters = Arc::new(Adapters {
+            role: Mutex::new(Some(Role::Admin)),
+            tests: Mutex::default(),
+            reconciliations: Mutex::default(),
+            stall: AtomicBool::new(false),
+        });
+        let now = Arc::new(AtomicI64::new(NOW));
+        let clock = now.clone();
+        let mut state = AdminState::new(store.clone())
+            .with_security(key(), origin.parse().unwrap())
+            .with_clock(move || clock.load(Ordering::Relaxed));
+        state.identity = adapters.clone();
+        state.access = adapters.clone();
+        state.monitor_runtime = adapters.clone();
+        Self {
+            _dir: dir,
+            store,
+            app: admin::router(state),
+            adapters,
+            now,
+        }
+    }
+
+    async fn json(&self, method: Method, path: &str, command: Value) -> Response {
+        self.json_with_key(method, path, command, None).await
+    }
+
+    async fn json_with_key(&self, method: Method, path: &str, command: Value, key: Option<&str>) -> Response {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {BEARER}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            builder = builder.header("idempotency-key", key);
+        }
+        let body = if command.is_null() {
+            Body::empty()
+        } else {
+            Body::from(command.to_string())
+        };
+        self.app.clone().oneshot(builder.body(body).unwrap()).await.unwrap()
+    }
+
+    async fn page(&self, path: &str) -> Response {
+        self.browser_request(path, COOKIE, None).await
+    }
+
+    async fn browser_request(&self, path: &str, cookie: &str, form: Option<&[(&str, &str)]>) -> Response {
+        let mut builder = Request::builder()
+            .uri(path)
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"));
+        let body = if let Some(form) = form {
+            let token = admin::csrf_token(cookie);
+            let mut fields = form.to_vec();
+            fields.push(("csrf_token", token.expose()));
+            builder = builder
+                .method(Method::POST)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            Body::from(serde_urlencoded::to_string(fields).unwrap())
+        } else {
+            Body::empty()
+        };
+        self.app.clone().oneshot(builder.body(body).unwrap()).await.unwrap()
+    }
+}
+
+async fn body_text(response: Response) -> String {
+    let data = to_bytes(response.into_body(), 2_000_000).await.unwrap();
+    String::from_utf8(data.to_vec()).unwrap()
+}
+
+async fn response_json(response: Response) -> Value {
+    serde_json::from_str(&body_text(response).await).unwrap()
+}
+
+#[tokio::test]
+async fn all_eight_kinds_use_phase_one_validation() {
+    let fixture = Fixture::new().await;
+    for kind in [
+        json!({"type": "http", "spec": {"url": "https://example.com"}}),
+        json!({"type": "keyword", "spec": {"http": {"url": "https://example.com"}, "check": {"keyword": "OK"}}}),
+        json!({"type": "json-query", "spec": {"http": {"url": "https://example.com"}, "check": {"path": "$.ok", "operator": "==", "expected": true}}}),
+        json!({"type": "dns", "spec": {"host": "example.com", "record_type": "A", "servers": "192.0.2.53"}}),
+        json!({"type": "port", "spec": {"host": "example.com", "port": 443}}),
+        json!({"type": "ping", "spec": {"host": "example.net", "packet_count": 3}}),
+        json!({"type": "push"}),
+        json!({"type": "group"}),
+    ] {
+        let name = kind["type"].as_str().unwrap();
+        let response = fixture
+            .json(Method::POST, API, json!({"name": name, "kind": kind, "interval": 19}))
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert_eq!(response_json(response).await["errors"][0]["field"], "interval");
+
+        let response = fixture
+            .json(Method::POST, API, json!({"name": name, "kind": kind}))
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{name}");
+        assert_eq!(response_json(response).await["kind"]["type"], name);
+    }
+    for (kind, field) in [
+        (json!({"type": "http", "spec": {"url": "ftp://example.com"}}), "url"),
+        (
+            json!({"type": "keyword", "spec": {"http": {"url": "https://example.com"}, "check": {"keyword": ""}}}),
+            "keyword",
+        ),
+        (
+            json!({"type": "json-query", "spec": {"http": {"url": "https://example.com"}, "check": {"path": "$[", "operator": "==", "expected": true}}}),
+            "json_path",
+        ),
+        (
+            json!({"type": "dns", "spec": {"host": "example.com", "record_type": "A", "servers": "192.0.2.53", "port": 0}}),
+            "port",
+        ),
+        (
+            json!({"type": "port", "spec": {"host": "example.com", "port": 0}}),
+            "port",
+        ),
+        (
+            json!({"type": "ping", "spec": {"host": "example.com", "packet_count": 0}}),
+            "packet_count",
+        ),
+    ] {
+        let response = fixture
+            .json(Method::POST, API, json!({"name": "Invalid", "kind": kind}))
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response_json(response).await["errors"][0]["field"], field);
+    }
+    assert_eq!(fixture.adapters.reconciliations.lock().unwrap().len(), 8);
+}
+
+#[tokio::test]
+async fn batch_rejects_foreign_ids_atomically() {
+    let fixture = Fixture::new().await;
+    let own = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let foreign = create_monitor(&fixture.store, OTHER, "Other website", http_kind()).await;
+    let path = format!("{API}/bulk/pause");
+    let response = fixture
+        .json(Method::POST, &path, json!({"ids": [own.id, foreign.id]}))
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response_missing = fixture
+        .json(Method::POST, &path, json!({"ids": [own.id, foreign.id + 1]}))
+        .await;
+    assert_eq!(response_missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_text(response).await, body_text(response_missing).await);
+    assert!(
+        repo::get(&DEFAULT, &fixture.store, &key(), own.id)
+            .await
+            .unwrap()
+            .active
+    );
+    assert!(
+        repo::get(&OTHER, &fixture.store, &key(), foreign.id)
+            .await
+            .unwrap()
+            .active
+    );
+    assert!(fixture.adapters.reconciliations.lock().unwrap().is_empty());
+
+    *fixture.adapters.role.lock().unwrap() = Some(Role::Editor);
+    let outcome = fixture
+        .json(Method::POST, &path, json!({"ids": [own.id, own.id]}))
+        .await;
+    assert_eq!(outcome.status(), StatusCode::OK);
+    assert_eq!(response_json(outcome).await["completed"], 1);
+    assert!(
+        !repo::get(&DEFAULT, &fixture.store, &key(), own.id)
+            .await
+            .unwrap()
+            .active
+    );
+}
+
+#[tokio::test]
+async fn clone_never_copies_credentials() {
+    let fixture = Fixture::new().await;
+    let created = fixture
+        .json(
+            Method::POST,
+            API,
+            json!({
+                "name": "Website", "tags": ["web"],
+                "kind": {"type": "http", "spec": {
+                    "url": "https://example.com/health?fixture-query",
+                    "method": "POST",
+                    "headers": {"authorization": "fixture-header"}, "body": "fixture-body",
+                    "basic_auth": {"username": "fixture-user", "password": "fixture-pass"}
+                }}
+            }),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let initial = body_text(created).await;
+    for sentinel in [
+        "fixture-query",
+        "fixture-header",
+        "fixture-body",
+        "fixture-user",
+        "fixture-pass",
+    ] {
+        assert!(!initial.contains(sentinel));
+    }
+    let initial: Value = serde_json::from_str(&initial).unwrap();
+    assert_eq!(
+        initial["kind"]["spec"]["headers"]["authorization"],
+        json!({"set": true})
+    );
+    let original = initial["id"].as_i64().unwrap();
+    let form = fixture.page(&format!("{WEB}/{original}/edit")).await;
+    assert_eq!(form.status(), StatusCode::OK);
+    let form = body_text(form).await;
+    for sentinel in [
+        "fixture-query",
+        "fixture-header",
+        "fixture-body",
+        "fixture-user",
+        "fixture-pass",
+    ] {
+        assert!(!form.contains(sentinel));
+    }
+    let cloned = fixture
+        .json(
+            Method::POST,
+            &format!("{API}/{original}/clone"),
+            json!({"name": "Copy"}),
+        )
+        .await;
+    assert_eq!(cloned.status(), StatusCode::CREATED);
+    let cloned = response_json(cloned).await;
+    assert_eq!(cloned["tags"], json!(["web"]));
+    let copied = repo::get(&DEFAULT, &fixture.store, &key(), cloned["id"].as_i64().unwrap())
+        .await
+        .unwrap();
+    assert!(!copied.active);
+    let Kind::Http(spec) = copied.kind else {
+        panic!("HTTP copy")
+    };
+    assert_eq!(spec.method, "POST");
+    assert_eq!(spec.url.as_str(), "https://example.com/health");
+    assert!(spec.headers.is_empty() && spec.body.is_none() && spec.query.is_none() && spec.basic_auth.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_now_obeys_timeout_without_persisting() {
+    let fixture = Fixture::new().await;
+    let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let mut monitor = monitor;
+    monitor.timing.timeout = 1;
+    let monitor = repo::update(&DEFAULT, &fixture.store, &key(), monitor).await.unwrap();
+    fixture.adapters.stall.store(true, Ordering::Relaxed);
+    let start = tokio::time::Instant::now();
+    let response = fixture
+        .json(Method::POST, &format!("{API}/{}/test", monitor.id), Value::Null)
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response_json(response).await,
+        json!({"up": false, "code": "timeout", "ping_ms": null})
+    );
+    assert_eq!(tokio::time::Instant::now() - start, Duration::from_secs(1));
+    assert_eq!(*fixture.adapters.tests.lock().unwrap(), [(DEFAULT, monitor.id)]);
+    for table in ["heartbeat", "notification_outbox"] {
+        let count = fixture
+            .store
+            .read(move |conn| {
+                Ok(
+                    conn.query_row(&format!("SELECT count(*) FROM {table} WHERE org_id = 1"), [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}
+
+#[tokio::test]
+async fn test_now_enforces_monitor_and_organisation_limits() {
+    let fixture = Fixture::new().await;
+    let mut ids = Vec::new();
+    for index in 0..11 {
+        let monitor = create_monitor(&fixture.store, DEFAULT, &format!("Website {index}"), http_kind()).await;
+        ids.push(monitor.id);
+    }
+    let api_test = format!("{API}/{}/test", ids[0]);
+    let browser_test = format!("{WEB}/{}/test", ids[0]);
+    let (first, simultaneous) = tokio::join!(
+        fixture.json(Method::POST, &api_test, Value::Null),
+        fixture.browser_request(&browser_test, COOKIE, Some(&[]))
+    );
+    let statuses = [first.status(), simultaneous.status()];
+    assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS));
+    assert!(statuses.contains(&StatusCode::OK));
+
+    fixture.now.store(NOW + 29, Ordering::Relaxed);
+    for id in &ids[1..10] {
+        assert_eq!(
+            fixture
+                .json(Method::POST, &format!("{API}/{id}/test"), Value::Null)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+    }
+    fixture.now.store(NOW + 30, Ordering::Relaxed);
+    assert_eq!(
+        fixture
+            .json(Method::POST, &format!("{API}/{}/test", ids[10]), Value::Null)
+            .await
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(fixture.adapters.tests.lock().unwrap().len(), 10);
+    let other = create_monitor(&fixture.store, OTHER, "Other website", http_kind()).await;
+    assert_eq!(
+        fixture
+            .browser_request(
+                &format!("/app/o/other/monitors/{}/test", other.id),
+                OTHER_COOKIE,
+                Some(&[])
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    fixture.now.store(NOW + 60, Ordering::Relaxed);
+    assert_eq!(
+        fixture
+            .json(Method::POST, &format!("{API}/{}/test", ids[0]), Value::Null)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let push = create_monitor(&fixture.store, DEFAULT, "Push", Kind::Push).await;
+    let group = create_monitor(&fixture.store, DEFAULT, "Group", Kind::Group).await;
+    for id in [push.id, group.id] {
+        assert_eq!(
+            fixture
+                .json(Method::POST, &format!("{API}/{id}/test"), Value::Null)
+                .await
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(fixture.adapters.tests.lock().unwrap().len(), 12);
+}
+
+#[tokio::test]
+async fn detail_uses_phase_one_uptime() {
+    let fixture = Fixture::new().await;
+    let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    for (index, (status, latency)) in [
+        (Status::Up, Some(40)),
+        (Status::Pending, None),
+        (Status::Down, None),
+        (Status::Maintenance, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        StoreSink::new(fixture.store.clone())
+            .record_with_tls(
+                Beat {
+                    uuid: Uuid::new_v4(),
+                    org_id: DEFAULT.org_id,
+                    monitor_id: monitor.id,
+                    time: NOW - 120 + index as i64,
+                    status,
+                    msg: "fixture-beat-message".into(),
+                    ping_ms: latency,
+                    important: true,
+                    duration_s: 0,
+                    retries: 0,
+                },
+                None,
+                (index == 0).then(|| certificate("example.com", "a")),
+            )
+            .await
+            .unwrap();
+    }
+    let response = fixture
+        .json(
+            Method::GET,
+            &format!("{API}/{}/stats?period=24h", monitor.id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let stats = response_json(response).await;
+    for period in ["24h", "30d", "1y"] {
+        assert_eq!(stats["uptime"][period], 1.0 / 3.0);
+    }
+    let buckets = stats["buckets"].as_array().unwrap();
+    let observed = buckets.iter().find(|row| row["timestamp"] == NOW - 120).unwrap();
+    assert_eq!(observed["uptime"], 1.0 / 3.0);
+    assert_eq!(observed["ping_avg"], 40.0);
+    assert_eq!(observed["maintenance"], 1);
+    let gap = buckets.iter().find(|row| row["timestamp"] == NOW - 60).unwrap();
+    assert!(gap["uptime"].is_null() && gap["ping_avg"].is_null());
+    let response = fixture.page(&format!("{WEB}/{}", monitor.id)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body_text(response).await;
+    assert!(page.contains("33,33"));
+    assert!(page.contains("CN=example.com"));
+    assert!(!page.contains("fixture-beat-message"));
+}
+
+#[tokio::test]
+async fn stream_stops_after_membership_is_revoked() {
+    let fixture = Fixture::new().await;
+    let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    create_monitor(&fixture.store, OTHER, "Private fixture website", http_kind()).await;
+
+    let dashboard = body_text(fixture.page(WEB).await).await;
+    let subscription = dashboard
+        .split_once(r#"data-events=""#)
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let foreign = subscription.replace("/o/default/", "/o/other/");
+    assert_eq!(
+        fixture.browser_request(&foreign, OTHER_COOKIE, None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let listing_stream = fixture.page(subscription).await;
+    let mut listing_stream = listing_stream.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(4), listing_stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(std::str::from_utf8(&first).unwrap().starts_with(":"));
+    drop(listing_stream);
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::get(format!("{API}/events"))
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={COOKIE}"))
+                .header("x-organisation", "default")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut stream = response.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(4), stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let first = std::str::from_utf8(&first).unwrap();
+    assert!(first.contains("Website"));
+    assert!(!first.contains("Private fixture website"));
+
+    record_beat(&fixture.store, &monitor, NOW, None).await;
+    *fixture.adapters.role.lock().unwrap() = None;
+
+    assert!(tokio::time::timeout(Duration::from_secs(4), stream.next())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn monitor_forms_work_with_and_without_javascript() {
+    let fixture = Fixture::new().await;
+    let path = format!("{WEB}/new");
+    let response = fixture.page(&path).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body_text(response).await;
+    assert!(page.contains("id=\"monitor-kind\""));
+    assert!(page.contains("value=\"choose_type\""));
+    assert!(page.contains("/assets/admin/monitors.js"));
+
+    let response = fixture
+        .browser_request(
+            &path,
+            COOKIE,
+            Some(&[("name", "Résolution"), ("kind", "dns"), ("intent", "choose_type")]),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body_text(response).await;
+    assert!(page.contains("value=\"Résolution\"") && page.contains("id=\"dns-host\""));
+    assert!(page.contains("autofocus") && page.contains("name=\"csrf_token\""));
+
+    let invalid = fixture
+        .browser_request(
+            &path,
+            COOKIE,
+            Some(&[
+                ("name", "Résolution"),
+                ("kind", "dns"),
+                ("host", "example.com"),
+                ("servers", "192.0.2.53"),
+                ("record_type", "A"),
+                ("port", "0"),
+            ]),
+        )
+        .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = body_text(invalid).await;
+    assert!(page.contains("aria-invalid=\"true\""));
+    assert!(page.contains("Vérifiez les champs signalés"));
+
+    let valid = fixture
+        .browser_request(
+            &path,
+            COOKIE,
+            Some(&[
+                ("name", "Résolution"),
+                ("kind", "dns"),
+                ("host", "example.com"),
+                ("servers", "192.0.2.53"),
+                ("record_type", "A"),
+                ("port", "53"),
+                ("active", "on"),
+            ]),
+        )
+        .await;
+    assert_eq!(valid.status(), StatusCode::SEE_OTHER);
+    let destination = valid.headers()[header::LOCATION].to_str().unwrap();
+    assert!(destination.starts_with(WEB));
+    let created = fixture.page(destination).await;
+    assert_eq!(created.status(), StatusCode::OK);
+    assert!(body_text(created).await.contains("Résolution"));
+
+    if let Some(browser) = webdriver::Browser::start().await {
+        check_browser_forms(&browser).await;
+    }
+}
+
+#[tokio::test]
+async fn monitor_roles_references_and_replays_stay_in_scope() {
+    let fixture = Fixture::new().await;
+    let owned = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let foreign = create_monitor(&fixture.store, OTHER, "Other group", Kind::Group).await;
+    let unauthorized = fixture
+        .app
+        .clone()
+        .oneshot(Request::get(format!("{API}/{}", owned.id)).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+    *fixture.adapters.role.lock().unwrap() = Some(Role::Viewer);
+    let own = fixture
+        .json(Method::POST, &format!("{API}/{}/pause", owned.id), Value::Null)
+        .await;
+    assert_eq!(own.status(), StatusCode::FORBIDDEN);
+    let foreign_pause = fixture
+        .json(Method::POST, &format!("{API}/{}/pause", foreign.id), Value::Null)
+        .await;
+    let unknown = fixture
+        .json(Method::POST, &format!("{API}/{}/pause", foreign.id + 1), Value::Null)
+        .await;
+    assert_eq!(foreign_pause.status(), StatusCode::NOT_FOUND);
+    let unknown = body_text(unknown).await;
+    assert_eq!(body_text(foreign_pause).await, unknown);
+    let malformed = fixture
+        .json(Method::POST, &format!("{API}/invalid/pause"), Value::Null)
+        .await;
+    assert_eq!(malformed.status(), StatusCode::NOT_FOUND);
+    assert_eq!(malformed.headers()[header::CONTENT_TYPE], "application/problem+json");
+    assert_eq!(body_text(malformed).await, unknown);
+    let cmd = json!({"name": "New", "kind": {"type": "push"}, "parent": foreign.id});
+    assert_eq!(
+        fixture.json(Method::POST, API, cmd).await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    *fixture.adapters.role.lock().unwrap() = Some(Role::Admin);
+    let new = json!({"name": "Group", "kind": {"type": "group"}, "children": [owned.id]});
+    let (first, second) = tokio::join!(
+        fixture.json_with_key(Method::POST, API, new.clone(), Some("create-group")),
+        fixture.json_with_key(Method::POST, API, new, Some("create-group"))
+    );
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let created = response_json(first).await;
+    assert_eq!(created, response_json(second).await);
+    let group = created["id"].as_i64().unwrap();
+    assert_eq!(fixture.adapters.reconciliations.lock().unwrap().len(), 1);
+    assert_eq!(
+        repo::get(&DEFAULT, &fixture.store, &key(), owned.id)
+            .await
+            .unwrap()
+            .parent,
+        Some(group)
+    );
+    let changed = json!({"name": "Different", "kind": {"type": "group"}});
+    assert_eq!(
+        fixture
+            .json_with_key(Method::POST, API, changed, Some("create-group"))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+}
+
+#[allow(dead_code)]
+#[path = "phase3_skeleton/browser.rs"]
+mod webdriver;
+
+struct BrowserServer(tokio::task::JoinHandle<()>);
+
+impl Drop for BrowserServer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn browser_fixture() -> (String, Fixture, BrowserServer) {
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let origin = format!("http://localhost:{}", listener.local_addr().unwrap().port());
+    let fixture = Fixture::at_origin(&origin).await;
+    let app = fixture.app.clone().route(
+        "/fixture/sign-in",
+        axum::routing::get(|| async {
+            (
+                [(
+                    header::SET_COOKIE,
+                    format!("{SESSION_COOKIE}={COOKIE}; Path=/; Secure; HttpOnly; SameSite=Lax"),
+                )],
+                axum::response::Redirect::to(WEB),
+            )
+        }),
+    );
+    let server = BrowserServer(tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    }));
+    (origin, fixture, server)
+}
+
+async fn check_browser_forms(browser: &webdriver::Browser) {
+    let (origin, fixture, _server) = browser_fixture().await;
+    create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let alternate = create_monitor(&fixture.store, DEFAULT, "Alternate website", http_kind()).await;
+    browser.visit(&format!("{origin}/fixture/sign-in")).await;
+    browser
+        .eval(
+            "const rows = document.querySelectorAll('[data-preview-link]');
+         rows[1].click();",
+        )
+        .await;
+    browser.until("document.querySelector('#preview-name')?.textContent === 'Alternate website' && location.search.includes('preview=')").await;
+    let removed = fixture
+        .json(Method::DELETE, &format!("{API}/{}", alternate.id), Value::Null)
+        .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    browser.until("document.querySelector('#preview-name')?.textContent === 'Website' && !location.search.includes('preview=')").await;
+    browser.visit(&format!("{origin}{WEB}/new")).await;
+    assert_eq!(browser.eval("return document.documentElement.lang;").await, "fr");
+    browser
+        .eval(
+            "const name = document.querySelector('#field-name');
+         name.value = 'Résolution navigateur';
+         const select = document.querySelector('#monitor-kind');
+         select.value = 'dns';
+         select.dispatchEvent(new Event('change', {bubbles: true}));",
+        )
+        .await;
+    browser
+        .until("document.querySelector('#dns-host') && document.activeElement.id === 'monitor-kind'")
+        .await;
+    assert_eq!(
+        browser
+            .eval("return document.querySelector('#field-name').value;")
+            .await,
+        "Résolution navigateur"
+    );
+    browser
+        .eval(
+            "document.querySelector('#dns-host').value = 'example.com';
+         document.querySelector('#dns-servers').value = '192.0.2.53';
+         document.querySelector('#dns-port').value = '0';
+         document.querySelector('#monitor-form button[value=save]').click();",
+        )
+        .await;
+    browser.until("document.activeElement.id === 'dns-port' && document.activeElement.getAttribute('aria-invalid') === 'true'").await;
+    assert_eq!(
+        browser
+            .eval("return document.querySelector('[role=alert]').textContent.includes('Vérifiez les champs signalés');")
+            .await,
+        true
+    );
+
+    browser
+        .cdp("Emulation.setScriptExecutionDisabled", json!({"value": true}))
+        .await;
+    browser.visit(&format!("{origin}{WEB}/new?kind=push")).await;
+    browser
+        .until("document.querySelector('#monitor-kind').value === 'push' && typeof htmx === 'undefined'")
+        .await;
+    assert_eq!(
+        browser
+            .eval("return document.querySelector('#probe-settings').closest('section').textContent.includes('/heartbeats');")
+            .await,
+        true
+    );
+    browser
+        .eval(
+            "const select = document.querySelector('#monitor-kind');
+         select.value = 'ping';
+         document.querySelector('[data-kind-submit]').click();",
+        )
+        .await;
+    browser
+        .until("document.querySelector('#icmp-host') !== null && typeof htmx === 'undefined'")
+        .await;
+    browser
+        .eval(
+            "document.querySelector('#field-name').value = 'Ping navigateur';
+         document.querySelector('#icmp-host').value = 'example.net';
+         document.querySelector('#monitor-form button[value=save]').click();",
+        )
+        .await;
+    browser
+        .until("document.querySelector('h1')?.textContent === 'Ping navigateur' && typeof htmx === 'undefined'")
+        .await;
+}

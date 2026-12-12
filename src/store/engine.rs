@@ -17,6 +17,13 @@ pub struct StoreSink {
     store: Store,
 }
 
+/// Certificate metadata observed in an accepted heartbeat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedCertificate {
+    pub info: TlsInfo,
+    pub observed_at: i64,
+}
+
 pub struct EngineSettings {
     pub max_concurrent_checks: usize,
     pub keep_data_days: u16,
@@ -30,6 +37,11 @@ pub struct OutboxEvent {
 }
 
 impl Store {
+    pub async fn latest_certificate(&self, scope: &OrgScope, id: i64) -> Result<Option<ObservedCertificate>> {
+        let scope = *scope;
+        self.read(move |conn| latest_certificate_in(&scope, conn, id)).await
+    }
+
     pub async fn engine_settings(&self) -> Result<EngineSettings> {
         self.read(|conn| {
             let read = |key| -> Result<u16> {
@@ -161,7 +173,8 @@ impl Sink for StoreSink {
                     Err(error) => return Ok(Err(error)),
                 }
                 tx.execute(
-                    "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3",
+                    "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3
+                     AND (last_used_at IS NULL OR last_used_at <= ?4 - 60)",
                     params![scope.org_id, id, grant.fingerprint.as_slice(), beat.time],
                 )?;
                 record_in(&scope, tx, beat, notify, None)?;
@@ -270,6 +283,31 @@ impl Sink for StoreSink {
     }
 }
 
+pub(super) fn latest_certificate_in(
+    scope: &OrgScope,
+    conn: &Connection,
+    id: i64,
+) -> Result<Option<ObservedCertificate>> {
+    Ok(conn
+        .query_row(
+            "SELECT subject, issuer, not_after, fingerprint_sha256, observed_at
+             FROM monitor_tls WHERE org_id = ?1 AND monitor_id = ?2",
+            params![scope.org_id, id],
+            |row| {
+                Ok(ObservedCertificate {
+                    info: TlsInfo {
+                        subject: row.get(0)?,
+                        issuer: row.get(1)?,
+                        not_after: row.get(2)?,
+                        fingerprint_sha256: row.get(3)?,
+                    },
+                    observed_at: row.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 fn last_beat(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Option<Beat>> {
     // Insertion order survives wall-clock regressions and pushes in the same second.
     let row = conn
@@ -344,8 +382,27 @@ fn record_in(
     if let Some(notify) = notify {
         enqueue(scope, tx, &beat, notify)?;
     }
-    if let Some(tls) = tls.filter(|tls| beat.status != Status::Maintenance && tls.not_after > beat.time) {
-        enqueue_certificate_notices(scope, tx, &beat, tls)?;
+    if let Some(tls) = tls {
+        tx.execute(
+            "INSERT INTO monitor_tls (org_id, monitor_id, subject, issuer, not_after, fingerprint_sha256, observed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(monitor_id) DO UPDATE SET
+                 subject = excluded.subject, issuer = excluded.issuer, not_after = excluded.not_after,
+                 fingerprint_sha256 = excluded.fingerprint_sha256, observed_at = excluded.observed_at
+             WHERE org_id = excluded.org_id",
+            params![
+                scope.org_id,
+                beat.monitor_id,
+                tls.subject,
+                tls.issuer,
+                tls.not_after,
+                tls.fingerprint_sha256,
+                beat.time
+            ],
+        )?;
+        if beat.status != Status::Maintenance && tls.not_after > beat.time {
+            enqueue_certificate_notices(scope, tx, &beat, tls)?;
+        }
     }
     Ok(())
 }

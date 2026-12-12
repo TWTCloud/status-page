@@ -1,0 +1,48 @@
+<dl class="metric-line" aria-label="{{ shell.page.text("monitors.uptime") }}">
+  {% for (name, value) in chart.metrics %}
+  <div><dt>{{ shell.page.text("monitors.uptime") }} · {{ name }}</dt><dd>{{ value }}</dd></div>
+  {% endfor %}
+</dl>
+<div class="cluster spread">
+  <h2>{{ shell.page.text("monitors.response_time") }}</h2>
+  {% if chart.periods.is_empty() %}<span class="muted small">{{ chart.label }}</span>
+  {% else %}
+  <nav class="periods" aria-label="{{ shell.page.text("monitors.chart_period") }}">
+    {% for period in chart.periods %}
+    <a class="btn compact" href="{{ period.href }}"{% if period.pressed %} aria-current="true" aria-pressed="true"{% endif %}>{{ period.label }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+</div>
+<figure class="chart{% if chart.height == 218 %} detail-chart{% endif %}">
+  {% if chart.has_data %}
+  <div data-monitor-chart data-series="{{ chart.data }}" data-zone="{{ chart.zone }}" data-height="{{ chart.height }}"
+    role="img" aria-label="{{ shell.page.text("monitors.chart_label") }}" hidden></div>
+  <figcaption><span>{{ shell.page.text("monitors.milliseconds") }}</span><span>{{ chart.label }} · {{ shell.page.text("monitors.peak") }} {{ chart.peak }}</span></figcaption>
+  {% else %}
+  <p class="muted">{{ shell.page.text("monitors.no_samples") }}</p>
+  {% endif %}
+</figure>
+{% if !chart.periods.is_empty() %}
+<details class="inline-rule"{% if !chart.details.is_empty() %} open id="series-table"{% endif %}>
+  <summary>{{ shell.page.text("monitors.view_table") }}</summary>
+  <table class="data-table">
+    <caption class="sr-only">{{ shell.page.text("monitors.measurement_summary") }}</caption>
+    <thead><tr><th scope="col">{{ shell.page.text("monitors.chart_period") }}</th><th scope="col">{{ shell.page.text("monitors.average") }}</th><th scope="col">{{ shell.page.text("monitors.peak") }}</th></tr></thead>
+    <tbody>{% for row in chart.summary %}
+      <tr><th scope="row">{{ row.label }}</th><td>{{ row.average }}</td><td>{{ row.peak }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% if chart.details.is_empty() %}
+  <p><a href="{{ chart.table_href }}">{{ shell.page.text("monitors.view_buckets") }}</a></p>
+  {% else %}
+  <table class="data-table">
+    <caption>{{ shell.page.text("monitors.bucket_table") }} · {{ chart.label }}</caption>
+    <thead><tr><th scope="col">{{ shell.page.text("monitors.date") }}</th><th scope="col">{{ shell.page.text("monitors.average") }}</th><th scope="col">{{ shell.page.text("monitors.uptime") }}</th></tr></thead>
+    <tbody>{% for row in chart.details %}
+      <tr><th scope="row"><time datetime="{{ row.time.iso }}">{{ row.time.label }}</time></th><td>{{ row.latency }}</td><td>{{ row.uptime }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+</details>
+{% endif %}

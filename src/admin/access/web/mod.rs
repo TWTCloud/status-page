@@ -1,0 +1,134 @@
+mod api;
+mod spec;
+mod ui;
+
+pub use spec::openapi;
+
+use super::super::{list_audit, AdminState, AuditEntry, AuditFilter, PageSize};
+use super::CommandResult;
+use crate::error::Result;
+use crate::http::admin::{Actor, ApiProblem, Permission};
+use crate::store::OrgScope;
+use axum::extract::{FromRequestParts, Path};
+use axum::http::request::Parts;
+use axum::Router;
+use rusqlite::Connection;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+pub fn routes() -> Router<AdminState> {
+    api::routes().merge(ui::routes())
+}
+
+#[derive(Clone, Copy)]
+struct Id(i64);
+
+impl FromRequestParts<AdminState> for Id {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> CommandResult<Self> {
+        let Path(values) = Path::<std::collections::HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiProblem::not_found())?;
+        values
+            .get("id")
+            .and_then(|id| id.parse::<i64>().ok())
+            .filter(|id| *id > 0)
+            .map(Self)
+            .ok_or_else(ApiProblem::not_found)
+    }
+}
+
+struct Parameters<T>(T);
+
+impl<T: DeserializeOwned> FromRequestParts<AdminState> for Parameters<T> {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, _: &AdminState) -> CommandResult<Self> {
+        serde_urlencoded::from_str(parts.uri.query().unwrap_or_default())
+            .map(Self)
+            .map_err(|_| ApiProblem::bad_request("invalid_parameters"))
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct Pagination {
+    limit: Option<u32>,
+    cursor: Option<String>,
+}
+
+impl Pagination {
+    fn decode(&self, state: &AdminState, scope: OrgScope, resource: &str) -> CommandResult<(PageSize, Option<i64>)> {
+        let after = self
+            .cursor
+            .as_deref()
+            .map(|cursor| state.cursor_codec()?.decode(scope, resource, b"", cursor))
+            .transpose()?;
+        Ok((PageSize::new(self.limit)?, after))
+    }
+}
+
+#[derive(Serialize)]
+struct Page<T> {
+    items: Vec<T>,
+    next_cursor: Option<String>,
+}
+
+async fn scoped_read<T: Send + 'static>(
+    state: &AdminState,
+    actor: &Actor,
+    read: impl FnOnce(&Connection, OrgScope) -> Result<T> + Send + 'static,
+) -> CommandResult<T> {
+    let scope = actor.scope();
+    Ok(state.store.read(move |conn| read(conn, scope)).await?)
+}
+
+async fn page<T: Send + 'static>(
+    state: &AdminState,
+    actor: &Actor,
+    resource: &str,
+    permission: Permission,
+    pagination: Pagination,
+    read: impl FnOnce(&Connection, OrgScope, i64, PageSize) -> Result<Vec<T>> + Send + 'static,
+    id: impl Fn(&T) -> i64,
+) -> CommandResult<Page<T>> {
+    let (size, after) = pagination.decode(state, actor.scope(), resource)?;
+    actor.require(permission)?;
+    let mut items = scoped_read(state, actor, move |conn, scope| {
+        read(conn, scope, after.unwrap_or(0), size)
+    })
+    .await?;
+    let next_cursor = if items.len() > size.get() as usize {
+        items.pop();
+        items
+            .last()
+            .map(|last| state.cursor_codec()?.encode(actor.scope(), resource, b"", &id(last)))
+            .transpose()?
+    } else {
+        None
+    };
+    Ok(Page { items, next_cursor })
+}
+
+async fn audit_page(state: &AdminState, actor: &Actor, pagination: Pagination) -> CommandResult<Page<AuditEntry>> {
+    let resource = "audit";
+    let (size, before) = pagination.decode(state, actor.scope(), resource)?;
+    actor.require(Permission::ReadAudit)?;
+    let page = list_audit(&state.store, actor.scope(), AuditFilter::default(), before, size).await?;
+    let next_cursor = page
+        .next_position
+        .map(|position| state.cursor_codec()?.encode(actor.scope(), resource, b"", &position))
+        .transpose()?;
+    Ok(Page {
+        items: page.entries,
+        next_cursor,
+    })
+}
+
+async fn delete_organisation(state: &AdminState, actor: Actor, confirm: String) -> CommandResult<()> {
+    let scope = actor.scope();
+    let monitors = super::organisations::delete(&state.store, actor, confirm, state.now()).await?;
+    if !monitors.is_empty() && state.monitor_runtime.reconcile(scope, monitors).await.is_err() {
+        tracing::warn!(event = "organisation_monitor_reconciliation_failed");
+    }
+    Ok(())
+}

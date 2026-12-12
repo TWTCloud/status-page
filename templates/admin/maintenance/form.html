@@ -1,0 +1,109 @@
+<section class="panel pad stack" id="planifier">
+  {% if editor.id.is_none() %}<h2>{{ shell.page.text("maintenance.plan_title") }}</h2>{% endif %}
+  <p class="muted small">{{ shell.page.text("maintenance.org_zone") }} · {{ org_zone }}</p>
+  {% if let Some(error) = editor.error %}<p class="callout" role="alert" tabindex="-1" data-maintenance-error>{{ error }}</p>{% endif %}
+  {% if editor.options.is_empty() %}
+  <p class="muted">{{ shell.page.text("maintenance.no_options") }}</p>
+  {% else %}
+  <form class="stack" action="{{ editor.action }}" method="post" data-maintenance-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <noscript><p class="callout">{{ shell.page.text("maintenance.no_js") }}</p></noscript>
+    <div class="form-grid">
+      <div class="field">
+        <label for="maintenance-name">{{ shell.page.text("maintenance.name") }}</label>
+        <input id="maintenance-name" name="name" type="text" maxlength="120" value="{{ editor.form.name }}" placeholder="{{ shell.page.text("maintenance.name_example") }}" required>
+      </div>
+      <div class="field">
+        <label for="maintenance-type">{{ shell.page.text("maintenance.strategy") }}</label>
+        <select id="maintenance-type" name="kind" data-variants>
+          {% for (kind, label) in self.strategies() %}
+          <option value="{{ kind }}"{% if editor.form.kind.as_str() == *kind %} selected{% endif %}>{{ shell.page.text(label) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="maintenance-target">{{ shell.page.text("maintenance.targets") }}</label>
+        <select id="maintenance-target" name="monitor_id" multiple size="3" required>
+          {% for option in editor.options %}
+            <option value="{{ option.id }}"{% if option.selected %} selected{% endif %}>{% if option.group %}{{ shell.page.text("maintenance.group") }}{% else %}{{ shell.page.text("maintenance.monitor") }}{% endif %} · {{ option.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <fieldset class="stack" data-when="manual">
+      <legend>{{ shell.page.text("maintenance.manual_trigger") }}</legend>
+      <p class="muted small">{{ shell.page.text("maintenance.manual_help") }}</p>
+    </fieldset>
+    <fieldset class="stack" data-when="single interval">
+      <legend>{{ shell.page.text("maintenance.starts_block") }}</legend>
+      <div class="form-grid"><div class="field">
+        <label for="maintenance-start">{{ shell.page.text("maintenance.starts") }}</label>
+        <input id="maintenance-start" name="starts" type="datetime-local" step="1" value="{{ editor.form.starts }}">
+      </div></div>
+    </fieldset>
+    <fieldset class="stack" data-when="interval">
+      <legend>{{ shell.page.text("maintenance.repeat") }}</legend>
+      <div class="form-grid"><div class="field">
+        <label for="maintenance-every">{{ shell.page.text("maintenance.every_days") }}</label>
+        <input id="maintenance-every" name="every_days" type="number" min="1" value="{{ editor.form.interval }}">
+      </div></div>
+    </fieldset>
+    <fieldset class="stack" data-when="weekdays">
+      <legend>{{ shell.page.text("maintenance.weekdays") }}</legend>
+      <div class="form-grid">
+        {% for (day, label) in self.weekdays() %}
+        <label class="check"><input name="day" type="checkbox" value="{{ day }}"{% if editor.form.days.contains(day) %} checked{% endif %}> <span>{{ shell.page.text(label) }}</span></label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset class="stack" data-when="monthdays">
+      <legend>{{ shell.page.text("maintenance.monthdays") }}</legend>
+      <div class="form-grid"><div class="field">
+        <label for="maintenance-days">{{ shell.page.text("maintenance.days_input") }}</label>
+        <input id="maintenance-days" name="monthdays" type="text" value="{{ editor.form.monthdays }}" placeholder="1, 15">
+      </div></div>
+    </fieldset>
+    <fieldset class="stack" data-when="weekdays monthdays">
+      <legend>{{ shell.page.text("maintenance.local_time") }}</legend>
+      <div class="form-grid"><div class="field">
+        <label for="maintenance-time">{{ shell.page.text("maintenance.start_time") }}</label>
+        <input id="maintenance-time" name="time" type="time" step="1" value="{{ editor.form.time }}">
+      </div></div>
+    </fieldset>
+    <fieldset class="stack" data-when="cron">
+      <legend>{{ shell.page.text("maintenance.expression") }}</legend>
+      <div class="form-grid"><div class="field">
+        <label for="maintenance-cron">{{ shell.page.text("maintenance.cron") }}</label>
+        <input id="maintenance-cron" name="expression" type="text" maxlength="128" value="{{ editor.form.cron }}" placeholder="0 23 * * 5">
+      </div></div>
+    </fieldset>
+    <fieldset class="stack" data-when="single interval weekdays monthdays cron">
+      <legend>{{ shell.page.text("maintenance.duration") }}</legend>
+      <div class="form-grid"><div class="field">
+        <label for="maintenance-duration">{{ shell.page.text("maintenance.minutes") }}</label>
+        <input id="maintenance-duration" name="duration_minutes" type="number" min="1" max="10080" value="{{ editor.form.duration }}">
+      </div></div>
+    </fieldset>
+    <details{% if editor.id.is_some() || !editor.form.description.is_empty() %} open{% endif %}>
+      <summary>{{ shell.page.text("maintenance.options") }}</summary>
+      <div class="form-grid">
+        <div class="field full"><label for="maintenance-description">{{ shell.page.text("maintenance.description") }}</label>
+          <textarea id="maintenance-description" name="description" maxlength="4000">{{ editor.form.description }}</textarea></div>
+        <div class="field"><label for="maintenance-enabled">{{ shell.page.text("maintenance.availability") }}</label>
+          <select id="maintenance-enabled" name="enabled">
+            <option value="true"{% if editor.form.enabled %} selected{% endif %}>{{ shell.page.text("maintenance.enabled") }}</option>
+            <option value="false"{% if !editor.form.enabled %} selected{% endif %}>{{ shell.page.text("maintenance.disabled") }}</option>
+          </select>
+        </div>
+      </div>
+    </details>
+    <button class="btn primary" type="submit">{{ shell.page.text("maintenance.save") }}</button>
+  </form>
+  {% endif %}
+  {% if let Some(id) = editor.id %}
+  <form class="form-actions" action="{{ base }}/{{ id }}/delete" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <button class="btn" type="submit">{{ shell.page.text("maintenance.delete") }}</button>
+  </form>
+  {% endif %}
+</section>

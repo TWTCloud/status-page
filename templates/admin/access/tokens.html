@@ -1,0 +1,83 @@
+{% extends "admin/base.html" %}
+{% import "admin/access/fields.html" as fields %}
+{% block head %}<script defer src="/assets/admin/access.js"></script>{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.tokens.intro") }}</p></div>
+  <a class="btn primary" href="#token-new">{{ shell.page.text("access.tokens.new") }}</a>
+</header>
+<div class="stack-lg">
+  <section class="panel">
+    <header class="panel-head"><h2>{{ shell.page.text("access.tokens.active") }}</h2></header>
+    {% if tokens.is_empty() %}
+    <p class="pad muted">{{ shell.page.text("access.tokens.empty") }}</p>
+    {% else %}
+    <div class="table-scroll" role="region" aria-label="{{ shell.page.text("access.tokens.active") }}" tabindex="0">
+      <table class="data-table" role="table">
+        <caption class="sr-only">{{ shell.page.text("access.tokens.active") }}</caption>
+        <thead role="rowgroup"><tr role="row">
+          <th scope="col" role="columnheader">{{ shell.page.text("access.name") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.tokens.scope") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.tokens.expiry") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.tokens.used") }}</th>
+          <th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>
+        </tr></thead>
+        <tbody role="rowgroup">
+          {% for row in tokens %}
+          <tr role="row">
+            <td role="cell">{{ row.token.name }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.scope") }}</span>{{ row.scope_label }}{% if let Some(name) = row.token.monitor_name %} · {{ name }}{% endif %}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.expiry") }}</span>{{ row.expiry }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.used") }}</span>{{ row.last_used }}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+              <form method="post" action="{{ root }}/tokens/{{ row.token.id }}/revoke">
+                {% call fields::csrf(shell.page) %}{% endcall %}
+                <button class="btn compact danger">{{ shell.page.text("access.revoke") }}</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if let Some(cursor) = next %}<div class="pad"><a class="btn compact" href="?cursor={{ cursor }}">{{ shell.page.text("access.next") }}</a></div>{% endif %}
+    {% endif %}
+  </section>
+  <section class="panel pad stack content-narrow" id="token-new">
+    <h2>{{ shell.page.text("access.tokens.new") }}</h2>
+    <form class="stack" action="{{ root }}/tokens" method="post">
+      {% call fields::csrf(shell.page) %}{% endcall %}
+      <input type="hidden" name="request_key" value="{{ request_key }}">
+      <div class="form-grid">
+        <div class="field"><label for="token-name">{{ shell.page.text("access.tokens.name") }}</label>
+          <input id="token-name" name="name" type="text" required maxlength="128" placeholder="{{ shell.page.text("access.tokens.suggestion") }}"></div>
+        <div class="field"><label for="token-scope">{{ shell.page.text("access.tokens.scope") }}</label>
+          <select id="token-scope" name="scope" data-access-scope>
+            {% for (scope, label) in scopes %}<option value="{{ scope.as_str() }}">{{ label }}</option>{% endfor %}
+          </select></div>
+        <div class="field"><label for="token-expiry">{{ shell.page.text("access.tokens.expiry_form") }}</label>
+          <input id="token-expiry" name="expires_on" type="date"></div>
+        {% if !push_monitors.is_empty() %}
+        <fieldset class="stack" data-access-binding>
+          <legend>{{ shell.page.text("access.tokens.push") }}</legend>
+          <div class="field"><label for="token-monitor">{{ shell.page.text("access.tokens.monitor") }}</label>
+            <select id="token-monitor" name="monitor_id">
+              <option value="">{{ shell.page.text("access.none") }}</option>
+              {% for (id, name) in push_monitors %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+            </select></div>
+        </fieldset>
+        {% endif %}
+      </div>
+      <fieldset class="inline-rule stack">
+        <legend>{{ shell.page.text("access.reauthenticate") }}</legend>
+        {% if fresh %}<p class="small muted">{{ shell.page.text("access.reauthenticated") }}</p>
+        {% else %}
+        <p class="muted">{{ shell.page.text("access.reauthentication_note") }}</p>
+        {% if let Some(url) = reauth %}<div><a class="btn" href="{{ url }}">{{ shell.page.text("access.reauthenticate") }}</a></div>{% endif %}
+        {% endif %}
+      </fieldset>
+      {% if fresh %}<div><button class="btn primary">{{ shell.page.text("access.tokens.generate") }}</button></div>{% endif %}
+    </form>
+  </section>
+</div>
+{% endblock %}

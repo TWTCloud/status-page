@@ -95,7 +95,7 @@ async fn upgrade_preserves_phase_one_data_and_push_hashes() {
     assert_eq!(export(&DEFAULT, &store, &key()).await.unwrap(), before);
     store
         .read(move |conn| {
-            assert_eq!(version(conn), 3);
+            assert_eq!(version(conn), 4);
             let binding = conn.query_row(
                 "SELECT org_id, monitor_id, hash, expires_at, last_used_at, revoked_at
                  FROM api_token WHERE scope = 'push'",
@@ -129,7 +129,7 @@ async fn upgrade_preserves_phase_one_data_and_push_hashes() {
         .unwrap();
     let backup = dir.path().join("backup.sqlite3");
     store.backup(&backup).await.unwrap();
-    assert_eq!(version(&Connection::open(&backup).unwrap()), 3);
+    assert_eq!(version(&Connection::open(&backup).unwrap()), 4);
 
     let before_upgrade = dir.path().join("before-0003.sqlite3");
     let original = std::fs::read(&before_upgrade).unwrap();
@@ -155,6 +155,7 @@ async fn bootstrap_schema_snapshots_before_upgrade() {
         ("before-0001.sqlite3", 0, "organization"),
         ("before-0002.sqlite3", 1, "cert_notice"),
         ("before-0003.sqlite3", 2, "account"),
+        ("before-0004.sqlite3", 3, "monitor_tls"),
     ] {
         let conn = snapshot(dir.path(), name);
         assert_eq!(version(&conn), expected_version);
@@ -171,7 +172,7 @@ async fn bootstrap_schema_snapshots_before_upgrade() {
     }
     store
         .read(|conn| {
-            assert_eq!(version(conn), 3);
+            assert_eq!(version(conn), 4);
             assert!(!conn.prepare("PRAGMA foreign_key_check")?.exists([])?);
             Ok(())
         })
@@ -457,7 +458,7 @@ fn catalogues_cover_the_same_keys() {
 }
 
 async fn json_body(response: axum::response::Response) -> Value {
-    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
 }
 
 #[tokio::test]
