@@ -1,0 +1,185 @@
+//! Scoped page management and source rows for the public projection.
+
+mod repo;
+
+use super::OrgScope;
+use crate::error::Result;
+use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
+
+pub use repo::PageRepo;
+
+/// Apply after the Phase 1 monitor schema.
+pub const SCHEMA: &str = include_str!("schema.sql");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lifecycle {
+    Draft,
+    Published,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    #[default]
+    Public,
+    Unlisted,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Locale {
+    #[default]
+    En,
+    Fr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentStatus {
+    Operational,
+    DegradedPerformance,
+    PartialOutage,
+    MajorOutage,
+    UnderMaintenance,
+    Unknown,
+}
+
+impl ComponentStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Operational => "operational",
+            Self::DegradedPerformance => "degraded_performance",
+            Self::PartialOutage => "partial_outage",
+            Self::MajorOutage => "major_outage",
+            Self::UnderMaintenance => "under_maintenance",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FooterLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageFields {
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub visibility: Visibility,
+    #[serde(default)]
+    pub locale: Locale,
+    pub logo_url: Option<String>,
+    pub favicon_url: Option<String>,
+    pub accent_color: Option<String>,
+    #[serde(default)]
+    pub footer_links: Vec<FooterLink>,
+}
+
+/// Management representation. Public serializers build their own DTOs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Page {
+    pub id: i64,
+    pub public_id: String,
+    pub lifecycle: Lifecycle,
+    pub revision: i64,
+    pub updated_at: i64,
+    #[serde(flatten)]
+    pub fields: PageFields,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupFields {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub position: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageGroup {
+    pub id: i64,
+    pub public_id: String,
+    pub updated_at: i64,
+    #[serde(flatten)]
+    pub fields: GroupFields,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentFields {
+    pub monitor_id: i64,
+    pub group_id: Option<i64>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub position: u32,
+    #[serde(default)]
+    pub published: bool,
+    pub latency_threshold_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Component {
+    pub id: i64,
+    pub public_id: String,
+    pub operator_override: Option<ComponentStatus>,
+    pub updated_at: i64,
+    #[serde(flatten)]
+    pub fields: ComponentFields,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentOverride {
+    pub component_id: i64,
+    /// An explicit null clears the operator override.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub status: Option<ComponentStatus>,
+}
+
+/// Internal input to P3-D. Only published components and their display groups occur here.
+#[derive(Debug)]
+pub struct PublishedLayout {
+    pub page: Page,
+    pub groups: Vec<PageGroup>,
+    pub components: Vec<PublishedComponent>,
+}
+
+#[derive(Debug)]
+pub struct PublishedComponent {
+    pub component: Component,
+    pub monitor_is_group: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditActor {
+    Account(i64),
+    Token(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageAuditEvent {
+    pub action: &'static str,
+    pub page_id: i64,
+    pub subject_id: Option<i64>,
+}
+
+/// Phase 2's audit writer joins the page writer's transaction. Any failure rolls back the edit.
+pub trait PageAudit: Send + Sync {
+    fn record(&self, scope: &OrgScope, tx: &Transaction<'_>, actor: AuditActor, event: PageAuditEvent) -> Result<()>;
+}

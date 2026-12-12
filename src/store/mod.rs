@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 pub(crate) mod configuration;
 mod engine;
 pub(crate) mod monitors;
+pub mod pages;
 mod push;
 
 pub use engine::{EngineSettings, OutboxEvent, StoreSink};
