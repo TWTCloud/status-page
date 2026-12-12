@@ -230,6 +230,11 @@ pub(super) fn save(
             bindings,
         )?;
         monitor.id = tx.last_insert_rowid();
+        let mut defaults = tx.prepare("SELECT id FROM notification WHERE org_id = ?1 AND is_default = 1")?;
+        let ids = defaults.query_map([scope.org_id], |row| row.get::<_, i64>(0))?;
+        for id in ids {
+            monitor.notifications.push(id?);
+        }
     }
     monitor.notifications.sort_unstable();
     monitor.notifications.dedup();

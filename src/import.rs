@@ -121,8 +121,7 @@ pub(crate) struct MonitorInput {
     upside_down: bool,
     #[serde(default)]
     expiry_notification: bool,
-    #[serde(default)]
-    pub notifications: Vec<String>,
+    pub notifications: Option<Vec<String>>,
     pub token: Option<SecretInput>,
 }
 
