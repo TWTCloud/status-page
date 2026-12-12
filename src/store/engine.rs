@@ -3,9 +3,10 @@ use crate::crypto::Key;
 use crate::engine::push::{PushError, PushGrant};
 use crate::engine::retention::{Cutoff, BATCH_SIZE};
 use crate::engine::stats::{Bucket, Stats};
-use crate::engine::{Beat, Checkpoint, Notify, Sink, Status};
+use crate::engine::{cert, Beat, Checkpoint, Notify, Sink, Status};
 use crate::error::{Context, Error, Result};
 use crate::monitor::Monitor;
+use crate::probe::TlsInfo;
 use async_trait::async_trait;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
@@ -122,12 +123,19 @@ impl StoreSink {
 #[async_trait]
 impl Sink for StoreSink {
     async fn record(&self, beat: Beat, notify: Option<Notify>) -> Result<()> {
+        self.record_with_tls(beat, notify, None).await
+    }
+
+    async fn record_with_tls(&self, beat: Beat, notify: Option<Notify>, tls: Option<TlsInfo>) -> Result<()> {
         if beat.uuid.is_nil() {
             return Err(Error::Code("heartbeat UUID is missing"));
         }
         let scope = OrgScope { org_id: beat.org_id };
         let id = beat.monitor_id;
-        let result = self.store.write(move |tx| record_in(&scope, tx, beat, notify)).await;
+        let result = self
+            .store
+            .write(move |tx| record_in(&scope, tx, beat, notify, tls.as_ref()))
+            .await;
         self.track_write(&scope, id, !matches!(result, Ok(()) | Err(Error::NotFound)));
         result
     }
@@ -156,7 +164,7 @@ impl Sink for StoreSink {
                     "UPDATE api_token SET last_used_at = ?4 WHERE org_id = ?1 AND monitor_id = ?2 AND hash = ?3",
                     params![scope.org_id, id, grant.fingerprint.as_slice(), beat.time],
                 )?;
-                record_in(&scope, tx, beat, notify)?;
+                record_in(&scope, tx, beat, notify, None)?;
                 Ok(Ok(()))
             })
             .await;
@@ -297,7 +305,13 @@ fn decode_beat(scope: &OrgScope, id: i64, row: &Row<'_>) -> rusqlite::Result<Res
     })())
 }
 
-fn record_in(scope: &OrgScope, tx: &Transaction<'_>, beat: Beat, notify: Option<Notify>) -> Result<()> {
+fn record_in(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    beat: Beat,
+    notify: Option<Notify>,
+    tls: Option<&TlsInfo>,
+) -> Result<()> {
     let inserted = tx.execute(
         "INSERT INTO heartbeat (uuid, org_id, monitor_id, time, status, msg, ping_ms, important, duration_s, retries)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
@@ -328,15 +342,68 @@ fn record_in(scope: &OrgScope, tx: &Transaction<'_>, beat: Beat, notify: Option<
         add_stats(scope, tx, bucket, &beat)?;
     }
     if let Some(notify) = notify {
-        let (id, time) = (beat.monitor_id, beat.time);
-        let payload =
-            serde_json::to_string(&OutboxEvent { beat, notify }).or_code("cannot encode notification event")?;
-        tx.execute(
-            "INSERT INTO notification_outbox(org_id, monitor_id, notification_id, payload, created_at, next_attempt_at)
-             SELECT org_id, monitor_id, notification_id, ?3, ?4, ?4
-             FROM monitor_notification WHERE org_id = ?1 AND monitor_id = ?2",
-            params![scope.org_id, id, payload, time],
+        enqueue(scope, tx, &beat, notify)?;
+    }
+    if let Some(tls) = tls.filter(|tls| beat.status != Status::Maintenance && tls.not_after > beat.time) {
+        enqueue_certificate_notices(scope, tx, &beat, tls)?;
+    }
+    Ok(())
+}
+
+fn enqueue(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, notify: Notify) -> Result<()> {
+    let payload = serde_json::to_string(&OutboxEvent {
+        beat: beat.clone(),
+        notify,
+    })
+    .or_code("cannot encode notification event")?;
+    tx.execute(
+        "INSERT INTO notification_outbox(org_id, monitor_id, notification_id, payload, created_at, next_attempt_at)
+         SELECT link.org_id, link.monitor_id, link.notification_id, ?3, ?4, ?4
+         FROM monitor_notification AS link
+         JOIN notification AS channel ON channel.org_id = link.org_id AND channel.id = link.notification_id
+         WHERE link.org_id = ?1 AND link.monitor_id = ?2 AND channel.enabled = 1",
+        params![scope.org_id, beat.monitor_id, payload, beat.time],
+    )?;
+    Ok(())
+}
+
+fn enqueue_certificate_notices(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, tls: &TlsInfo) -> Result<()> {
+    let enabled: bool = tx.query_row(
+        "SELECT expiry_notification AND EXISTS(
+             SELECT 1 FROM monitor_notification AS link
+             JOIN notification AS channel ON channel.org_id = link.org_id AND channel.id = link.notification_id
+             WHERE link.org_id = ?1 AND link.monitor_id = ?2 AND channel.enabled = 1
+         ) FROM monitor WHERE org_id = ?1 AND id = ?2",
+        params![scope.org_id, beat.monitor_id],
+        |row| row.get(0),
+    )?;
+    if !enabled {
+        return Ok(());
+    }
+
+    let setting: String = tx.query_row(
+        "SELECT value FROM setting WHERE key = 'tls_expiry_notify_days'",
+        [],
+        |row| row.get(0),
+    )?;
+    let thresholds = serde_json::from_str(&setting).or_code("invalid TLS expiry thresholds")?;
+    for days in cert::due_thresholds(tls.not_after, beat.time, thresholds) {
+        // Commit the marker with its outbox rows so a failed enqueue can be retried.
+        let inserted = tx.execute(
+            "INSERT INTO cert_notice (org_id, monitor_id, fingerprint, days)
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT (monitor_id, fingerprint, days) DO NOTHING",
+            params![scope.org_id, beat.monitor_id, tls.fingerprint_sha256, days],
         )?;
+        if inserted != 0 {
+            enqueue(
+                scope,
+                tx,
+                beat,
+                Notify::Certificate {
+                    not_after: tls.not_after,
+                },
+            )?;
+        }
     }
     Ok(())
 }
