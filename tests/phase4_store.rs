@@ -18,7 +18,7 @@ const SHARED: [u8; 32] = [4; 32];
 const MONITOR_SQL: &str =
     "INSERT INTO monitor (id, org_id, name, location_id, active, kind, spec, interval, retry_interval,
                           max_retries, timeout, resend_interval, upside_down, expiry_notification)
-     VALUES (?1, ?2, 'Probe', ?3, 1, ?4, x'00', 60, 60, 1, 30, 0, 0, 1)";
+     VALUES (?1, ?2, 'Probe ' || ?1, ?3, 1, ?4, x'00', 60, 60, 1, 30, 0, 0, 1)";
 
 fn private_dir() -> TempDir {
     tempfile::Builder::new()
