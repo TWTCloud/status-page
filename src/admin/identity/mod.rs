@@ -174,6 +174,14 @@ impl Identity {
     }
 }
 
+pub(crate) fn session_in(
+    conn: &rusqlite::Connection,
+    digest: Digest,
+    now: i64,
+) -> Result<Option<SessionIdentity>> {
+    Ok(repository::active_session(conn, digest, now)?.map(repository::ActiveSession::identity))
+}
+
 impl IdentityLookup for Identity {
     fn session(&self, digest: Digest, now: i64) -> AdapterFuture<'_, Option<SessionIdentity>> {
         Box::pin(async move {

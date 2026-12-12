@@ -152,7 +152,7 @@ fn live_token(conn: &Connection, digest: &[u8; 32], scope: Option<OrgScope>, now
 }
 
 /// Recheck authorisation in the writer after looking up any requested resource.
-pub(super) fn require_current(
+pub(crate) fn require_current(
     conn: &Connection,
     actor: &Actor,
     permission: Permission,

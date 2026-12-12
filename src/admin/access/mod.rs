@@ -7,6 +7,7 @@ mod tokens;
 mod web;
 
 pub use lookup::Access;
+pub(crate) use lookup::require_current;
 pub use members::accept_invitation;
 pub use web::{openapi, routes};
 
@@ -19,7 +20,7 @@ use zeroize::Zeroizing;
 
 type CommandResult<T> = std::result::Result<T, ApiProblem>;
 
-fn random_secret(prefix: &str) -> Result<Secret> {
+pub(crate) fn random_secret(prefix: &str) -> Result<Secret> {
     let mut entropy = Zeroizing::new([0; 32]);
     SystemRandom::new()
         .fill(entropy.as_mut())

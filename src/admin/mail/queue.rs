@@ -31,7 +31,13 @@ impl MailQueue for AccountMailQueue {
             return Err(invalid("mail.recipient"));
         }
         let code = mail.code.expose();
-        if code.is_empty() || code.len() > MAX_CODE_BYTES || code.contains(char::is_control) {
+        let valid = if mail.kind == MailKind::CollectorNotice {
+            mail.scope.is_none() && mail.account_id.is_some() && code.len() <= 2048
+                && !code.contains(|c: char| c.is_control() && c != '\n')
+        } else {
+            code.len() <= MAX_CODE_BYTES && !code.contains(char::is_control)
+        };
+        if code.is_empty() || !valid {
             return Err(invalid("mail.code"));
         }
 
@@ -130,6 +136,14 @@ pub(super) async fn claim(store: &Store, now: i64, delivery_enabled: bool) -> Re
             if !delivery_enabled {
                 return Ok(None);
             }
+            tx.execute(
+                "UPDATE mail_job SET status = 'failed', payload = NULL, lease_until = NULL, completed_at = ?1
+                 WHERE kind = 'collector_notice' AND status IN ('queued', 'sending') AND NOT EXISTS (
+                     SELECT 1 FROM account a WHERE a.id = mail_job.account_id AND a.disabled_at IS NULL
+                       AND a.platform_admin = 1 AND a.email_verified_at IS NOT NULL
+                 )",
+                [now],
+            )?;
             let job = tx
                 .query_row(
                     "UPDATE mail_job SET status = 'sending', lease_until = ?2, attempts = attempts + 1
@@ -145,6 +159,7 @@ pub(super) async fn claim(store: &Store, now: i64, delivery_enabled: bool) -> Re
                             "reset_password" => MailKind::ResetPassword,
                             "email_sign_in" => MailKind::EmailSignIn,
                             "invitation" => MailKind::Invitation,
+                            "collector_notice" => MailKind::CollectorNotice,
                             _ => return Err(rusqlite::Error::InvalidQuery),
                         };
                         Ok(ClaimedJob {

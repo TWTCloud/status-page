@@ -161,6 +161,8 @@ async fn bootstrap_schema_snapshots_before_upgrade() {
         ("before-0004.sqlite3", 3, "monitor_tls"),
         ("before-0005.sqlite3", 4, "status_page"),
         ("before-0006.sqlite3", 5, "incident"),
+        ("before-0007.sqlite3", 6, "collector_revision"),
+        ("before-0008.sqlite3", 7, "collector_receipt"),
     ] {
         let conn = snapshot(dir.path(), name);
         assert_eq!(version(&conn), expected_version);

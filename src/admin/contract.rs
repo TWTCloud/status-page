@@ -133,6 +133,7 @@ pub enum MailKind {
     ResetPassword,
     EmailSignIn,
     Invitation,
+    CollectorNotice,
 }
 
 impl MailKind {
@@ -142,6 +143,7 @@ impl MailKind {
             Self::ResetPassword => "reset_password",
             Self::EmailSignIn => "email_sign_in",
             Self::Invitation => "invitation",
+            Self::CollectorNotice => "collector_notice",
         }
     }
 }

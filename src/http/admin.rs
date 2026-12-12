@@ -271,6 +271,10 @@ impl Actor {
         }
     }
 
+    pub(crate) fn session_digest(&self) -> Option<[u8; 32]> {
+        self.session().map(|_| self.credential_digest)
+    }
+
     pub(crate) fn token_digest(&self) -> Option<&[u8; 32]> {
         matches!(self.authority, Authority::Token { .. }).then_some(&self.credential_digest)
     }

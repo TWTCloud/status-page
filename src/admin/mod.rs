@@ -499,7 +499,7 @@ mod mutations {
     }
 
     impl AuditAction {
-        fn code(self) -> &'static str {
+        pub(crate) fn code(self) -> &'static str {
             match self {
                 Self::Created => "created",
                 Self::Updated => "updated",

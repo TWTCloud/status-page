@@ -644,22 +644,16 @@ async fn phase_two_database_upgrades_without_losing_data() {
     )
     .await
     .unwrap();
-    StoreSink::new(store.clone())
-        .record(
-            Beat {
-                uuid: Uuid::new_v4(),
-                org_id: scope.org_id,
-                monitor_id: monitor.id,
-                time: clock::now(),
-                status: Status::Down,
-                msg: "migration canary".into(),
-                ping_ms: None,
-                important: true,
-                duration_s: 30,
-                retries: 0,
-            },
-            None,
-        )
+    // Seed the phase-two schema with a beat before opening the current writer.
+    store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO heartbeat (uuid, org_id, monitor_id, time, status, msg, important, duration_s, retries)
+             VALUES (?1, ?2, ?3, ?4, 0, 'migration canary', 1, 30, 0)",
+                rusqlite::params![Uuid::new_v4().to_string(), scope.org_id, monitor.id, clock::now()],
+            )?;
+            Ok(())
+        })
         .await
         .unwrap();
     drop(store);

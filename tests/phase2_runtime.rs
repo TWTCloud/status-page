@@ -148,10 +148,18 @@ impl Fixture {
                 let token_digest = credential_digest(&secret);
                 let scope = scope.to_owned();
                 move |tx| {
+                    let agent = if scope == "agent" {
+                        Some(tx.query_row(
+                            "INSERT INTO location (org_id, name, kind) VALUES (?1, 'Fixture collector', 'agent') RETURNING id",
+                            [LOCAL.org_id], |r| r.get::<_, i64>(0),
+                        )?)
+                    } else {
+                        None
+                    };
                     tx.execute(
-                        "INSERT INTO api_token (org_id, hash, name, scope, monitor_id, issued_by, created_at)
-                         SELECT ?1, ?2, 'Fixture', ?3, ?4, account_id, ?5 FROM account_session WHERE token_hash = ?6",
-                        params![LOCAL.org_id, token_digest, scope, monitor, clock::now(), session_digest],
+                        "INSERT INTO api_token (org_id, hash, name, scope, monitor_id, agent_id, issued_by, created_at)
+                         SELECT ?1, ?2, 'Fixture', ?3, ?4, ?5, account_id, ?6 FROM account_session WHERE token_hash = ?7",
+                        params![LOCAL.org_id, token_digest, scope, monitor, agent, clock::now(), session_digest],
                     )?;
                     Ok(())
                 }

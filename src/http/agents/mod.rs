@@ -188,7 +188,7 @@ async fn monitors(State(api): State<Arc<AgentApi>>, request: Request) -> Result<
         } else {
             if api
                 .configuration
-                .record_contact(&grant, revision, api.admin.now())
+                .record_contact_with_capabilities(&grant, revision, api.admin.now(), &offer.capabilities)
                 .await?
             {
                 let mut reply = if matching || wildcard {

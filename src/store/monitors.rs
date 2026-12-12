@@ -1,4 +1,5 @@
-use super::{OrgScope, Store};
+use super::{collectors, OrgScope, Store};
+use crate::collector_contract::{eligibility, Capabilities, Transport, UnavailableReason};
 use crate::crypto::{open_with_aad, seal_with_aad, Key, Secret};
 use crate::engine::group::validate_groups;
 use crate::error::{invalid, Context, Error, FieldError, Result};
@@ -294,7 +295,18 @@ fn validate_references(scope: &OrgScope, conn: &Connection, monitor: &Monitor) -
         "SELECT EXISTS(SELECT 1 FROM location WHERE org_id IS NULL AND kind = 'local' AND id = ?1)",
         [monitor.location_id],
     )? {
-        errors.push(FieldError::invalid("location_id"));
+        let location = collectors::location_in(conn, *scope, monitor.location_id)?;
+        if matches!(
+            eligibility(
+                &location.kind,
+                &Capabilities::compiled(),
+                monitor.kind.name(),
+                Transport::Direct
+            ),
+            Err(UnavailableReason::LocalOnly | UnavailableReason::LocationPolicy)
+        ) {
+            errors.push(FieldError::invalid("location_id"));
+        }
     }
     if errors.is_empty() {
         Ok(())
