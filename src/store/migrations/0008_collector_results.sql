@@ -35,7 +35,7 @@ CREATE TABLE collector_receipt (
     replay_id       TEXT
 );
 CREATE INDEX collector_receipt_expiry ON collector_receipt(received_at);
-CREATE INDEX collector_receipt_replay ON collector_receipt(collector_id, replay_id, late, org_id);
+CREATE INDEX collector_receipt_collector ON collector_receipt(collector_id);
 CREATE INDEX collector_receipt_org ON collector_receipt(org_id);
 
 CREATE TABLE collector_replay (
@@ -44,6 +44,29 @@ CREATE TABLE collector_replay (
     completed_at INTEGER,
     PRIMARY KEY (collector_id, replay_id)
 );
+
+-- Aggregate only committed, late receipts. A replay can resume after another
+-- prolonged interruption, even after its first receipts have expired.
+CREATE TABLE collector_replay_scope (
+    collector_id      INTEGER NOT NULL,
+    replay_id         TEXT NOT NULL,
+    org_id            INTEGER NOT NULL REFERENCES organization(id) ON DELETE CASCADE,
+    count             INTEGER NOT NULL CHECK (count > 0),
+    first_observed_at INTEGER NOT NULL,
+    last_observed_at  INTEGER NOT NULL,
+    PRIMARY KEY (collector_id, replay_id, org_id),
+    FOREIGN KEY (collector_id, replay_id) REFERENCES collector_replay(collector_id, replay_id) ON DELETE CASCADE
+);
+CREATE INDEX collector_replay_scope_org ON collector_replay_scope(org_id);
+CREATE TRIGGER collector_replay_tally AFTER INSERT ON collector_receipt
+WHEN NEW.replay_id IS NOT NULL AND NEW.late = 1 BEGIN
+    INSERT INTO collector_replay_scope (collector_id, replay_id, org_id, count, first_observed_at, last_observed_at)
+    VALUES (NEW.collector_id, NEW.replay_id, NEW.org_id, 1, NEW.observed_at, NEW.observed_at)
+    ON CONFLICT(collector_id, replay_id, org_id) DO UPDATE SET
+        count = count + 1,
+        first_observed_at = min(first_observed_at, excluded.first_observed_at),
+        last_observed_at = max(last_observed_at, excluded.last_observed_at);
+END;
 
 CREATE TABLE collector_event (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

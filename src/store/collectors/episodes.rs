@@ -278,9 +278,8 @@ pub(super) fn complete_replay(
         |r| r.get(0),
     )?;
     let mut query = tx.prepare(
-        "SELECT org_id, count(*), min(observed_at), max(observed_at)
-         FROM collector_receipt WHERE collector_id = ?1 AND replay_id = ?2 AND late = 1
-         GROUP BY org_id ORDER BY org_id",
+        "SELECT org_id, count, first_observed_at, last_observed_at FROM collector_replay_scope
+         WHERE collector_id = ?1 AND replay_id = ?2 ORDER BY org_id",
     )?;
     let rows = query.query_map(params![location.id, id], |r| {
         Ok((
