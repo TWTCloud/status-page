@@ -1,10 +1,14 @@
 {
   "nav.account": "My account",
   "nav.audit": "Audit log",
+  "nav.incident_templates": "Incident templates",
+  "nav.incidents": "Incidents",
   "nav.maintenance": "Maintenance",
+  "nav.maintenance_announcements": "Maintenance announcements",
   "nav.members": "Members",
   "nav.monitors": "Monitors",
   "nav.notifications": "Notifications",
+  "nav.pages": "Status pages",
   "nav.settings": "Settings",
   "nav.tokens": "API tokens",
   "shell.administration": "Administration",
@@ -13,5 +17,11 @@
   "shell.sign_out": "Sign out",
   "shell.skip_link": "Skip to content",
   "shell.switch_organisation": "Switch organisation",
-  "shell.workspace": "Workspace"
+  "shell.workspace": "Workspace",
+  "status_admin.error.forbidden": "You do not have permission to make this change.",
+  "status_admin.error.idempotency_conflict": "This form was already submitted with different values. Reload the page and try again.",
+  "status_admin.error.internal_error": "Something went wrong. Try again.",
+  "status_admin.error.invalid_csrf": "The form could not be verified. Reload the page and try again.",
+  "status_admin.error.not_found": "The requested resource could not be found.",
+  "status_admin.error.validation_failed": "Review the highlighted fields and try again."
 }

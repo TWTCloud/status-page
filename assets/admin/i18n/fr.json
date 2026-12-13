@@ -1,10 +1,14 @@
 {
   "nav.account": "Mon compte",
   "nav.audit": "Journal",
+  "nav.incident_templates": "Gabarits d’incident",
+  "nav.incidents": "Incidents",
   "nav.maintenance": "Maintenances",
+  "nav.maintenance_announcements": "Annonces de maintenance",
   "nav.members": "Membres",
   "nav.monitors": "Sondes",
   "nav.notifications": "Notifications",
+  "nav.pages": "Pages de statut",
   "nav.settings": "Réglages",
   "nav.tokens": "Jetons d’API",
   "shell.administration": "Administration",
@@ -13,5 +17,11 @@
   "shell.sign_out": "Se déconnecter",
   "shell.skip_link": "Aller au contenu",
   "shell.switch_organisation": "Changer d’organisation",
-  "shell.workspace": "Espace de travail"
+  "shell.workspace": "Espace de travail",
+  "status_admin.error.forbidden": "Vous n’avez pas l’autorisation d’effectuer cette modification.",
+  "status_admin.error.idempotency_conflict": "Ce formulaire a déjà été envoyé avec d’autres valeurs. Rechargez la page et réessayez.",
+  "status_admin.error.internal_error": "Une erreur est survenue. Réessayez.",
+  "status_admin.error.invalid_csrf": "Le formulaire n’a pas pu être vérifié. Rechargez la page et réessayez.",
+  "status_admin.error.not_found": "La ressource demandée est introuvable.",
+  "status_admin.error.validation_failed": "Vérifiez les champs signalés et réessayez."
 }

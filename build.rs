@@ -9,6 +9,10 @@ const FEATURES: &[&str] = &[
     "mail",
     "channels",
     "collectors",
+    "pages",
+    "page_layout",
+    "incidents",
+    "maintenance_announcements",
 ];
 
 fn main() {

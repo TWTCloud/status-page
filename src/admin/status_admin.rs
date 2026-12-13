@@ -1,0 +1,302 @@
+//! Shared browser contracts for managing status pages and communications.
+
+use super::{AdminState, Locale, NavigationLink, REGISTERED_FEATURES};
+use crate::crypto::Secret;
+use crate::error::Error;
+use crate::http::admin::{Actor, ActorId, ApiProblem, BrowserForm, OpenApiOperation, OrgRequest, Permission};
+use crate::phase3::Phase3;
+use crate::store::incidents::{self, IncidentRepo};
+use crate::store::pages::{AuditActor, Lifecycle, Page, PageRepo};
+use crate::store::OrgScope;
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
+use serde::de::DeserializeOwned;
+use url::Url;
+
+/// Browser-only feature modules can re-export this for build.rs registration.
+pub fn openapi() -> Vec<OpenApiOperation> {
+    Vec::new()
+}
+
+#[derive(Clone)]
+pub struct StatusAdmin {
+    pub pages: PageRepo,
+    pub incidents: IncidentRepo,
+    path_origin: Url,
+}
+
+impl StatusAdmin {
+    pub(super) fn from_phase3(phase3: &Phase3) -> Self {
+        Self {
+            pages: phase3.pages.clone(),
+            incidents: phase3.incidents.clone(),
+            path_origin: phase3.public.path_origin().clone(),
+        }
+    }
+
+    /// Build the path-based public address from a scoped repository record.
+    /// For an unpublished page use this address as text in the editor.
+    pub fn page_path_url(&self, page: &Page) -> Url {
+        let mut url = self.path_origin.clone();
+        url.set_path(&format!("/p/{}/", page.fields.slug));
+        url
+    }
+
+    pub fn published_page_url(&self, page: &Page) -> Option<Url> {
+        (page.lifecycle == Lifecycle::Published).then(|| self.page_path_url(page))
+    }
+}
+
+/// Absolute Axum route patterns and matching link builders. Use the slug
+/// from the resolved organisation, and IDs from scoped repository records.
+pub mod paths {
+    pub const PAGES: &str = "/app/o/{slug}/pages";
+    pub const PAGE_EDIT: &str = "/app/o/{slug}/pages/{page}/edit";
+    pub const PAGE_COMPONENTS: &str = "/app/o/{slug}/pages/{page}/components";
+    pub const INCIDENTS: &str = "/app/o/{slug}/incidents";
+    pub const INCIDENT: &str = "/app/o/{slug}/incidents/{id}";
+    pub const INCIDENT_TEMPLATES: &str = "/app/o/{slug}/incident-templates";
+    pub const MAINTENANCE_ANNOUNCEMENTS: &str = "/app/o/{slug}/maintenances/{id}/announcements";
+
+    pub fn pages(slug: &str) -> String {
+        PAGES.replace("{slug}", slug)
+    }
+
+    pub fn page_edit(slug: &str, page: i64) -> String {
+        PAGE_EDIT.replace("{page}", &page.to_string()).replace("{slug}", slug)
+    }
+
+    pub fn page_components(slug: &str, page: i64) -> String {
+        PAGE_COMPONENTS
+            .replace("{page}", &page.to_string())
+            .replace("{slug}", slug)
+    }
+
+    pub fn incidents(slug: &str) -> String {
+        INCIDENTS.replace("{slug}", slug)
+    }
+
+    pub fn incident(slug: &str, id: i64) -> String {
+        INCIDENT.replace("{id}", &id.to_string()).replace("{slug}", slug)
+    }
+
+    pub fn incident_templates(slug: &str) -> String {
+        INCIDENT_TEMPLATES.replace("{slug}", slug)
+    }
+
+    pub fn maintenance_announcements(slug: &str, id: i64) -> String {
+        MAINTENANCE_ANNOUNCEMENTS
+            .replace("{id}", &id.to_string())
+            .replace("{slug}", slug)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum StatusFeature {
+    Pages,
+    PageLayout,
+    Incidents,
+    MaintenanceAnnouncements,
+}
+
+impl StatusFeature {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pages => "pages",
+            Self::PageLayout => "page_layout",
+            Self::Incidents => "incidents",
+            Self::MaintenanceAnnouncements => "maintenance_announcements",
+        }
+    }
+
+    pub fn is_available(self, state: &AdminState) -> bool {
+        REGISTERED_FEATURES.contains(&self.name()) && state.status_admin().is_ok()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StatusSection {
+    Pages,
+    Incidents,
+    Maintenance,
+}
+
+/// Organisation sidebar for the shared AppShell. Page layout uses the Pages
+/// section, templates use Incidents and announcements use Maintenance.
+pub struct StatusNavigation {
+    entries: Vec<(String, &'static str, bool)>,
+}
+
+impl StatusNavigation {
+    pub fn new(state: &AdminState, actor: &Actor, locale: Locale, current: Option<StatusSection>) -> Self {
+        let slug = &actor.organisation().slug;
+        let installed = |name| REGISTERED_FEATURES.contains(&name);
+        let allows = |permission| actor.allows(permission);
+        let scoped = |path| format!("/app/o/{slug}/{path}");
+        let entries = [
+            (scoped("monitors"), "nav.monitors", installed("monitors"), None),
+            (
+                paths::pages(slug),
+                "nav.pages",
+                StatusFeature::Pages.is_available(state),
+                Some(StatusSection::Pages),
+            ),
+            (
+                paths::incidents(slug),
+                "nav.incidents",
+                StatusFeature::Incidents.is_available(state),
+                Some(StatusSection::Incidents),
+            ),
+            (
+                scoped("maintenances"),
+                "nav.maintenance",
+                installed("maintenance"),
+                Some(StatusSection::Maintenance),
+            ),
+            (
+                scoped("notifications"),
+                "nav.notifications",
+                installed("channels"),
+                None,
+            ),
+            (
+                scoped("collectors"),
+                "nav.collectors",
+                installed("collectors") && state.collectors.is_available(),
+                None,
+            ),
+            (
+                scoped("members"),
+                "nav.members",
+                installed("access") && allows(Permission::ManageMembers),
+                None,
+            ),
+            (
+                scoped("tokens"),
+                "nav.tokens",
+                installed("access") && allows(Permission::ReadTokens),
+                None,
+            ),
+            (
+                scoped("settings"),
+                "nav.settings",
+                installed("access") && allows(Permission::ManageOrganisation),
+                None,
+            ),
+            (
+                scoped("audit"),
+                "nav.audit",
+                installed("access") && allows(Permission::ReadAudit),
+                None,
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, _, available, _)| *available && allows(Permission::Read))
+        .map(|(href, label, _, section)| (href, locale.text(label), section.is_some() && section == current))
+        .collect();
+        Self { entries }
+    }
+
+    pub fn links(&self) -> Vec<NavigationLink<'_>> {
+        self.entries
+            .iter()
+            .map(|(href, label, current)| NavigationLink {
+                href,
+                label,
+                current: *current,
+            })
+            .collect()
+    }
+}
+
+/// Use the same response for missing, foreign and wrong-parent resources.
+/// Resolve all submitted references before checking write permission.
+pub fn resource_problem(error: Error) -> ApiProblem {
+    match error {
+        incidents::FORBIDDEN => ApiProblem::forbidden(),
+        incidents::KEY_CONFLICT => ApiProblem::conflict("idempotency_conflict"),
+        error => error.into(),
+    }
+}
+
+/// A live organisation session. Extraction from request parts only grants
+/// read authority to the incident repository, even on an unsafe method.
+pub struct StatusActor {
+    actor: Actor,
+    account_id: i64,
+    csrf: Secret,
+    csrf_verified: bool,
+}
+
+impl StatusActor {
+    fn from_session(request: OrgRequest) -> Result<Self, ApiProblem> {
+        let actor = request.actor();
+        let (ActorId::Account(account_id), Some(csrf)) = (actor.id(), request.csrf_token()) else {
+            return Err(ApiProblem::forbidden());
+        };
+        actor.require(Permission::Read)?;
+        Ok(Self {
+            actor: actor.clone(),
+            account_id,
+            csrf,
+            csrf_verified: false,
+        })
+    }
+
+    pub fn actor(&self) -> &Actor {
+        &self.actor
+    }
+
+    pub fn scope(&self) -> OrgScope {
+        self.actor.scope()
+    }
+
+    pub fn csrf_token(&self) -> &Secret {
+        &self.csrf
+    }
+
+    /// Obtain the write identity after resolving all scoped references.
+    pub fn page_audit_actor(&self) -> Result<AuditActor, ApiProblem> {
+        self.actor.require(Permission::ManagePages)?;
+        if !self.csrf_verified {
+            return Err(ApiProblem::forbidden());
+        }
+        Ok(AuditActor::Account(self.account_id))
+    }
+
+    pub fn incident_actor(&self) -> incidents::Actor {
+        incidents::Actor {
+            id: format!("account:{}", self.account_id),
+            authority: incidents::Authority::Session {
+                can_edit: self.actor.allows(Permission::ManageIncidents),
+                csrf_verified: self.csrf_verified,
+            },
+        }
+    }
+}
+
+impl FromRequestParts<AdminState> for StatusActor {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiProblem> {
+        Self::from_session(OrgRequest::from_request_parts(parts, state).await?)
+    }
+}
+
+/// Use as the last extractor on every status administration POST, including
+/// previews. Do resource lookups from the handler after this extractor succeeds.
+pub struct StatusForm<T> {
+    pub actor: StatusActor,
+    pub form: T,
+}
+
+impl<T: DeserializeOwned> FromRequest<AdminState> for StatusForm<T> {
+    type Rejection = ApiProblem;
+
+    async fn from_request(request: Request, state: &AdminState) -> Result<Self, ApiProblem> {
+        let BrowserForm { guard, form } = BrowserForm::<OrgRequest, T>::from_request(request, state).await?;
+        let mut actor = StatusActor::from_session(guard)?;
+        actor.csrf_verified = true;
+        Ok(Self { actor, form })
+    }
+}
