@@ -202,7 +202,7 @@ impl From<KindName> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
     pub binary_version: String,
     pub kinds: Vec<KindName>,
@@ -1079,12 +1079,21 @@ pub struct CollectorSummary {
     pub assignment_count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum CollectorCommand {
     /// The platform supplies a region; an organisation creates private collectors.
     Create {
         name: String,
         region: Option<String>,
+    },
+    CreateAndPair {
+        name: String,
+        region: Option<String>,
+        expires_at: Option<i64>,
+    },
+    Pair {
+        id: i64,
+        expires_at: Option<i64>,
     },
     Rename {
         id: i64,
@@ -1106,9 +1115,20 @@ pub enum CollectorCommand {
     },
 }
 
+/// A request key scoped to the live actor and endpoint by the store.
+#[derive(Clone, Copy)]
+pub struct CollectorRequestKey {
+    pub endpoint_key: [u8; 32],
+    pub command_digest: [u8; 32],
+}
+
 pub enum CollectorChange {
     Saved(CollectorSummary),
     Removed,
+    CreatedAndPaired {
+        collector_id: i64,
+        secret: Secret,
+    },
     /// Use the administration one-time response path. Never serialize in a
     /// collector detail response or store plaintext as an idempotency reply.
     Credential {
@@ -1119,6 +1139,11 @@ pub enum CollectorChange {
 
 #[async_trait]
 pub trait CollectorAdministration: Send + Sync {
+    /// The HTTP surface remains dormant until an administration adapter is installed.
+    fn is_available(&self) -> bool {
+        true
+    }
+
     /// Scope assignments and counts for organisation views, including shared regions.
     async fn list(
         &self,
@@ -1140,6 +1165,18 @@ pub trait CollectorAdministration: Send + Sync {
         command: CollectorCommand,
         now: i64,
     ) -> std::result::Result<CollectorChange, ApiProblem>;
+
+    /// Consume the key in the same writer transaction as the change and audit
+    /// row. Replays return a conflict and never return a credential.
+    async fn apply_once(
+        &self,
+        _actor: CollectorAdminActor<'_>,
+        _command: CollectorCommand,
+        _request: CollectorRequestKey,
+        _now: i64,
+    ) -> std::result::Result<CollectorChange, ApiProblem> {
+        Err(ApiProblem::unavailable())
+    }
 }
 
 /// Draft 2020-12 JSON Schemas embedded verbatim in the OpenAPI 3.1 operations.

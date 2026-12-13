@@ -1,11 +1,14 @@
 use super::{decode_location, CollectorStore};
 use crate::collector_contract::{
-    CollectorAdminActor, CollectorAdministration, CollectorChange, CollectorCommand, CollectorSummary, QueueTelemetry,
+    CollectorAdminActor, CollectorAdministration, CollectorChange, CollectorCommand, CollectorRequestKey,
+    CollectorSummary, QueueTelemetry,
 };
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::access::{random_secret, require_current};
 use crate::http::admin::identity::session_in;
-use crate::http::admin::{append_audit, credential_digest, Actor, ApiProblem, AuditAction, AuditResource, Permission};
+use crate::http::admin::{
+    append_audit, credential_digest, fingerprint, Actor, ApiProblem, AuditAction, AuditResource, Permission,
+};
 use crate::store::OrgScope;
 use async_trait::async_trait;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -33,6 +36,24 @@ impl Admin {
         match self {
             Self::Organisation(actor) => Some(actor.scope()),
             Self::Platform { .. } => None,
+        }
+    }
+
+    fn request_hash(&self, key: CollectorRequestKey) -> [u8; 32] {
+        let endpoint = key.endpoint_key.as_slice();
+        match self {
+            Self::Platform { id, .. } => fingerprint(&[b"platform", &id.to_be_bytes(), endpoint]),
+            Self::Organisation(actor) => {
+                let (kind, id) = actor.id().parts();
+                fingerprint(&[
+                    b"organisation",
+                    &actor.scope().org_id.to_be_bytes(),
+                    kind.as_bytes(),
+                    &id.to_be_bytes(),
+                    actor.token_digest().map_or(&[], <[u8; 32]>::as_slice),
+                    endpoint,
+                ])
+            }
         }
     }
 
@@ -163,7 +184,22 @@ impl CollectorAdministration for CollectorStore {
         now: i64,
     ) -> std::result::Result<CollectorChange, ApiProblem> {
         let actor = Admin::from(actor);
-        self.store.write_with(move |tx| apply(tx, &actor, command, now)).await
+        self.store
+            .write_with(move |tx| apply(tx, &actor, command, None, now))
+            .await
+    }
+
+    async fn apply_once(
+        &self,
+        actor: CollectorAdminActor<'_>,
+        command: CollectorCommand,
+        request: CollectorRequestKey,
+        now: i64,
+    ) -> std::result::Result<CollectorChange, ApiProblem> {
+        let actor = Admin::from(actor);
+        self.store
+            .write_with(move |tx| apply(tx, &actor, command, Some(request), now))
+            .await
     }
 }
 
@@ -191,14 +227,16 @@ fn apply(
     tx: &Transaction<'_>,
     actor: &Admin,
     command: CollectorCommand,
+    request: Option<CollectorRequestKey>,
     now: i64,
 ) -> std::result::Result<CollectorChange, ApiProblem> {
     let scope = actor.scope();
     let org = scope.map(|s| s.org_id);
     let id = match &command {
-        CollectorCommand::Create { .. } => None,
+        CollectorCommand::Create { .. } | CollectorCommand::CreateAndPair { .. } => None,
         CollectorCommand::Rename { id, .. }
         | CollectorCommand::SetSuspended { id, .. }
+        | CollectorCommand::Pair { id, .. }
         | CollectorCommand::IssueCredential { id, .. }
         | CollectorCommand::RevokeCredential { id }
         | CollectorCommand::Remove { id } => Some(*id),
@@ -217,29 +255,37 @@ fn apply(
         }
     }
     let (permission, reauthenticate) = match command {
-        CollectorCommand::IssueCredential { .. } => (Permission::IssueTokens, true),
+        CollectorCommand::CreateAndPair { .. }
+        | CollectorCommand::Pair { .. }
+        | CollectorCommand::IssueCredential { .. } => (Permission::IssueTokens, true),
         CollectorCommand::RevokeCredential { .. } => (Permission::RevokeTokens, true),
         CollectorCommand::Remove { .. } => (Permission::ManageOrganisation, true),
         _ => (Permission::ManageOrganisation, false),
     };
     let account = actor.require(tx, now, permission, reauthenticate)?;
+    if let Some(request) = request {
+        reserve_request(tx, actor, request)?;
+    }
     let (id, action, change) = match command {
         CollectorCommand::Create { name, region } => {
-            let name = label(&name, "name")?;
-            let region = match (org, region.as_deref()) {
-                (Some(_), None) => None,
-                (None, Some(region)) => Some(label(region, "region")?),
-                _ => return Err(invalid("region").into()),
-            };
-            available_name(tx, org, name, None)?;
-            let id = tx
-                .query_row(
-                    "INSERT INTO location (org_id, name, kind, region) VALUES (?1, ?2, 'agent', ?3) RETURNING id",
-                    params![org, name, region],
-                    |r| r.get(0),
-                )
-                .map_err(Error::from)?;
-            (id, AuditAction::Created, None)
+            (create(tx, org, &name, region.as_deref())?, AuditAction::Created, None)
+        }
+        CollectorCommand::CreateAndPair {
+            name,
+            region,
+            expires_at,
+        } => {
+            let id = create(tx, org, &name, region.as_deref())?;
+            let account = account.ok_or_else(ApiProblem::forbidden)?;
+            let (_, secret) = issue(tx, org, id, account, expires_at, now)?;
+            (
+                id,
+                AuditAction::Created,
+                Some(CollectorChange::CreatedAndPaired {
+                    collector_id: id,
+                    secret,
+                }),
+            )
         }
         CollectorCommand::Rename { id, name } => {
             let name = label(&name, "name")?;
@@ -268,35 +314,26 @@ fn apply(
                 None,
             )
         }
-        CollectorCommand::IssueCredential { id, expires_at } => {
+        CollectorCommand::Pair { id, expires_at } => {
+            if credential_exists(tx, org, id)? {
+                return Err(ApiProblem::conflict("collector_already_paired"));
+            }
             let account = account.ok_or_else(ApiProblem::forbidden)?;
-            if expires_at.is_some_and(|at| at <= now) {
-                return Err(invalid("expires_at").into());
-            }
-            revoke(tx, org, id, now)?;
-            let secret = random_secret("sp_")?;
-            let digest = credential_digest(secret.expose());
-            let token_id = if let Some(org) = org {
-                tx.query_row(
-                    "INSERT INTO api_token (org_id, hash, name, scope, agent_id, expires_at, issued_by, created_at)
-                     SELECT org_id, ?3, name, 'agent', id, ?4, ?5, ?6 FROM location WHERE id = ?1 AND org_id = ?2
-                     RETURNING id",
-                    params![id, org, digest.as_slice(), expires_at, account, now],
-                    |r| r.get(0),
-                )
-            } else {
-                tx.query_row(
-                    "INSERT INTO platform_agent_token (collector_id, hash, expires_at, issued_by, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
-                    params![id, digest.as_slice(), expires_at, account, now],
-                    |r| r.get(0),
-                )
-            }
-            .map_err(Error::from)?;
+            let (id_token, secret) = issue(tx, org, id, account, expires_at, now)?;
             (
                 id,
                 AuditAction::Updated,
-                Some(CollectorChange::Credential { id: token_id, secret }),
+                Some(CollectorChange::Credential { id: id_token, secret }),
+            )
+        }
+        CollectorCommand::IssueCredential { id, expires_at } => {
+            let account = account.ok_or_else(ApiProblem::forbidden)?;
+            revoke(tx, org, id, now)?;
+            let (id_token, secret) = issue(tx, org, id, account, expires_at, now)?;
+            (
+                id,
+                AuditAction::Updated,
+                Some(CollectorChange::Credential { id: id_token, secret }),
             )
         }
         CollectorCommand::RevokeCredential { id } => {
@@ -332,6 +369,100 @@ fn apply(
         Some(change) => Ok(change),
         None => Ok(CollectorChange::Saved(summary(tx, scope, id)?)),
     }
+}
+
+fn reserve_request(
+    tx: &Transaction<'_>,
+    actor: &Admin,
+    request: CollectorRequestKey,
+) -> std::result::Result<(), ApiProblem> {
+    let hash = actor.request_hash(request);
+    let params = params![hash.as_slice(), request.command_digest.as_slice()];
+    let inserted = tx
+        .execute(
+            "INSERT INTO collector_admin_request (request_hash, command_digest) VALUES (?1, ?2)
+             ON CONFLICT(request_hash) DO NOTHING",
+            params,
+        )
+        .map_err(Error::from)?;
+    if inserted != 0 {
+        return Ok(());
+    }
+    let previous: Vec<u8> = tx
+        .query_row(
+            "SELECT command_digest FROM collector_admin_request WHERE request_hash = ?1",
+            [hash.as_slice()],
+            |row| row.get(0),
+        )
+        .map_err(Error::from)?;
+    Err(ApiProblem::conflict(if previous == request.command_digest {
+        "already_issued"
+    } else {
+        "idempotency_conflict"
+    }))
+}
+
+fn create(tx: &Transaction<'_>, org: Option<i64>, name: &str, region: Option<&str>) -> Result<i64> {
+    let name = label(name, "name")?;
+    let region = match (org, region) {
+        (Some(_), None) => None,
+        (None, Some(region)) => Some(label(region, "region")?),
+        _ => return Err(invalid("region")),
+    };
+    available_name(tx, org, name, None)?;
+    Ok(tx.query_row(
+        "INSERT INTO location (org_id, name, kind, region) VALUES (?1, ?2, 'agent', ?3) RETURNING id",
+        params![org, name, region],
+        |r| r.get(0),
+    )?)
+}
+
+fn credential_exists(tx: &Transaction<'_>, org: Option<i64>, id: i64) -> Result<bool> {
+    match org {
+        Some(org) => Ok(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM api_token
+             WHERE org_id = ?1 AND agent_id = ?2 AND scope = 'agent' AND revoked_at IS NULL)",
+            (org, id),
+            |r| r.get(0),
+        )?),
+        None => Ok(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM platform_agent_token WHERE collector_id = ?1 AND revoked_at IS NULL)",
+            [id],
+            |r| r.get(0),
+        )?),
+    }
+}
+
+fn issue(
+    tx: &Transaction<'_>,
+    org: Option<i64>,
+    id: i64,
+    account: i64,
+    expires_at: Option<i64>,
+    now: i64,
+) -> Result<(i64, crate::crypto::Secret)> {
+    if expires_at.is_some_and(|at| at <= now) {
+        return Err(invalid("expires_at"));
+    }
+    let secret = random_secret("sp_")?;
+    let digest = credential_digest(secret.expose());
+    let token_id = if let Some(org) = org {
+        tx.query_row(
+            "INSERT INTO api_token (org_id, hash, name, scope, agent_id, expires_at, issued_by, created_at)
+             SELECT org_id, ?3, name, 'agent', id, ?4, ?5, ?6 FROM location WHERE id = ?1 AND org_id = ?2
+             RETURNING id",
+            params![id, org, digest.as_slice(), expires_at, account, now],
+            |r| r.get(0),
+        )
+    } else {
+        tx.query_row(
+            "INSERT INTO platform_agent_token (collector_id, hash, expires_at, issued_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+            params![id, digest.as_slice(), expires_at, account, now],
+            |r| r.get(0),
+        )
+    }?;
+    Ok((token_id, secret))
 }
 
 fn revoke(tx: &Transaction<'_>, org: Option<i64>, id: i64, now: i64) -> Result<()> {

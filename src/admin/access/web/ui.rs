@@ -132,6 +132,7 @@ impl Context {
         let name = &self.actor.organisation().name;
         let nav_config = [
             ("/monitors", "nav.monitors", "monitors", None, None),
+            ("/collectors", "nav.collectors", "collectors", None, None),
             ("/maintenances", "nav.maintenance", "maintenance", None, None),
             ("/notifications", "nav.notifications", "channels", None, None),
             (
@@ -171,7 +172,7 @@ impl Context {
             })
             .map(|(path, key, _, active, _)| (format!("{}{path}", self.root), locale.text(key), *active))
             .collect();
-        let links: Vec<_> = nav
+        let mut links: Vec<_> = nav
             .iter()
             .map(|(href, label, active)| NavigationLink {
                 href,
@@ -179,6 +180,15 @@ impl Context {
                 current: *active == Some(section),
             })
             .collect();
+        if REGISTERED_FEATURES.contains(&"collectors")
+            && self.actor.session().is_some_and(|identity| identity.platform_admin)
+        {
+            links.push(NavigationLink {
+                href: "/platform/collectors",
+                label: locale.text("nav.platform_collectors"),
+                current: false,
+            });
+        }
         let breadcrumbs = [
             NavigationLink {
                 href: &self.root,

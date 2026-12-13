@@ -56,6 +56,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(INCIDENTS),
     M::up(include_str!("migrations/0007_collectors.sql")),
     M::up(include_str!("migrations/0008_collector_results.sql")),
+    M::up(include_str!("migrations/0009_collector_administration.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

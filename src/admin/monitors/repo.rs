@@ -4,11 +4,16 @@ use super::{engine, monitors, ObservedCertificate, OrgScope, Store};
 use crate::clock::DAY;
 use crate::crypto::Key;
 use crate::engine::stats::{Bucket, Stats};
-use crate::error::{invalid, Context, Error, Result};
+use crate::error::{invalid, Context, Error, FieldError, Result};
+use crate::http::admin::access::require_current;
+use crate::http::admin::collectors::repo::{placement, placements, Placement};
+use crate::http::admin::identity::session_in;
 use crate::http::admin::monitors::model::{
     clone_configuration, configuration, normalize_tags, CloneInput, Filters, Health, MonitorInput, Period, Point,
 };
-use crate::http::admin::{append_audit, Actor, AuditAction, AuditResource, MutationResponse, PageSize};
+use crate::http::admin::{
+    append_audit, Actor, ApiProblem, AuditAction, AuditResource, MutationResponse, PageSize, Permission,
+};
 use crate::monitor::{Kind, Monitor};
 use axum::http::StatusCode;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, Transaction};
@@ -114,7 +119,13 @@ pub(crate) struct Applied {
     pub reply: MutationResponse,
 }
 
-pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command: Command, now: i64) -> Result<Applied> {
+pub(crate) fn apply(
+    tx: &mut Transaction<'_>,
+    actor: &Actor,
+    key: &Key,
+    command: Command,
+    now: i64,
+) -> std::result::Result<Applied, ApiProblem> {
     let scope = actor.scope();
     command.references().check_in(tx, scope)?;
     let mut affected = BTreeSet::new();
@@ -125,11 +136,13 @@ pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command:
             let tags = input.tags.clone().map(normalize_tags).transpose()?;
             let local = local_id(tx)?;
             let monitor = input.into_monitor(scope, previous.as_ref(), local)?;
+            let was_remote = previous.as_ref().is_some_and(|row| row.location_id != local);
+            check_placement(tx, actor, &monitor, was_remote, now)?;
             affected.extend(monitor.parent);
             affected.extend(previous.as_ref().and_then(|row| row.parent));
             if let Some(children) = &children {
                 if !matches!(monitor.kind, Kind::Group) && !children.is_empty() {
-                    return Err(invalid("children"));
+                    return Err(invalid("children").into());
                 }
                 if let Some(id) = id {
                     let chosen: BTreeSet<_> = children.iter().copied().collect();
@@ -168,6 +181,7 @@ pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command:
             let source = monitors::get_in(&scope, tx, key, id)?;
             let mut clone = clone_configuration(source);
             clone.name = input.name;
+            check_placement(tx, actor, &clone, false, now)?;
             affected.extend(clone.parent);
             let saved = monitors::save(&scope, tx, key, clone, false)?;
             save_tags(tx, scope, saved.id, &tags(tx, scope, id)?)?;
@@ -186,7 +200,8 @@ pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command:
                 tx.execute(
                     "UPDATE monitor SET active = ?3 WHERE org_id = ?1 AND id = ?2",
                     params![scope.org_id, id, active],
-                )?;
+                )
+                .map_err(Error::from)?;
                 append_audit(tx, actor, resource(&kind), Some(id), action, now)?;
             }
             let reply = MutationResponse::json(
@@ -202,7 +217,8 @@ pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command:
                 monitors::set_parent(&scope, tx, child, None)?;
                 affected.insert(child);
             }
-            tx.execute("DELETE FROM monitor WHERE org_id = ?1 AND id = ?2", [scope.org_id, id])?;
+            tx.execute("DELETE FROM monitor WHERE org_id = ?1 AND id = ?2", [scope.org_id, id])
+                .map_err(Error::from)?;
             append_audit(tx, actor, resource(&kind), Some(id), AuditAction::Deleted, now)?;
             (Some(id), 1, MutationResponse::no_content())
         }
@@ -214,6 +230,32 @@ pub(crate) fn apply(tx: &mut Transaction<'_>, actor: &Actor, key: &Key, command:
         completed,
         reply,
     })
+}
+
+fn check_placement(
+    conn: &Connection,
+    actor: &Actor,
+    monitor: &Monitor,
+    was_remote: bool,
+    now: i64,
+) -> std::result::Result<(), ApiProblem> {
+    let choice = placement(conn, actor.scope(), monitor.location_id)?;
+    if was_remote || !choice.is_local() {
+        require_current(conn, actor, Permission::ManageMonitors, now)?;
+        if let Some(digest) = actor.session_digest() {
+            session_in(conn, digest, now)?
+                .filter(|identity| Some(identity.account_id) == actor.session().map(|session| session.account_id))
+                .ok_or_else(ApiProblem::unauthorized)?;
+        }
+    }
+    if let Some(code) = choice.check(monitor.kind.name())? {
+        return Err(Error::Validation(vec![FieldError {
+            field: "location_id",
+            code,
+        }])
+        .into());
+    }
+    Ok(())
 }
 
 fn resource(kind: &str) -> AuditResource {
@@ -284,6 +326,17 @@ fn save_tags(tx: &Transaction<'_>, scope: OrgScope, id: i64, tags: &[String]) ->
     Ok(())
 }
 
+pub(crate) fn test_is_local(conn: &Connection, scope: OrgScope, id: i64) -> Result<bool> {
+    conn.query_row(
+        "SELECT l.kind = 'local' FROM monitor m JOIN location l ON l.id = m.location_id
+         WHERE m.org_id = ?1 AND m.id = ?2 AND (l.org_id IS NULL OR l.org_id = m.org_id)",
+        (scope.org_id, id),
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(Error::NotFound)
+}
+
 pub(crate) fn test_candidate(tx: &Transaction<'_>, scope: OrgScope, key: &Key, id: i64) -> Result<Monitor> {
     monitors::get_in(&scope, tx, key, id)
 }
@@ -314,6 +367,7 @@ pub(crate) struct Choice {
 
 pub(crate) struct FormOptions {
     pub local: i64,
+    pub placements: Vec<Placement>,
     pub monitors: Vec<Choice>,
     pub channels: Vec<Choice>,
 }
@@ -344,6 +398,7 @@ pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormO
             };
             let options = FormOptions {
                 local: local_id(&db)?,
+                placements: placements(&db, scope)?,
                 monitors: monitors
                     .query_map([scope.org_id], read)?
                     .collect::<rusqlite::Result<_>>()?,
@@ -510,6 +565,7 @@ pub(crate) async fn heartbeat_page(
 
 pub(crate) struct Detail {
     pub monitor: Monitor,
+    pub placement: Placement,
     pub tags: Vec<String>,
     pub children: Vec<i64>,
     pub recent: Vec<BeatView>,
@@ -522,8 +578,10 @@ pub(crate) async fn detail(store: &Store, scope: OrgScope, key: &Key, id: i64) -
     store
         .read(move |conn| {
             let db = conn.unchecked_transaction()?;
+            let monitor = monitors::get_in(&scope, &db, &key, id)?;
             Ok(Detail {
-                monitor: monitors::get_in(&scope, &db, &key, id)?,
+                placement: placement(&db, scope, monitor.location_id)?,
+                monitor,
                 tags: tags(&db, scope, id)?,
                 children: child_ids(&db, scope, id)?,
                 recent: beats(&db, scope, id, None, RECENT_BEATS, false)?,

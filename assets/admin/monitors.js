@@ -111,12 +111,28 @@
     });
   }
 
+  function updatePlacement(select) {
+    const option = select.selectedOptions[0];
+    const form = select.form;
+    const reason = option?.dataset.locationReason;
+    form.querySelector("[data-location-reason-output]").textContent = reason || "";
+    form.querySelector("[data-save-monitor]").disabled = Boolean(reason);
+
+    const remote = !option?.hasAttribute("data-local") || form.hasAttribute("data-remote-source");
+    for (const control of form.querySelectorAll("[data-local-test]")) control.hidden = remote;
+    const note = form.querySelector("[data-remote-test-note]");
+    if (note) note.hidden = !remote;
+  }
+
+  for (const select of document.querySelectorAll("[data-location]")) updatePlacement(select);
+
   document.addEventListener("change", (event) => {
     const control = event.target;
     if (control.matches("[data-choose-kind]")) {
       const button = control.form.querySelector("[data-kind-submit]");
       if (button && control.form.requestSubmit) control.form.requestSubmit(button);
     }
+    if (control.matches("[data-location]")) updatePlacement(control);
     if (control.matches(".monitor-select")) {
       updateBulk(control.closest("[data-monitor-dashboard]"));
       refresh();
@@ -141,7 +157,7 @@
     waiting = true;
   });
   document.addEventListener("htmx:beforeSwap", (event) => {
-    if (event.detail.target?.id === "monitor-test-result" && event.detail.xhr.status === 429) {
+    if (event.detail.target?.id === "monitor-test-result" && [422, 429].includes(event.detail.xhr.status)) {
       event.detail.shouldSwap = true;
       event.detail.isError = false;
     }

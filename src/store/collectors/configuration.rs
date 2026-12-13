@@ -142,7 +142,7 @@ impl AgentConfiguration for CollectorStore {
         now: i64,
         caps: &Capabilities,
     ) -> ProtocolResult<bool> {
-        record_config_contact(self, grant, revision, now, Some(caps.binary_version.clone())).await
+        record_config_contact(self, grant, revision, now, Some(caps.clone())).await
     }
 }
 
@@ -151,7 +151,7 @@ async fn record_config_contact(
     grant: &AgentGrant,
     revision: ConfigRevision,
     now: i64,
-    version: Option<String>,
+    caps: Option<Capabilities>,
 ) -> ProtocolResult<bool> {
     let grant = grant.clone();
     let key = repo.key.clone();
@@ -163,10 +163,12 @@ async fn record_config_contact(
                 return Ok(false);
             }
             record_contact_in(tx, &key, &auth.location, now)?;
-            if let Some(version) = version {
+            if let Some(caps) = caps {
+                let encoded = serde_json::to_string(&caps).or_code("cannot encode collector capabilities")?;
                 tx.execute(
-                    "UPDATE collector_contact SET binary_version = ?2 WHERE collector_id = ?1 AND last_contact_at = ?3",
-                    params![auth.location.id, version, now],
+                    "UPDATE collector_contact SET binary_version = ?2, capabilities_json = ?4
+                     WHERE collector_id = ?1 AND last_contact_at = ?3",
+                    params![auth.location.id, caps.binary_version, now, encoded],
                 )?;
             }
             Ok(true)

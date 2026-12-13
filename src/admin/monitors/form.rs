@@ -15,7 +15,7 @@ use url::{Host, Url};
 pub(super) type Form = BTreeMap<String, Secret>;
 
 const COMMON: &[&str] = &[
-    "name", "description", "parent", "tags", "active", "interval", "timeout",
+    "name", "description", "location_id", "parent", "tags", "active", "interval", "timeout",
     "retry_interval", "max_retries", "resend_interval", "upside_down", "expiry_notification",
 ];
 const PROBE_FIELDS: &[&str] = &[
@@ -26,6 +26,8 @@ const PROBE_FIELDS: &[&str] = &[
 
 pub(super) struct Draft {
     pub kind: MonitorType,
+    pub source_location: Option<i64>,
+    pub source_testable: bool,
     pub fields: BTreeMap<&'static str, String>,
     pub children: Vec<i64>,
     pub notifications: Vec<i64>,
@@ -54,9 +56,11 @@ impl Draft {
             fields.insert("active", "on".into());
         }
 
-        let mut draft = Self { kind, fields, children, notifications: Vec::new(), credentials_set: false };
+        let mut draft = Self { kind, source_location: previous.map(|monitor| monitor.location_id),
+            source_testable: previous.is_some_and(|monitor| !matches!(monitor.kind, Kind::Push | Kind::Group)), fields, children, notifications: Vec::new(), credentials_set: false };
         if let Some(monitor) = previous {
             draft.set("name", monitor.name.clone());
+            draft.set_location(monitor.location_id);
             draft.set("description", monitor.description.clone().unwrap_or_default());
             draft.set("tags", tags.join(", "));
             if let Some(parent) = monitor.parent {
@@ -161,6 +165,14 @@ impl Draft {
 
     pub fn value(&self, field: &str) -> &str {
         self.fields.get(field).map_or("", String::as_str)
+    }
+
+    pub fn set_location(&mut self, location: i64) {
+        self.set("location_id", location.to_string());
+    }
+
+    pub fn location(&self) -> Option<i64> {
+        self.value("location_id").parse().ok()
     }
 
     pub fn checked(&self, field: &str) -> bool {
@@ -312,7 +324,7 @@ pub(super) fn input(form: &Form, previous: Option<&Monitor>, location: i64) -> R
         name: value(form, "name").trim().into(),
         description: (!description.is_empty()).then(|| description.into()),
         active: Some(check(form, "active")),
-        location_id: Some(location),
+        location_id: Some(typed(form, "location_id")?.or_else(|| previous.map(|monitor| monitor.location_id)).unwrap_or(location)),
         kind: wire,
         interval: typed(form, "interval")?,
         retry_interval: typed(form, "retry_interval")?,

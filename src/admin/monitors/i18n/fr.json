@@ -148,5 +148,16 @@
   "monitors.type.push": "Push",
   "monitors.uptime": "Disponibilité",
   "monitors.view_buckets": "Voir le détail par intervalle",
-  "monitors.view_table": "Consulter les mesures en tableau"
+  "monitors.view_table": "Consulter les mesures en tableau",
+  "monitors.placement.shared": "Collecteurs partagés",
+  "monitors.placement.private": "Collecteurs privés",
+  "monitors.placement.help": "Chaque sonde s’exécute à un seul emplacement.",
+  "monitors.placement.collectors": "Voir les collecteurs",
+  "monitors.placement.location_local_only": "Les sondes push et les groupes nécessitent le collecteur local.",
+  "monitors.placement.location_policy": "Cet emplacement n’autorise pas ce type de sonde ou de transport.",
+  "monitors.placement.location_unsupported_kind": "Le collecteur ne prend pas en charge ce type de sonde.",
+  "monitors.placement.location_unsupported_transport": "Le collecteur ne prend pas en charge ce transport.",
+  "monitors.placement.location_invalid_configuration": "Le collecteur ne peut pas exécuter cette configuration.",
+  "monitors.placement.location_suspended": "Ce collecteur est suspendu.",
+  "monitors.test.remote": "Le test immédiat est disponible pour les sondes enregistrées sur le collecteur local."
 }

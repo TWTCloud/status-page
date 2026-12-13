@@ -7,7 +7,7 @@
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
 <header class="page-head">
   <div><h1>{{ view.name }}</h1>
-    <p>{% if !view.location_target.is_empty() %}{{ view.location_target }} · {% endif %}{{ view.kind }} · {{ shell.page.text("monitors.local") }}</p>
+    <p>{% if !view.location_target.is_empty() %}{{ view.location_target }} · {% endif %}{{ view.kind }} · {{ view.placement }}</p>
     {% if !view.description.is_empty() %}<p>{{ view.description }}</p>{% endif %}
   </div>
   {% if can_manage %}
@@ -30,6 +30,8 @@
           {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
           <button type="submit" class="btn compact">{{ shell.page.text("monitors.test_now") }}</button>
         </form>
+        {% else if can_manage && view.remote %}
+        <p class="small muted">{{ shell.page.text("monitors.test.remote") }}</p>
         {% endif %}
         {% if can_operate %}
         <form method="post" action="{{ view.href }}/{% if view.active %}pause{% else %}resume{% endif %}">
