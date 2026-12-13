@@ -182,9 +182,12 @@ fn ingest_beat(
         .unwrap_or((None, None, None, 0, None));
     let maintenance = active_in(tx, scope, item.monitor_id, item.observed_at)?;
     let status = if maintenance { Status::Maintenance } else { item.status };
-    let live = item.is_live_at(now)
+    // A marked replay is history even when it is recent and no interruption
+    // has been recorded for the current assignment.
+    let live = replay.is_none()
+        && item.is_live_at(now)
         && observed.is_none_or(|old| item.observed_at > old)
-        && interrupted.is_none_or(|since| replay.is_none() && item.observed_at >= since)
+        && interrupted.is_none_or(|since| item.observed_at >= since)
         && (maintenance || status != Status::Maintenance);
     let mut beat = Beat {
         uuid: item.uuid(),

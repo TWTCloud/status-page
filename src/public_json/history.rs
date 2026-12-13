@@ -94,6 +94,12 @@ impl ObservedHistory {
         }
     }
 
+    /// End the inferred interval while retaining the evidence already observed.
+    pub fn break_interval(&mut self) {
+        self.previous = None;
+        self.down = false;
+    }
+
     pub fn finish(mut self, now: i64, active: bool) -> [DayEvidence; DAYS] {
         if let Some(last) = self.previous {
             if self.down && active && now - last.time <= self.cadence.gap_after(last.status) {

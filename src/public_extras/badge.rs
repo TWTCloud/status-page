@@ -20,14 +20,18 @@ impl Badge {
     }
 
     pub(super) fn document(self, state: &EmbedState, locale: Locale) -> Document {
-        let (uptime, response_time, unavailable) = match locale {
-            Locale::En => ("Uptime", "Response time", "Unavailable"),
-            Locale::Fr => ("Disponibilité", "Temps de réponse", "Indisponible"),
+        let (uptime, response_time, unavailable, delayed) = match locale {
+            Locale::En => ("Uptime", "Response time", "Unavailable", "Data delayed"),
+            Locale::Fr => ("Disponibilité", "Temps de réponse", "Indisponible", "Données retardées"),
         };
         let (label, value, color) = match self {
             Self::Status => (
                 state.name.as_str(),
-                state.label.clone(),
+                if state.data_delayed {
+                    format!("{} · {delayed}", state.label)
+                } else {
+                    state.label.clone()
+                },
                 Some(badge_color(&state.color)),
             ),
             Self::Uptime => (
