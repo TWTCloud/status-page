@@ -1,0 +1,47 @@
+{% extends "admin/pages/base.html" %}
+{% block content %}
+<div class="status-admin stack-lg">
+  <header class="page-head">
+    {% if let Some(row) = row %}
+    <div>
+      <div class="cluster"><h1>{{ row.name }}</h1>{% include "admin/pages/lifecycle.html" %}</div>
+      {% if !can_write %}<p>{{ shell.page.text("pages.reader") }}</p>{% endif %}
+      {% if let Some(public) = row.public %}
+      {% if can_write %}<p><a href="{{ public.url }}">{{ public.label }}</a></p>{% endif %}
+      {% else %}
+      <p>{{ shell.page.text("pages.address.future") }} · {{ row.future_path }}</p>
+      {% endif %}
+    </div>
+    {% if let Some(public) = row.public %}<a class="btn" href="{{ public.url }}">{{ shell.page.text("pages.open_public") }}</a>{% endif %}
+    {% else %}
+    <div><h1>{{ shell.page.text("pages.create.title") }}</h1><p>{{ shell.page.text("pages.create.intro") }}</p></div>
+    {% endif %}
+  </header>
+  {% if let Some(row) = row %}
+  {% if row.components.is_some() || row.incidents.is_some() %}
+  <nav class="status-nav" aria-label="{{ row.name }}">
+    <a href="{{ row.edit }}" aria-current="page">{{ shell.page.text("pages.settings") }}</a>
+    {% if let Some(href) = row.components %}<a href="{{ href }}">{{ shell.page.text("pages.components") }}</a>{% endif %}
+    {% if let Some(href) = row.incidents %}<a href="{{ href }}">{{ shell.page.text("nav.incidents") }}</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% endif %}
+  {% if let Some(message) = editor.notice %}<p class="callout" role="status">{{ shell.page.text(message.key()) }}</p>{% endif %}
+  {% if !editor.errors.is_empty() %}
+  <section class="callout status-error stack" tabindex="-1" data-error-summary autofocus aria-labelledby="page-errors">
+    <h2 id="page-errors">{{ shell.page.text("pages.error.summary") }}</h2>
+    <ul>
+      {% for error in editor.errors %}
+      <li>{% if let Some(field) = self.error_field(error) %}<a href="#{{ field }}">{{ self.error_text(error) }}</a>{% else %}{{ self.error_text(error) }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if can_write %}
+    {% include "admin/pages/form.html" %}
+    {% if let Some(row) = row %}{% include "admin/pages/publication.html" %}{% endif %}
+  {% else if let Some(row) = row %}
+    {% include "admin/pages/reader.html" %}
+  {% endif %}
+</div>
+{% endblock %}
