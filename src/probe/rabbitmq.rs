@@ -23,25 +23,21 @@ pub fn validate(spec: &RabbitMqSpec) -> Result<(), Vec<FieldError>> {
         }
     };
     let valid_string = |value: &str, max| !value.is_empty() && value.len() <= max && !value.contains('\0');
-    let valid_secret = |value: &Option<Secret>| value.as_ref().is_none_or(|value| valid_string(value.expose(), 4096));
-    let username = spec.username.as_ref().map_or("", Secret::expose);
-    let password = spec.password.as_ref().map_or("", Secret::expose);
+    let valid_secret = |value: &str| valid_string(value, MIN_FRAME_SIZE);
+    let username = spec.username.as_ref().map(Secret::expose);
+    let password = spec.password.as_ref().map(Secret::expose);
 
     check(valid_string(&spec.virtual_host, usize::from(u8::MAX)), "virtual_host");
+    check(username.is_some_and(valid_secret), "username");
     check(
-        valid_secret(&spec.username) && (spec.password.is_none() || spec.username.is_some()),
-        "username",
-    );
-    check(
-        valid_secret(&spec.password)
-            && (spec.username.is_none() || spec.password.is_some())
-            && username.len().saturating_add(password.len()) <= MIN_FRAME_SIZE - START_OK_OVERHEAD,
+        password.is_some_and(valid_secret)
+            && username
+                .map_or(0, str::len)
+                .saturating_add(password.map_or(0, str::len))
+                <= MIN_FRAME_SIZE - START_OK_OVERHEAD,
         "password",
     );
-    check(
-        spec.username.is_none() && spec.password.is_none() || spec.tls.is_verified(),
-        "tls_mode",
-    );
+    check(spec.tls.is_verified(), "tls_mode");
     if errors.is_empty() {
         Ok(())
     } else {
@@ -78,7 +74,7 @@ pub async fn check(spec: &RabbitMqSpec, timeout: Duration, _ctx: &ProbeCtx) -> P
 
 #[cfg(feature = "probe-rabbitmq")]
 mod enabled {
-    use super::{validate, Failure, RabbitMqSpec, Secret, LOCALE, MIN_FRAME_SIZE, START_OK_PREFIX};
+    use super::{validate, Failure, RabbitMqSpec, LOCALE, MIN_FRAME_SIZE, START_OK_PREFIX};
     use crate::probe::{tls, Deadline, TlsInfo};
     use amqprs::ShortStr;
     use rustls::pki_types::ServerName;
@@ -121,6 +117,9 @@ mod enabled {
 
     pub(super) async fn probe(spec: &RabbitMqSpec, deadline: Deadline) -> Result<(u32, Option<TlsInfo>), Failure> {
         validate(spec).map_err(|_| Failure::InvalidConfiguration)?;
+        let (Some(username), Some(password)) = (&spec.username, &spec.password) else {
+            return Err(Failure::InvalidConfiguration);
+        };
         let host = spec
             .host
             .strip_prefix('[')
@@ -128,8 +127,8 @@ mod enabled {
             .unwrap_or(&spec.host);
         let args = OpenArguments {
             virtual_host: ShortStr::try_from(spec.virtual_host.as_str()).map_err(|_| Failure::InvalidConfiguration)?,
-            username: spec.username.as_ref().map_or("", Secret::expose),
-            password: spec.password.as_ref().map_or("", Secret::expose),
+            username: username.expose(),
+            password: password.expose(),
         };
         let addresses = deadline.resolve(host, spec.port).await?;
         let socket = TcpStream::connect(addresses.as_slice())
@@ -141,19 +140,14 @@ mod enabled {
         // during startup, and assumes types in peer-supplied server properties.
         // Own this small exchange so reply codes stay typed and cancelling the
         // session drops both halves of the socket without any spawned workers.
-        if spec.tls.is_verified() {
-            let name = ServerName::try_from(host.to_owned()).map_err(|_| Failure::Tls)?;
-            let (config, leaf) = tls::recording_client_config(spec.tls.ca_pem())?;
-            let socket = TlsConnector::from(Arc::new(config))
-                .connect(name, socket)
-                .await
-                .map_err(|_| Failure::Tls)?;
-            let ping_ms = session(socket, args, deadline).await?;
-            Ok((ping_ms, leaf.info()))
-        } else {
-            let ping_ms = session(socket, args, deadline).await?;
-            Ok((ping_ms, None))
-        }
+        let name = ServerName::try_from(host.to_owned()).map_err(|_| Failure::Tls)?;
+        let (config, leaf) = tls::recording_client_config(spec.tls.ca_pem())?;
+        let socket = TlsConnector::from(Arc::new(config))
+            .connect(name, socket)
+            .await
+            .map_err(|_| Failure::Tls)?;
+        let ping_ms = session(socket, args, deadline).await?;
+        Ok((ping_ms, leaf.info()))
     }
 
     async fn session(

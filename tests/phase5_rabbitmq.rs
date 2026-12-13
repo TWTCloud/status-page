@@ -12,9 +12,9 @@ fn spec(port: u16) -> RabbitMqSpec {
         host: "127.0.0.1".into(),
         port,
         virtual_host: VHOST.into(),
-        tls: TlsMode::Plain,
-        username: None,
-        password: None,
+        tls: TlsMode::Verified { ca_pem: None },
+        username: Some(Secret::new("probe")),
+        password: Some(Secret::new(PASSWORD)),
     }
 }
 
@@ -42,8 +42,7 @@ fn validates_vhost_length_in_bytes_and_sasl_credentials() {
             .any(|e| e.field == "virtual_host"));
     }
     spec.virtual_host = VHOST.into();
-    spec.username = Some(Secret::new("probe"));
-    spec.password = Some(Secret::new(PASSWORD));
+    spec.tls = TlsMode::Plain;
     assert!(rabbitmq::validate(&spec)
         .unwrap_err()
         .iter()
@@ -69,11 +68,11 @@ mod enabled {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
     use status_page::probe::{tls, TlsInfo};
-    use std::{future::Future, sync::Arc};
+    use std::{future::Future, io::ErrorKind, sync::Arc};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{timeout, timeout_at, Instant};
-    use tokio_rustls::TlsAcceptor;
+    use tokio_rustls::{server::TlsStream, TlsAcceptor};
 
     const TUNE: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0];
     const STALL_BUDGET: Duration = Duration::from_millis(350);
@@ -88,6 +87,21 @@ mod enabled {
             serve(socket).await;
         });
         (port, task)
+    }
+
+    async fn verified_pair<F: Future<Output = ()> + Send + 'static>(
+        serve: impl FnOnce(TlsStream<TcpStream>) -> F + Send + 'static,
+    ) -> (RabbitMqSpec, TlsInfo, tokio::task::JoinHandle<()>) {
+        let ServerTls { acceptor, ca, leaf } = server_tls("127.0.0.1", false);
+        let (port, task) = pair(move |socket| async move {
+            let mut socket = acceptor.accept(socket).await.unwrap();
+            started(&mut socket).await;
+            serve(socket).await;
+        })
+        .await;
+        let mut config = spec(port);
+        config.tls = TlsMode::Verified { ca_pem: Some(ca) };
+        (config, leaf, task)
     }
 
     async fn send(socket: &mut (impl AsyncWriteExt + Unpin), channel: u16, method: [u8; 4], body: &[u8]) {
@@ -112,7 +126,7 @@ mod enabled {
         payload.split_off(4)
     }
 
-    async fn started(socket: &mut (impl AsyncReadExt + AsyncWriteExt + Unpin), credentials: &[u8]) {
+    async fn started(socket: &mut (impl AsyncReadExt + AsyncWriteExt + Unpin)) {
         let mut header = [0; 8];
         socket.read_exact(&mut header).await.unwrap();
         assert_eq!(&header, b"AMQP\0\0\x09\x01");
@@ -129,9 +143,10 @@ mod enabled {
         assert!(properties
             .windows(b"authentication_failure_close".len())
             .any(|bytes| bytes == b"authentication_failure_close"));
+        let credentials = format!("\0probe\0{PASSWORD}");
         let mut expected = b"\x05PLAIN".to_vec();
         expected.extend((credentials.len() as u32).to_be_bytes());
-        expected.extend(credentials);
+        expected.extend(credentials.as_bytes());
         expected.extend(b"\x05en_US");
         assert!(fields == expected, "incorrect SASL PLAIN start-ok");
     }
@@ -159,20 +174,24 @@ mod enabled {
     }
 
     async fn expect_eof(socket: &mut (impl AsyncReadExt + Unpin)) {
-        assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+        match socket.read(&mut [0]).await {
+            Ok(0) => (),
+            // A dropped TLS socket can reach TCP EOF before TLS close_notify.
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => (),
+            _ => panic!("expected a closed peer socket"),
+        }
     }
 
-    fn assert_up(result: ProbeResult, leaf: Option<TlsInfo>) {
+    fn assert_up(result: ProbeResult, leaf: TlsInfo) {
         assert_eq!(result.verdict, Verdict::Up);
         assert_eq!(result.msg, "ok");
         assert!(result.ping_ms.is_some_and(|ms| ms < BUDGET.as_millis() as u32));
-        assert_eq!(result.tls, leaf);
+        assert_eq!(result.tls, Some(leaf));
     }
 
     #[tokio::test]
     async fn authenticates_opens_and_closes_without_exercising_resources() {
-        let (port, peer) = pair(|mut socket| async move {
-            started(&mut socket, b"\0\0").await;
+        let (config, leaf, peer) = verified_pair(|mut socket| async move {
             opening_vhost(&mut socket).await;
             opened_channel(&mut socket).await;
             done(&mut socket).await;
@@ -180,13 +199,12 @@ mod enabled {
         })
         .await;
         assert!(rabbitmq::available());
-        assert_up(rabbitmq::check(&spec(port), BUDGET, &ctx()).await, None);
+        assert_up(rabbitmq::check(&config, BUDGET, &ctx()).await, leaf);
         timeout(BUDGET, peer).await.unwrap().unwrap();
     }
 
     async fn refused(after_auth: bool, code: u16) {
-        let (port, peer) = pair(move |mut socket| async move {
-            started(&mut socket, b"\0\0").await;
+        let (config, _, peer) = verified_pair(move |mut socket| async move {
             if after_auth {
                 opening_vhost(&mut socket).await;
             }
@@ -201,7 +219,7 @@ mod enabled {
         })
         .await;
         assert_down(
-            rabbitmq::check(&spec(port), BUDGET, &ctx()).await,
+            rabbitmq::check(&config, BUDGET, &ctx()).await,
             Failure::AuthenticationFailed,
         );
         timeout(BUDGET, peer).await.unwrap().unwrap();
@@ -220,44 +238,37 @@ mod enabled {
 
     #[tokio::test]
     async fn unexpected_frame_is_not_an_authentication_error() {
-        let (port, peer) = pair(|mut socket| async move {
-            started(&mut socket, b"\0\0").await;
+        let (config, _, peer) = verified_pair(|mut socket| async move {
             send(&mut socket, 0, [0, 10, 0, 41], &[0]).await;
             expect_eof(&mut socket).await;
         })
         .await;
-        assert_down(
-            rabbitmq::check(&spec(port), BUDGET, &ctx()).await,
-            Failure::UnexpectedReply,
-        );
+        assert_down(rabbitmq::check(&config, BUDGET, &ctx()).await, Failure::UnexpectedReply);
         timeout(BUDGET, peer).await.unwrap().unwrap();
     }
 
     #[tokio::test]
     async fn rejects_an_oversized_frame_before_waiting_for_its_body() {
-        let (port, peer) = pair(|mut socket| async move {
-            started(&mut socket, b"\0\0").await;
+        let (config, _, peer) = verified_pair(|mut socket| async move {
             socket.write_all(&[1, 0, 0, 0, 0, 0x80, 0]).await.unwrap();
+            socket.flush().await.unwrap();
             expect_eof(&mut socket).await;
         })
         .await;
-        assert_down(
-            rabbitmq::check(&spec(port), BUDGET, &ctx()).await,
-            Failure::UnexpectedReply,
-        );
+        assert_down(rabbitmq::check(&config, BUDGET, &ctx()).await, Failure::UnexpectedReply);
         timeout(BUDGET, peer).await.unwrap().unwrap();
     }
 
     #[tokio::test]
     async fn heartbeat_does_not_interrupt_a_partial_method_frame() {
         const HEARTBEAT: [u8; 8] = [8, 0, 0, 0, 0, 0, 0, 0xce];
-        let (port, peer) = pair(|mut socket| async move {
-            started(&mut socket, b"\0\0").await;
+        let (config, leaf, peer) = verified_pair(|mut socket| async move {
             send(&mut socket, 0, [0, 10, 0, 30], &[0, 0, 0, 0, 0, 0, 0, 1]).await;
             let tune = receive(&mut socket, 0, [0, 10, 0, 31]).await;
             assert_eq!(tune[6..], [0, 1]);
             receive(&mut socket, 0, [0, 10, 0, 40]).await;
             socket.write_all(&[1, 0, 0, 0]).await.unwrap();
+            socket.flush().await.unwrap();
             let mut heartbeat = [0; 8];
             socket.read_exact(&mut heartbeat).await.unwrap();
             assert_eq!(heartbeat, HEARTBEAT);
@@ -268,7 +279,7 @@ mod enabled {
             done(&mut socket).await;
         })
         .await;
-        assert_up(rabbitmq::check(&spec(port), BUDGET, &ctx()).await, None);
+        assert_up(rabbitmq::check(&config, BUDGET, &ctx()).await, leaf);
         timeout(BUDGET, peer).await.unwrap().unwrap();
     }
 
@@ -281,8 +292,7 @@ mod enabled {
     }
 
     async fn stalled(at: Stall) {
-        let (port, peer) = pair(move |mut socket| async move {
-            started(&mut socket, b"\0\0").await;
+        let (config, _, peer) = verified_pair(move |mut socket| async move {
             opening_vhost(&mut socket).await;
             if at != Stall::Vhost {
                 send(&mut socket, 0, [0, 10, 0, 41], &[0]).await;
@@ -302,7 +312,7 @@ mod enabled {
         let start = Instant::now();
         let by = start + STALL_BUDGET + Duration::from_millis(250);
         let ctx = ctx();
-        let result = timeout_at(by, rabbitmq::check(&spec(port), STALL_BUDGET, &ctx))
+        let result = timeout_at(by, rabbitmq::check(&config, STALL_BUDGET, &ctx))
             .await
             .unwrap();
         assert_down(result, Failure::Timeout);
@@ -368,7 +378,7 @@ mod enabled {
         let (port, peer) = pair(move |socket| async move {
             let mut socket = acceptor.accept(socket).await.unwrap();
             assert_eq!(socket.get_ref().1.server_name(), Some("localhost"));
-            started(&mut socket, b"\0probe\0fake secret:@/").await;
+            started(&mut socket).await;
             opening_vhost(&mut socket).await;
             opened_channel(&mut socket).await;
             done(&mut socket).await;
@@ -377,9 +387,7 @@ mod enabled {
         let mut config = spec(port);
         config.host = "localhost".into();
         config.tls = TlsMode::Verified { ca_pem: Some(ca) };
-        config.username = Some(Secret::new("probe"));
-        config.password = Some(Secret::new(PASSWORD));
-        assert_up(rabbitmq::check(&config, BUDGET, &ctx()).await, Some(leaf));
+        assert_up(rabbitmq::check(&config, BUDGET, &ctx()).await, leaf);
         timeout(BUDGET, peer).await.unwrap().unwrap();
     }
 
@@ -412,7 +420,6 @@ mod enabled {
         config.tls = TlsMode::Verified {
             ca_pem: Some(std::fs::read_to_string(std::env::var_os("PHASE5_RABBITMQ_CA").unwrap()).unwrap()),
         };
-        config.username = Some(Secret::new("probe"));
         config.password = Some(Secret::new(std::env::var(password_var).unwrap()));
         config
     }
@@ -424,7 +431,7 @@ mod enabled {
         let der = std::fs::read(std::env::var_os("PHASE5_RABBITMQ_LEAF").unwrap()).unwrap();
         assert_up(
             rabbitmq::check(&config, BUDGET, &ctx()).await,
-            Some(tls::info_from_der(&der).unwrap()),
+            tls::info_from_der(&der).unwrap(),
         );
     }
 
@@ -449,11 +456,12 @@ mod enabled {
         );
     }
 }
+
 #[test]
-fn normal_monitor_validation_accepts_plain_only_without_credentials() {
+fn monitor_and_probe_require_credentials_and_verified_tls() {
     use status_page::monitor::{validate, Kind, Monitor, Timing};
 
-    let mut config = spec(5672);
+    let config = spec(5671);
     let mut monitor = Monitor {
         id: 1,
         org_id: 1,
@@ -468,14 +476,47 @@ fn normal_monitor_validation_accepts_plain_only_without_credentials() {
         expiry_notification: false,
         notifications: Vec::new(),
     };
-    assert!(validate(&monitor).is_ok(), "credential-free plain monitor rejected");
-
-    config.username = Some(Secret::new("probe"));
-    config.password = Some(Secret::new(PASSWORD));
-    monitor.kind = Kind::RabbitMq(config.clone());
-    assert!(validate(&monitor).unwrap_err().iter().any(|e| e.field == "tls_mode"));
-
-    config.tls = TlsMode::Verified { ca_pem: None };
-    monitor.kind = Kind::RabbitMq(config);
+    assert!(rabbitmq::validate(&config).is_ok());
     assert!(validate(&monitor).is_ok(), "verified monitor with credentials rejected");
+
+    let invalid = [
+        (
+            RabbitMqSpec {
+                username: None,
+                password: None,
+                ..config.clone()
+            },
+            &["username", "password"][..],
+        ),
+        (
+            RabbitMqSpec {
+                username: None,
+                ..config.clone()
+            },
+            &["username"][..],
+        ),
+        (
+            RabbitMqSpec {
+                password: None,
+                ..config.clone()
+            },
+            &["password"][..],
+        ),
+        (
+            RabbitMqSpec {
+                tls: TlsMode::Plain,
+                ..config
+            },
+            &["tls_mode"][..],
+        ),
+    ];
+    for (spec, fields) in invalid {
+        let probe_errors = rabbitmq::validate(&spec).unwrap_err();
+        monitor.kind = Kind::RabbitMq(spec);
+        let monitor_errors = validate(&monitor).unwrap_err();
+        for field in fields {
+            assert!(probe_errors.iter().any(|error| error.field == *field));
+            assert!(monitor_errors.iter().any(|error| error.field == *field));
+        }
+    }
 }
