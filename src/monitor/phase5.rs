@@ -227,13 +227,16 @@ pub enum SnmpSecurity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SnmpAuth {
+    #[serde(alias = "sha-256")]
     Sha256,
+    #[serde(alias = "sha-1")]
     Sha1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SnmpPrivacy {
+    #[serde(alias = "aes-128-cfb")]
     Aes128Cfb,
 }
 
