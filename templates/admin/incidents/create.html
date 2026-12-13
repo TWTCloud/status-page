@@ -1,0 +1,72 @@
+{% extends "admin/incidents/base.html" %}
+{% import "admin/incidents/forms.html" as form %}
+{% block content %}
+<div class="incident-admin stack-lg">
+  <header class="page-head">
+    <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("incidents.create.help") }}</p></div>
+    <a class="btn" href="{{ templates_url }}">{{ shell.page.text("incidents.templates.manage") }}</a>
+  </header>
+  {% call form::errors(shell.page, feedback) %}{% endcall %}
+  <form id="incident-context" method="get" action="{{ action }}"></form>
+  <form class="status-workspace status-editor" action="{{ action }}" method="post">
+    {% call form::token(shell.page, fields.key) %}{% endcall %}
+    <input type="hidden" name="page" value="{{ page_id }}">
+    <input type="hidden" name="template" value="{{ template_field }}">
+    <div class="stack-lg">
+      <section class="panel pad stack" aria-labelledby="incident-context-title">
+        <h2 id="incident-context-title">{{ shell.page.text("incidents.details") }}</h2>
+        <div class="form-grid">
+          <div class="field">
+            <label for="incident-page">{{ shell.page.text("incidents.page") }}</label>
+            <select id="incident-page" name="page" form="incident-context">
+              {% for page in pages %}<option value="{{ page.id }}"{% if page.id == page_id %} selected{% endif %}>{% if page.fields.title.is_empty() %}{{ page.fields.slug }}{% else %}{{ page.fields.title }}{% endif %}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="incident-template">{{ shell.page.text("incidents.create.template") }}</label>
+            <select id="incident-template" name="template" form="incident-context">
+              <option value="">{{ shell.page.text("incidents.create.blank") }}</option>
+              {% for template in templates %}
+              <option value="{{ template.id }}"{% if template.id == selected_template %} selected{% endif %}>{{ template.fields.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="full cluster">
+            <button type="submit" class="btn compact" form="incident-context">{{ shell.page.text("incidents.create.load") }}</button>
+            <span class="small muted">{{ shell.page.text("incidents.create.load_help") }}</span>
+          </div>
+        </div>
+        <div class="field"><label for="incident-title">{{ shell.page.text("incidents.field.title") }}</label><input id="incident-title" name="title" value="{{ fields.title }}" required></div>
+        {% call form::impacts(shell.page, impacts) %}{% endcall %}
+      </section>
+      <section class="panel pad stack" aria-labelledby="incident-components-title">
+        <h2 id="incident-components-title">{{ shell.page.text("incidents.components.title") }}</h2>
+        <p class="small muted">{{ shell.page.text("incidents.components.help") }}</p>
+        {% call form::components(shell.page, components) %}{% endcall %}
+      </section>
+      <section class="panel pad stack" aria-labelledby="incident-message-title">
+        <h2 id="incident-message-title">{{ shell.page.text("incidents.first_message") }}</h2>
+        <div class="field"><label for="incident-message">{{ shell.page.text("incidents.field.message") }}</label><textarea id="incident-message" name="body_markdown" required>{{ fields.body_markdown }}</textarea></div>
+      </section>
+      <div class="cluster form-actions">
+        <button type="submit" class="btn primary">{{ shell.page.text("incidents.create.submit") }}</button>
+        <a class="btn" href="{{ list }}?view=drafts">{{ shell.page.text("incidents.cancel") }}</a>
+      </div>
+    </div>
+    <div class="stack-lg">
+      <section class="panel pad stack" aria-labelledby="preview-title">
+        <h2 id="preview-title">{{ shell.page.text("incidents.preview.title") }}</h2>
+        {% call form::show_preview(shell.page, feedback) %}{% endcall %}
+        <button type="submit" class="btn" formaction="{{ action }}/preview" formnovalidate>{{ shell.page.text("incidents.preview.action") }}</button>
+      </section>
+      <section class="panel pad stack">
+        <h2>{{ shell.page.text("incidents.create.summary") }}</h2>
+        <dl class="status-summary">
+          <dt>{{ shell.page.text("incidents.first_state") }}</dt><dd><span class="status pending">{{ shell.page.text("incidents.state.investigating") }}</span></dd>
+          <dt>{{ shell.page.text("incidents.destination") }}</dt><dd>{{ destination }}</dd>
+        </dl>
+      </section>
+    </div>
+  </form>
+</div>
+{% endblock %}
