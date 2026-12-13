@@ -580,7 +580,7 @@ async fn editor_publishes_status_communications_and_viewer_can_read_them() {
     capture(&editor, "composants").await;
 
     editor.visit(&format!("{}{settings}", f.origin)).await;
-    activate(&editor, "#page-publication details:first-of-type summary").await;
+    activate(&editor, "details:has(> form[action$='/publish']) > summary").await;
     activate(&editor, "form[action$='/publish'] button").await;
     notice(&editor, "published").await;
     activate(&editor, "#app-sidebar nav a[href='/app/o/default/pages']").await;
