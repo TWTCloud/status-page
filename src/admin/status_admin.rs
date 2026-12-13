@@ -114,6 +114,23 @@ impl StatusFeature {
     }
 }
 
+fn communication_entries(state: &AdminState, slug: &str) -> [(String, &'static str, bool, Option<StatusSection>); 2] {
+    [
+        (
+            paths::pages(slug),
+            "nav.pages",
+            StatusFeature::Pages.is_available(state),
+            Some(StatusSection::Pages),
+        ),
+        (
+            paths::incidents(slug),
+            "nav.incidents",
+            StatusFeature::Incidents.is_available(state),
+            Some(StatusSection::Incidents),
+        ),
+    ]
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatusSection {
     Pages,
@@ -123,6 +140,7 @@ pub enum StatusSection {
 
 /// Organisation sidebar for the shared AppShell. Page layout uses the Pages
 /// section, templates use Incidents and announcements use Maintenance.
+#[derive(Clone, Default)]
 pub struct StatusNavigation {
     entries: Vec<(String, &'static str, bool)>,
 }
@@ -133,20 +151,11 @@ impl StatusNavigation {
         let installed = |name| REGISTERED_FEATURES.contains(&name);
         let allows = |permission| actor.allows(permission);
         let scoped = |path| format!("/app/o/{slug}/{path}");
+        let [pages, incidents] = communication_entries(state, slug);
         let entries = [
             (scoped("monitors"), "nav.monitors", installed("monitors"), None),
-            (
-                paths::pages(slug),
-                "nav.pages",
-                StatusFeature::Pages.is_available(state),
-                Some(StatusSection::Pages),
-            ),
-            (
-                paths::incidents(slug),
-                "nav.incidents",
-                StatusFeature::Incidents.is_available(state),
-                Some(StatusSection::Incidents),
-            ),
+            pages,
+            incidents,
             (
                 scoped("maintenances"),
                 "nav.maintenance",
@@ -195,6 +204,20 @@ impl StatusNavigation {
         .map(|(href, label, _, section)| (href, locale.text(label), section.is_some() && section == current))
         .collect();
         Self { entries }
+    }
+
+    /// Add the status sections to an existing sidebar with its own active links.
+    pub(crate) fn communications(state: &AdminState, slug: &str, can_read: bool, locale: Locale) -> Self {
+        let entries = communication_entries(state, slug)
+            .into_iter()
+            .filter(|(_, _, available, _)| can_read && *available)
+            .map(|(href, label, _, _)| (href, locale.text(label), false))
+            .collect();
+        Self { entries }
+    }
+
+    pub(crate) fn for_actor(state: &AdminState, actor: &Actor, locale: Locale) -> Self {
+        Self::communications(state, &actor.organisation().slug, actor.allows(Permission::Read), locale)
     }
 
     pub fn links(&self) -> Vec<NavigationLink<'_>> {
