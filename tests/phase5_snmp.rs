@@ -107,6 +107,34 @@ fn validates_v3_security_combinations_and_passphrase_length() {
     invalid(&spec, "privacy_passphrase");
 }
 
+#[test]
+fn accepts_snmp_algorithm_spellings_from_existing_and_new_configurations() {
+    for (auth, privacy, protocol) in [
+        ("sha256", "aes128-cfb", SnmpAuth::Sha256),
+        ("sha-256", "aes-128-cfb", SnmpAuth::Sha256),
+        ("sha1", "aes128-cfb", SnmpAuth::Sha1),
+        ("sha-1", "aes-128-cfb", SnmpAuth::Sha1),
+    ] {
+        let spec: SnmpSpec = serde_json::from_value(serde_json::json!({
+            "host": "example.com",
+            "version": "v3",
+            "oid": OID,
+            "condition": { "operator": "equals", "value": 42 },
+            "security": "authPriv",
+            "auth_protocol": auth,
+            "privacy_protocol": privacy,
+            "security_name": "monitor",
+            "auth_passphrase": PASSPHRASE,
+            "privacy_passphrase": PASSPHRASE,
+        }))
+        .unwrap();
+        assert_eq!(spec.port, 161);
+        assert_eq!(spec.auth_protocol, Some(protocol));
+        assert_eq!(spec.privacy_protocol, Some(SnmpPrivacy::Aes128Cfb));
+        assert!(snmp::validate(&spec).is_ok());
+    }
+}
+
 #[cfg(not(feature = "probe-snmp"))]
 #[tokio::test]
 async fn unavailable_without_the_feature() {
