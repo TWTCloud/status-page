@@ -621,6 +621,27 @@ async fn publish_unlisted_withdraw_and_delete_use_the_public_projection() {
 #[path = "phase3_skeleton/browser.rs"]
 mod webdriver;
 
+async fn press_enter(browser: &webdriver::Browser) {
+    // Chrome activates the focused control on a keyDown with Enter's text.
+    browser
+        .cdp(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                "text": "\r", "unmodifiedText": "\r"
+            }),
+        )
+        .await;
+    browser
+        .cdp(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13
+            }),
+        )
+        .await;
+}
+
 #[tokio::test]
 #[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn browser_focus_preview_and_narrow_form() {
@@ -645,10 +666,10 @@ async fn browser_focus_preview_and_narrow_form() {
         .await;
     browser.visit(&format!("{origin}{NEW}")).await;
     browser
-        .until("document.documentElement.lang === 'fr' && document.querySelector('[data-page-fields]')")
+        .until("document.readyState === 'complete' && document.documentElement.lang === 'fr' && document.querySelector('[data-page-fields]')")
         .await;
     browser.eval("document.querySelector('[data-add-link]').focus();").await;
-    browser.key("Enter", 13).await;
+    press_enter(&browser).await;
     browser.until("document.activeElement.id === 'footer-label-1'").await;
     browser
         .eval(
@@ -689,7 +710,7 @@ async fn browser_focus_preview_and_narrow_form() {
         .until("document.documentElement.scrollWidth <= innerWidth")
         .await;
     browser.eval("const form = document.querySelector('[data-page-fields]'); form.elements.logo_url.value = ''; form.elements.logo_url.focus();").await;
-    browser.key("Enter", 13).await;
+    press_enter(&browser).await;
     browser
         .until(
             "location.search === '?notice=created' && document.querySelector('h1').textContent === 'Services de test'",
