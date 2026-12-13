@@ -1,16 +1,19 @@
 use crate::error::{Context, Error, Result};
 use crate::probe::{restricted_client, tls};
 use crate::store::Store;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{self, Next};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde::Serialize;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 pub mod admin;
+pub mod agents;
 pub mod manage_incidents;
 pub mod manage_pages;
 mod manage_status;
@@ -36,14 +39,46 @@ pub fn router_with_admin(state: AppState, admin: admin::AdminState) -> Router {
 
 /// Mount Phase 3 on the same HTTP service and administration guards.
 pub fn router_with_phase3(state: AppState, admin: admin::AdminState, phase3: &crate::phase3::Phase3) -> Router {
+    phase3_router(state, admin, phase3, Vec::new())
+}
+
+pub(crate) fn router_with_collectors(
+    state: AppState,
+    admin: admin::AdminState,
+    phase3: &crate::phase3::Phase3,
+    collectors: Arc<crate::store::collectors::CollectorStore>,
+    changed: Arc<Notify>,
+) -> Result<Router> {
+    let agent_routes = agents::router(admin.clone(), collectors.clone(), collectors.clone(), collectors)
+        .or_code("cannot initialize agent routes")?
+        .layer(middleware::from_fn(move |request: Request, next: Next| {
+            let changed = changed.clone();
+            async move {
+                let reply = next.run(request).await;
+                if reply.status().is_success() || reply.status() == StatusCode::NOT_MODIFIED {
+                    changed.notify_one();
+                }
+                reply
+            }
+        }));
+    Ok(phase3_router(state, admin, phase3, agents::openapi()).merge(agent_routes))
+}
+
+fn phase3_router(
+    state: AppState,
+    admin: admin::AdminState,
+    phase3: &crate::phase3::Phase3,
+    mut operations: Vec<admin::OpenApiOperation>,
+) -> Router {
     let management = manage_status::router(&admin, phase3.pages.clone(), phase3.incidents.clone());
     let public = public_pages::router(
         phase3.public.clone(),
         phase3.ingress.clone(),
         phase3.snapshots.as_ref().map(|job| job.reader()),
     );
+    operations.extend(manage_status::openapi());
     base_router(state)
-        .merge(admin::router_with_operations(admin, manage_status::openapi()))
+        .merge(admin::router_with_operations(admin, operations))
         .merge(management)
         .merge(public)
 }
