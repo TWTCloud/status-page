@@ -16,7 +16,7 @@
         <header class="stack"><h1>Vérification en deux étapes</h1><p class="muted">Saisissez le code à six chiffres de votre application d’authentification.</p></header>
         <form class="stack" method="post" data-demo="" data-destination="organisations.html">
           <div class="field"><label for="totp">Code de vérification</label>
-            <input id="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+            <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
           <button type="submit" class="btn primary">Vérifier le code</button>
         </form>
 
@@ -24,7 +24,7 @@
         <summary>Utiliser un code de secours</summary>
         <form class="stack" method="post" data-demo="" data-destination="organisations.html">
         <div class="field"><label for="recovery">Code de secours</label>
-          <input id="recovery" type="text" required autocomplete="off"></div>
+          <input id="recovery" name="recovery" type="text" required autocomplete="off"></div>
         <button type="submit" class="btn primary">Vérifier le code de secours</button>
       </form>
       </details>

@@ -62,16 +62,16 @@
             <div class="cluster spread"><h2 id="monitor-title">Liste des sondes</h2><span id="monitor-count" class="small muted" aria-live="polite">7 sur 7</span></div>
             <div class="filters">
               <div class="field search"><label for="monitor-search">Rechercher</label>
-                <input id="monitor-search" type="search" placeholder="Nom ou type de sonde"></div>
+                <input id="monitor-search" name="monitor-search" type="search" placeholder="Nom ou type de sonde"></div>
               <div class="field"><label for="monitor-status">État</label>
-                <select id="monitor-status"><option value="">Tous les états</option>
+                <select id="monitor-status" name="monitor-status"><option value="">Tous les états</option>
                   <option value="up">Disponible</option>
                   <option value="down">En panne</option>
                   <option value="pending">En attente</option>
                   <option value="maintenance">En maintenance</option>
                   <option value="paused">En pause</option></select></div>
               <div class="field"><label for="monitor-tag">Étiquette</label>
-                <select id="monitor-tag"><option value="">Toutes</option>
+                <select id="monitor-tag" name="monitor-tag"><option value="">Toutes</option>
                   <option value="Web">Web</option>
                   <option value="Réseau">Réseau</option>
                   <option value="Exploitation">Exploitation</option></select></div>
