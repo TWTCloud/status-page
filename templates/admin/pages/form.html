@@ -1,0 +1,71 @@
+<form class="status-workspace" method="post" action="{{ form_url }}" data-page-fields>
+  {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+  <button type="submit" hidden>{{ shell.page.text("pages.save") }}</button>
+  <div class="stack-lg">
+    <section class="panel pad stack" aria-labelledby="page-identity">
+      <h2 id="page-identity">{{ shell.page.text("pages.identity") }}</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="title">{{ shell.page.text("pages.title") }}</label>
+          <input id="title" name="title" value="{{ editor.fields.title }}" required{% if editor.has_error("title") %} aria-invalid="true"{% endif %}>
+        </div>
+        <div class="field">
+          <label for="slug">{{ shell.page.text("pages.slug") }}</label>
+          <input id="slug" name="slug" value="{{ editor.fields.slug }}" aria-describedby="slug-help" required maxlength="63" pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?"{% if editor.has_error("slug") %} aria-invalid="true"{% endif %}>
+          <small id="slug-help">{{ shell.page.text("pages.slug.help") }}</small>
+        </div>
+        <div class="field full"><label for="description">{{ shell.page.text("pages.description") }}</label><textarea id="description" name="description" rows="2">
+{{ editor.fields.description }}</textarea></div>
+        <div class="field">
+          <label for="locale">{{ shell.page.text("pages.language") }}</label>
+          <select id="locale" name="locale"{% if editor.has_error("locale") %} aria-invalid="true"{% endif %}>
+            {% if editor.has_error("locale") %}<option value="{{ editor.fields.locale }}" selected>{{ editor.fields.locale }}</option>{% endif %}
+            <option value="fr"{% if editor.fields.locale == "fr" %} selected{% endif %}>{{ shell.page.text("pages.language.fr") }}</option>
+            <option value="en"{% if editor.fields.locale == "en" %} selected{% endif %}>{{ shell.page.text("pages.language.en") }}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="visibility">{{ shell.page.text("pages.visibility.after") }}</label>
+          <select id="visibility" name="visibility" aria-describedby="visibility-help"{% if editor.has_error("visibility") %} aria-invalid="true"{% endif %}>
+            {% if editor.has_error("visibility") %}<option value="{{ editor.fields.visibility }}" selected>{{ editor.fields.visibility }}</option>{% endif %}
+            <option value="public"{% if editor.fields.visibility == "public" %} selected{% endif %}>{{ shell.page.text("pages.visibility.public") }}</option>
+            <option value="unlisted"{% if editor.fields.visibility == "unlisted" %} selected{% endif %}>{{ shell.page.text("pages.visibility.unlisted") }}</option>
+          </select>
+          <small id="visibility-help">{{ shell.page.text("pages.visibility.help") }}</small>
+        </div>
+      </div>
+    </section>
+    <section class="panel pad stack" aria-labelledby="page-footer">
+      <h2 id="page-footer">{{ shell.page.text("pages.footer") }}</h2>
+      <div class="status-links" data-footer-links>
+        {% for link in links %}
+        {% let index = loop.index0 %}
+        <div class="status-link-pair">
+          <div class="field"><label for="footer-label-{{ index }}">{{ shell.page.text("pages.footer.label") }}</label><input id="footer-label-{{ index }}" name="footer_label_{{ index }}" value="{{ link.label }}"{% if editor.should_focus_row(index) %} autofocus{% endif %}></div>
+          <div class="field"><label for="footer-url-{{ index }}">{{ shell.page.text("pages.footer.url") }}</label><input id="footer-url-{{ index }}" name="footer_url_{{ index }}" type="url" value="{{ link.url }}"></div>
+          <button type="submit" class="btn compact" name="footer_remove" value="{{ index }}" formnovalidate data-remove-link>{{ shell.page.text("pages.footer.remove") }}</button>
+        </div>
+        {% endfor %}
+      </div>
+      <button type="submit" id="footer-add" class="btn compact" name="footer_add" value="add" formnovalidate data-add-link{% if editor.should_focus("footer-add") %} autofocus{% endif %}>{{ shell.page.text("pages.footer.add") }}</button>
+      <template data-link-template>
+        <div class="status-link-pair">
+          <div class="field"><label>{{ shell.page.text("pages.footer.label") }}</label><input></div>
+          <div class="field"><label>{{ shell.page.text("pages.footer.url") }}</label><input type="url"></div>
+          <button type="button" class="btn compact" data-remove-link>{{ shell.page.text("pages.footer.remove") }}</button>
+        </div>
+      </template>
+    </section>
+    <div class="cluster form-actions">
+      <button type="submit" class="btn primary">{% if row.is_some() %}{{ shell.page.text("pages.save") }}{% else %}{{ shell.page.text("pages.create.draft") }}{% endif %}</button>
+      <a class="btn" href="{{ root }}">{{ shell.page.text("pages.back") }}</a>
+    </div>
+  </div>
+  <section class="panel pad stack" aria-labelledby="page-appearance">
+    <h2 id="page-appearance">{{ shell.page.text("pages.appearance") }}</h2>
+    <div class="field"><label for="logo_url">{{ shell.page.text("pages.logo") }}</label><input id="logo_url" name="logo_url" value="{{ editor.fields.logo_url }}" placeholder="/images/logo.png" aria-describedby="image-help"{% if editor.has_error("logo_url") %} aria-invalid="true"{% endif %}></div>
+    <div class="field"><label for="favicon_url">{{ shell.page.text("pages.favicon") }}</label><input id="favicon_url" name="favicon_url" value="{{ editor.fields.favicon_url }}" placeholder="/images/favicon.png" aria-describedby="image-help"{% if editor.has_error("favicon_url") %} aria-invalid="true"{% endif %}><small id="image-help">{{ shell.page.text("pages.image.help") }}</small></div>
+    <div class="field"><label for="accent_color">{{ shell.page.text("pages.accent") }}</label><input id="accent_color" name="accent_color" value="{{ editor.fields.accent_color }}" placeholder="#28664d" pattern="#[0-9A-Fa-f]{6}"{% if editor.has_error("accent_color") %} aria-invalid="true"{% endif %}></div>
+    {% include "admin/pages/preview.html" %}
+  </section>
+</form>

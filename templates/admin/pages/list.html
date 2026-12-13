@@ -1,0 +1,57 @@
+{% extends "admin/pages/base.html" %}
+{% block content %}
+<div class="status-admin stack-lg">
+  <header class="page-head">
+    <div><h1>{{ shell.page.text("nav.pages") }}</h1><p>{% if can_write %}{{ shell.page.text("pages.list.intro") }}{% else %}{{ shell.page.text("pages.reader") }}{% endif %}</p></div>
+    {% if can_write %}<a class="btn primary" href="{{ new_url }}">{{ shell.page.text("pages.create") }}</a>{% endif %}
+  </header>
+  {% if let Some(message) = notice %}<p class="callout" role="status">{{ shell.page.text(message.key()) }}</p>{% endif %}
+  {% if rows.is_empty() %}
+  <section class="panel pad stack status-empty">
+    <h2>{{ shell.page.text("pages.empty.title") }}</h2>
+    {% if can_write %}
+    <p>{{ shell.page.text("pages.empty.intro") }}</p>
+    <a class="btn primary" href="{{ new_url }}">{{ shell.page.text("pages.empty.create") }}</a>
+    {% endif %}
+  </section>
+  {% else %}
+  <section class="panel" aria-labelledby="page-list">
+    <header class="panel-head cluster spread"><h2 id="page-list">{{ shell.page.text("pages.list.all") }}</h2><span class="small muted">{{ count }} {{ count_label }}</span></header>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead><tr>
+          <th scope="col">{{ shell.page.text("pages.page") }}</th><th scope="col">{{ shell.page.text("pages.state") }}</th>
+          <th scope="col">{{ shell.page.text("pages.visibility") }}</th><th scope="col">{{ shell.page.text("pages.address") }}</th>
+          <th scope="col">{{ shell.page.text("pages.incident.latest") }}</th>
+        </tr></thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <td>
+              <a href="{{ row.edit }}">{{ row.name }}</a><span class="secondary small muted">{{ row.locale }}</span>
+              {% if row.components.is_some() || row.incidents.is_some() %}
+              <div class="cluster small page-row-links">
+                {% if let Some(href) = row.components %}<a href="{{ href }}" aria-label="{{ shell.page.text("pages.components") }} · {{ row.name }}">{{ shell.page.text("pages.components") }}</a>{% endif %}
+                {% if let Some(href) = row.incidents %}<a href="{{ href }}" aria-label="{{ shell.page.text("nav.incidents") }} · {{ row.name }}">{{ shell.page.text("nav.incidents") }}</a>{% endif %}
+              </div>
+              {% endif %}
+            </td>
+            <td><span class="mobile-label" aria-hidden="true">{{ shell.page.text("pages.state") }}</span>{% include "admin/pages/lifecycle.html" %}</td>
+            <td><span class="mobile-label" aria-hidden="true">{{ shell.page.text("pages.visibility") }}</span>{{ row.visibility }}</td>
+            <td><span class="mobile-label" aria-hidden="true">{{ shell.page.text("pages.address") }}</span>{% if let Some(public) = row.public %}<a href="{{ public.url }}">{{ public.label }}</a>{% else %}<span class="muted">{{ row.future_path }}</span><span class="secondary small muted">{{ shell.page.text("pages.address.future") }}</span>{% endif %}</td>
+            <td>
+              <span class="mobile-label" aria-hidden="true">{{ shell.page.text("pages.incident.latest") }}</span>
+              {% if let Some(incident) = row.incident %}
+              {% if let Some(href) = incident.href %}<a href="{{ href }}">{{ incident.name }}</a>{% else %}{{ incident.name }}{% endif %}
+              <span class="secondary small muted">{{ incident.state }}{% if let Some(date) = incident.date %} · <time datetime="{{ incident.iso }}">{{ date }}</time>{% endif %}</span>
+              {% else %}<span class="muted">{{ shell.page.text("pages.incident.none") }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
