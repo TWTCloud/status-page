@@ -4,7 +4,7 @@ use super::{Deadline, Failure, ProbeCtx, ProbeResult, Verdict};
 use crate::crypto::Secret;
 use crate::monitor::{FieldError, RadiusSpec};
 use md5::{Digest, Md5};
-use radius_tokio::codec::{
+use radius_tokio::{
     attributes, authenticator,
     header::{Code, Header, MAX_PACKET_LEN},
     message_authenticator::{self, Verification},
