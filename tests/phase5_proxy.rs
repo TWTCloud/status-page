@@ -295,6 +295,21 @@ async fn https_proxy_reports_the_verified_target_leaf() {
 }
 
 #[tokio::test]
+async fn https_forward_proxy_does_not_report_its_own_certificate() {
+    let ca = Ca::new();
+    let (tls, _) = ca.server("proxy.example.com", V6);
+    let forward = tls_origin(tls, V6, Duration::ZERO).await;
+    let http = target("http://[2001:db8::1]/check");
+    let result = tls_probe(&http, &spec(ProxyScheme::Https, forward.addr), &ca.pem).await;
+    assert_up(&result);
+    assert!(result.tls.is_none());
+    assert!(forward
+        .finish()
+        .await
+        .starts_with("GET http://[2001:db8::1]/check HTTP/1.1\r\n"));
+}
+
+#[tokio::test]
 async fn ignored_origin_tls_cannot_disable_proxy_verification() {
     let ca = Ca::new();
     let unknown = Ca::new();
@@ -535,8 +550,17 @@ async fn redirects_strip_origin_credentials_and_keep_proxy_auth() {
 async fn proxy_and_origin_share_one_deadline() {
     let ca = Ca::new();
     let (tls, _) = ca.server("origin.example.com", V4);
-    let delay = Duration::from_millis(250);
-    let origin = tls_origin(tls, V4, delay).await;
+    let delay = Duration::from_millis(300);
+    let origin = peer(V4, move |stream| async move {
+        let mut stream = tls.accept(stream).await.unwrap();
+        let head = request(&mut stream).await;
+        let closed_before_reply = tokio::select! {
+            outcome = stream.read_u8() => outcome.is_err(),
+            _ = sleep(delay) => false,
+        };
+        (head, closed_before_reply)
+    })
+    .await;
     let addr = origin.addr;
     let tunnel = peer(V4, move |mut stream| async move {
         connect_proxy(&mut stream, addr, delay).await
@@ -550,12 +574,15 @@ async fn proxy_and_origin_share_one_deadline() {
             proxy: &proxy,
             extra: HttpCheck::Status,
         },
-        Duration::from_millis(400),
+        Duration::from_millis(500),
         &context(1),
         Some(&ca.pem),
     )
     .await;
     assert_down(&result, Failure::Timeout);
+    let (head, closed_before_reply) = origin.finish().await;
+    assert!(head.starts_with("GET /check HTTP/1.1\r\n"));
+    assert!(closed_before_reply);
 
     let subsequent = http_peer(V4, "200 OK", "").await;
     assert_up(
