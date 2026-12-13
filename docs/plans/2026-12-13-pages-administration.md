@@ -105,7 +105,7 @@ enhancements. Use the existing browser test pattern with an authorised runner.
 |---|---|---|---|
 | E0 | E.1 Shared browser contracts and reads | v1.0.0 on `main` | `build.rs`, `src/admin/{mod,status_admin}.rs`, `src/store/incidents/{mod,repo,plain_text,admin_queries}.rs`, `assets/admin/i18n/{en,fr}.json`, `tests/pages_admin_foundation.rs` |
 | E1 | E.2 Page list, create, settings and publication | E0 and mockup approval | `src/admin/pages/`, `templates/admin/pages/`, `assets/admin/pages.{css,js}`, `tests/pages_admin_pages.rs` |
-| E2 | E.3 Groups, components and operator overrides | E0 and mockup approval | `src/admin/page_layout/`, `templates/admin/page_layout/`, `assets/admin/page_layout.{css,js}`, `tests/pages_admin_layout.rs`. If private reasons are approved in this phase, also `src/store/pages/`, `src/store/mod.rs` and `src/store/migrations/0010_component_override_reasons.sql` |
+| E2 | E.3 Groups, components and operator overrides | E0 and mockup approval | `src/admin/page_layout/`, `templates/admin/page_layout/`, `assets/admin/page_layout.{css,js}`, `tests/pages_admin_layout.rs`, `src/store/pages/`, `src/store/mod.rs` and `src/store/migrations/0010_component_override_reasons.sql` |
 | E3 | E.4 Incident list, editor, timeline and templates | E0 and mockup approval | `src/admin/incidents/`, `templates/admin/incidents/`, `assets/admin/incidents.{css,js}`, `tests/pages_admin_incidents.rs` |
 | E4 | E.5 Maintenance announcement workflow | E0 and mockup approval | `src/admin/maintenance_announcements/`, `src/admin/maintenance/{mod,repo,calendar}.rs`, `templates/admin/maintenance_announcements/`, `tests/pages_admin_announcements.rs` |
 | E5 | E.6 Composition, navigation and browser acceptance | E1–E4 | `src/http/mod.rs`, `src/admin/{monitors,maintenance,channels,collectors}/web.rs`, `src/admin/{access,identity}/web/ui.rs`, `templates/admin/maintenance/page.html`, `tests/pages_admin_acceptance.rs`, `tests/pages_admin_acceptance/` |
@@ -312,11 +312,14 @@ announcement mutations and leave maintenance scheduling under
 - [ ] Run formatting, Clippy, locked tests and the existing public/browser
   and image regression jobs. Verify check results on the PR head.
 
-## Open decisions
+## Decisions
 
-| Question for William | Recommendation |
+Approved by William on 2026-12-13, together with the revised mockups. Treat
+them as settled.
+
+| Question | Decision |
 |---|---|
-| Should incident publication send subscriber notifications? | Keep v1.0.0 RSS and Atom behavior. Add explicit subscriber notifications later as opt-in delivery with a defined audience, unsubscribe and retry policy. Keep probe alert channels independent of public communications. |
-| Which incident drafts should operators see and use? | List manual and existing automatic drafts in a distinct Drafts view. Make creation private and publication a deliberate action with a clear destination. Leave automatic draft generation at its existing setting. |
-| How much preview is needed before publishing a page? | Ship the appearance card and public-text incident preview. If a full preview is needed, add a follow-up session-only, no-store route with an explicit draft label and tests for organisation isolation. |
-| Should the reason for an operator override be saved? | Save an optional short, private reason if it must remain visible after refresh. The existing override row stores only the state and the audit event stores the action and resource. Approve 0010 only for that durable requirement. |
+| Should incident publication send subscriber notifications? | No, not in this phase. Keep v1.0.0 RSS and Atom behavior. Explicit subscriber notifications come later as opt-in delivery with a defined audience, unsubscribe and retry policy. Probe alert channels stay independent of public communications. |
+| Which incident drafts should operators see and use? | List manual and existing automatic drafts in a distinct Drafts view. Creation stays private and publication is a deliberate action with a clear destination. Automatic draft generation keeps its existing setting. |
+| How much preview is needed before publishing a page? | Ship the appearance card and the public-text incident preview only. A full preview is a possible follow-up, not part of this phase. |
+| Should the reason for an operator override be saved? | Yes. Save an optional short, private reason that stays visible after refresh. E2 owns migration `0010_component_override_reasons.sql` and the matching `src/store/pages/` changes. |
