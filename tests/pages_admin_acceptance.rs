@@ -1,0 +1,455 @@
+use axum::body::{to_bytes, Body};
+use axum::extract::ConnectInfo;
+use axum::http::{header, request::Builder, Method, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use rusqlite::params;
+use serde_json::{json, Value};
+use status_page::collector_contract::{HEARTBEATS_PATH, MONITORS_PATH};
+use status_page::crypto::{Key, Secret};
+use status_page::engine::{Beat, Sink, Status};
+use status_page::http::admin::identity::Identity;
+use status_page::http::admin::runtime::Runtime;
+use status_page::http::admin::{credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE};
+use status_page::monitor::{repo, Kind, Monitor, Timing};
+use status_page::phase3::Phase3;
+use status_page::public_snapshot::Clock;
+use status_page::settings::Settings;
+use status_page::store::{OrgScope, Store, StoreSink};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+#[path = "pages_admin_acceptance/browser.rs"]
+mod browser;
+
+const NOW: i64 = 1_797_242_400; // 2026-12-14 10:00 UTC
+const START: &str = "2026-12-14T12:00:00Z";
+const END: &str = "2026-12-14T12:45:00Z";
+const ADMIN: &str = "/app/o/default";
+const PUBLIC: &str = "/p/example-services";
+const SCOPE: OrgScope = OrgScope { org_id: 1 };
+
+const PAGE_TITLE: &str = "Services publics";
+const COMPONENTS: [&str; 3] = ["Messagerie", "Espace client", "Composant privé"];
+const PRIVATE: [&str; 6] = [
+    "Sonde interne A",
+    "Sonde interne B",
+    "Sonde interne C",
+    "https://example.net/private-probe",
+    "Private probe result",
+    "Fixture private operator reason",
+];
+
+const OWNER: usize = 0;
+const EDITOR_FR: usize = 1;
+const EDITOR_EN: usize = 2;
+const VIEWER: usize = 3;
+const ACCOUNTS: [(&str, &str, &str); 4] = [
+    ("owner@example.org", "owner", "en"),
+    ("editor-fr@example.org", "editor", "fr"),
+    ("editor-en@example.org", "editor", "en"),
+    ("viewer@example.org", "viewer", "fr"),
+];
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    store: Store,
+    runtime: Runtime,
+    app: Router,
+    origin: String,
+    now: Arc<AtomicI64>,
+    credentials: [String; ACCOUNTS.len()],
+    password: Secret,
+    monitors: [i64; 3],
+    rule: i64,
+}
+
+impl Fixture {
+    async fn new(origin: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let store = Store::open(&data).await.unwrap();
+        let key = Key::from_bytes(&[13; 32]);
+        let password = Secret::new(Uuid::new_v4().to_string());
+        let owner = Identity::new(store.clone(), key.clone(), vec![])
+            .bootstrap_admin(ACCOUNTS[OWNER].0, password.clone(), NOW)
+            .await
+            .unwrap();
+        let credentials: [String; ACCOUNTS.len()] = std::array::from_fn(|_| Uuid::new_v4().to_string());
+        let digests = credentials.each_ref().map(|value| credential_digest(value));
+        store
+            .write(move |tx| {
+                tx.execute(
+                    "INSERT INTO organization (id, slug, name, created_at) VALUES (2, 'other', 'Other workspace', ?1)",
+                    [NOW],
+                )?;
+                tx.execute(
+                    "INSERT INTO membership VALUES (2, ?1, 'owner', ?2)",
+                    params![owner, NOW],
+                )?;
+                for (index, (email, role, locale)) in ACCOUNTS.into_iter().enumerate() {
+                    let account = if index == OWNER {
+                        owner
+                    } else {
+                        let account: i64 = tx.query_row(
+                            "INSERT INTO account (email, password_hash, created_at, locale, time_zone)
+                             SELECT ?1, password_hash, ?2, ?3, 'UTC' FROM account WHERE id = ?4 RETURNING id",
+                            params![email, NOW, locale, owner],
+                            |row| row.get(0),
+                        )?;
+                        tx.execute(
+                            "INSERT INTO membership VALUES (1, ?1, ?2, ?3)",
+                            params![account, role, NOW],
+                        )?;
+                        account
+                    };
+                    tx.execute(
+                        "INSERT INTO account_session
+                         (account_id, token_hash, authenticated_at, created_at, last_seen_at, preferred_org_id)
+                         VALUES (?1, ?2, ?3, ?3, ?3, 1)",
+                        params![account, digests[index].as_slice(), NOW],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let mut monitors = [0; 3];
+        for (index, name) in PRIVATE[..3].iter().enumerate() {
+            let monitor = repo::create(
+                &SCOPE,
+                &store,
+                &key,
+                Monitor {
+                    id: 0,
+                    org_id: SCOPE.org_id,
+                    name: (*name).into(),
+                    description: None,
+                    active: true,
+                    location_id: 1,
+                    kind: Kind::Http(serde_json::from_value(json!({"url": PRIVATE[3]})).unwrap()),
+                    timing: Timing::default(),
+                    parent: None,
+                    upside_down: false,
+                    expiry_notification: false,
+                    notifications: vec![],
+                },
+            )
+            .await
+            .unwrap();
+            StoreSink::new(store.clone())
+                .record(
+                    Beat {
+                        uuid: Uuid::new_v4(),
+                        org_id: SCOPE.org_id,
+                        monitor_id: monitor.id,
+                        time: NOW - 1,
+                        status: Status::Up,
+                        msg: PRIVATE[4].into(),
+                        ping_ms: Some(12),
+                        important: true,
+                        duration_s: 0,
+                        retries: 0,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            monitors[index] = monitor.id;
+        }
+
+        let settings: Settings = serde_json::from_value(json!({
+            "listen": "127.0.0.1:0", "public_url": origin,
+            "data_dir": data, "secret_key_file": dir.path().join("key"),
+        }))
+        .unwrap();
+        let now = Arc::new(AtomicI64::new(NOW));
+        let test_clock = now.clone();
+        let clock: Clock = Arc::new(move || test_clock.load(Ordering::Relaxed));
+        let runtime = Runtime::new_with_clock(store.clone(), key.clone(), &settings, None, clock.clone())
+            .await
+            .unwrap();
+        let phase3 = Phase3::new(store.clone(), &key, origin.parse().unwrap(), vec![], None, clock).unwrap();
+        let app = runtime.router_with_phase3(&phase3).unwrap();
+        let mut f = Self {
+            _dir: dir,
+            store,
+            runtime,
+            app,
+            origin: origin.into(),
+            now,
+            credentials,
+            password,
+            monitors,
+            rule: 0,
+        };
+        let rule = f
+            .api(
+                Method::POST,
+                "/api/v1/maintenances",
+                json!({
+                    "name": "Règle interne du calendrier", "monitor_ids": [monitors[0]],
+                    "schedule": {"kind": "single", "starts": "2026-12-14T12:00", "duration_minutes": 45},
+                }),
+            )
+            .await;
+        assert_eq!(rule.status(), StatusCode::CREATED);
+        f.rule = serde_json::from_str::<Value>(&body(rule).await).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        f
+    }
+
+    fn request(&self, method: Method, path: &str, account: Option<usize>) -> Builder {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, url::Url::parse(&self.origin).unwrap().authority())
+            .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 42000))));
+        if let Some(account) = account {
+            request.header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE}={}", self.credentials[account]),
+            )
+        } else {
+            request
+        }
+    }
+
+    async fn api(&self, method: Method, path: &str, data: Value) -> Response {
+        send(
+            &self.app,
+            self.request(method, path, Some(OWNER))
+                .header(ORGANISATION_HEADER, "default")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ORIGIN, &self.origin)
+                .header(CSRF_HEADER, csrf_token(&self.credentials[OWNER]).expose()),
+            Body::from(data.to_string()),
+        )
+        .await
+    }
+}
+
+async fn send(app: &Router, request: Builder, body: Body) -> Response {
+    app.clone().oneshot(request.body(body).unwrap()).await.unwrap()
+}
+
+async fn body(response: Response) -> String {
+    String::from_utf8(to_bytes(response.into_body(), 2_000_000).await.unwrap().to_vec()).unwrap()
+}
+
+fn sidebar(html: &str) -> &str {
+    html.split_once(r#"<aside class="rail""#)
+        .unwrap()
+        .1
+        .split_once("</aside>")
+        .unwrap()
+        .0
+}
+
+#[tokio::test]
+async fn composed_and_partial_routers_keep_their_routes_and_scope_the_status_links() {
+    let f = Fixture::new("https://example.com").await;
+    let partial = f.runtime.router();
+    for (app, installed) in [(&f.app, true), (&partial, false)] {
+        for (path, account) in [
+            (format!("{ADMIN}/monitors"), VIEWER),
+            (format!("{ADMIN}/maintenances"), EDITOR_FR),
+            (format!("{ADMIN}/notifications"), OWNER),
+            (format!("{ADMIN}/collectors"), VIEWER),
+            (format!("{ADMIN}/members"), OWNER),
+            (format!("{ADMIN}/tokens"), OWNER),
+            (format!("{ADMIN}/settings"), OWNER),
+            (format!("{ADMIN}/audit"), OWNER),
+            ("/platform/collectors".to_owned(), OWNER),
+            ("/app/organisations".to_owned(), VIEWER),
+            ("/app/account".to_owned(), VIEWER),
+            ("/app/account/reauthenticate".to_owned(), VIEWER),
+        ] {
+            let reply = send(app, f.request(Method::GET, &path, Some(account)), Body::empty()).await;
+            assert_eq!(reply.status(), StatusCode::OK, "{path}");
+            let html = body(reply).await;
+            for section in ["pages", "incidents"] {
+                assert_eq!(
+                    sidebar(&html).contains(&format!(r#"href="{ADMIN}/{section}""#)),
+                    installed,
+                    "{path} / {section}"
+                );
+            }
+            if path.ends_with("/maintenances") {
+                assert_eq!(
+                    html.contains(&format!(r#"href="{ADMIN}/maintenances/{}/announcements""#, f.rule)),
+                    installed
+                );
+                assert_eq!(html.contains(">Annoncer</a>"), installed);
+            }
+        }
+
+        for (method, path, account, expected) in [
+            (Method::GET, "/healthz", None, StatusCode::OK),
+            (Method::GET, "/api/v1/collectors", Some(OWNER), StatusCode::OK),
+            (
+                Method::GET,
+                "/app/o/default/pages",
+                Some(VIEWER),
+                if installed {
+                    StatusCode::OK
+                } else {
+                    StatusCode::NOT_FOUND
+                },
+            ),
+            (
+                Method::GET,
+                "/api/v1/pages",
+                Some(OWNER),
+                if installed {
+                    StatusCode::OK
+                } else {
+                    StatusCode::NOT_FOUND
+                },
+            ),
+            (
+                Method::GET,
+                MONITORS_PATH,
+                None,
+                if installed {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::NOT_FOUND
+                },
+            ),
+            (
+                Method::POST,
+                HEARTBEATS_PATH,
+                None,
+                if installed {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::NOT_FOUND
+                },
+            ),
+        ] {
+            let request = f.request(method, path, account).header(ORGANISATION_HEADER, "default");
+            assert_eq!(send(app, request, Body::empty()).await.status(), expected, "{path}");
+        }
+    }
+
+    let response = f
+        .api(
+            Method::POST,
+            "/api/v1/pages",
+            json!({"title":PAGE_TITLE, "slug":"example-services"}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let id = serde_json::from_str::<Value>(&body(response).await).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let proof = csrf_token(&f.credentials[VIEWER]);
+    let foreign = send(
+        &f.app,
+        f.request(Method::POST, "/api/v1/pages", Some(OWNER))
+            .header(ORGANISATION_HEADER, "other")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ORIGIN, &f.origin)
+            .header(CSRF_HEADER, csrf_token(&f.credentials[OWNER]).expose()),
+        Body::from(json!({"title":"Other workspace", "slug":"other-services"}).to_string()),
+    )
+    .await;
+    assert_eq!(foreign.status(), StatusCode::CREATED);
+    let foreign = serde_json::from_str::<Value>(&body(foreign).await).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let viewer_post = |page, origin| {
+        f.request(Method::POST, &format!("{ADMIN}/pages/{page}/publish"), Some(VIEWER))
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+    };
+    let form = || Body::from(serde_urlencoded::to_string([("csrf_token", proof.expose())]).unwrap());
+    assert_eq!(
+        send(&f.app, viewer_post(id, f.origin.as_str()), form()).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let wrong_org = send(&f.app, viewer_post(foreign, f.origin.as_str()), form()).await;
+    let missing = send(&f.app, viewer_post(i64::MAX, f.origin.as_str()), form()).await;
+    assert_eq!(wrong_org.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body(wrong_org).await, body(missing).await);
+    assert_eq!(
+        send(&f.app, viewer_post(foreign, "https://example.net"), form())
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = f
+        .api(Method::POST, &format!("/api/v1/pages/{id}/publish"), Value::Null)
+        .await;
+    assert!(response.status().is_success());
+    for path in [
+        format!("{PUBLIC}/"),
+        format!("{PUBLIC}/summary.json"),
+        format!("{PUBLIC}/incidents.json"),
+    ] {
+        assert_eq!(
+            send(&f.app, f.request(Method::GET, &path, None), Body::empty())
+                .await
+                .status(),
+            StatusCode::OK,
+            "{path}"
+        );
+        assert_eq!(
+            send(&partial, f.request(Method::GET, &path, None), Body::empty())
+                .await
+                .status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+        assert_eq!(
+            send(&f.app, f.request(Method::POST, &path, None), Body::empty())
+                .await
+                .status(),
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{path}"
+        );
+    }
+
+    let response = send(
+        &f.app,
+        f.request(Method::GET, "/app/o/other/monitors", Some(OWNER)),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body(response).await;
+    assert!(sidebar(&html).contains(r#"href="/app/o/other/pages""#));
+    assert!(!sidebar(&html).contains(r#"href="/app/o/default/pages""#));
+    let before = send(
+        &f.app,
+        f.request(Method::GET, "/app/account", Some(VIEWER)),
+        Body::empty(),
+    )
+    .await;
+    assert!(sidebar(&body(before).await).contains(r#"href="/app/o/default/pages""#));
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "DELETE FROM membership WHERE account_id = (SELECT id FROM account WHERE email = ?1)",
+                [ACCOUNTS[VIEWER].0],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let after = send(
+        &f.app,
+        f.request(Method::GET, "/app/account", Some(VIEWER)),
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(after.status(), StatusCode::OK);
+    assert!(!sidebar(&body(after).await).contains(r#"href="/app/o/default/pages""#));
+}
