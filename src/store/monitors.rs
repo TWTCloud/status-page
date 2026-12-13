@@ -99,7 +99,7 @@ pub(super) fn list_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<
     rows.map(|row| row?.open(scope, key)).collect()
 }
 
-pub(super) fn list_active_local_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Vec<Monitor>> {
+pub(crate) fn list_active_local_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Vec<Monitor>> {
     let mut statement = conn.prepare(&format!(
         "{SELECT} AND m.active = 1 AND m.location_id IN (SELECT id FROM location WHERE org_id IS NULL AND kind = 'local')
          ORDER BY m.id"
