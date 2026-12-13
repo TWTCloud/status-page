@@ -7,6 +7,7 @@ use crate::store::OrgScope;
 use chrono::{DateTime, Days, NaiveDate};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 const CALENDAR: &str = "maintenance_calendar";
 
@@ -166,4 +167,63 @@ pub(super) fn adjacent(week: NaiveDate) -> (Option<NaiveDate>, Option<NaiveDate>
         week.checked_sub_days(Days::new(7)).filter(|&date| supported(date)),
         week.checked_add_days(Days::new(7)).filter(|&date| supported(date)),
     )
+}
+
+pub(crate) struct AnnouncementCalendar {
+    pub name: String,
+    pub zone: Tz,
+    pub selected: Option<Window>,
+    pub upcoming: Vec<Window>,
+    pub more: bool,
+    pub coverage: HashMap<i64, HashSet<i64>>,
+}
+
+/// Use the calendar's UTC keys and civil-time scheduler for both selection and
+/// review. Bound expansion even for schedules that cannot match a civil day.
+pub(crate) async fn announcement_calendar(
+    state: &AdminState,
+    scope: OrgScope,
+    id: i64,
+    selected: Option<i64>,
+    after: Option<i64>,
+) -> Result<AnnouncementCalendar> {
+    const LIMIT: usize = 12;
+    const SEARCH_SECONDS: i64 = 8 * 366 * 86_400;
+    let now = state.now();
+    state
+        .store
+        .read(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let (rule, zone) = repo::announcement_rule_in(&tx, scope, id)?;
+            let mut upcoming = Vec::new();
+            let mut window = None;
+            if rule.enabled && rule.schedule.kind() != "manual" {
+                let timing = rule.timing(zone)?;
+                window = selected.and_then(|start| timing.occurrence(start));
+                let mut from = after.unwrap_or(now).max(now).saturating_add(1);
+                let until = match rule.schedule {
+                    // A fixed anchor can be reached directly by the scheduler.
+                    super::schedule::Schedule::Single { .. } | super::schedule::Schedule::Interval { .. } => i64::MAX,
+                    _ => from.saturating_add(SEARCH_SECONDS),
+                };
+                while upcoming.len() <= LIMIT {
+                    let Some(occurrence) = timing.intersect(from, until, from, until) else {
+                        break;
+                    };
+                    upcoming.push(occurrence);
+                    from = occurrence.starts_at.saturating_add(1);
+                }
+            }
+            let more = upcoming.len() > LIMIT;
+            upcoming.truncate(LIMIT);
+            Ok(AnnouncementCalendar {
+                name: rule.name,
+                zone,
+                selected: window,
+                upcoming,
+                more,
+                coverage: repo::announcement_coverage(&tx, scope, id)?,
+            })
+        })
+        .await
 }

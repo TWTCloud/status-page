@@ -1,0 +1,163 @@
+{% extends "admin/base.html" %}
+
+{% block head %}
+<link rel="stylesheet" href="/assets/admin/maintenance_announcements.css">
+{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ shell.page.title }}</h1>
+    <p>{{ shell.page.text("maintenance_announcements.intro") }}</p>
+  </div>
+  <div class="cluster">
+    <a class="btn" href="{{ history_href }}">{{ shell.page.text("maintenance_announcements.history") }}</a>
+    <a class="btn" href="{{ calendar_href }}">{{ shell.page.text("maintenance_announcements.back") }}</a>
+  </div>
+</header>
+
+<div class="announcement-flow stack-lg">
+  {% if composer.published %}
+  <p class="callout" role="status">{{ shell.page.text("maintenance_announcements.published") }}</p>
+  {% endif %}
+  {% if let Some(error) = message %}
+  <div class="callout announcement-error" role="alert" tabindex="-1" autofocus>
+    <p>{{ shell.page.text(error.message()) }}</p>
+  </div>
+  {% endif %}
+
+  <div class="announcement-workspace">
+    <div class="stack-lg">
+      <section class="panel pad stack" aria-labelledby="announcement-window">
+        <div class="cluster spread">
+          <h2 id="announcement-window">{{ shell.page.text("maintenance_announcements.window") }}</h2>
+          {% if editable %}<span class="status maintenance">{{ shell.page.text("maintenance_announcements.scheduled") }}</span>{% endif %}
+        </div>
+        <p><strong>{{ composer.calendar.name }}</strong></p>
+        {% if show_selection %}
+        <form id="announcement-selection" action="{{ select_href }}" method="get" class="field">
+          <label for="announcement-occurrence">{{ shell.page.text("maintenance_announcements.occurrence") }}</label>
+          <select id="announcement-occurrence" name="occurrence" aria-describedby="announcement-zone" required>
+            {% if window.is_none() %}<option value="" selected>{{ shell.page.text("maintenance_announcements.choose_occurrence") }}</option>{% endif %}
+            {% for occurrence in occurrences %}
+            <option value="{{ occurrence.key }}"{% if occurrence.key == composer.form.occurrence %} selected{% endif %}>{{ occurrence.label }}</option>
+            {% endfor %}
+          </select>
+        </form>
+        {% else if let Some(window) = window %}
+        <p>{{ window }}</p>
+        {% endif %}
+        <p id="announcement-zone" class="small muted">{{ composer.calendar.zone.name() }} · {{ shell.page.text("maintenance_announcements.zone") }}</p>
+        {% if next_occurrences.is_some() || first_occurrences.is_some() %}
+        <div class="cluster">
+          {% if let Some(href) = first_occurrences %}<a href="{{ href }}">{{ shell.page.text("maintenance_announcements.first_occurrences") }}</a>{% endif %}
+          {% if let Some(href) = next_occurrences %}<a href="{{ href }}">{{ shell.page.text("maintenance_announcements.next_occurrences") }}</a>{% endif %}
+        </div>
+        {% endif %}
+      </section>
+
+      {% if show_selection || editable || composer.notice.is_some() || message.is_some() %}
+      <section class="panel pad stack" aria-labelledby="announcement-content">
+        <h2 id="announcement-content">{{ shell.page.text("maintenance_announcements.public") }}</h2>
+        {% if show_selection %}
+        <div class="field">
+          <label for="announcement-page">{{ shell.page.text("maintenance_announcements.page") }}</label>
+          <select id="announcement-page" name="page_id" form="announcement-selection" required>
+            {% if composer.components.is_empty() %}<option value="" selected>{{ shell.page.text("maintenance_announcements.choose_page") }}</option>{% endif %}
+            {% for page in composer.pages %}
+            <option value="{{ page.id }}"{% if composer.form.page_id == Some(*page.id) %} selected{% endif %}>{{ page.fields.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="btn" type="submit" form="announcement-selection">{{ shell.page.text("maintenance_announcements.apply_selection") }}</button>
+        <p class="small muted">{{ shell.page.text("maintenance_announcements.selection_help") }}</p>
+        {% endif %}
+        {% if editable %}
+        <form id="announcement-form" class="stack" action="{{ form_href }}/preview" method="post">
+          {% if let Some(csrf) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endif %}
+          {% if let Some(page_id) = composer.form.page_id %}<input type="hidden" name="page_id" value="{{ page_id }}">{% endif %}
+          <input type="hidden" name="occurrence" value="{{ composer.form.occurrence }}">
+          {% if let Some(token) = review %}<input type="hidden" name="review" value="{{ token }}">{% endif %}
+          <fieldset aria-describedby="announcement-component-help">
+            <legend>{{ shell.page.text("maintenance_announcements.components") }}</legend>
+            {% for component in composer.components %}
+            <label class="check"><input type="checkbox" name="component" value="{{ component.id }}"{% if composer.form.components.contains(component.id) %} checked{% endif %}>{{ component.fields.name }}</label>
+            {% endfor %}
+            <p id="announcement-component-help" class="small muted">{{ shell.page.text("maintenance_announcements.components_help") }}</p>
+          </fieldset>
+          <div class="field">
+            <label for="announcement-title">{{ shell.page.text("maintenance_announcements.public_title") }}</label>
+            <input id="announcement-title" name="title" value="{{ composer.form.title }}" maxlength="200" required>
+          </div>
+          <div class="field">
+            <label for="announcement-message">{{ shell.page.text("maintenance_announcements.markdown") }}</label>
+            <textarea id="announcement-message" name="body_markdown" required>{{ composer.form.markdown }}</textarea>
+          </div>
+          <button type="submit" class="btn{% if review.is_none() %} primary{% endif %}">{{ shell.page.text("maintenance_announcements.preview_action") }}</button>
+        </form>
+        {% else if message.is_some() %}
+        <div class="field">
+          <label for="announcement-title">{{ shell.page.text("maintenance_announcements.public_title") }}</label>
+          <input id="announcement-title" value="{{ composer.form.title }}" readonly>
+        </div>
+        <div class="field">
+          <label for="announcement-message">{{ shell.page.text("maintenance_announcements.markdown") }}</label>
+          <textarea id="announcement-message" readonly>{{ composer.form.markdown }}</textarea>
+        </div>
+        {% else if composer.notice.is_some() %}
+        <h3>{{ composer.form.title }}</h3>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      {% if let Some(key) = withdraw_key %}
+      <details class="panel pad">
+        <summary>{{ shell.page.text("maintenance_announcements.withdraw") }}</summary>
+        <form class="stack" action="{{ form_href }}/withdraw" method="post">
+          {% if let Some(csrf) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endif %}
+          <input type="hidden" name="request_key" value="{{ key }}">
+          <p>{{ shell.page.text("maintenance_announcements.withdraw_effect") }}</p>
+          <button type="submit" class="btn announcement-danger">{{ shell.page.text("maintenance_announcements.confirm_withdraw") }}</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% if editable || composer.notice.is_some() %}
+    <div class="stack-lg">
+      <section class="panel pad stack" aria-labelledby="announcement-preview-title">
+        <h2 id="announcement-preview-title">{{ shell.page.text("maintenance_announcements.preview") }}</h2>
+        <div class="announcement-preview">
+          {% if let Some(preview) = preview %}<p class="announcement-copy">{{ preview }}</p>
+          {% else %}<p class="announcement-copy muted">{{ shell.page.text("maintenance_announcements.preview_empty") }}</p>{% endif %}
+        </div>
+        <p class="small muted">{{ shell.page.text("maintenance_announcements.preview_help") }}</p>
+      </section>
+      {% if let Some(page) = composer.page %}
+      <section class="panel pad stack announcement-destination" aria-labelledby="announcement-destination">
+        <h2 id="announcement-destination"{% if review.is_some() %} tabindex="-1" autofocus{% endif %}>{{ shell.page.text("maintenance_announcements.destination") }}</h2>
+        {% if let Some(href) = page_url %}<p><a href="{{ href }}">{{ page.fields.title }}</a></p>{% else %}<p>{{ page.fields.title }}</p>{% endif %}
+        {% if let Some(window) = window %}<p>{{ window }}</p>{% endif %}
+        {% if review.is_some() %}
+        <p><strong>{{ composer.form.title }}</strong></p>
+        <ul class="announcement-components">
+          {% for component in composer.components %}
+            {% if composer.form.components.contains(component.id) %}<li>{{ component.fields.name }}</li>{% endif %}
+          {% endfor %}
+        </ul>
+        {% endif %}
+        <p class="small muted">{{ shell.page.text("maintenance_announcements.destination_help") }}</p>
+        {% if review.is_some() %}
+        <button type="submit" class="btn primary" formaction="{{ form_href }}/publish" form="announcement-form">{{ shell.page.text("maintenance_announcements.publish") }}</button>
+        {% endif %}
+      </section>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% if let Some(text) = empty %}
+  <section class="panel pad announcement-empty">
+    <h2>{{ shell.page.text(text) }}</h2>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
