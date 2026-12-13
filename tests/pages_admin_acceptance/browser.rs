@@ -103,11 +103,17 @@ async fn enter(browser: &Browser) {
 }
 
 async fn focus(browser: &Browser, selector: &str) {
+    let target = json!(selector);
     browser
-        .eval(&format!("document.querySelector({}).focus();", json!(selector)))
+        .until(&format!(
+            "document.readyState === 'complete' && document.querySelector({target})"
+        ))
         .await;
     browser
-        .until(&format!("document.activeElement.matches({})", json!(selector)))
+        .eval(&format!("document.querySelector({target}).focus();"))
+        .await;
+    browser
+        .until(&format!("document.activeElement.matches({target})"))
         .await;
 }
 
@@ -375,9 +381,6 @@ async fn incident_flow(editor: &Browser, public: &Browser, f: &Fixture, page: &s
     notice(editor, "published").await;
     for (offset, (state, message)) in [TIMELINE[2], TIMELINE[1]].into_iter().enumerate() {
         f.now.store(NOW + offset as i64 + 1, Ordering::Relaxed);
-        editor
-            .eval(r##"document.querySelector('form[action$="/updates"]').closest('details').open = true;"##)
-            .await;
         set(editor, "#update-status", state).await;
         set(editor, "#update-message", message).await;
         activate(editor, "form[action$='/updates'] .btn.primary").await;
