@@ -27,7 +27,7 @@ impl AgentConfiguration for CollectorStore {
                 let collector_id = auth.location.id;
                 let mut query = snapshot.prepare(
                     "SELECT m.org_id, m.id, m.assignment_generation, m.kind, m.interval, m.retry_interval,
-                        m.max_retries, m.timeout, m.resend_interval, m.upside_down
+                        m.max_retries, m.timeout, m.resend_interval, m.upside_down, m.spec
                  FROM monitor m JOIN organization o ON o.id = m.org_id AND o.suspended_at IS NULL
                  JOIN location l ON l.id = m.location_id AND (l.org_id IS NULL OR l.org_id = m.org_id)
                  WHERE l.id = ?1 AND m.active = 1 ORDER BY m.id",
@@ -46,12 +46,15 @@ impl AgentConfiguration for CollectorStore {
                             resend_interval: r.get(8)?,
                         },
                         r.get::<_, bool>(9)?,
+                        monitors::transport_from_sealed(
+                            r.get_ref(10)?.as_blob().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        ),
                     ))
                 })?;
                 let mut assignments = Vec::new();
                 let mut unavailable = Vec::new();
                 for row in rows {
-                    let (scope, monitor_id, generation, kind, timing, upside_down) = row?;
+                    let (scope, monitor_id, generation, kind, timing, upside_down, transport) = row?;
                     let generation = AssignmentGeneration::try_from(generation).or_code("invalid stored generation")?;
                     let assignment = ScopedAssignment {
                         scope,
@@ -61,6 +64,7 @@ impl AgentConfiguration for CollectorStore {
                     };
                     let mut settings = ExecutionSettings::new(assignment, timing);
                     settings.upside_down = upside_down;
+                    settings.transport = transport;
                     let failure = match ExecutionAssignment::project(
                         grant.principal,
                         assignment,

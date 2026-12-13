@@ -1,12 +1,27 @@
 use crate::collector_contract::{LocationKind, ProbeContextFactory, ScopedAssignment, Transport};
 use crate::crypto::Key;
-use crate::monitor::{JsonSpec, KeywordSpec};
+use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind};
 
 pub mod dns;
+pub mod grpc_keyword;
 pub mod http;
+pub mod kafka_producer;
+pub mod mongodb;
+pub mod mqtt;
+pub mod mysql;
 pub mod ping;
 pub mod port;
+pub mod postgres;
+pub mod proxy;
+pub mod rabbitmq;
+pub mod radius;
+pub mod redis;
+pub mod sip_options;
+pub mod smtp;
+pub mod snmp;
+pub mod sqlserver;
 pub mod tls;
+pub mod websocket_upgrade;
 
 pub use self::http::http;
 
@@ -17,6 +32,7 @@ pub struct ProbeCtx {
     /// Verified client used by the probe's redirect loop. Shares the default pool with `client`.
     pub no_redirect_client: reqwest::Client,
     pub key: Key,
+    location: LocationKind,
     unverified_client: reqwest::Client,
     certificates: tls::CertificateProbe,
 }
@@ -30,9 +46,14 @@ impl ProbeCtx {
             client: no_redirect_client.clone(),
             no_redirect_client,
             key,
+            location: LocationKind::Local,
             unverified_client: restricted_client(unverified.clone())?,
             certificates: tls::CertificateProbe::new(verified, unverified),
         })
+    }
+
+    pub(crate) fn location(&self) -> &LocationKind {
+        &self.location
     }
 
     /// Share the connection pools and key, with a fresh certificate cache for the task.
@@ -41,6 +62,7 @@ impl ProbeCtx {
             client: self.client.clone(),
             no_redirect_client: self.no_redirect_client.clone(),
             key: self.key.clone(),
+            location: self.location.clone(),
             unverified_client: self.unverified_client.clone(),
             certificates: self.certificates.for_monitor(),
         }
@@ -51,13 +73,15 @@ impl ProbeContextFactory for ProbeCtx {
     fn for_assignment(
         &self,
         _: ScopedAssignment,
-        _: &LocationKind,
+        location: &LocationKind,
         transport: Transport,
     ) -> crate::error::Result<Self> {
-        if transport != Transport::Direct {
+        if transport == Transport::Proxy && (matches!(location, LocationKind::Shared { .. }) || !proxy::available()) {
             return Err(crate::error::Error::Code("unsupported probe transport"));
         }
-        Ok(self.for_monitor())
+        let mut ctx = self.for_monitor();
+        ctx.location = location.clone();
+        Ok(ctx)
     }
 }
 
@@ -100,4 +124,236 @@ pub struct TlsInfo {
     pub fingerprint_sha256: String,
     pub issuer: String,
     pub subject: String,
+}
+
+/// Canonical wire names and the executable status of this build's phase 5 probes.
+pub(crate) fn phase5_probes() -> [(&'static str, bool); 14] {
+    [
+        ("snmp", cfg!(feature = "probe-snmp") && snmp::available()),
+        ("mysql", cfg!(feature = "probe-mysql") && mysql::available()),
+        ("postgres", cfg!(feature = "probe-postgres") && postgres::available()),
+        ("sqlserver", cfg!(feature = "probe-sqlserver") && sqlserver::available()),
+        ("mongodb", cfg!(feature = "probe-mongodb") && mongodb::available()),
+        ("redis", cfg!(feature = "probe-redis") && redis::available()),
+        ("smtp", smtp::available()),
+        (
+            "grpc-keyword",
+            cfg!(feature = "probe-grpc-keyword") && grpc_keyword::available(),
+        ),
+        ("mqtt", cfg!(feature = "probe-mqtt") && mqtt::available()),
+        ("rabbitmq", cfg!(feature = "probe-rabbitmq") && rabbitmq::available()),
+        (
+            "kafka-producer",
+            cfg!(feature = "probe-kafka-producer") && kafka_producer::available(),
+        ),
+        ("radius", radius::available()),
+        ("sip-options", sip_options::available()),
+        ("websocket-upgrade", websocket_upgrade::available()),
+    ]
+}
+
+pub(crate) fn validate_details(kind: &Kind) -> Result<(), Vec<FieldError>> {
+    match kind {
+        Kind::Http(spec) | Kind::Keyword(spec, _) | Kind::JsonQuery(spec, _) => {
+            spec.proxy.as_ref().map_or(Ok(()), proxy::validate)
+        }
+        Kind::Snmp(spec) => snmp::validate(spec),
+        Kind::Mysql(spec) => mysql::validate(spec),
+        Kind::Postgres(spec) => postgres::validate(spec),
+        Kind::SqlServer(spec) => sqlserver::validate(spec),
+        Kind::Mongodb(spec) => mongodb::validate(spec),
+        Kind::Redis(spec) => redis::validate(spec),
+        Kind::Smtp(spec) => smtp::validate(spec),
+        Kind::GrpcKeyword(spec) => grpc_keyword::validate(spec),
+        Kind::Mqtt(spec) => mqtt::validate(spec),
+        Kind::RabbitMq(spec) => rabbitmq::validate(spec),
+        Kind::KafkaProducer(spec) => kafka_producer::validate(spec),
+        Kind::Radius(spec) => radius::validate(spec),
+        Kind::SipOptions(spec) => sip_options::validate(spec),
+        Kind::WebSocketUpgrade(spec) => websocket_upgrade::validate(spec),
+        _ => Ok(()),
+    }
+}
+
+/// Safe failure classes for protocol drivers. Driver errors are never formatted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    ConnectionRefused,
+    ConnectionFailed,
+    ResolutionFailed,
+    AuthenticationFailed,
+    Tls,
+    UnexpectedReply,
+    ConditionMismatch,
+    Timeout,
+    InvalidConfiguration,
+    Unavailable,
+}
+
+impl Failure {
+    pub const ALL: [Self; 10] = [
+        Self::ConnectionRefused,
+        Self::ConnectionFailed,
+        Self::ResolutionFailed,
+        Self::AuthenticationFailed,
+        Self::Tls,
+        Self::UnexpectedReply,
+        Self::ConditionMismatch,
+        Self::Timeout,
+        Self::InvalidConfiguration,
+        Self::Unavailable,
+    ];
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::ConnectionRefused => "connection refused",
+            Self::ConnectionFailed => "connection failed",
+            Self::ResolutionFailed => "DNS resolution failed",
+            Self::AuthenticationFailed => "authentication failed",
+            Self::Tls => "TLS error",
+            Self::UnexpectedReply => "unexpected reply",
+            Self::ConditionMismatch => "condition mismatch",
+            Self::Timeout => "timeout",
+            Self::InvalidConfiguration => "invalid probe configuration",
+            Self::Unavailable => "probe unavailable at this location",
+        }
+    }
+
+    pub const fn test_code(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            _ => "failed",
+        }
+    }
+
+    pub fn from_io(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::ConnectionRefused => Self::ConnectionRefused,
+            std::io::ErrorKind::TimedOut => Self::Timeout,
+            _ => Self::ConnectionFailed,
+        }
+    }
+
+    pub fn result(self) -> ProbeResult {
+        ProbeResult {
+            verdict: Verdict::Down,
+            msg: self.message().into(),
+            ping_ms: None,
+            tls: None,
+        }
+    }
+}
+
+impl ProbeResult {
+    /// Allow only fixed protocol outcomes to cross into beats, test-now or the agent spool.
+    pub fn phase5_safe(mut self) -> Option<Self> {
+        if self.msg == Failure::Unavailable.message() {
+            return None;
+        }
+        if self.verdict == Verdict::Up {
+            self.msg = "ok".into();
+        } else if !Failure::ALL.iter().any(|failure| self.msg == failure.message()) {
+            self.msg = Failure::UnexpectedReply.message().into();
+        }
+        Some(self)
+    }
+}
+
+/// One monotonic budget for an attempt, including cleanup.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline {
+    start: tokio::time::Instant,
+    end: tokio::time::Instant,
+}
+
+impl Deadline {
+    pub fn new(timeout: std::time::Duration) -> Self {
+        let start = tokio::time::Instant::now();
+        Self {
+            start,
+            end: start + timeout,
+        }
+    }
+
+    pub fn remaining(self) -> std::time::Duration {
+        self.end.saturating_duration_since(tokio::time::Instant::now())
+    }
+
+    pub fn elapsed_ms(self) -> u32 {
+        u32::try_from(self.start.elapsed().as_millis()).unwrap_or(u32::MAX)
+    }
+
+    /// Use the returned cutoff for work that needs the original deadline for shutdown.
+    pub fn reserve_cleanup(self, cleanup: std::time::Duration) -> Result<Self, Failure> {
+        let end = self
+            .end
+            .checked_sub(cleanup)
+            .filter(|end| *end > tokio::time::Instant::now())
+            .ok_or(Failure::Timeout)?;
+        Ok(Self { end, ..self })
+    }
+
+    pub async fn run<T>(self, operation: impl std::future::Future<Output = T>) -> Result<T, Failure> {
+        // Tokio can accept a ready future even when its timer has expired.
+        if self.remaining().is_zero() {
+            return Err(Failure::Timeout);
+        }
+        let output = tokio::time::timeout_at(self.end, operation)
+            .await
+            .map_err(|_| Failure::Timeout)?;
+        if self.remaining().is_zero() {
+            return Err(Failure::Timeout);
+        }
+        Ok(output)
+    }
+
+    /// Bound a resolver or an injected lookup by the same budget as the probe.
+    pub async fn resolve_with<A>(
+        self,
+        lookup: impl std::future::Future<Output = std::io::Result<A>>,
+    ) -> Result<Vec<std::net::SocketAddr>, Failure>
+    where
+        A: IntoIterator<Item = std::net::SocketAddr>,
+    {
+        let addresses: Vec<_> = self
+            .run(lookup)
+            .await?
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::TimedOut => Failure::Timeout,
+                _ => Failure::ResolutionFailed,
+            })?
+            .into_iter()
+            .take(32)
+            .collect();
+        if addresses.is_empty() {
+            Err(Failure::ResolutionFailed)
+        } else {
+            Ok(addresses)
+        }
+    }
+
+    /// Resolve a target without extending the attempt budget. A literal IP needs no lookup.
+    pub async fn resolve(self, host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, Failure> {
+        use hickory_resolver::TokioResolver;
+        use std::{io, net::SocketAddr};
+        use tracing::instrument::WithSubscriber;
+
+        self.resolve_with(
+            async {
+                if let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse() {
+                    return Ok(vec![SocketAddr::new(ip, port)]);
+                }
+                let dns_error = |_| io::Error::from(io::ErrorKind::NotFound);
+                let mut builder = TokioResolver::builder_tokio().map_err(dns_error)?;
+                let options = builder.options_mut();
+                options.timeout = self.remaining();
+                options.attempts = 1;
+                let resolver = builder.build().map_err(dns_error)?;
+                let lookup = resolver.lookup_ip(host).await.map_err(dns_error)?;
+                Ok(lookup.iter().take(32).map(|ip| SocketAddr::new(ip, port)).collect())
+            }
+            .with_subscriber(tracing::Dispatch::none()),
+        )
+        .await
+    }
 }

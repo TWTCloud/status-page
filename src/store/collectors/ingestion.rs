@@ -5,7 +5,7 @@ use super::{
 };
 use crate::collector_contract::{
     eligibility, AckOutcome, AssignmentGeneration, BatchAck, BeatAck, BeatEnvelope, Capabilities, Diagnostic,
-    HeartbeatIngestion, ProtocolResult, ReceivedBatch, ReplayAck, ScopedAssignment, Transport,
+    HeartbeatIngestion, ProtocolResult, ReceivedBatch, ReplayAck, ScopedAssignment,
 };
 use crate::engine::{Beat, Notify, Status};
 use crate::error::{Context, Result};
@@ -123,8 +123,9 @@ fn ingest_beat(
     }
     let assignment = tx
         .query_row(
-            "SELECT m.org_id, m.assignment_generation, m.kind, m.resend_interval
+            "SELECT m.org_id, m.assignment_generation, m.kind, m.resend_interval, m.spec, c.capabilities_json
          FROM monitor m JOIN organization o ON o.id = m.org_id AND o.suspended_at IS NULL
+         LEFT JOIN collector_contact c ON c.collector_id = m.location_id
          WHERE m.id = ?1 AND m.location_id = ?2 AND m.active = 1",
             params![item.monitor_id, auth.location.id],
             |r| {
@@ -133,11 +134,13 @@ fn ingest_beat(
                     r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, u32>(3)?,
+                    r.get::<_, Vec<u8>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
                 ))
             },
         )
         .optional()?;
-    let Some((scope, generation, kind, resend)) = assignment else {
+    let Some((scope, generation, kind, resend, spec, capabilities)) = assignment else {
         return Ok(AckOutcome::Refused);
     };
     let assignment = ScopedAssignment {
@@ -146,8 +149,18 @@ fn ingest_beat(
         location_id: auth.location.id,
         generation: AssignmentGeneration::try_from(generation).or_code("invalid stored generation")?,
     };
+    let caps = capabilities
+        .as_deref()
+        .map_or_else(|| Ok(Capabilities::compiled()), serde_json::from_str)
+        .or_code("invalid stored collector capabilities")?;
     if !assignment.authorizes(auth.grant.principal, &auth.location, item.generation)
-        || eligibility(&auth.location.kind, &Capabilities::compiled(), &kind, Transport::Direct).is_err()
+        || eligibility(
+            &auth.location.kind,
+            &caps,
+            &kind,
+            super::super::monitors::transport_from_sealed(&spec),
+        )
+        .is_err()
     {
         return Ok(AckOutcome::Refused);
     }

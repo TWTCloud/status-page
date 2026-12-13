@@ -248,7 +248,7 @@ fn check_placement(
                 .ok_or_else(ApiProblem::unauthorized)?;
         }
     }
-    if let Some(code) = choice.check(monitor.kind.name())? {
+    if let Some(code) = choice.save_blocker(monitor.kind.name(), monitor.kind.transport())? {
         return Err(Error::Validation(vec![FieldError {
             field: "location_id",
             code,
@@ -277,7 +277,9 @@ fn saved_reply(
     let id = saved.id;
     let scope = actor.scope();
     append_audit(conn, actor, resource(saved.kind.name()), Some(id), action, now)?;
-    let body = configuration(saved, tags(conn, scope, id)?, child_ids(conn, scope, id)?);
+    let reason = placement(conn, scope, saved.location_id)?.check(saved.kind.name(), saved.kind.transport())?;
+    let mut body = configuration(saved, tags(conn, scope, id)?, child_ids(conn, scope, id)?);
+    body["unavailable_reason"] = json!(reason);
     Ok((Some(id), 1, MutationResponse::json(status, body)))
 }
 
@@ -338,6 +340,7 @@ pub(crate) fn test_is_local(conn: &Connection, scope: OrgScope, id: i64) -> Resu
 }
 
 pub(crate) fn test_candidate(tx: &Transaction<'_>, scope: OrgScope, key: &Key, id: i64) -> Result<Monitor> {
+    monitors::local_probe_eligibility(tx, scope, id)?;
     monitors::get_in(&scope, tx, key, id)
 }
 

@@ -37,8 +37,13 @@ const MAX_NAME_BYTES: usize = 48;
 const MAX_VERSION_BYTES: usize = 64;
 const PROXY_OPTION: &str = "proxy";
 const SHARED_PROBES: &[&str] = &["http", "keyword", "json-query", "dns", "port", "ping"];
-// Extend the compiled list when new Kind variants become executable.
-const COMPILED_PROBES: &[&str] = SHARED_PROBES;
+pub(crate) fn phase5_configuration(kind: &str, transport: Transport) -> bool {
+    transport == Transport::Proxy || crate::probe::phase5_probes().iter().any(|(name, _)| *name == kind)
+}
+
+fn known_probe(kind: &str) -> bool {
+    SHARED_PROBES.contains(&kind) || crate::probe::phase5_probes().iter().any(|(name, _)| *name == kind)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
@@ -215,9 +220,27 @@ impl Capabilities {
         // local server work and are never advertised as agent capabilities.
         Self {
             binary_version: env!("CARGO_PKG_VERSION").into(),
-            kinds: COMPILED_PROBES.iter().map(|name| KindName((*name).into())).collect(),
-            options: Vec::new(),
+            kinds: SHARED_PROBES
+                .iter()
+                .copied()
+                .chain(
+                    crate::probe::phase5_probes()
+                        .into_iter()
+                        .filter_map(|(name, available)| available.then_some(name)),
+                )
+                .map(|name| KindName(name.into()))
+                .collect(),
+            options: if crate::probe::proxy::available() {
+                vec![PROXY_OPTION.into()]
+            } else {
+                Vec::new()
+            },
         }
+    }
+
+    pub(crate) fn for_this_build() -> &'static Self {
+        static COMPILED: std::sync::LazyLock<Capabilities> = std::sync::LazyLock::new(Capabilities::compiled);
+        &COMPILED
     }
 
     pub fn supports_kind(&self, name: &str) -> bool {
@@ -263,10 +286,13 @@ pub fn eligibility(
     {
         return Err(UnavailableReason::LocationPolicy);
     }
-    if !COMPILED_PROBES.contains(&kind) || !capabilities.supports_kind(kind) {
+    if !known_probe(kind) || !capabilities.supports_kind(kind) {
         return Err(UnavailableReason::UnsupportedKind);
     }
-    if transport == Transport::Proxy && !capabilities.options.iter().any(|option| option == PROXY_OPTION) {
+    if transport == Transport::Proxy
+        && (!matches!(kind, "http" | "keyword" | "json-query")
+            || !capabilities.options.iter().any(|option| option == PROXY_OPTION))
+    {
         return Err(UnavailableReason::UnsupportedTransport);
     }
     Ok(())
@@ -585,7 +611,7 @@ impl<'de> Deserialize<'de> for ExecutionProbe {
             spec: Value,
         }
         let probe = TaggedProbe::deserialize(input)?;
-        if !COMPILED_PROBES.contains(&probe.name.as_str()) {
+        if !known_probe(probe.name.as_str()) {
             return Ok(Self::Unknown(probe.name));
         }
         let tagged = Value::Object(
@@ -631,7 +657,10 @@ impl ExecutionAssignment {
         eligibility(&location.kind, capabilities, kind_name, settings.transport)
             .map_err(ProjectionError::Unavailable)?;
         let kind = open_kind().map_err(ProjectionError::Configuration)?;
-        if kind.name() != kind_name || monitor::validate(&settings.monitor(location.id, kind.clone())).is_err() {
+        if kind.name() != kind_name
+            || kind.transport() != settings.transport
+            || monitor::validate(&settings.monitor(location.id, kind.clone())).is_err()
+        {
             return Err(ProjectionError::Configuration(Error::Code(
                 "invalid assigned monitor configuration",
             )));
@@ -658,7 +687,10 @@ impl ExecutionAssignment {
         )
         .map_err(|_| UnavailableReason::LocationPolicy)?;
         let kind = self.probe.kind().map_err(|_| UnavailableReason::UnsupportedKind)?;
-        eligibility(&location.kind, capabilities, kind.name(), self.settings.transport)?;
+        if kind.transport() != self.settings.transport {
+            return Err(UnavailableReason::InvalidConfiguration);
+        }
+        eligibility(&location.kind, capabilities, kind.name(), kind.transport())?;
         let monitor = self.settings.monitor(location.id, kind.clone());
         monitor::validate(&monitor).map_err(|_| UnavailableReason::InvalidConfiguration)?;
         Ok(monitor)
@@ -707,7 +739,10 @@ fn serialize_probe<S: Serializer>(probe: &&ExecutionProbe, output: S) -> std::re
     }
     match probe {
         ExecutionProbe::Known(kind) => WireKind::from(*kind.clone())
-            .map_http(|http| http.map_secrets(|_, secret| Ok(Plain(secret))))
+            .map_secrets(
+                |http| http.map_secrets(|_, secret| Ok(Plain(secret))),
+                |_, secret| Ok(Plain(secret)),
+            )
             .map_err(|_| serde::ser::Error::custom("invalid execution probe"))?
             .serialize(output),
         ExecutionProbe::Unknown(name) => json!({"type": name}).serialize(output),
@@ -1215,13 +1250,14 @@ pub mod schemas {
         json!({"type":"string", "maxLength":MAX_NAME_BYTES, "pattern":"^[a-z][a-z0-9-]*$"})
     }
 
-    fn http_spec() -> Value {
+    fn http_spec(secret: &Value) -> Value {
         let string = json!({"type":"string"});
         object(
             json!({
-                "url":{"type":"string", "format":"uri"}, "query":nullable(string.clone()), "method":string,
-                "headers":{"type":"object", "additionalProperties":string}, "body":nullable(string.clone()),
-                "basic_auth":nullable(object(json!({"username":string,"password":string}), &["username", "password"])),
+                "url":{"type":"string", "format":"uri"}, "query":nullable(secret.clone()), "method":string,
+                "headers":{"type":"object", "additionalProperties":secret}, "body":nullable(secret.clone()),
+                "basic_auth":nullable(object(json!({"username":secret,"password":secret}), &["username", "password"])),
+                "proxy":nullable(crate::monitor::phase5::schema::proxy(secret)),
                 "accepted_status_codes":array(string), "max_redirects":integer(0, 255), "ignore_tls":{"type":"boolean"}
             }),
             &["url"],
@@ -1229,6 +1265,44 @@ pub mod schemas {
     }
 
     fn probe() -> Value {
+        let mut alternatives = probe_alternatives(&json!({"type":"string"}));
+        let known: Vec<_> = SHARED_PROBES
+            .iter()
+            .copied()
+            .chain(crate::probe::phase5_probes().into_iter().map(|(name, _)| name))
+            .collect();
+        alternatives.push(object(
+            json!({
+                "type":{"allOf":[kind_name(), {"not":{"enum":known}}]}, "spec":{}
+            }),
+            &["type"],
+        ));
+        json!({"oneOf": alternatives, "description":"Unknown probe names are retained as unavailable and their spec is discarded."})
+    }
+
+    pub(crate) fn admin_probe() -> Value {
+        let secret = json!({"oneOf":[{"type":"string", "writeOnly":true}, secret_marker()],
+            "description":"Omit or use null to clear optional credentials. Use a string to replace or a set marker to retain at the same target."});
+        admin_probe_with_secret(&secret)
+    }
+
+    pub(crate) fn admin_probe_view() -> Value {
+        admin_probe_with_secret(&secret_marker())
+    }
+
+    fn secret_marker() -> Value {
+        object(json!({"set":{"const":true}}), &["set"])
+    }
+
+    fn admin_probe_with_secret(secret: &Value) -> Value {
+        let mut alternatives = probe_alternatives(secret);
+        for name in ["push", "group"] {
+            alternatives.push(object(json!({"type":{"const":name}}), &["type"]));
+        }
+        json!({"oneOf":alternatives})
+    }
+
+    fn probe_alternatives(secret: &Value) -> Vec<Value> {
         let string = json!({"type":"string"});
         let keyword = object(json!({"keyword":string, "inverted":{"type":"boolean"}}), &["keyword"]);
         let query = object(
@@ -1242,14 +1316,14 @@ pub mod schemas {
             &["operator", "value"],
         );
         let specs = [
-            ("http", http_spec()),
+            ("http", http_spec(secret)),
             (
                 "keyword",
-                object(json!({"http":http_spec(), "check":keyword}), &["http", "check"]),
+                object(json!({"http":http_spec(secret), "check":keyword}), &["http", "check"]),
             ),
             (
                 "json-query",
-                object(json!({"http":http_spec(), "check":query}), &["http", "check"]),
+                object(json!({"http":http_spec(secret), "check":query}), &["http", "check"]),
             ),
             (
                 "dns",
@@ -1273,17 +1347,11 @@ pub mod schemas {
                 object(json!({"host":string, "packet_count":integer(1, 255)}), &["host"]),
             ),
         ];
-        let mut alternatives: Vec<_> = specs
+        specs
             .into_iter()
+            .chain(crate::monitor::phase5::schema::specs(secret))
             .map(|(name, spec)| object(json!({"type":{"const":name}, "spec":spec}), &["type", "spec"]))
-            .collect();
-        alternatives.push(object(
-            json!({
-            "type":{"allOf":[kind_name(), {"not":{"enum":COMPILED_PROBES}}]}, "spec":{}
-            }),
-            &["type"],
-        ));
-        json!({"oneOf": alternatives, "description":"Unknown probe names are retained as unavailable and their spec is discarded."})
+            .collect()
     }
 
     fn maintenance() -> Value {

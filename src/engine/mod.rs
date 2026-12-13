@@ -203,7 +203,7 @@ impl<S: Sink> Registry<S> {
     }
 
     async fn replace(&self, monitor: Monitor, force: bool) -> Result<()> {
-        self.check_local(&monitor, Transport::Direct)?;
+        self.check_local(&monitor, monitor.kind.transport())?;
         let mut tasks = self.tasks.lock().await;
         self.replace_task(&mut tasks, monitor, None, Vec::new(), force).await
     }
@@ -215,17 +215,21 @@ impl<S: Sink> Registry<S> {
         if monitor.location_id != local.id {
             return Err(Error::NotFound);
         }
+        if transport != monitor.kind.transport() {
+            return Err(Error::Code("invalid assigned transport"));
+        }
         eligibility(&local.kind, &Capabilities::compiled(), monitor.kind.name(), transport)
             .map_err(|_| Error::Code("probe unavailable at built-in location"))?;
         Ok(local)
     }
 
     pub(crate) fn test_probe_context(&self, monitor: &Monitor) -> Result<ProbeCtx> {
-        let location = self.check_local(monitor, Transport::Direct)?;
+        let transport = monitor.kind.transport();
+        let location = self.check_local(monitor, transport)?;
         self.contexts.for_assignment(
             scoped_assignment(monitor, AssignmentGeneration::INITIAL),
             &location.kind,
-            Transport::Direct,
+            transport,
         )
     }
 
@@ -270,7 +274,7 @@ impl<S: Sink> Registry<S> {
             .map(|settings| scoped_assignment(&monitor, settings.generation));
         let transport = assignment
             .as_ref()
-            .map_or(Transport::Direct, |settings| settings.transport);
+            .map_or_else(|| monitor.kind.transport(), |settings| settings.transport);
         let mut preflight = None;
         let (sink, ctx): (Arc<dyn Sink>, Option<ProbeCtx>) = match &self.placement {
             Placement::Server { sink, local, results } if !matches!(monitor.kind, Kind::Push | Kind::Group) => {
@@ -557,24 +561,68 @@ async fn scheduled_check(
             return Err(Error::NotFound);
         }
     }
-    Ok(Some(check(monitor, ctx).await))
+    check(monitor, ctx).await.map(Some)
 }
 
-pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> ProbeResult {
+pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResult> {
+    let transport = monitor.kind.transport();
+    eligibility(
+        ctx.location(),
+        Capabilities::for_this_build(),
+        monitor.kind.name(),
+        transport,
+    )
+    .map_err(|_| Error::Code("assigned probe unavailable"))?;
     let timeout = Duration::from_secs(u64::from(monitor.timing.timeout));
-    match &monitor.kind {
-        Kind::Http(spec) => probe::http(spec, HttpCheck::Status, timeout, ctx).await,
-        Kind::Keyword(spec, keyword) => probe::http(spec, HttpCheck::Keyword(keyword), timeout, ctx).await,
-        Kind::JsonQuery(spec, query) => probe::http(spec, HttpCheck::Json(query), timeout, ctx).await,
+    let result = match &monitor.kind {
+        Kind::Http(spec) => check_http(spec, HttpCheck::Status, timeout, ctx).await,
+        Kind::Keyword(spec, keyword) => check_http(spec, HttpCheck::Keyword(keyword), timeout, ctx).await,
+        Kind::JsonQuery(spec, query) => check_http(spec, HttpCheck::Json(query), timeout, ctx).await,
         Kind::Dns(spec) => probe::dns::dns(spec, timeout).await,
         Kind::Port(spec) => probe::port::port(spec, timeout).await,
         Kind::Ping(spec) => probe::ping::ping(spec, timeout).await,
-        Kind::Push | Kind::Group => ProbeResult {
-            verdict: probe::Verdict::Down,
-            msg: "Monitor has no active probe".into(),
-            ping_ms: None,
-            tls: None,
-        },
+        Kind::Snmp(spec) => probe::snmp::check(spec, timeout, ctx).await,
+        Kind::Mysql(spec) => probe::mysql::check(spec, timeout, ctx).await,
+        Kind::Postgres(spec) => probe::postgres::check(spec, timeout, ctx).await,
+        Kind::SqlServer(spec) => probe::sqlserver::check(spec, timeout, ctx).await,
+        Kind::Mongodb(spec) => probe::mongodb::check(spec, timeout, ctx).await,
+        Kind::Redis(spec) => probe::redis::check(spec, timeout, ctx).await,
+        Kind::Smtp(spec) => probe::smtp::check(spec, timeout, ctx).await,
+        Kind::GrpcKeyword(spec) => probe::grpc_keyword::check(spec, timeout, ctx).await,
+        Kind::Mqtt(spec) => probe::mqtt::check(spec, timeout, ctx).await,
+        Kind::RabbitMq(spec) => probe::rabbitmq::check(spec, timeout, ctx).await,
+        Kind::KafkaProducer(spec) => probe::kafka_producer::check(spec, timeout, ctx).await,
+        Kind::Radius(spec) => probe::radius::check(spec, timeout, ctx).await,
+        Kind::SipOptions(spec) => probe::sip_options::check(spec, timeout, ctx).await,
+        Kind::WebSocketUpgrade(spec) => probe::websocket_upgrade::check(spec, timeout, ctx).await,
+        Kind::Push | Kind::Group => return Err(Error::Code("monitor has no active probe")),
+    };
+    if crate::collector_contract::phase5_configuration(monitor.kind.name(), transport) {
+        result.phase5_safe().ok_or(Error::Code("assigned probe unavailable"))
+    } else {
+        Ok(result)
+    }
+}
+
+async fn check_http(
+    spec: &crate::monitor::HttpSpec,
+    extra: HttpCheck<'_>,
+    timeout: Duration,
+    ctx: &ProbeCtx,
+) -> ProbeResult {
+    if let Some(proxy) = &spec.proxy {
+        probe::proxy::check(
+            probe::proxy::CheckSpec {
+                http: spec,
+                proxy,
+                extra,
+            },
+            timeout,
+            ctx,
+        )
+        .await
+    } else {
+        probe::http(spec, extra, timeout, ctx).await
     }
 }
 

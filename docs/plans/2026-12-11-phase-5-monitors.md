@@ -235,18 +235,18 @@ in the probe, never return the row. For all drivers require accounts with
 only the specific rights exercised by the probe. Reject unsupported raw
 query imports with a field error that points to the parameterised read shape.
 
-- [ ] **Step 1: failing tests:** `phase5_secrets_are_sealed_and_write_only`,
+- [x] **Step 1: failing tests:** `phase5_secrets_are_sealed_and_write_only`,
   `foreign_config_is_404`, `shared_rejection_precedes_resolution`,
   `phase5_deadline_includes_resolution`, `driver_diagnostics_are_redacted`,
   `test_now_and_beat_use_safe_messages`, `old_monitor_has_no_proxy`,
   `disabled_kind_roundtrips_but_cannot_run`, `collector_without_feature_is_unavailable`.
-- [ ] **Step 2:** confirm failures and type-check the feature combinations used by CI.
-- [ ] **Step 3:** wire model, form descriptors, sealed fields, validation,
+- [x] **Step 2:** confirm failures and type-check the feature combinations used by CI.
+- [x] **Step 3:** wire model, form descriptors, sealed fields, validation,
   dispatcher and capability checks. Leave probe bodies to the assigned owners.
-- [ ] **Step 4:** pass common tests and check existing phase 1 kinds on the
+- [x] **Step 4:** pass common tests and check existing phase 1 kinds on the
   normal paths. Build the minimal image and verify the locked binary build
   with Rust 1.95.
-- [ ] **Step 5:** commit and open pull request G1.
+- [x] **Step 5:** commit and open pull request G1.
 
 ### Task 5.2: SNMP
 

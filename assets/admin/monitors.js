@@ -114,9 +114,15 @@
   function updatePlacement(select) {
     const option = select.selectedOptions[0];
     const form = select.form;
-    const reason = option?.dataset.locationReason;
+    const proxy = Boolean(form.querySelector("[data-proxy-scheme]")?.value);
+    const proxyFields = form.querySelector("[data-proxy-fields]");
+    if (proxyFields) {
+      proxyFields.hidden = !proxy;
+      proxyFields.disabled = !proxy;
+    }
+    const reason = proxy ? option?.dataset.proxyReason : option?.dataset.locationReason;
     form.querySelector("[data-location-reason-output]").textContent = reason || "";
-    form.querySelector("[data-save-monitor]").disabled = Boolean(reason);
+    form.querySelector("[data-save-monitor]").disabled = Boolean(option?.hasAttribute(proxy ? "data-proxy-blocked" : "data-location-blocked"));
 
     const remote = !option?.hasAttribute("data-local") || form.hasAttribute("data-remote-source");
     for (const control of form.querySelectorAll("[data-local-test]")) control.hidden = remote;
@@ -133,6 +139,7 @@
       if (button && control.form.requestSubmit) control.form.requestSubmit(button);
     }
     if (control.matches("[data-location]")) updatePlacement(control);
+    if (control.matches("[data-proxy-scheme]")) updatePlacement(control.form.querySelector("[data-location]"));
     if (control.matches(".monitor-select")) {
       updateBulk(control.closest("[data-monitor-dashboard]"));
       refresh();

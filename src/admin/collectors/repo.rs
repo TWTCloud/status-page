@@ -28,13 +28,13 @@ impl Placement {
         matches!(self.location.kind, LocationKind::Local)
     }
 
-    pub fn check(&self, kind: &str) -> Result<Option<&'static str>> {
+    pub fn check(&self, kind: &str, transport: Transport) -> Result<Option<&'static str>> {
         // Before first contact, assignments can be prepared for baseline probes.
         let caps: Capabilities = self.capabilities.as_ref().map_or_else(
             || Ok(Capabilities::compiled()),
             |json| serde_json::from_str(json).or_code("invalid stored collector capabilities"),
         )?;
-        let reason = match eligibility(&self.location.kind, &caps, kind, Transport::Direct) {
+        let reason = match eligibility(&self.location.kind, &caps, kind, transport) {
             Err(UnavailableReason::LocalOnly) => Some("location_local_only"),
             Err(UnavailableReason::LocationPolicy) => Some("location_policy"),
             Err(UnavailableReason::UnsupportedKind) => Some("location_unsupported_kind"),
@@ -43,6 +43,16 @@ impl Placement {
             Ok(()) if self.suspended => Some("location_suspended"),
             Ok(()) => None,
         };
+        Ok(reason)
+    }
+
+    pub(crate) fn save_blocker(&self, kind: &str, transport: Transport) -> Result<Option<&'static str>> {
+        let reason = self.check(kind, transport)?;
+        if crate::collector_contract::phase5_configuration(kind, transport) && matches!(reason,
+            Some("location_unsupported_kind" | "location_unsupported_transport")) {
+            // Trusted locations can retain a valid config awaiting support.
+            return Ok(None);
+        }
         Ok(reason)
     }
 

@@ -20,7 +20,7 @@
 <label class="check"><input type="checkbox" name="{{ field }}"{% if draft.checked(field) %} checked{% endif %}> <span>{{ self.field_name(field) }}</span></label>
 {% endmacro %}
 {% macro location_option(location) %}
-<option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %}>{{ location.label }}</option>
+<option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %} data-proxy-reason="{{ location.proxy_reason }}"{% if location.blocked %} data-location-blocked{% endif %}{% if location.proxy_blocked %} data-proxy-blocked{% endif %}>{{ location.label }}</option>
 {% endmacro %}
 {% block content %}
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
@@ -110,6 +110,34 @@
             {% endif %}
           </div>
         </fieldset>
+        <fieldset class="stack">
+          <legend>{{ shell.page.text("monitors.phase5.proxy") }}</legend>
+          <div class="form-grid">
+            <div class="field"><label for="proxy-scheme">{{ self.field_name("proxy_scheme") }}</label>
+              <select id="proxy-scheme" name="proxy_scheme" data-proxy-scheme{{ invalid("proxy_scheme") }}>
+              {% for scheme in ["", "http", "https", "socks4", "socks4a", "socks5", "socks5h"] %}
+                <option value="{{ scheme }}"{% if draft.value("proxy_scheme") == *scheme %} selected{% endif %}>{{ self.choice_name(scheme) }}</option>
+              {% endfor %}
+              </select>{{ error("proxy_scheme") }}
+            </div>
+          </div>
+          <fieldset class="form-grid" data-proxy-fields>
+            <legend class="sr-only">{{ shell.page.text("monitors.phase5.proxy") }}</legend>
+            {{ entry("proxy-host", "proxy_host", "text", "example.com") }}
+            {{ entry("proxy-port", "proxy_port", "number", "") }}
+            <div class="field"><label for="proxy-user">{{ self.field_name("proxy_username") }}</label>
+              <input id="proxy-user" name="proxy_username" type="password" autocomplete="off"{{ invalid("proxy_auth") }}>{{ error("proxy_auth") }}
+            </div>
+            <div class="field"><label for="proxy-password">{{ self.field_name("proxy_password") }}</label>
+              <input id="proxy-password" name="proxy_password" type="password" autocomplete="new-password">
+            </div>
+            {% if draft.proxy_credentials_set %}
+              <p class="small muted full">{{ shell.page.text("monitors.phase5.secret_present") }}</p>
+              <label class="check full"><input type="checkbox" name="clear_proxy_auth"> <span>{{ shell.page.text("monitors.clear_credentials") }}</span></label>
+            {% endif %}
+            <p class="small muted full">{{ shell.page.text("monitors.phase5.proxy_warning") }}</p>
+          </fieldset>
+        </fieldset>
         {% endif %}
         {% if variant == "keyword" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.keyword_check") }}</legend><div class="form-grid">
@@ -127,6 +155,41 @@
           </div>
           {{ entry("json-expected", "expected", "text", "true") }}
         </div></fieldset>
+        {% endif %}
+        {% if !phase_fields.is_empty() %}
+        <div class="form-grid">
+          {% for field in phase_fields %}
+            {% if field.control == "flag" %}
+              {{ flag(field.name) }}
+            {% else %}
+              <div class="field{% if field.control.ends_with("textarea") || field.control == "json" %} full{% endif %}">
+                <label for="phase-field-{{ field.name }}">{{ self.field_name(field.name) }}</label>
+                {% if field.control == "select" %}
+                  <select id="phase-field-{{ field.name }}" name="{{ field.name }}"{{ invalid(field.name) }}>
+                    {% for option in field.options %}
+                      <option value="{{ option }}"{% if draft.value(field.name) == *option %} selected{% endif %}>{{ self.choice_name(option) }}</option>
+                    {% endfor %}
+                  </select>
+                {% else if field.control == "secret_textarea" %}
+                  <textarea id="phase-field-{{ field.name }}" name="{{ field.name }}" autocomplete="off"{{ invalid(field.name) }}></textarea>
+                {% else if field.secret() %}
+                  <input id="phase-field-{{ field.name }}" name="{{ field.name }}" type="password" autocomplete="new-password"{{ invalid(field.name) }}>
+                {% else if field.control == "textarea" || field.control == "json" %}
+                  <textarea id="phase-field-{{ field.name }}" name="{{ field.name }}"{{ invalid(field.name) }}>{{ draft.value(field.name) }}</textarea>
+                {% else %}
+                  <input id="phase-field-{{ field.name }}" name="{{ field.name }}" type="{{ field.control }}" value="{{ draft.value(field.name) }}"{{ invalid(field.name) }}>
+                {% endif %}
+                {{ error(field.name) }}
+                {% if field.secret() && draft.checked(field.name) %}
+                  <small>{{ shell.page.text("monitors.phase5.secret_present") }}</small>
+                  <label class="check"><input type="checkbox" name="clear_{{ field.name }}"> <span>{{ shell.page.text("monitors.phase5.clear_secret") }}</span></label>
+                {% endif %}
+              </div>
+            {% endif %}
+          {% endfor %}
+        </div>
+        {% if variant == "snmp" %}<p class="small muted">{{ shell.page.text("monitors.phase5.snmp_warning") }}</p>{% endif %}
+        {% if variant == "radius" %}<p class="small muted">{{ shell.page.text("monitors.phase5.radius_warning") }}</p>{% endif %}
         {% endif %}
         {% if variant == "dns" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.dns_check") }}</legend><div class="form-grid">
@@ -214,7 +277,7 @@
     {% if variant != "group" && variant != "push" %}
       {% if test.is_some() %}
       <button class="btn" type="submit" form="monitor-test-form" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
-      {% else if !remote_source %}
+      {% else if !remote_source && location_reason.is_empty() %}
       <button class="btn" type="button" disabled aria-describedby="test-first-save" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
       <span id="test-first-save" class="small muted" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.save_to_test") }}</span>
       {% endif %}

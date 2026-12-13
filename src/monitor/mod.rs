@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
 use url::{Host, Url};
 
+pub mod phase5;
+pub use phase5::*;
 pub mod repo;
 pub(crate) mod wire;
 
@@ -61,9 +63,33 @@ pub enum Kind {
     Ping(PingSpec),
     Push,
     Group,
+    Snmp(SnmpSpec),
+    Mysql(MysqlSpec),
+    Postgres(PostgresSpec),
+    SqlServer(SqlServerSpec),
+    Mongodb(MongodbSpec),
+    Redis(RedisSpec),
+    Smtp(SmtpSpec),
+    GrpcKeyword(GrpcKeywordSpec),
+    Mqtt(MqttSpec),
+    RabbitMq(RabbitMqSpec),
+    KafkaProducer(KafkaProducerSpec),
+    Radius(RadiusSpec),
+    SipOptions(SipOptionsSpec),
+    WebSocketUpgrade(WebSocketUpgradeSpec),
 }
 
 impl Kind {
+    pub fn transport(&self) -> crate::collector_contract::Transport {
+        use crate::collector_contract::Transport;
+        match self {
+            Self::Http(spec) | Self::Keyword(spec, _) | Self::JsonQuery(spec, _) if spec.proxy.is_some() => {
+                Transport::Proxy
+            }
+            _ => Transport::Direct,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Http(_) => "http",
@@ -74,6 +100,20 @@ impl Kind {
             Self::Ping(_) => "ping",
             Self::Push => "push",
             Self::Group => "group",
+            Self::Snmp(_) => "snmp",
+            Self::Mysql(_) => "mysql",
+            Self::Postgres(_) => "postgres",
+            Self::SqlServer(_) => "sqlserver",
+            Self::Mongodb(_) => "mongodb",
+            Self::Redis(_) => "redis",
+            Self::Smtp(_) => "smtp",
+            Self::GrpcKeyword(_) => "grpc-keyword",
+            Self::Mqtt(_) => "mqtt",
+            Self::RabbitMq(_) => "rabbitmq",
+            Self::KafkaProducer(_) => "kafka-producer",
+            Self::Radius(_) => "radius",
+            Self::SipOptions(_) => "sip-options",
+            Self::WebSocketUpgrade(_) => "websocket-upgrade",
         }
     }
 }
@@ -99,6 +139,8 @@ pub struct HttpSpec<S = Secret> {
     pub max_redirects: u8,
     #[serde(default)]
     pub ignore_tls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySpec<S>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +176,7 @@ impl HttpSpec {
             accepted_status_codes: http_codes(),
             max_redirects: http_redirects(),
             ignore_tls: false,
+            proxy: None,
         }
     }
 
@@ -310,6 +353,10 @@ pub fn validate(m: &Monitor) -> Result<(), Vec<FieldError>> {
             check(ping.packet_count != 0, "packet_count");
         }
         Kind::Push | Kind::Group => {}
+        kind => phase5::validate(kind, &mut check),
+    }
+    if errors.is_empty() {
+        crate::probe::validate_details(&m.kind)?;
     }
     if errors.is_empty() {
         Ok(())
@@ -332,6 +379,9 @@ fn valid_host(host: &str) -> bool {
 }
 
 fn validate_http(spec: &HttpSpec, check: &mut impl FnMut(bool, &'static str)) {
+    if let Some(proxy) = &spec.proxy {
+        phase5::validate_proxy(proxy, check);
+    }
     check(valid_web_url(&spec.url) && spec.url.query().is_none(), "url");
     check(Method::from_bytes(spec.method.as_bytes()).is_ok(), "method");
     let mut header_names = HashSet::new();

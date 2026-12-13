@@ -124,11 +124,21 @@ impl MonitorRuntime for Monitors {
                         ping_ms: None,
                     });
                 }
-                let result = engine::check(&monitor, &probes).await;
+                let result = engine::check(&monitor, &probes).await?;
                 let up = result.verdict == Verdict::Up;
                 Ok(TestProbe {
                     up,
-                    code: if up { "ok" } else { "failed" },
+                    code: if up {
+                        "ok"
+                    } else if crate::collector_contract::phase5_configuration(
+                        monitor.kind.name(),
+                        monitor.kind.transport(),
+                    ) && result.msg == crate::probe::Failure::Timeout.message()
+                    {
+                        crate::probe::Failure::Timeout.test_code()
+                    } else {
+                        "failed"
+                    },
                     ping_ms: result.ping_ms,
                 })
             })

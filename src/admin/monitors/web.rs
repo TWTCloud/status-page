@@ -1,12 +1,14 @@
 #[path = "form.rs"]
 mod form;
+#[path = "phase5_form.rs"]
+mod phase5_form;
 
 use super::model::{clone_configuration, parse_kind, Filters, Health, MonitorType, Period};
 use super::{
     active_command, command, events, query, run_test, AdminState, ApiProblem, ListQuery, MonitorId, OrgRequest, Permission,
     StatsQuery,
 };
-use crate::collector_contract::LocationKind;
+use crate::collector_contract::{LocationKind, Transport};
 use crate::error::Error;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
@@ -303,8 +305,9 @@ impl ProbeView {
         let monitor = detail.monitor;
         let remote = !detail.placement.is_local();
         let kind = monitor.kind.name();
+        let reason = detail.placement.check(kind, monitor.kind.transport())?;
         let latest = detail.recent.first();
-        let health = if monitor.active { latest.map_or(Health::Unknown, |row| row.status) } else { Health::Paused };
+        let health = if monitor.active && reason.is_some() { Health::Unknown } else if monitor.active { latest.map_or(Health::Unknown, |row| row.status) } else { Health::Paused };
         let last = latest.map(|beat| ws.time(beat.time));
         let beat = |beat: &repo::BeatView| BeatView {
             class: beat.status.class(),
@@ -331,7 +334,7 @@ impl ProbeView {
                 let count = ws.locale.format_count(detail.children.len() as u64);
                 (format!("{count} {}", ws.text("monitors.children")), false)
             }
-            crate::monitor::Kind::Push => (String::new(), false),
+            _ => (String::new(), false),
         };
         let view = Self {
             name: monitor.name,
@@ -340,11 +343,11 @@ impl ProbeView {
             placement: detail.placement.label(ws.locale).into(),
             remote,
             kind: ws.label("type", kind),
-            status: ws.label("status", health.code()),
+            status: reason.map_or_else(|| ws.label("status", health.code()), |code| ws.label("placement", code)),
             class: health.class(),
             href,
             active: monitor.active,
-            testable: !remote && !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group),
+            testable: !remote && reason.is_none() && !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group),
             last,
             recent: detail.recent.iter().rev().map(beat).collect(),
             events: detail.events.iter().map(beat).collect(),
@@ -611,6 +614,9 @@ struct LocationChoice {
     local: bool,
     selected: bool,
     reason: String,
+    proxy_reason: String,
+    blocked: bool,
+    proxy_blocked: bool,
 }
 
 #[derive(Template)]
@@ -625,6 +631,7 @@ struct EditForm<'a> {
     collectors: &'a str,
     locations: Vec<LocationChoice>,
     location_reason: String,
+    phase_fields: Vec<phase5_form::Field>,
     title: &'a str,
     submit: &'a str,
     type_focus: bool,
@@ -651,6 +658,17 @@ impl EditForm<'_> {
 
     fn field_name(&self, field: &str) -> String {
         self.shell.page.text(&format!("monitors.field.{field}")).to_owned()
+    }
+
+    fn choice_name(&self, value: &str) -> String {
+        if value.is_empty() {
+            self.shell.page.text("monitors.phase5.none").into()
+        } else if matches!(value, "plain" | "verified" | "starttls" | "implicit_tls" | "equals" | "contains"
+            | "lt" | "le" | "gt" | "ge" | "descriptor_set" | "proto_files") {
+            self.shell.page.text(&format!("monitors.phase5.choice.{value}")).into()
+        } else {
+            value.into()
+        }
     }
 
     fn focus(&self, field: &str) -> bool {
@@ -734,7 +752,7 @@ fn render_form(
     let http = matches!(draft.kind, MonitorType::Http | MonitorType::Keyword | MonitorType::JsonQuery);
     let is_new = !matches!(mode, FormMode::Edit(_));
     let remote_source = !is_new && draft.source_location.is_some_and(|id| id != options.local);
-    let test = match mode {
+    let mut test = match mode {
         FormMode::Edit(id) if draft.source_testable && !remote_source && !matches!(draft.kind, MonitorType::Push | MonitorType::Group) => {
             Some(format!("{}/test", ws.path(id)))
         }
@@ -749,13 +767,22 @@ fn render_form(
             LocationKind::Private { .. } => "private",
         };
         let local = choice.is_local();
-        let reason = choice.check(variant)?.map_or_else(String::new, |code| ws.label("placement", code));
+        let reason = choice.check(variant, Transport::Direct)?.map_or_else(String::new, |code| ws.label("placement", code));
+        let proxy_reason = if http { choice.check(variant, Transport::Proxy)?.map_or_else(String::new, |code| ws.label("placement", code)) } else { String::new() };
+        let blocked = choice.save_blocker(variant, Transport::Direct)?.is_some();
+        let proxy_blocked = http && choice.save_blocker(variant, Transport::Proxy)?.is_some();
         Ok::<_, ApiProblem>(LocationChoice {
             group, id: choice.location.id, label: choice.label(ws.locale).into(), local,
-            selected: choice.location.id == selected, reason,
+            selected: choice.location.id == selected, reason, proxy_reason, blocked, proxy_blocked,
         })
     }).collect::<Result<Vec<_>, _>>()?;
-    let location_reason = locations.iter().find(|choice| choice.selected).map_or_else(String::new, |c| c.reason.clone());
+    let using_proxy = http && !draft.value("proxy_scheme").is_empty();
+    let location_reason = locations.iter().find(|choice| choice.selected).map_or_else(String::new,
+        |choice| if using_proxy { choice.proxy_reason.clone() } else { choice.reason.clone() });
+    if !location_reason.is_empty() {
+        test = None;
+    }
+    let phase_fields = phase5_form::fields(draft.kind);
     let id = mode.id();
     let parents = options.monitors.iter().filter(|choice| Some(choice.id) != id && choice.group).map(|choice| {
         ChoiceView { value: choice.id, label: choice.label.clone(), checked: draft.value("parent") == choice.id.to_string() }
@@ -780,11 +807,11 @@ fn render_form(
         shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &breadcrumbs),
         base: &ws.base,
         action: mode.path(ws),
-        test, remote, remote_source, collectors: &ws.collectors, locations, location_reason,
+        test, remote, remote_source, collectors: &ws.collectors, locations, location_reason, phase_fields,
         title,
         submit: if is_new { ws.text("monitors.create") } else { ws.text("monitors.save") },
         type_focus, kinds: kinds(ws), parents, children, channels, draft, errors, variant, http,
-        tls: http || variant == "port", push_path,
+        tls: http || matches!(variant, "port" | "smtp" | "grpc-keyword" | "mqtt" | "rabbitmq" | "sip-options" | "websocket-upgrade"), push_path,
     }, status)
 }
 
@@ -924,6 +951,9 @@ async fn test_now(
         }
         Err(problem) if problem.status() == StatusCode::TOO_MANY_REQUESTS => {
             (problem.status(), ws.text("monitors.test.rate_limited").to_owned())
+        }
+        Err(problem) if problem.code() == "location_probe_unavailable" => {
+            (problem.status(), ws.text("monitors.test.unsupported").to_owned())
         }
         Err(problem) if problem.code() == "remote_test_unavailable" => {
             (problem.status(), ws.text("monitors.test.remote").to_owned())

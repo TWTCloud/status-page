@@ -2,7 +2,7 @@ use crate::clock::DAY;
 use crate::crypto::Secret;
 use crate::engine::stats::{Bucket, Stats};
 use crate::error::{invalid, Error, Result};
-use crate::monitor::wire::{HttpField, WireKind};
+use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::OrgScope;
 use serde::{Deserialize, Serialize};
@@ -19,10 +19,38 @@ pub(crate) enum MonitorType {
     Ping,
     Push,
     Group,
+    #[serde(rename = "snmp")]
+    Snmp,
+    #[serde(rename = "mysql")]
+    Mysql,
+    #[serde(rename = "postgres")]
+    Postgres,
+    #[serde(rename = "sqlserver")]
+    SqlServer,
+    #[serde(rename = "mongodb")]
+    Mongodb,
+    #[serde(rename = "redis")]
+    Redis,
+    #[serde(rename = "smtp")]
+    Smtp,
+    #[serde(rename = "grpc-keyword")]
+    GrpcKeyword,
+    #[serde(rename = "mqtt")]
+    Mqtt,
+    #[serde(rename = "rabbitmq")]
+    RabbitMq,
+    #[serde(rename = "kafka-producer")]
+    KafkaProducer,
+    #[serde(rename = "radius")]
+    Radius,
+    #[serde(rename = "sip-options")]
+    SipOptions,
+    #[serde(rename = "websocket-upgrade")]
+    WebSocketUpgrade,
 }
 
 impl MonitorType {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Http,
         Self::Keyword,
         Self::JsonQuery,
@@ -31,6 +59,20 @@ impl MonitorType {
         Self::Ping,
         Self::Push,
         Self::Group,
+        Self::Snmp,
+        Self::Mysql,
+        Self::Postgres,
+        Self::SqlServer,
+        Self::Mongodb,
+        Self::Redis,
+        Self::Smtp,
+        Self::GrpcKeyword,
+        Self::Mqtt,
+        Self::RabbitMq,
+        Self::KafkaProducer,
+        Self::Radius,
+        Self::SipOptions,
+        Self::WebSocketUpgrade,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -43,6 +85,20 @@ impl MonitorType {
             Self::Ping => "ping",
             Self::Push => "push",
             Self::Group => "group",
+            Self::Snmp => "snmp",
+            Self::Mysql => "mysql",
+            Self::Postgres => "postgres",
+            Self::SqlServer => "sqlserver",
+            Self::Mongodb => "mongodb",
+            Self::Redis => "redis",
+            Self::Smtp => "smtp",
+            Self::GrpcKeyword => "grpc-keyword",
+            Self::Mqtt => "mqtt",
+            Self::RabbitMq => "rabbitmq",
+            Self::KafkaProducer => "kafka-producer",
+            Self::Radius => "radius",
+            Self::SipOptions => "sip-options",
+            Self::WebSocketUpgrade => "websocket-upgrade",
         }
     }
 
@@ -193,20 +249,18 @@ pub(crate) struct CloneInput {
 
 impl MonitorInput {
     pub(crate) fn into_monitor(
-        self,
+        mut self,
         scope: OrgScope,
         previous: Option<&Monitor>,
         local: i64,
     ) -> Result<Monitor> {
-        let kind = self
-            .kind
-            .map_http(|http| {
-                let prior = previous
-                    .and_then(|monitor| http_spec(&monitor.kind))
-                    .filter(|prior| prior.url.origin() == http.url.origin());
-                resolve_http(http, prior)
-            })?
-            .into();
+        self.kind.split_websocket_query(|query| SecretWrite::Plain(Secret::new(query)))?;
+        let prior_kind = previous.map(|monitor| &monitor.kind);
+        let prior_phase5 = prior_kind.filter(|kind| self.kind.is_same_phase5_target(kind));
+        let kind = self.kind.map_secrets(
+            |http| resolve_http(http, prior_kind.and_then(http_spec)),
+            |field, input| input.resolve(prior_phase5.and_then(|kind| kind.phase5_secret(field)), field),
+        )?.into();
         let base = previous.map_or_else(Timing::default, |monitor| monitor.timing);
         let interval = self.interval.unwrap_or(base.interval);
         let retry_interval = self.retry_interval.unwrap_or(if previous.is_some() {
@@ -249,21 +303,22 @@ fn resolve_http(mut input: HttpSpec<SecretWrite>, previous: Option<&HttpSpec>) -
         input.query = Some(SecretWrite::Plain(Secret::new(query)));
         input.url.set_query(None);
     }
-    input.map_secrets(|field, input| match input {
-        SecretWrite::Plain(secret) => Ok(secret),
-        SecretWrite::Keep(marker) => previous
-            .filter(|_| marker.set)
-            .and_then(|spec| spec.secret(field))
-            .cloned()
-            .ok_or_else(|| {
-                invalid(match field {
-                    HttpField::Query => "query",
-                    HttpField::Body => "body",
-                    HttpField::Header(_) => "headers",
-                    HttpField::Username | HttpField::Password => "basic_auth",
-                })
-            }),
+    let origin = input.url.origin();
+    let proxy_matches = previous.is_some_and(|prior| input.same_proxy(prior));
+    input.map_secrets(|field, input| {
+        let prior = previous.filter(|prior| if field.is_proxy() { proxy_matches } else { prior.url.origin() == origin });
+        input.resolve(prior.and_then(|spec| spec.secret(field)), field.name())
     })
+}
+
+impl SecretWrite {
+    fn resolve(self, previous: Option<&Secret>, field: &'static str) -> Result<Secret> {
+        match self {
+            Self::Plain(secret) => Ok(secret),
+            Self::Keep(marker) if marker.set => previous.cloned().ok_or_else(|| invalid(field)),
+            Self::Keep(_) => Err(invalid(field)),
+        }
+    }
 }
 
 pub(crate) fn http_spec(kind: &Kind) -> Option<&HttpSpec> {
@@ -283,6 +338,22 @@ pub(crate) fn clone_configuration(mut source: Monitor) -> Monitor {
         http.headers.clear();
         http.body = None;
         http.basic_auth = None;
+        if let Some(proxy) = &mut http.proxy { proxy.auth = None; }
+    }
+    match &mut source.kind {
+        Kind::Snmp(spec) => { spec.community = None; spec.security_name = None; spec.auth_passphrase = None; spec.privacy_passphrase = None; }
+        Kind::Mysql(spec) => { spec.username = None; spec.password = None; }
+        Kind::Postgres(spec) => { spec.username = None; spec.password = None; }
+        Kind::SqlServer(spec) => { spec.username = None; spec.password = None; }
+        Kind::Mongodb(spec) => { spec.username = None; spec.password = None; }
+        Kind::Redis(spec) => { spec.username = None; spec.password = None; }
+        Kind::GrpcKeyword(spec) => { spec.request = None; spec.authorization = None; }
+        Kind::Mqtt(spec) => { spec.username = None; spec.password = None; }
+        Kind::RabbitMq(spec) => { spec.username = None; spec.password = None; }
+        Kind::KafkaProducer(spec) => { spec.username = None; spec.password = None; }
+        Kind::Radius(spec) => { spec.username = None; spec.password = None; spec.shared_secret = None; }
+        Kind::WebSocketUpgrade(spec) => { spec.authorization = None; spec.query = None; }
+        _ => {}
     }
     source.id = 0;
     source.active = false;

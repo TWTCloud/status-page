@@ -792,12 +792,21 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
             .insert(method.as_str().to_ascii_lowercase(), operation);
         assert!(previous.is_none(), "duplicate OpenAPI operation for {method} {path}");
     }
+    let schemas = if paths.contains_key("/api/v1/monitors") {
+        json!({
+            "MonitorProbeWrite": crate::collector_contract::schemas::admin_probe(),
+            "MonitorProbeView": crate::collector_contract::schemas::admin_probe_view()
+        })
+    } else {
+        json!({})
+    };
     json!({
         "openapi": "3.1.0",
         "info": {"title": "status-page API", "version": env!("CARGO_PKG_VERSION")},
         "paths": paths,
         "security": [{"bearerAuth": []}, {"sessionAuth": []}],
         "components": {
+            "schemas": schemas,
             "securitySchemes": {
                 "bearerAuth": {"type": "http", "scheme": "bearer"},
                 "sessionAuth": {"type": "apiKey", "in": "cookie", "name": SESSION_COOKIE},

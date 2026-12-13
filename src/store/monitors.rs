@@ -105,7 +105,7 @@ pub(crate) fn list_active_local_in(scope: &OrgScope, conn: &Connection, key: &Ke
          ORDER BY m.id"
     ))?;
     let rows = statement.query_map([scope.org_id], |row| decode_row(scope, row))?;
-    rows.map(|row| row?.open(scope, key)).collect()
+    open_local_assignments(scope, key, rows)
 }
 
 pub(crate) async fn active_local_for_reconciliation(
@@ -126,7 +126,7 @@ pub(crate) async fn active_local_for_reconciliation(
                  ORDER BY m.id"
             ))?;
             let rows = query.query_map(params![scope.org_id, ids], |row| decode_row(&scope, row))?;
-            rows.map(|row| row?.open(&scope, &key)).collect()
+            open_local_assignments(&scope, &key, rows)
         })
         .await
 }
@@ -301,7 +301,7 @@ fn validate_references(scope: &OrgScope, conn: &Connection, monitor: &Monitor) -
                 &location.kind,
                 &Capabilities::compiled(),
                 monitor.kind.name(),
-                Transport::Direct
+                monitor.kind.transport()
             ),
             Err(UnavailableReason::LocalOnly | UnavailableReason::LocationPolicy)
         ) {
@@ -352,11 +352,17 @@ fn decode_row(scope: &OrgScope, row: &Row<'_>) -> rusqlite::Result<SealedMonitor
 
 impl SealedMonitor {
     fn open(mut self, scope: &OrgScope, key: &Key) -> Result<Monitor> {
-        let secret = open_with_aad(key, &self.spec, &scope.aad(b'm'))?;
+        let transport = transport_from_sealed(&self.spec);
+        let (ciphertext, aad) = if transport == Transport::Proxy {
+            (&self.spec[PROXY_PREFIX.len()..], scope.aad(b'p'))
+        } else {
+            (self.spec.as_slice(), scope.aad(b'm'))
+        };
+        let secret = open_with_aad(key, ciphertext, &aad)?;
         let kind: WireKind<Secret> =
             serde_json::from_str(secret.expose()).or_code("invalid stored monitor configuration")?;
         self.monitor.kind = kind.into();
-        if self.kind != self.monitor.kind.name() {
+        if self.kind != self.monitor.kind.name() || transport != self.monitor.kind.transport() {
             return Err(Error::Code("invalid stored monitor kind"));
         }
         self.monitor.notifications =
@@ -375,7 +381,75 @@ impl Serialize for Plain {
 }
 
 fn seal_kind(scope: &OrgScope, key: &Key, kind: Kind) -> Result<Vec<u8>> {
-    let kind = WireKind::from(kind).map_http(|http| http.map_secrets(|_, value| Ok(Plain(value))))?;
+    let transport = kind.transport();
+    let kind = WireKind::from(kind).map_secrets(
+        |http| http.map_secrets(|_, value| Ok(Plain(value))),
+        |_, value| Ok(Plain(value)),
+    )?;
     let encoded = Zeroizing::new(serde_json::to_string(&kind).or_code("cannot encode monitor configuration")?);
-    seal_with_aad(key, &encoded, &scope.aad(b'm'))
+    if transport == Transport::Proxy {
+        let sealed = seal_with_aad(key, &encoded, &scope.aad(b'p'))?;
+        let mut envelope = Vec::with_capacity(PROXY_PREFIX.len() + sealed.len());
+        envelope.extend_from_slice(PROXY_PREFIX);
+        envelope.extend_from_slice(&sealed);
+        Ok(envelope)
+    } else {
+        seal_with_aad(key, &encoded, &scope.aad(b'm'))
+    }
+}
+
+// A versioned envelope identifies the transport before opening assigned secrets.
+// A different AEAD domain binds the header to the encrypted proxy configuration.
+const PROXY_PREFIX: &[u8] = b"\0status-page-proxy-v1\0";
+
+pub(super) fn transport_from_sealed(spec: &[u8]) -> Transport {
+    if spec.starts_with(PROXY_PREFIX) {
+        Transport::Proxy
+    } else {
+        Transport::Direct
+    }
+}
+
+pub(crate) const LOCAL_UNAVAILABLE: &str = "probe unavailable at built-in location";
+
+fn open_local_assignments(
+    scope: &OrgScope,
+    key: &Key,
+    rows: impl Iterator<Item = rusqlite::Result<SealedMonitor>>,
+) -> Result<Vec<Monitor>> {
+    let caps = Capabilities::compiled();
+    let mut monitors = Vec::new();
+    for row in rows {
+        let row = row?;
+        if eligibility(
+            &crate::collector_contract::LocationKind::Local,
+            &caps,
+            &row.kind,
+            transport_from_sealed(&row.spec),
+        )
+        .is_ok()
+        {
+            monitors.push(row.open(scope, key)?);
+        }
+    }
+    Ok(monitors)
+}
+
+pub(crate) fn local_probe_eligibility(conn: &Connection, scope: OrgScope, id: i64) -> Result<()> {
+    let (kind, spec): (String, Vec<u8>) = conn
+        .query_row(
+            "SELECT m.kind, m.spec FROM monitor m JOIN location l ON l.id = m.location_id AND l.kind = 'local'
+         WHERE m.org_id = ?1 AND m.id = ?2",
+            (scope.org_id, id),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    eligibility(
+        &crate::collector_contract::LocationKind::Local,
+        &Capabilities::compiled(),
+        &kind,
+        transport_from_sealed(&spec),
+    )
+    .map_err(|_| Error::Code(LOCAL_UNAVAILABLE))
 }

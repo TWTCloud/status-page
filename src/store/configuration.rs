@@ -1,8 +1,10 @@
 use super::{monitors, OrgScope, Store};
 use crate::clock;
+use crate::collector_contract::{eligibility, Capabilities, LocationKind, UnavailableReason};
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
-use crate::error::{invalid, Context, Error, Result};
-use crate::import::{validate_remote_location, ImportCounts, ImportDocument, NotificationInput, SecretInput};
+use crate::error::{invalid, Context, Error, FieldError, Result};
+use crate::http::admin::collectors::repo::placement;
+use crate::import::{ImportCounts, ImportDocument, NotificationInput, SecretInput};
 use crate::monitor::wire::WireKind;
 use crate::monitor::{valid_web_url, Kind, Monitor};
 use aws_lc_rs::digest::{digest, SHA256};
@@ -104,9 +106,7 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
             None => local,
         };
         let monitor = row.into_monitor(scope, existing.as_ref(), assigned_location, notifications)?;
-        if remote {
-            validate_remote_location(tx, *scope, &monitor)?;
-        }
+        validate_location(tx, *scope, &monitor, remote)?;
         let saved = monitors::save(scope, tx, key, monitor, existing.is_some())?;
         apply_push_token(scope, tx, &saved, token)?;
         if let Some(parent) = parent {
@@ -123,6 +123,36 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
         monitors::set_parent(scope, tx, id, Some(parent))?;
     }
     Ok(counts)
+}
+
+fn validate_location(conn: &Connection, scope: OrgScope, monitor: &Monitor, explicit_remote: bool) -> Result<()> {
+    if !explicit_remote {
+        // The local location is resolved above. Its capability check is independent
+        // of the agent contact schema, including when importing into old snapshots.
+        return match eligibility(
+            &LocationKind::Local,
+            Capabilities::for_this_build(),
+            monitor.kind.name(),
+            monitor.kind.transport(),
+        ) {
+            Ok(()) | Err(UnavailableReason::UnsupportedKind | UnavailableReason::UnsupportedTransport) => Ok(()),
+            Err(_) => Err(invalid("location")),
+        };
+    }
+    let chosen = placement(conn, scope, monitor.location_id).map_err(|error| match error {
+        Error::NotFound => invalid("location"),
+        other => other,
+    })?;
+    if chosen.is_local() {
+        return Err(invalid("location"));
+    }
+    if let Some(code) = chosen.save_blocker(monitor.kind.name(), monitor.kind.transport())? {
+        return Err(Error::Validation(vec![FieldError {
+            field: "location",
+            code,
+        }]));
+    }
+    Ok(())
 }
 
 fn local_location(conn: &Connection) -> Result<i64> {

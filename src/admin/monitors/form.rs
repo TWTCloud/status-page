@@ -1,12 +1,14 @@
+use super::phase5_form;
 use super::super::model::{http_spec, parse_kind, MonitorInput, MonitorType, SecretWrite};
 use crate::crypto::Secret;
 use crate::error::{invalid, Result};
 use crate::monitor::wire::WireKind;
 use crate::monitor::{
     BasicAuth, DnsCondition, DnsOperator, DnsRecordType, DnsSpec, HttpSpec, JsonOperator, JsonSpec, Kind, KeywordSpec,
-    Monitor, PingSpec, PortSpec, Timing,
+    Monitor, PingSpec, PortSpec, ProxySpec, Timing,
 };
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -21,7 +23,7 @@ const COMMON: &[&str] = &[
 const PROBE_FIELDS: &[&str] = &[
     "url", "method", "accepted_status_codes", "max_redirects", "ignore_tls", "keyword", "inverted",
     "json_path", "operator", "expected", "host", "record_type", "servers", "port", "conditions", "tls",
-    "ip_family", "packet_count",
+    "ip_family", "packet_count", "proxy_scheme", "proxy_host", "proxy_port",
 ];
 
 pub(super) struct Draft {
@@ -32,6 +34,7 @@ pub(super) struct Draft {
     pub children: Vec<i64>,
     pub notifications: Vec<i64>,
     pub credentials_set: bool,
+    pub proxy_credentials_set: bool,
 }
 
 impl Draft {
@@ -57,7 +60,10 @@ impl Draft {
         }
 
         let mut draft = Self { kind, source_location: previous.map(|monitor| monitor.location_id),
-            source_testable: previous.is_some_and(|monitor| !matches!(monitor.kind, Kind::Push | Kind::Group)), fields, children, notifications: Vec::new(), credentials_set: false };
+            source_testable: previous.is_some_and(|monitor| !matches!(monitor.kind, Kind::Push | Kind::Group)), fields, children, notifications: Vec::new(), credentials_set: false, proxy_credentials_set: false };
+        for field in phase5_form::fields(kind) {
+            draft.set(field.name, field.displayed(&Value::Null));
+        }
         if let Some(monitor) = previous {
             draft.set("name", monitor.name.clone());
             draft.set_location(monitor.location_id);
@@ -95,6 +101,12 @@ impl Draft {
             self.set("accepted_status_codes", http.accepted_status_codes.join(", "));
             self.set("max_redirects", http.max_redirects.to_string());
             self.set_check("ignore_tls", http.ignore_tls);
+            if let Some(proxy) = &http.proxy {
+                self.set("proxy_scheme", proxy.scheme.as_str());
+                self.set("proxy_host", proxy.host.clone());
+                self.set("proxy_port", proxy.port.to_string());
+                self.proxy_credentials_set = proxy.auth.is_some();
+            }
             self.credentials_set = http.query.is_some() || !http.headers.is_empty() || http.body.is_some() || http.basic_auth.is_some();
         }
         match kind {
@@ -136,6 +148,12 @@ impl Draft {
                 self.set("packet_count", spec.packet_count.to_string());
             }
             Kind::Http(_) | Kind::Push | Kind::Group => {}
+            _ => {
+                let encoded = serde_json::to_value(WireKind::from(kind.clone())).unwrap_or_default();
+                for field in phase5_form::fields(self.kind) {
+                    self.set(field.name, field.displayed(&encoded["spec"]));
+                }
+            }
         }
     }
 
@@ -155,6 +173,13 @@ impl Draft {
                 self.set(field, safe);
             } else if matches!(field, "active" | "upside_down" | "expiry_notification" | "ignore_tls" | "inverted" | "tls") {
                 self.fields.remove(field);
+            }
+        }
+        if !type_change {
+            for field in phase5_form::fields(self.kind) {
+                if let Some(input) = field.safe_overlay(form) {
+                    self.set(field.name, input);
+                }
             }
         }
         self.notifications = choices(form, "channel.");
@@ -267,6 +292,7 @@ fn http(form: &Form, previous: Option<&Monitor>) -> Result<HttpSpec<SecretWrite>
         },
         max_redirects: typed(form, "max_redirects")?.unwrap_or(defaults.max_redirects),
         ignore_tls: check(form, "ignore_tls"),
+        proxy: proxy_input(form, previous)?,
     })
 }
 
@@ -318,6 +344,7 @@ pub(super) fn input(form: &Form, previous: Option<&Monitor>, location: i64) -> R
         }
         MonitorType::Push => WireKind::Push,
         MonitorType::Group => WireKind::Group,
+        phase5 => phase5_form::input(phase5, form, previous.map(|monitor| &monitor.kind))?,
     };
     let description = value(form, "description").trim();
     Ok(MonitorInput {
@@ -338,4 +365,21 @@ pub(super) fn input(form: &Form, previous: Option<&Monitor>, location: i64) -> R
         tags: Some(comma_separated(value(form, "tags")).map(str::to_owned).collect()),
         children: (kind == MonitorType::Group).then(|| choices(form, "child.")),
     })
+}
+
+fn proxy_input(form: &Form, previous: Option<&Monitor>) -> Result<Option<ProxySpec<SecretWrite>>> {
+    if value(form, "proxy_scheme").is_empty() {
+        return Ok(None);
+    }
+    let keep = previous.and_then(|monitor| http_spec(&monitor.kind)).and_then(|http| http.proxy.as_ref())
+        .is_some_and(|proxy| proxy.auth.is_some()) && !check(form, "clear_proxy_auth");
+    let auth = match (write_secret(form, "proxy_username", keep), write_secret(form, "proxy_password", keep)) {
+        (None, None) => None,
+        (Some(username), Some(password)) => Some(BasicAuth { username, password }),
+        _ => return Err(invalid("proxy_auth")),
+    };
+    Ok(Some(ProxySpec {
+        scheme: selected(form, "proxy_scheme", "")?, host: value(form, "proxy_host").trim().into(),
+        port: typed(form, "proxy_port")?.unwrap_or(0), auth,
+    }))
 }
