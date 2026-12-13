@@ -193,27 +193,27 @@ async fn attempt(spec: CheckSpec<'_>, deadline: Deadline, additional_ca: Option<
     let first = route.client(&http.url, http.ignore_tls, deadline, additional_ca)?;
     let request = http::build_request(&first.client, http).map_err(|_| Failure::InvalidConfiguration)?;
     let mut first = Some(first);
-    let mut final_verifier = None;
-    let mut response = http::follow_redirects(request, http.max_redirects, async |mut request| {
+    let mut response = http::follow_redirects(request, http.max_redirects, |mut request: Request| {
         // Only reqwest's configured proxy may supply a hop-by-hop auth header.
         request.headers_mut().remove(PROXY_AUTHORIZATION);
-        let hop = match first.take() {
-            Some(hop) => hop,
-            None => route
-                .client(request.url(), http.ignore_tls, deadline, additional_ca)
-                .map_err(Failure::message)?,
-        };
+        let hop = first
+            .take()
+            .map(Ok)
+            .unwrap_or_else(|| route.client(request.url(), http.ignore_tls, deadline, additional_ca));
         let forwards = route.forwards(&request);
-        let response = hop
-            .client
-            .execute(request)
-            .await
-            .map_err(|error| connection_failure(error).message())?;
-        if forwards && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-            return Err(Failure::AuthenticationFailed.message());
+        async move {
+            let hop = hop.map_err(Failure::message)?;
+            let mut response = hop
+                .client
+                .execute(request)
+                .await
+                .map_err(|error| connection_failure(error).message())?;
+            if forwards && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+                return Err(Failure::AuthenticationFailed.message());
+            }
+            response.extensions_mut().insert(hop.verifier);
+            Ok(response)
         }
-        final_verifier = Some(hop.verifier);
-        Ok(response)
     })
     .await
     .map_err(safe_failure)?;
@@ -224,7 +224,10 @@ async fn attempt(spec: CheckSpec<'_>, deadline: Deadline, additional_ca: Option<
     } else {
         result = safe_failure(&result.msg).result();
     }
-    result.tls = final_verifier.and_then(|verifier| verifier.target_info(&response));
+    result.tls = response
+        .extensions()
+        .get::<Arc<HopVerifier>>()
+        .and_then(|verifier| verifier.target_info(&response));
     Ok(result)
 }
 

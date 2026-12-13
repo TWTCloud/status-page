@@ -6,6 +6,7 @@ use serde_json::{Number, Value};
 use serde_json_path::JsonPath;
 use std::cmp::Ordering;
 use std::error::Error;
+use std::future::Future;
 use std::io;
 use std::time::Duration;
 use tokio::time::{self, Instant};
@@ -49,17 +50,22 @@ async fn final_response(spec: &HttpSpec, ctx: &ProbeCtx) -> CheckResult<Response
     } else {
         &ctx.no_redirect_client
     };
-    follow_redirects(build_request(client, spec)?, spec.max_redirects, async |outgoing| {
-        client.execute(outgoing).await.map_err(request_error)
-    })
+    follow_redirects(
+        build_request(client, spec)?,
+        spec.max_redirects,
+        |outgoing| async move { client.execute(outgoing).await.map_err(request_error) },
+    )
     .await
 }
 
-pub(super) async fn follow_redirects(
+pub(super) async fn follow_redirects<F>(
     mut request: Request,
     max_redirects: u8,
-    mut send: impl AsyncFnMut(Request) -> CheckResult<Response>,
-) -> CheckResult<Response> {
+    mut send: impl FnMut(Request) -> F + Send,
+) -> CheckResult<Response>
+where
+    F: Future<Output = CheckResult<Response>> + Send,
+{
     let mut remaining = max_redirects;
     loop {
         let outgoing = request.try_clone().ok_or("invalid HTTP request")?;
