@@ -100,6 +100,10 @@ impl PublicStatusRepo {
         self
     }
 
+    pub(crate) fn path_origin(&self) -> &Url {
+        &self.path_origin
+    }
+
     fn resolve_in(&self, tx: &Transaction<'_>, host: &str, slug: Option<&str>) -> Result<PublishedPage> {
         let authority = host.parse::<Authority>().map_err(|_| Error::NotFound)?;
         if host.len() > 260

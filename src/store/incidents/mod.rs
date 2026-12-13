@@ -1,6 +1,7 @@
 //! Organisation-scoped incidents and announcements. Public reads require a
 //! page already resolved by the public router and use its read transaction.
 
+mod admin_queries;
 mod maintenance;
 mod observer;
 mod plain_text;
@@ -13,8 +14,12 @@ use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+pub use admin_queries::{
+    AdminPage, AdminPagination, AnnouncementFilter, AnnouncementSummary, IncidentPhase, IncidentSummary,
+};
 pub use maintenance::{MaintenanceSource, MaintenanceStatus, MaintenanceTarget, PublishedMaintenance};
 pub use observer::{BeatStatus, DraftObserver, ImportantBeat, ImportantBeatSource};
+pub use plain_text::body as preview_text;
 pub use repo::IncidentRepo;
 
 /// Apply after the Phase 1 and page schemas.

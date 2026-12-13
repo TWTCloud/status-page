@@ -3,7 +3,7 @@ use super::{invalid, Result};
 /// Preserve the original Markdown for editing and derive a separate text value.
 /// This deliberately supports a small Markdown subset. Raw HTML blocks and
 /// reference definitions have no public representation.
-pub(super) fn body(markdown: &str) -> Result<String> {
+pub fn body(markdown: &str) -> Result<String> {
     if markdown.len() > 16 * 1024
         || markdown
             .chars()

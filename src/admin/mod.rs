@@ -2,12 +2,14 @@
 
 pub mod contract;
 pub mod runtime;
+pub mod status_admin;
 
 use crate::clock;
 use crate::collector_contract::{CollectorAdminActor, CollectorChange, CollectorCommand, CollectorSummary};
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{Error, Result};
 use crate::http::admin::ApiProblem;
+use crate::phase3::Phase3;
 use crate::store::{OrgScope, Store};
 use aws_lc_rs::digest::{self, SHA256};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -20,6 +22,7 @@ use contract::{
 use rusqlite::Transaction;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use status_admin::StatusAdmin;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;
@@ -37,6 +40,7 @@ pub struct AdminState {
     pub mail_queue: Arc<dyn MailQueue>,
     pub channel_delivery: Arc<dyn ChannelDelivery>,
     pub collectors: Arc<dyn CollectorAdministration>,
+    status_admin: Option<StatusAdmin>,
     security: Option<(Key, Url)>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     token_limits: Arc<Mutex<TokenLimits>>,
@@ -57,6 +61,7 @@ impl AdminState {
             mail_queue: disabled.clone(),
             channel_delivery: disabled.clone(),
             collectors: disabled,
+            status_admin: None,
             security: None,
             clock: Arc::new(clock::now),
             token_limits: Arc::default(),
@@ -81,6 +86,17 @@ impl AdminState {
             .as_ref()
             .map(|(_, url)| url)
             .ok_or_else(ApiProblem::unavailable)
+    }
+
+    /// Install the same repositories used by the management API and public
+    /// projection. Feature tests can install them without composing the server.
+    pub fn with_status_admin(mut self, phase3: &Phase3) -> Self {
+        self.status_admin = Some(StatusAdmin::from_phase3(phase3));
+        self
+    }
+
+    pub fn status_admin(&self) -> std::result::Result<&StatusAdmin, ApiProblem> {
+        self.status_admin.as_ref().ok_or_else(ApiProblem::not_found)
     }
 
     pub fn cursor_codec(&self) -> std::result::Result<CursorCodec, ApiProblem> {
