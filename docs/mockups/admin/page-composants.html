@@ -62,7 +62,7 @@
       </nav>
       <div class="status-workspace">
         <div>
-          <p id="aide-ordre" class="small muted">Utilisez les boutons ↑ et ↓ pour modifier l’ordre des groupes ou des composants.</p>
+          <p id="aide-ordre" class="small muted">Utilisez les flèches de chaque ligne pour modifier l’ordre des groupes ou des composants.</p>
           <p class="callout" role="status" id="feedback-ordre"></p>
           <div class="stack" data-list-content>
             <div data-group-order aria-describedby="aide-ordre">
@@ -70,8 +70,8 @@
             <header class="panel-head cluster spread">
               <div><h2>Services web</h2><p class="small muted">Site et interfaces publiques.</p></div>
               <div class="status-order">
-                <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le groupe Services web vers le haut">↑</button>
-                <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le groupe Services web vers le bas">↓</button>
+                <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le groupe Services web vers le haut"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le groupe Services web vers le bas"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
             </header>
             <div class="table-scroll">
@@ -83,8 +83,8 @@
                     <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status up">Publié</span></td>
                     <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td>
                     <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
-                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Site web vers le haut">↑</button>
-                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Site web vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Site web vers le haut"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Site web vers le bas"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                       <button type="button" class="btn compact" data-edit-component="Site web" data-monitor="site-vitrine" data-description="Accès au site public." data-group="web" data-latency="" data-published="true" aria-label="Modifier Site web">Modifier</button>
                     </div></td>
                   </tr>
@@ -93,8 +93,8 @@
                     <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status up">Publié</span></td>
                     <td><span class="mobile-label" aria-hidden="true">État</span><span class="status pending">Performances dégradées</span><span class="secondary small muted">Forcé · Limitation temporaire du débit</span></td>
                     <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
-                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant API publique vers le haut">↑</button>
-                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant API publique vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant API publique vers le haut"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant API publique vers le bas"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                       <button type="button" class="btn compact" data-edit-component="API publique" data-monitor="api-publique" data-description="Requêtes de consultation." data-group="web" data-latency="800" data-published="true" aria-label="Modifier API publique">Modifier</button>
                     </div></td>
                   </tr>
@@ -103,8 +103,8 @@
                     <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status paused">Masqué</span></td>
                     <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td>
                     <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
-                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Recherche vers le haut">↑</button>
-                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Recherche vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Recherche vers le haut"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Recherche vers le bas"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                       <button type="button" class="btn compact" data-edit-component="Recherche" data-monitor="recherche" data-description="" data-group="web" data-latency="" data-published="false" aria-label="Modifier Recherche">Modifier</button>
                     </div></td>
                   </tr>
@@ -125,8 +125,8 @@
             <header class="panel-head cluster spread">
               <div><h2>Messagerie</h2><p class="small muted">Envoi de courriels.</p></div>
               <div class="status-order">
-                <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le groupe Messagerie vers le haut">↑</button>
-                <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le groupe Messagerie vers le bas">↓</button>
+                <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le groupe Messagerie vers le haut"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le groupe Messagerie vers le bas"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
             </header>
             <div class="table-scroll">
@@ -138,8 +138,8 @@
                     <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status up">Publié</span></td>
                     <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td>
                     <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
-                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Envoi de courriels vers le haut">↑</button>
-                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Envoi de courriels vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Envoi de courriels vers le haut"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Envoi de courriels vers le bas"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                       <button type="button" class="btn compact" data-edit-component="Envoi de courriels" data-monitor="envoi-de-courriels" data-description="" data-group="messagerie" data-latency="" data-published="true" aria-label="Modifier Envoi de courriels">Modifier</button>
                     </div></td>
                   </tr>
@@ -190,8 +190,8 @@
           <details class="panel pad" id="groupe-ajout">
             <summary>Créer ou supprimer un groupe</summary>
             <form class="stack" data-demo="Groupe créé dans la maquette.">
-              <div class="field"><label for="nom-groupe">Nom du groupe</label><input id="nom-groupe" required></div>
-              <div class="field"><label for="description-groupe">Description</label><textarea id="description-groupe" rows="2"></textarea></div>
+              <div class="field"><label for="nom-groupe">Nom du groupe</label><input id="nom-groupe" name="nom-groupe" required></div>
+              <div class="field"><label for="description-groupe">Description</label><textarea id="description-groupe" name="description-groupe" rows="2"></textarea></div>
               <button class="btn" type="submit">Créer le groupe</button>
               <p class="callout" role="status"></p>
             </form>
@@ -207,10 +207,10 @@
           <details class="panel pad" id="etat-force">
             <summary>Forcer un état</summary>
             <form class="stack" data-demo="État forcé enregistré dans la maquette.">
-              <div class="field"><label for="composant-force">Composant</label><select id="composant-force"><option>API publique</option><option>Site web</option><option>Recherche</option><option>Envoi de courriels</option></select></div>
-              <div class="field"><label for="etat-composant">État à afficher</label><select id="etat-composant"><option value="">Automatique</option><option value="operational">Opérationnel</option><option value="degraded_performance" selected>Performances dégradées</option><option value="partial_outage">Panne partielle</option><option value="major_outage">Panne majeure</option><option value="under_maintenance">En maintenance</option><option value="unknown">Inconnu</option></select></div>
+              <div class="field"><label for="composant-force">Composant</label><select id="composant-force" name="composant-force"><option>API publique</option><option>Site web</option><option>Recherche</option><option>Envoi de courriels</option></select></div>
+              <div class="field"><label for="etat-composant">État à afficher</label><select id="etat-composant" name="etat-composant"><option value="">Automatique</option><option value="operational">Opérationnel</option><option value="degraded_performance" selected>Performances dégradées</option><option value="partial_outage">Panne partielle</option><option value="major_outage">Panne majeure</option><option value="under_maintenance">En maintenance</option><option value="unknown">Inconnu</option></select></div>
               <div class="field"><label for="raison">Motif interne (facultatif)</label>
-                <input id="raison" value="Limitation temporaire du débit" aria-describedby="raison-aide">
+                <input id="raison" name="raison" value="Limitation temporaire du débit" aria-describedby="raison-aide">
                 <small id="raison-aide">L’enregistrement du motif reste à valider. Le motif reste privé.</small>
               </div>
               <p class="small muted">Choisissez « Automatique » pour retirer le réglage manuel. Un incident publié peut encore déterminer l’état.</p>
@@ -221,7 +221,7 @@
           <details class="panel pad">
             <summary>Retirer un composant</summary>
             <form class="stack" data-demo="Suppression du composant simulée.">
-              <div class="field"><label for="composant-retirer">Composant</label><select id="composant-retirer"><option>Recherche</option><option>Site web</option><option>API publique</option><option>Envoi de courriels</option></select></div>
+              <div class="field"><label for="composant-retirer">Composant</label><select id="composant-retirer" name="composant-retirer"><option>Recherche</option><option>Site web</option><option>API publique</option><option>Envoi de courriels</option></select></div>
               <p class="small muted">Le composant sera retiré de cette page. La sonde sera conservée.</p>
               <button class="btn status-delete" type="submit">Retirer de la page</button>
               <p class="callout" role="status"></p>

@@ -1,5 +1,4 @@
 /* Supplemental styles for the status administration mockups. */
-.status-admin .data-table th { text-align: start; }
 .status-admin .data-table td { vertical-align: middle; }
 .status-admin .data-table .secondary { display: block; font-weight: 400; }
 .status-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -33,10 +32,10 @@ a.status-demo-link { font-size: .8125rem; color: var(--muted); }
 .status-group > header { background: var(--surface-subtle); border-radius: 11px 11px 0 0; }
 .status-group + .status-group { margin-block-start: 13px; }
 .status-admin .status-group .data-table { width: 100%; }
-.status-order { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
-.status-order [data-move] { inline-size: 31px; }
+.status-order { display: flex; gap: 6px; flex-wrap: nowrap; align-items: center; }
+.status-order [data-move] { display: inline-grid; place-items: center; inline-size: 32px; padding: 0; }
 .status-order button[aria-disabled="true"] { border-color: var(--line); color: var(--muted); cursor: default; }
-.status-admin .component-controls { min-inline-size: 111px; }
+.status-admin .component-controls { inline-size: 1%; white-space: nowrap; }
 .status-order [data-edit-component] { white-space: nowrap; }
 .status-admin details > summary { font-weight: 600; color: var(--ink); }
 .status-admin details[open] > summary { margin-block-end: 12px; }
@@ -48,6 +47,7 @@ a.status-demo-link { font-size: .8125rem; color: var(--muted); }
 .status-component-choice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding-block: 7px; }
 .status-component-choice + .status-component-choice { border-block-start: 1px solid var(--line); }
 .status-component-choice .check { align-items: center; }
+.status-component-head { padding-block: 0 6px; color: var(--muted); font-size: .8125rem; font-weight: 600; }
 .status-component-choice .check input { margin-block-start: 0; }
 .status-timeline { list-style: none; padding: 0; }
 .status-timeline > li { position: relative; margin-inline-start: 5px; padding: 0 0 20px 14px; border-inline-start: 1px solid var(--line-control); }
@@ -65,5 +65,7 @@ a.status-demo-link { font-size: .8125rem; color: var(--muted); }
 @media (max-width: 520px) {
   .status-link-pair { grid-template-columns: minmax(0, 1fr); }
   .status-link-pair button { justify-self: start; }
-  .status-admin .component-controls { min-inline-size: 0; }
+  .status-admin .component-controls { inline-size: auto; white-space: normal; }
+  .status-order { flex-wrap: wrap; }
 }
+.status-component-choice select:disabled { color: var(--muted); background-color: var(--surface-subtle); }

@@ -60,7 +60,7 @@
                 <select id="incident-page" name="page"><option>Services publics</option><option>Documentation</option><option>Services internes</option></select>
               </div>
               <div class="field"><label for="incident-base">Partir d’un gabarit</label>
-                <select id="incident-base" data-template-choice>
+                <select id="incident-base" name="incident-base" data-template-choice>
                   <option value="">Incident vierge</option>
                   <option value="latence" selected data-title="Réponses lentes de l’API" data-impact="major" data-body="Les requêtes vers l’API prennent plus de temps que prévu.&#10;&#10;Nous analysons les délais de réponse et publierons les résultats ici.">Latence de l’API</option>
                   <option value="courriel" data-title="Envoi de courriels retardé" data-impact="minor" data-body="Certains messages sont retardés. Nous examinons la file d’attente.">Retard de courriels</option>
@@ -83,6 +83,7 @@
             <p class="small muted">L’état forcé est facultatif. Il s’applique après publication et prend fin à la résolution.</p>
             <fieldset data-affected-page="Services publics">
               <legend class="sr-only">Choisir les composants et leur état</legend>
+                <div class="status-component-choice status-component-head" aria-hidden="true"><span>Composant</span><span>État forcé (facultatif)</span></div>
                 <div class="status-component-choice">
                   <label class="check"><input type="checkbox" name="component" value="api" checked>API publique</label>
                   <div class="field"><label class="sr-only" for="incident-api">État de API publique</label>
@@ -107,7 +108,7 @@
               <div class="status-component-choice">
                 <label class="check"><input type="checkbox" name="component" value="aide">Site de documentation</label>
                 <div class="field"><label class="sr-only" for="etat-documentation">État du site de documentation</label>
-                  <select id="etat-documentation"><option value="">Aucun état forcé</option><option>Opérationnel</option><option>Performances dégradées</option><option>Panne partielle</option><option>Panne majeure</option><option>En maintenance</option><option>Inconnu</option></select>
+                  <select id="etat-documentation" name="etat-documentation"><option value="">Aucun état forcé</option><option>Opérationnel</option><option>Performances dégradées</option><option>Panne partielle</option><option>Panne majeure</option><option>En maintenance</option><option>Inconnu</option></select>
                 </div>
               </div>
             </fieldset>

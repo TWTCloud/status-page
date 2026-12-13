@@ -68,13 +68,13 @@
         <section class="panel pad stack status-editor" id="gabarit-formulaire">
           <h2 data-template-form-title>Modifier le gabarit</h2>
           <form class="stack" data-demo="Gabarit enregistré dans la maquette.">
-            <div class="field"><label for="gabarit-nom">Nom du gabarit</label><input id="gabarit-nom" value="Latence de l’API" required></div>
-            <div class="field"><label for="gabarit-titre">Titre public proposé</label><input id="gabarit-titre" value="Réponses lentes de l’API" required></div>
+            <div class="field"><label for="gabarit-nom">Nom du gabarit</label><input id="gabarit-nom" name="gabarit-nom" value="Latence de l’API" required></div>
+            <div class="field"><label for="gabarit-titre">Titre public proposé</label><input id="gabarit-titre" name="gabarit-titre" value="Réponses lentes de l’API" required></div>
             <div class="field"><label for="gabarit-impact">Impact proposé</label>
-              <select id="gabarit-impact"><option value="none">Aucun</option><option value="minor">Mineur</option><option value="major" selected>Majeur</option><option value="critical">Critique</option></select>
+              <select id="gabarit-impact" name="gabarit-impact"><option value="none">Aucun</option><option value="minor">Mineur</option><option value="major" selected>Majeur</option><option value="critical">Critique</option></select>
             </div>
             <div class="field"><label for="gabarit-message">Premier message (Markdown)</label>
-              <textarea id="gabarit-message" data-markdown="apercu-gabarit" required>Les requêtes vers l’API prennent plus de temps que prévu.
+              <textarea id="gabarit-message" name="gabarit-message" data-markdown="apercu-gabarit" required>Les requêtes vers l’API prennent plus de temps que prévu.
 
 Nous analysons les délais de réponse et publierons les résultats ici.</textarea>
             </div>

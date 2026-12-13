@@ -305,3 +305,13 @@
     refresh();
   }
 })();
+
+// Un état forcé n'a de sens que pour un composant coché : la liste suit la case.
+document.querySelectorAll('.status-component-choice').forEach(row => {
+  const box = row.querySelector('input[type="checkbox"]');
+  const state = row.querySelector('select');
+  if (!box || !state) return;
+  const sync = () => { state.disabled = !box.checked; };
+  box.addEventListener('change', sync);
+  sync();
+});
