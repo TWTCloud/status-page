@@ -65,26 +65,26 @@
           <h2>Nouveau jeton</h2><form class="stack" method="post" data-token-form>
         <div class="form-grid">
           <div class="field"><label for="token-name">Nom du jeton</label>
-            <input id="token-name" type="text" required placeholder="Rapport de disponibilité"></div>
+            <input id="token-name" name="token-name" type="text" required placeholder="Rapport de disponibilité"></div>
           <div class="field"><label for="scope">Portée</label>
-            <select id="scope" data-variants><option value="read">Lecture</option>
+            <select id="scope" name="scope" data-variants><option value="read">Lecture</option>
               <option value="write">Écriture</option>
               <option value="admin">Administration</option>
               <option value="push">Push</option></select></div>
-          <div class="field"><label for="expiry">Expiration (facultative)</label><input id="expiry" type="date"></div>
+          <div class="field"><label for="expiry">Expiration (facultative)</label><input id="expiry" name="expiry" type="date"></div>
           <fieldset class="stack" data-when="push">
         <legend>Sonde Push</legend>
         <div class="form-grid"><div class="field"><label for="push-monitor">Sonde autorisée</label>
-          <select id="push-monitor"><option value="backups">Sauvegarde quotidienne</option></select></div></div>
+          <select id="push-monitor" name="push-monitor"><option value="backups">Sauvegarde quotidienne</option></select></div></div>
       </fieldset>
         </div>
         <fieldset class="inline-rule">
             <legend>Vérifiez votre identité</legend>
             <div class="form-grid">
               <div class="field"><label for="token-password">Mot de passe actuel</label>
-                <input id="token-password" type="password" autocomplete="current-password" required></div>
+                <input id="token-password" name="token-password" type="password" autocomplete="current-password" required></div>
               <div class="field"><label for="token-2fa">Code de vérification en deux étapes</label>
-                <input id="token-2fa" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+                <input id="token-2fa" name="token-2fa" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
             </div>
           </fieldset>
           <button type="submit" class="btn primary">Générer le jeton</button>
