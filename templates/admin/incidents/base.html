@@ -1,5 +1,7 @@
 {% extends "admin/base.html" %}
 {% block head %}
+{# Native form POSTs need their same-origin Origin header for CSRF verification. #}
+<meta name="referrer" content="same-origin">
 <link rel="stylesheet" href="/assets/admin/incidents.css">
 <script defer src="/assets/admin/incidents.js"></script>
 {% endblock %}
