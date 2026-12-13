@@ -148,7 +148,13 @@ async fn upgrade_0006_preserves_push_and_quarantines_legacy_agent() {
         .unwrap();
     drop(store);
     let store = Store::open(dir.path()).await.unwrap();
-    assert_eq!(Store::SCHEMA_VERSION, 9);
+    let phase_four = Connection::open(dir.path().join("before-0010.sqlite3")).unwrap();
+    assert_eq!(
+        phase_four
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap(),
+        9
+    );
     store
         .read(|conn| {
             let push = conn.query_row(
