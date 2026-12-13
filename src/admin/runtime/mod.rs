@@ -9,7 +9,7 @@ use super::mail::{AccountMailQueue, MailWorker, SmtpTransport};
 use super::maintenance::Resolver;
 use super::AdminState;
 use crate::clock;
-use crate::collector_contract::{ScopedAssignment, Transport, OFFLINE_AFTER_S};
+use crate::collector_contract::{ScopedAssignment, OFFLINE_AFTER_S};
 use crate::crypto::Key;
 use crate::engine::{
     Beat, Checkpoint, LocalAssignment, LocalProbeResults, Notify, Registry, RemoteChild, ServerPlacementSource,
@@ -369,7 +369,7 @@ impl ServerPlacementSource for Placements {
             }
             for monitor in list_active_local_in(&scope, &tx, &key)? {
                 let assignment = assignment_in(&tx, scope, monitor.id)?;
-                snapshot.local.push(LocalAssignment { monitor, generation: assignment.generation, transport: Transport::Direct });
+                snapshot.local.push(LocalAssignment { transport: monitor.kind.transport(), monitor, generation: assignment.generation });
             }
             let mut query = tx.prepare(&format!(
                 "SELECT m.id, m.parent, l.suspended_at IS NOT NULL{REMOTE_LOCATIONS}{REMOTE_GROUP_MEMBERS} AND m.org_id = ?1"

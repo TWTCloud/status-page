@@ -96,6 +96,13 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         let success = match (status, operation_id) {
             (204, _) => json!({"description": "Deleted"}),
             (_, "monitorEvents") => json!({"description": "Monitor updates", "content": {"text/event-stream": {"schema": {"type": "string"}}}}),
+            (_, "getMonitor" | "createMonitor" | "updateMonitor" | "cloneMonitor") => json!({
+                "description": "Saved monitor configuration",
+                "content": {"application/json": {"schema": {"type":"object", "required":["id", "kind", "unavailable_reason"], "properties":{
+                    "id":{"type":"integer"}, "kind":crate::collector_contract::schemas::admin_probe_view(),
+                    "unavailable_reason":{"type":["string", "null"], "description":"Why the chosen collector cannot execute this monitor."}
+                }}}}
+            }),
             _ => json!({"description": "Success", "content": {"application/json": {"schema": {"type": "object"}}}}),
         };
         let mut operation = json!({
@@ -121,10 +128,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 "properties": {
                     "name": {"type": "string"},
                     "description": {"type": ["string", "null"]},
-                    "kind": {"type": "object", "required": ["type"], "properties": {
-                        "type": {"type": "string", "enum": MonitorType::ALL.map(MonitorType::code)},
-                        "spec": {"type": "object", "description": "Phase 1 settings for the selected type. HTTP credential strings are write-only. Submit a set marker to retain an existing value at the same origin."}
-                    }},
+                    "kind": crate::collector_contract::schemas::admin_probe(),
                     "active": {"type": "boolean"},
                     "location_id": {"type": "integer", "minimum": 1, "description": "One organisation-visible location from GET /api/v1/collectors. Push and group monitors require the built-in location."},
                     "interval": {"type": "integer"},
@@ -149,7 +153,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             _ => None,
         };
         if operation_id == "testMonitor" {
-            operation["responses"]["422"] = json!({"description": "Immediate testing is unavailable for remote, push and group monitors. Remote locations return code remote_test_unavailable."});
+            operation["responses"]["422"] = json!({"description": "Immediate testing requires a supported local probe. Remote locations return remote_test_unavailable. Unsupported builds return location_probe_unavailable."});
         }
         if let Some(schema) = input {
             operation["requestBody"] = json!({
@@ -226,7 +230,9 @@ async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id):
     repo::exists(&state.store, actor.scope(), id).await?;
     actor.require(Permission::Read)?;
     let detail = repo::detail(&state.store, actor.scope(), state.instance_key()?, id).await?;
+    let reason = detail.placement.check(detail.monitor.kind.name(), detail.monitor.kind.transport())?;
     let mut response = configuration(detail.monitor, detail.tags, detail.children);
+    response["unavailable_reason"] = json!(reason);
     response["certificate"] = json!(detail.certificate.as_ref().map(repo::certificate_json));
     response["important_events"] = json!(detail.events);
     Ok(Json(response))
@@ -492,7 +498,12 @@ async fn run_test(
         if !repo::test_is_local(tx, scope, id)? {
             return Err(ApiProblem::new(StatusCode::UNPROCESSABLE_ENTITY, "remote_test_unavailable"));
         }
-        let monitor = repo::test_candidate(tx, scope, &key, id)?;
+        let monitor = repo::test_candidate(tx, scope, &key, id).map_err(|error| match error {
+            Error::Code(crate::store::monitors::LOCAL_UNAVAILABLE) => {
+                ApiProblem::new(StatusCode::UNPROCESSABLE_ENTITY, "location_probe_unavailable")
+            }
+            other => other.into(),
+        })?;
         if matches!(monitor.kind, Kind::Push | Kind::Group) {
             return Err(invalid("kind").into());
         }

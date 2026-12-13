@@ -159,3 +159,122 @@ impl ServerCertVerifier for IgnoreCertificate {
         self.0.supported_schemes()
     }
 }
+
+fn webpki_roots(additional_ca: Option<&str>) -> Result<RootCertStore, super::Failure> {
+    use rustls::pki_types::pem::PemObject;
+
+    let mut store = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    if let Some(pem) = additional_ca {
+        if pem.len() > 64 * 1024
+            || pem
+                .lines()
+                .any(|line| line.starts_with("-----BEGIN ") && line != "-----BEGIN CERTIFICATE-----")
+        {
+            return Err(super::Failure::InvalidConfiguration);
+        }
+        let mut count = 0;
+        for item in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            let der = item.map_err(|_| super::Failure::InvalidConfiguration)?;
+            store.add(der).map_err(|_| super::Failure::InvalidConfiguration)?;
+            count += 1;
+        }
+        if count == 0 {
+            return Err(super::Failure::InvalidConfiguration);
+        }
+    }
+    Ok(store)
+}
+
+pub(crate) fn valid_additional_ca(pem: &str) -> bool {
+    webpki_roots(Some(pem)).is_ok()
+}
+
+/// Verified client config with an optional PEM CA bundle in addition to public roots.
+pub fn verified_client_config(additional_ca: Option<&str>) -> Result<ClientConfig, super::Failure> {
+    let roots = webpki_roots(additional_ca)?;
+    Ok(
+        ClientConfig::builder_with_provider(crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| super::Failure::Tls)?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+}
+
+/// A leaf recorder owned by one attempt. Read it only after that attempt's handshake succeeds.
+#[derive(Debug)]
+pub struct VerifiedLeaf {
+    verifier: Arc<rustls::client::WebPkiServerVerifier>,
+    leaf: std::sync::OnceLock<CertificateDer<'static>>,
+}
+
+impl VerifiedLeaf {
+    pub fn info(&self) -> Option<TlsInfo> {
+        info_from_der(self.leaf.get()?.as_ref())
+    }
+}
+
+pub fn recording_client_config(
+    additional_ca: Option<&str>,
+) -> Result<(ClientConfig, Arc<VerifiedLeaf>), super::Failure> {
+    let provider = Arc::new(crypto::aws_lc_rs::default_provider());
+    let roots = Arc::new(webpki_roots(additional_ca)?);
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider.clone())
+        .build()
+        .map_err(|_| super::Failure::Tls)?;
+    let recorder = Arc::new(VerifiedLeaf {
+        verifier,
+        leaf: std::sync::OnceLock::new(),
+    });
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| super::Failure::Tls)?
+        .dangerous()
+        .with_custom_certificate_verifier(recorder.clone())
+        .with_no_client_auth();
+    config.resumption = Resumption::disabled();
+    Ok((config, recorder))
+}
+
+impl ServerCertVerifier for VerifiedLeaf {
+    fn verify_server_cert(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let result = self.verifier.verify_server_cert(leaf, intermediates, name, ocsp, now)?;
+        if self.leaf.get_or_init(|| leaf.clone().into_owned()).as_ref() != leaf.as_ref() {
+            return Err(rustls::Error::General(
+                "more than one verified TLS leaf in this attempt".into(),
+            ));
+        }
+        Ok(result)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verifier.verify_tls12_signature(message, certificate, signature)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verifier.verify_tls13_signature(message, certificate, signature)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.verifier.supported_verify_schemes()
+    }
+}

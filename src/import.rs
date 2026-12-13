@@ -1,14 +1,13 @@
 use crate::crypto::{Key, Secret};
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::files;
-use crate::http::admin::collectors::repo::placement;
 use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::{configuration, OrgScope, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::BufReader;
+use std::io::{BufReader, Seek};
 use std::path::Path;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -22,12 +21,41 @@ pub struct ImportCounts {
 pub async fn import(store: &Store, key: &Key, path: &Path) -> Result<ImportCounts> {
     let path = path.to_owned();
     let document = tokio::task::spawn_blocking(move || {
-        let file = files::open_private(&path, false)?;
-        serde_json::from_reader(BufReader::new(file)).or_code("invalid import JSON")
+        let mut reader = BufReader::new(files::open_private(&path, false)?);
+        if let Ok(document) = serde_json::from_reader(&mut reader) {
+            return Ok(document);
+        }
+        // Preserve the typed parser's duplicate and unknown field checks. Inspect
+        // rejected input only to give raw SQL imports a prominent field error.
+        reader.rewind().or_code("invalid import JSON")?;
+        let document = serde_json::from_reader(&mut reader).or_code("invalid import JSON")?;
+        reject_legacy_queries(&document)?;
+        Err(Error::Code("invalid import JSON"))
     })
     .await
     .or_code("import read task failed")??;
     configuration::apply(store, key, document).await
+}
+
+fn reject_legacy_queries(document: &Value) -> Result<()> {
+    for monitor in document.get("monitors").and_then(Value::as_array).into_iter().flatten() {
+        let kind = &monitor["kind"];
+        if matches!(kind["type"].as_str(), Some("mysql" | "postgres" | "sqlserver"))
+            && [&kind["spec"], &kind["spec"]["read"], monitor]
+                .into_iter()
+                .any(|object| {
+                    ["query", "raw_query", "sql", "statement"]
+                        .into_iter()
+                        .any(|key| object.get(key).is_some())
+                })
+        {
+            return Err(Error::Validation(vec![FieldError {
+                field: "read",
+                code: "use_relation_column_and_where_equal",
+            }]));
+        }
+    }
+    Ok(())
 }
 
 pub async fn export(scope: &OrgScope, store: &Store, key: &Key) -> Result<Value> {
@@ -130,30 +158,13 @@ pub(crate) struct MonitorInput {
     pub token: Option<SecretInput>,
 }
 
-pub(crate) fn validate_remote_location(conn: &rusqlite::Connection, scope: OrgScope, monitor: &Monitor) -> Result<()> {
-    let chosen = placement(conn, scope, monitor.location_id).map_err(|error| match error {
-        Error::NotFound => invalid("location"),
-        other => other,
-    })?;
-    if chosen.is_local() {
-        return Err(invalid("location"));
-    }
-    if let Some(code) = chosen.check(monitor.kind.name())? {
-        return Err(Error::Validation(vec![FieldError {
-            field: "location",
-            code,
-        }]));
-    }
-    Ok(())
-}
-
 fn active() -> bool {
     true
 }
 
 impl MonitorInput {
     pub fn into_monitor(
-        self,
+        mut self,
         scope: &OrgScope,
         previous: Option<&Monitor>,
         location_id: i64,
@@ -163,7 +174,18 @@ impl MonitorInput {
             Kind::Http(spec) | Kind::Keyword(spec, _) | Kind::JsonQuery(spec, _) => Some(spec),
             _ => None,
         });
-        let kind = self.kind.map_http(|http| resolve_http(http, prior_http))?.into();
+        self.kind
+            .split_websocket_query(|query| SecretInput::Plain(Secret::new(query)))?;
+        let prior_phase5 = previous
+            .map(|monitor| &monitor.kind)
+            .filter(|kind| self.kind.is_same_phase5_target(kind));
+        let kind = self
+            .kind
+            .map_secrets(
+                |http| resolve_http(http, prior_http),
+                |field, value| value.resolve(prior_phase5.and_then(|kind| kind.phase5_secret(field)), field),
+            )?
+            .into();
         let defaults = Timing::default();
         let interval = self.interval.unwrap_or(defaults.interval);
         Ok(Monitor {
@@ -197,8 +219,11 @@ fn resolve_http(mut input: HttpSpec<SecretInput>, previous: Option<&HttpSpec>) -
         input.query = Some(SecretInput::Plain(Secret::new(query)));
         input.url.set_query(None);
     }
-    let mut resolved =
-        input.map_secrets(|field, value| value.resolve(previous.and_then(|spec| spec.secret(field)), "secret"))?;
+    let proxy_matches = previous.is_some_and(|prior| input.same_proxy(prior));
+    let mut resolved = input.map_secrets(|field, value| {
+        let prior = previous.filter(|_| !field.is_proxy() || proxy_matches);
+        value.resolve(prior.and_then(|spec| spec.secret(field)), field.name())
+    })?;
     let mut headers = std::collections::BTreeMap::new();
     for (name, value) in resolved.headers {
         if headers.insert(name.to_ascii_lowercase(), value).is_some() {
