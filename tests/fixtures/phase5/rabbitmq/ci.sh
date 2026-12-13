@@ -54,9 +54,13 @@ docker run --detach --name "$container" --publish 127.0.0.1::5671 \
     ' >/dev/null
 
 ready=false
+# Let the broker create its cookie before the CLI starts, and run every
+# diagnostic and provisioning command with the broker's identity.
+rabbit_cli=(docker exec --user rabbitmq "$container")
 for ((attempt = 0; attempt < 30; attempt++)); do
-    if timeout 5s docker exec "$container" rabbitmq-diagnostics -q ping >/dev/null 2>&1 &&
-        timeout 5s docker exec "$container" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then
+    if "${rabbit_cli[@]}" test -r /var/lib/rabbitmq/.erlang.cookie &&
+        timeout 5s "${rabbit_cli[@]}" rabbitmq-diagnostics -q ping >/dev/null 2>&1 &&
+        timeout 5s "${rabbit_cli[@]}" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then
         ready=true
         break
     fi
@@ -73,10 +77,10 @@ if [[ "$ready" != true ]]; then
     exit 1
 fi
 
-docker exec "$container" rabbitmqctl -q add_vhost probe-fixture
-docker exec "$container" rabbitmqctl -q set_user_tags probe
-docker exec "$container" rabbitmqctl -q clear_permissions -p / probe
-docker exec "$container" rabbitmqctl -q set_permissions -p probe-fixture probe '^$' '^$' '^$'
+"${rabbit_cli[@]}" rabbitmqctl -q add_vhost probe-fixture
+"${rabbit_cli[@]}" rabbitmqctl -q set_user_tags probe
+"${rabbit_cli[@]}" rabbitmqctl -q clear_permissions -p / probe
+"${rabbit_cli[@]}" rabbitmqctl -q set_permissions -p probe-fixture probe '^$' '^$' '^$'
 
 address=$(docker port "$container" 5671/tcp)
 export PHASE5_RABBITMQ_PORT="${address##*:}"
