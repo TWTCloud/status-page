@@ -54,18 +54,23 @@
             {% if let Some(end) = row.end %} – {{ end }}{% endif %}
           </p>
         </div>
-        {% if let Some(csrf) = shell.page.csrf_token %}
-          {% if editor.is_some() %}
-          <div class="cluster">
+        {% if editor.is_some() || row.announcement.is_some() %}
+        <div class="cluster">
+          {% if let Some(href) = row.announcement %}
+            <a class="btn compact" href="{{ href }}" aria-label="{{ announcement_label }} · {{ row.name }}">{{ announcement_label }}</a>
+          {% endif %}
+          {% if let Some(csrf) = shell.page.csrf_token %}
             {% if let Some((action, label)) = row.action %}
               <form action="{{ base }}/{{ row.id }}/{{ action }}" method="post">
                 <input type="hidden" name="csrf_token" value="{{ csrf }}">
                 <button class="btn" type="submit" aria-label="{{ shell.page.text(label) }} · {{ row.name }}">{{ shell.page.text(label) }}</button>
               </form>
             {% endif %}
+            {% if editor.is_some() %}
             <a class="btn compact" href="{{ base }}/{{ row.id }}/edit" aria-label="{{ shell.page.text("maintenance.edit") }} · {{ row.name }}">{{ shell.page.text("maintenance.edit") }}</a>
-          </div>
+            {% endif %}
           {% endif %}
+        </div>
         {% endif %}
       </li>
       {% endfor %}

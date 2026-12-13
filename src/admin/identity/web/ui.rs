@@ -1,6 +1,7 @@
 use super::{Account, Reply, ACCOUNT, SIGN_IN, SIGN_OUT};
 use crate::crypto::Secret;
-use crate::http::admin::{ApiProblem, AppShell, Locale, NavigationLink, Shell};
+use crate::http::admin::status_admin::StatusNavigation;
+use crate::http::admin::{AdminState, ApiProblem, AppShell, Locale, NavigationLink, Shell};
 use askama::Template;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse};
@@ -112,15 +113,25 @@ struct AccountView<'a> {
     zones: &'static [Tz],
 }
 
-pub(super) fn account(account: &Account, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode) -> Reply {
+pub(super) async fn account_navigation(
+    state: &AdminState, account: &Account, digest: [u8; 32],
+) -> Result<StatusNavigation, ApiProblem> {
+    Ok(super::super::super::access::account_status_navigation(state, account.id, digest, account.locale).await?)
+}
+
+pub(super) fn account(
+    account: &Account, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode, status_navigation: &StatusNavigation,
+) -> Reply {
     let locale = account.locale;
     let title = locale.text("identity.account");
     let current = NavigationLink { href: ACCOUNT.web, label: title, current: true };
+    let mut navigation = vec![current];
+    navigation.extend(status_navigation.links());
     render(status, &AccountView {
         shell: AppShell {
             page: Shell { locale, title, home_href: ACCOUNT.web, csrf_token: Some(csrf.expose()) },
             organisation: None,
-            navigation: &[current],
+            navigation: &navigation,
             breadcrumbs: &[current],
             account: None,
             sign_out: Some(SIGN_OUT.web),

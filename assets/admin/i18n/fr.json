@@ -114,6 +114,7 @@
   "incidents.update.state": "État après la mise à jour",
   "incidents.update.submit": "Publier la mise à jour",
   "incidents.update.title": "Ajouter une mise à jour",
+  "maintenance.announce": "Annoncer",
   "maintenance_announcements.apply_selection": "Appliquer la sélection",
   "maintenance_announcements.back": "Retour au calendrier",
   "maintenance_announcements.choose_occurrence": "Choisir une occurrence",

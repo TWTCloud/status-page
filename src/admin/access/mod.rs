@@ -9,6 +9,7 @@ mod web;
 pub use lookup::Access;
 pub(crate) use lookup::require_current;
 pub use members::accept_invitation;
+pub(super) use organisations::account_status_navigation;
 pub use web::{openapi, routes};
 
 use crate::crypto::Secret;

@@ -2,6 +2,7 @@ use super::api::{self, ListQuery};
 use super::repo::{self, Changes};
 use super::{channel_id, ApiResult, ChannelPath};
 use crate::crypto::Secret;
+use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
     AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell,
     REGISTERED_FEATURES,
@@ -284,7 +285,10 @@ async fn render(
     let paths = neighbours.into_iter().filter(|(feature, _, _, allowed)| {
         *allowed && REGISTERED_FEATURES.contains(feature)
     }).map(|(_, path, label, _)| (format!("/app/o/{slug}/{path}"), label, path == "notifications")).collect::<Vec<_>>();
-    let nav = paths.iter().map(|(href, label, current)| link(href, label, *current)).collect::<Vec<_>>();
+    let status_navigation = StatusNavigation::for_actor(state, actor, locale);
+    let mut nav = paths.iter().map(|(href, label, current)| link(href, label, *current)).collect::<Vec<_>>();
+    let position = usize::from(REGISTERED_FEATURES.contains(&"monitors"));
+    nav.splice(position..position, status_navigation.links());
     let has_account = REGISTERED_FEATURES.contains(&"identity");
     let title = if id.is_some() { locale.text("channels.edit") } else { locale.text("nav.notifications") };
     let mut crumbs = vec![

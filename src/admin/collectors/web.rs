@@ -3,6 +3,7 @@ use crate::collector_contract::{CollectorChange, CollectorCommand, CollectorSumm
 use crate::crypto::Secret;
 use crate::engine::Status;
 use crate::error::invalid;
+use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
     embedded_asset, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission,
     SessionRequest, Shell, REGISTERED_FEATURES,
@@ -62,22 +63,30 @@ struct Page {
     locale: Locale,
     zone: Tz,
     base: String,
+    status_navigation: StatusNavigation,
 }
 
 impl Page {
-    fn new(caller: Caller) -> Result<Self, ApiProblem> {
+    async fn new(state: &AdminState, caller: Caller) -> Result<Self, ApiProblem> {
         let identity = caller.identity()?;
         let (locale, zone) = (identity.locale, identity.time_zone.parse().unwrap_or(chrono_tz::UTC));
         let base = caller
             .organisation()
             .map_or_else(|| PLATFORM_WEB.into(), |org| format!("/app/o/{}/collectors", org.slug));
         let csrf = caller.csrf()?;
+        let status_navigation = match &caller {
+            Caller::Organisation(org) => StatusNavigation::for_actor(state, org.actor(), locale),
+            Caller::Platform(session) => super::super::access::account_status_navigation(
+                state, identity.account_id, session.credential_digest(), locale,
+            ).await?,
+        };
         Ok(Self {
             caller,
             csrf,
             locale,
             zone,
             base,
+            status_navigation,
         })
     }
 
@@ -133,7 +142,7 @@ impl Page {
                 .then(|| (format!("{root}/{path}"), self.text(label), *path == "collectors"))
             })
             .collect();
-        let links: Vec<_> = if org.is_some() {
+        let mut links: Vec<_> = if org.is_some() {
             paths
                 .iter()
                 .map(|(href, label, current)| NavigationLink {
@@ -149,6 +158,8 @@ impl Page {
                 current: true,
             }]
         };
+        let position = usize::from(org.is_none() || REGISTERED_FEATURES.contains(&"monitors"));
+        links.splice(position..position, self.status_navigation.links());
         let mut breadcrumbs = vec![NavigationLink {
             href: &self.base,
             label: self.text("nav.collectors"),
@@ -278,7 +289,7 @@ struct List<'a> {
 }
 
 async fn list(State(state): State<AdminState>, caller: Caller) -> Result<Response, ApiProblem> {
-    let page = Page::new(caller)?;
+    let page = Page::new(&state, caller).await?;
     let now = state.now();
     let mut rows = Vec::new();
     let summaries = page.caller.list(&state).await?;
@@ -377,7 +388,7 @@ struct Detail<'a> {
 }
 
 async fn show(State(state): State<AdminState>, caller: Caller, resource: Resource) -> Result<Response, ApiProblem> {
-    let page = Page::new(caller)?;
+    let page = Page::new(&state, caller).await?;
     let summary = page.caller.get(&state, resource.id).await?;
     let now = state.now();
     let row = Row::remote(&page, &summary, now);
@@ -473,7 +484,7 @@ impl FromRequest<AdminState> for FormPost {
             let BrowserForm { guard, form } = BrowserForm::<OrgRequest, Form>::from_request(request, state).await?;
             (Caller::Organisation(guard), form)
         };
-        Ok(Self(Page::new(caller)?, form))
+        Ok(Self(Page::new(state, caller).await?, form))
     }
 }
 
@@ -515,7 +526,7 @@ fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Resu
 }
 
 async fn create_form(State(state): State<AdminState>, caller: Caller) -> Result<Response, ApiProblem> {
-    let page = Page::new(caller)?;
+    let page = Page::new(&state, caller).await?;
     if !page.caller.allows(Permission::ManageOrganisation) {
         return Err(ApiProblem::forbidden());
     }
