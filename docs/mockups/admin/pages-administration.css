@@ -1,0 +1,69 @@
+/* Supplemental styles for the status administration mockups. */
+.status-admin .data-table th { text-align: start; }
+.status-admin .data-table td { vertical-align: middle; }
+.status-admin .data-table .secondary { display: block; font-weight: 400; }
+.status-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.status-nav { display: flex; flex-wrap: wrap; gap: 4px 16px; border-block-end: 1px solid var(--line); margin-block-end: 16px; }
+.status-nav > * { min-block-size: 41px; padding: 8px 3px; border-block-end: 2px solid transparent; text-decoration: none; font-weight: 600; }
+.status-nav > [aria-current] { border-block-end-color: var(--accent); color: var(--accent); }
+a.status-demo-link { font-size: .8125rem; color: var(--muted); }
+.status-admin .stack-lg > * + * { margin-block-start: 16px; }
+.status-admin fieldset.panel legend { font-size: 1rem; }
+.status-empty { padding-block: 34px; }
+.status-empty p { max-inline-size: 52ch; }
+.status-error { color: var(--outage-ink); background: var(--outage-wash); border-color: var(--outage-bar); }
+.status-admin .field-error { color: var(--outage-ink); }
+.status-admin [aria-invalid="true"] { border-color: var(--outage-bar) !important; }
+.status-delete { color: var(--outage-ink); }
+.status-preview {
+  --preview-accent: #28664d;
+  border: 1px solid var(--line);
+  border-block-start: 4px solid var(--preview-accent);
+  border-radius: 8px;
+  padding: 14px;
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+.preview-brand { display: flex; align-items: center; gap: 10px; }
+.preview-mark { display: grid; place-items: center; flex: 0 0 32px; block-size: 32px; background: var(--preview-accent); border-radius: 7px; }
+.preview-mark span { display: block; inline-size: 15px; block-size: 15px; border: 2px solid white; border-radius: 50%; }
+.status-preview hr { border: 0; border-block-start: 1px solid var(--line); margin-block: 12px; }
+.status-links { display: grid; gap: 10px; }
+.status-link-pair { display: grid; align-items: end; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) auto; }
+.status-group > header { background: var(--surface-subtle); border-radius: 11px 11px 0 0; }
+.status-group + .status-group { margin-block-start: 13px; }
+.status-admin .status-group .data-table { width: 100%; }
+.status-order { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.status-order [data-move] { inline-size: 31px; }
+.status-order button[aria-disabled="true"] { border-color: var(--line); color: var(--muted); cursor: default; }
+.status-admin .component-controls { min-inline-size: 111px; }
+.status-order [data-edit-component] { white-space: nowrap; }
+.status-admin details > summary { font-weight: 600; color: var(--ink); }
+.status-admin details[open] > summary { margin-block-end: 12px; }
+.status-admin .impact-options { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.status-workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; gap: 16px; }
+.status-workspace > * { min-inline-size: 0; }
+.status-preview-copy { min-block-size: 94px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.status-editor textarea { min-block-size: 98px; }
+.status-component-choice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding-block: 7px; }
+.status-component-choice + .status-component-choice { border-block-start: 1px solid var(--line); }
+.status-component-choice .check { align-items: center; }
+.status-component-choice .check input { margin-block-start: 0; }
+.status-timeline { list-style: none; padding: 0; }
+.status-timeline > li { position: relative; margin-inline-start: 5px; padding: 0 0 20px 14px; border-inline-start: 1px solid var(--line-control); }
+.status-timeline > li:last-child { padding-block-end: 0; }
+.status-timeline > li::before { content: ""; position: absolute; inset: 5px auto auto -5px; inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--accent); }
+.status-timeline time { color: var(--muted); font-size: .8125rem; }
+.status-timeline p { margin-block-start: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.status-summary { display: grid; gap: 6px 12px; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+.status-summary dd { margin: 0; text-align: end; }
+.status-incident-row > div { max-inline-size: 60ch; }
+.status-admin #feedback-ordre:not(:empty) { margin-block: 12px; }
+@media (max-width: 760px) {
+  .status-workspace { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .status-link-pair { grid-template-columns: minmax(0, 1fr); }
+  .status-link-pair button { justify-self: start; }
+  .status-admin .component-controls { min-inline-size: 0; }
+}

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Composants et groupes · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li class="crumb-parent"><a href="pages-statut.html">Pages de statut</a></li>
+          <li class="crumb-parent"><a href="page-reglages.html">Services publics</a></li>
+          <li aria-current="page">Composants et groupes</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="pages-statut.html" aria-current="page">Pages de statut</a>
+        <a href="incidents.html">Incidents</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="collecteurs.html">Collecteurs</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div>
+          <div class="cluster"><h1>Composants et groupes</h1><span class="status up">Page publiée</span></div>
+          <p>Services publics</p>
+        </div>
+        <a class="btn primary" href="#ajout-composant" data-add-component>Ajouter un composant</a>
+      </header>
+      <nav class="status-nav" aria-label="Services publics">
+        <a href="page-reglages.html">Réglages</a>
+        <a href="page-composants.html" aria-current="page">Composants et groupes</a>
+        <a href="incidents.html?page=services-publics">Incidents</a>
+      </nav>
+      <div class="status-workspace">
+        <div>
+          <p id="aide-ordre" class="small muted">Utilisez les boutons ↑ et ↓ pour modifier l’ordre des groupes ou des composants.</p>
+          <p class="callout" role="status" id="feedback-ordre"></p>
+          <div class="stack" data-list-content>
+            <div data-group-order aria-describedby="aide-ordre">
+          <section class="panel status-group" data-order-item="Services web">
+            <header class="panel-head cluster spread">
+              <div><h2>Services web</h2><p class="small muted">Site et interfaces publiques.</p></div>
+              <div class="status-order">
+                <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le groupe Services web vers le haut">↑</button>
+                <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le groupe Services web vers le bas">↓</button>
+              </div>
+            </header>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead><tr><th scope="col">Composant et source</th><th scope="col">Publication</th><th scope="col">État</th><th scope="col">Ordre et réglages</th></tr></thead>
+                <tbody data-component-order>
+                  <tr data-order-item="Site web">
+                    <td>Site web<span class="secondary small muted">Site vitrine · sonde</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status up">Publié</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td>
+                    <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Site web vers le haut">↑</button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Site web vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-edit-component="Site web" data-monitor="site-vitrine" data-description="Accès au site public." data-group="web" data-latency="" data-published="true" aria-label="Modifier Site web">Modifier</button>
+                    </div></td>
+                  </tr>
+                  <tr data-order-item="API publique">
+                    <td>API publique<span class="secondary small muted">API publique · sonde</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status up">Publié</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">État</span><span class="status pending">Performances dégradées</span><span class="secondary small muted">Forcé · Limitation temporaire du débit</span></td>
+                    <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant API publique vers le haut">↑</button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant API publique vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-edit-component="API publique" data-monitor="api-publique" data-description="Requêtes de consultation." data-group="web" data-latency="800" data-published="true" aria-label="Modifier API publique">Modifier</button>
+                    </div></td>
+                  </tr>
+                  <tr data-order-item="Recherche">
+                    <td>Recherche<span class="secondary small muted">Recherche · sonde</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status paused">Masqué</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td>
+                    <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Recherche vers le haut">↑</button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Recherche vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-edit-component="Recherche" data-monitor="recherche" data-description="" data-group="web" data-latency="" data-published="false" aria-label="Modifier Recherche">Modifier</button>
+                    </div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <details class="pad">
+              <summary>Modifier le groupe Services web</summary>
+              <form class="stack" data-demo="Groupe modifié dans la maquette.">
+                <div class="field"><label>Nom <input name="name" value="Services web" required></label></div>
+                <div class="field"><label>Description <textarea name="description" rows="2">Site et interfaces publiques.</textarea></label></div>
+                <button class="btn" type="submit">Enregistrer le groupe</button>
+                <p class="callout" role="status"></p>
+              </form>
+            </details>
+          </section>
+          <section class="panel status-group" data-order-item="Messagerie">
+            <header class="panel-head cluster spread">
+              <div><h2>Messagerie</h2><p class="small muted">Envoi de courriels.</p></div>
+              <div class="status-order">
+                <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le groupe Messagerie vers le haut">↑</button>
+                <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le groupe Messagerie vers le bas">↓</button>
+              </div>
+            </header>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead><tr><th scope="col">Composant et source</th><th scope="col">Publication</th><th scope="col">État</th><th scope="col">Ordre et réglages</th></tr></thead>
+                <tbody data-component-order>
+                  <tr data-order-item="Envoi de courriels">
+                    <td>Envoi de courriels<span class="secondary small muted">Envoi de courriels · sonde</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">Publication</span><span class="status up">Publié</span></td>
+                    <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td>
+                    <td class="component-controls"><span class="mobile-label" aria-hidden="true">Ordre et réglages</span><div class="status-order">
+                      <button type="button" class="btn compact" data-move="up" aria-label="Déplacer le composant Envoi de courriels vers le haut">↑</button>
+                      <button type="button" class="btn compact" data-move="down" aria-label="Déplacer le composant Envoi de courriels vers le bas">↓</button>
+                      <button type="button" class="btn compact" data-edit-component="Envoi de courriels" data-monitor="envoi-de-courriels" data-description="" data-group="messagerie" data-latency="" data-published="true" aria-label="Modifier Envoi de courriels">Modifier</button>
+                    </div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <details class="pad">
+              <summary>Modifier le groupe Messagerie</summary>
+              <form class="stack" data-demo="Groupe modifié dans la maquette.">
+                <div class="field"><label>Nom <input name="name" value="Messagerie" required></label></div>
+                <div class="field"><label>Description <textarea name="description" rows="2">Envoi de courriels.</textarea></label></div>
+                <button class="btn" type="submit">Enregistrer le groupe</button>
+                <p class="callout" role="status"></p>
+              </form>
+            </details>
+          </section>
+            </div>
+            <section class="panel pad">
+              <h2>Sans groupe</h2>
+              <p class="small muted">Aucun composant sans groupe.</p>
+            </section>
+          </div>
+          <section class="panel pad stack status-empty" data-empty-state hidden>
+            <h2>Aucun composant ni groupe</h2>
+            <p>Ajoutez un composant à partir d’une sonde existante. Les groupes sont facultatifs.</p>
+          </section>
+        </div>
+        <div class="stack-lg">
+          <details class="panel pad" id="ajout-composant" data-component-editor open>
+            <summary>Ajouter depuis une sonde</summary>
+            <form class="stack" data-demo="Composant enregistré dans la maquette." id="composant-formulaire">
+              <div class="field"><label for="source">Sonde existante</label>
+                <select id="source" name="monitor" required>
+                  <option value="">Choisir une sonde</option><option value="site-vitrine">Site vitrine · HTTP</option><option value="api-publique">API publique · HTTP</option><option value="recherche">Recherche · HTTP</option><option value="envoi-de-courriels">Envoi de courriels · SMTP</option>
+                </select>
+              </div>
+              <div class="field"><label for="nom-composant">Nom public</label><input id="nom-composant" name="component-name" required></div>
+              <div class="field"><label for="description-composant">Description</label><textarea id="description-composant" name="component-description" rows="2"></textarea></div>
+              <div class="form-grid">
+                <div class="field"><label for="groupe">Groupe</label><select id="groupe" name="group"><option value="">Sans groupe</option><option value="web">Services web</option><option value="messagerie">Messagerie</option></select></div>
+                <div class="field"><label for="latence">Seuil de latence (ms)</label><input id="latence" name="latency" type="number" min="1" placeholder="Facultatif"></div>
+              </div>
+              <label class="check"><input type="checkbox" name="published">Afficher sur la page publique</label>
+              <button type="submit" class="btn primary">Enregistrer le composant</button>
+              <p class="callout" role="status"></p>
+            </form>
+          </details>
+          <details class="panel pad" id="groupe-ajout">
+            <summary>Créer ou supprimer un groupe</summary>
+            <form class="stack" data-demo="Groupe créé dans la maquette.">
+              <div class="field"><label for="nom-groupe">Nom du groupe</label><input id="nom-groupe" required></div>
+              <div class="field"><label for="description-groupe">Description</label><textarea id="description-groupe" rows="2"></textarea></div>
+              <button class="btn" type="submit">Créer le groupe</button>
+              <p class="callout" role="status"></p>
+            </form>
+            <details class="inline-rule">
+              <summary>Supprimer le groupe Messagerie</summary>
+              <form class="stack" data-demo="Suppression du groupe simulée.">
+                <p>Les composants du groupe seront déplacés dans « Sans groupe ».</p>
+                <button class="btn status-delete" type="submit">Supprimer le groupe</button>
+                <p class="callout" role="status"></p>
+              </form>
+            </details>
+          </details>
+          <details class="panel pad" id="etat-force">
+            <summary>Forcer un état</summary>
+            <form class="stack" data-demo="État forcé enregistré dans la maquette.">
+              <div class="field"><label for="composant-force">Composant</label><select id="composant-force"><option>API publique</option><option>Site web</option><option>Recherche</option><option>Envoi de courriels</option></select></div>
+              <div class="field"><label for="etat-composant">État à afficher</label><select id="etat-composant"><option value="">Automatique</option><option value="operational">Opérationnel</option><option value="degraded_performance" selected>Performances dégradées</option><option value="partial_outage">Panne partielle</option><option value="major_outage">Panne majeure</option><option value="under_maintenance">En maintenance</option><option value="unknown">Inconnu</option></select></div>
+              <div class="field"><label for="raison">Motif interne (facultatif)</label>
+                <input id="raison" value="Limitation temporaire du débit" aria-describedby="raison-aide">
+                <small id="raison-aide">L’enregistrement du motif reste à valider. Le motif reste privé.</small>
+              </div>
+              <p class="small muted">Choisissez « Automatique » pour retirer le réglage manuel. Un incident publié peut encore déterminer l’état.</p>
+              <button class="btn" type="submit">Appliquer l’état</button>
+              <p class="callout" role="status"></p>
+            </form>
+          </details>
+          <details class="panel pad">
+            <summary>Retirer un composant</summary>
+            <form class="stack" data-demo="Suppression du composant simulée.">
+              <div class="field"><label for="composant-retirer">Composant</label><select id="composant-retirer"><option>Recherche</option><option>Site web</option><option>API publique</option><option>Envoi de courriels</option></select></div>
+              <p class="small muted">Le composant sera retiré de cette page. La sonde sera conservée.</p>
+              <button class="btn status-delete" type="submit">Retirer de la page</button>
+              <p class="callout" role="status"></p>
+            </form>
+          </details>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

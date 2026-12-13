@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Annonce de maintenance · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li class="crumb-parent"><a href="maintenances.html">Maintenances</a></li>
+          <li aria-current="page">Annonce de maintenance</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="pages-statut.html">Pages de statut</a>
+        <a href="incidents.html">Incidents</a>
+        <a href="maintenances.html" aria-current="page">Maintenances</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="collecteurs.html">Collecteurs</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Annoncer une maintenance</h1><p>Publiez une annonce liée à une fenêtre du calendrier.</p></div>
+        <a href="maintenances.html" class="btn">Retour au calendrier</a>
+      </header>
+      <div class="status-workspace" data-list-content>
+        <div class="stack-lg">
+          <form class="stack-lg status-editor" data-demo="Annonce publiée dans la maquette." data-destination="maintenance-annonce.html?etat=publiee">
+            <section class="panel pad stack" aria-labelledby="horaire">
+              <div class="cluster spread"><h2 id="horaire">Fenêtre de maintenance</h2><span class="status maintenance">Programmée</span></div>
+              <strong>Mise à jour de la messagerie</strong>
+              <div class="field"><label for="occurrence">Occurrence</label>
+                <select id="occurrence" name="occurrence" aria-describedby="zone">
+                  <option value="dec">Vendredi 18 décembre 2026 · 22 h 00 – 23 h 00</option>
+                  <option value="jan">Vendredi 15 janvier 2027 · 22 h 00 – 23 h 00</option>
+                </select>
+                <small id="zone">Europe/Paris · heure de la planification. Les horaires sont définis dans le calendrier.</small>
+              </div>
+            </section>
+            <section class="panel pad stack" aria-labelledby="annonce">
+              <h2 id="annonce">Annonce publique</h2>
+              <div class="field"><label for="annonce-page">Page de statut publiée</label>
+                <select id="annonce-page" name="page"><option>Services publics</option></select>
+              </div>
+              <fieldset>
+                <legend>Composants concernés</legend>
+                <label class="check"><input type="checkbox" name="component" checked required>Envoi de courriels</label>
+                <p class="small muted">Seuls les composants publiés couverts par cette fenêtre sont proposés.</p>
+              </fieldset>
+              <div class="field"><label for="annonce-titre">Titre public</label><input id="annonce-titre" name="title" value="Mise à jour de la messagerie" required></div>
+              <div class="field"><label for="annonce-message">Message (Markdown)</label>
+                <textarea id="annonce-message" name="body_markdown" data-markdown="apercu-annonce" required>L’envoi de courriels pourra être retardé pendant la mise à jour. Les messages en attente seront envoyés après l’intervention.</textarea>
+              </div>
+              <button type="submit" class="btn primary" data-announce-submit>Publier l’annonce</button>
+            </section>
+          </form>
+          <details class="panel pad" data-live-announcement hidden>
+            <summary>Retirer l’annonce</summary>
+            <form class="stack" data-demo="Retrait de l’annonce simulé." data-destination="incidents.html?vue=programmes">
+              <p>La fenêtre restera dans le calendrier. L’annonce disparaîtra de la page publique.</p>
+              <button type="submit" class="btn status-delete">Confirmer le retrait</button>
+            </form>
+          </details>
+        </div>
+        <div class="stack-lg">
+          <section class="panel pad stack" aria-labelledby="apercu-annonce-titre">
+            <h2 id="apercu-annonce-titre">Aperçu du message public</h2>
+            <div class="status-preview"><p id="apercu-annonce" class="status-preview-copy">L’envoi de courriels pourra être retardé pendant la mise à jour. Les messages en attente seront envoyés après l’intervention.</p></div>
+            <p class="small muted">Le texte public est affiché sans mise en forme Markdown.</p>
+          </section>
+          <section class="panel pad stack">
+            <h2>Destination</h2>
+            <p><a href="../status/page.html">Services publics</a></p>
+            <span class="status up" data-live-announcement hidden>Annonce publiée</span>
+            <p class="small muted">L’annonce apparaîtra dans les maintenances programmées de la page.</p>
+          </section>
+        </div>
+      </div>
+      <section class="panel pad stack status-empty" data-empty-state hidden>
+        <h2>Aucun composant publiable pour cette fenêtre</h2>
+        <p>Choisissez une autre occurrence ou publiez un composant lié à une sonde couverte par la maintenance.</p>
+        <div class="cluster"><a class="btn" href="maintenances.html">Consulter le calendrier</a><a class="btn" href="page-composants.html">Consulter les composants</a></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pages de statut · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li aria-current="page">Pages de statut</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="pages-statut.html" aria-current="page">Pages de statut</a>
+        <a href="incidents.html">Incidents</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="collecteurs.html">Collecteurs</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Pages de statut</h1><p>Choisissez les services à afficher et informez le public de leur état.</p></div>
+        <a class="btn primary" href="page-creer.html">Créer une page</a>
+      </header>
+      <section class="panel" data-list-content aria-labelledby="liste-pages">
+        <header class="panel-head cluster spread">
+          <h2 id="liste-pages">Toutes les pages</h2>
+          <span class="small muted">3 pages</span>
+        </header>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Page</th><th scope="col">État</th><th scope="col">Visibilité</th><th scope="col">Adresse publique</th><th scope="col">Dernier incident</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><a href="page-reglages.html">Services publics</a><span class="secondary small muted">Français</span></td>
+                <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Publiée</span></td>
+                <td><span class="mobile-label" aria-hidden="true">Visibilité</span>Publique</td>
+                <td><span class="mobile-label" aria-hidden="true">Adresse publique</span><a href="../status/page.html">status.example.com/p/services-publics</a></td>
+                <td><span class="mobile-label" aria-hidden="true">Dernier incident</span><a href="incident-fiche.html">Réponses lentes de l’API</a><span class="secondary small muted">Identifié · 13 déc.</span></td>
+              </tr>
+              <tr>
+                <td><a href="page-reglages.html?page=documentation">Documentation</a><span class="secondary small muted">Anglais</span></td>
+                <td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Publiée</span></td>
+                <td><span class="mobile-label" aria-hidden="true">Visibilité</span>Non répertoriée</td>
+                <td><span class="mobile-label" aria-hidden="true">Adresse publique</span><a href="../status/page.html">status.example.com/p/documentation</a></td>
+                <td><span class="mobile-label" aria-hidden="true">Dernier incident</span><span class="muted">Aucun incident</span></td>
+              </tr>
+              <tr>
+                <td><a href="page-reglages.html?page=services-internes">Services internes</a><span class="secondary small muted">Français</span></td>
+                <td><span class="mobile-label" aria-hidden="true">État</span><span class="status paused">Brouillon</span></td>
+                <td><span class="mobile-label" aria-hidden="true">Visibilité</span>Non répertoriée</td>
+                <td><span class="mobile-label" aria-hidden="true">Adresse publique</span><span class="muted">Disponible à la publication</span></td>
+                <td><span class="mobile-label" aria-hidden="true">Dernier incident</span><span class="muted">Aucun incident</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel pad stack status-empty" data-empty-state hidden>
+        <h2>Aucune page de statut</h2>
+        <p>Créez un brouillon, puis ajoutez les composants que vous souhaitez publier.</p>
+        <a class="btn primary" href="page-creer.html">Créer la première page</a>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

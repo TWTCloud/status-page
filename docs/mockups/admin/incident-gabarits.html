@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gabarits d’incident · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li class="crumb-parent"><a href="incidents.html">Incidents</a></li>
+          <li aria-current="page">Gabarits d’incident</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="pages-statut.html">Pages de statut</a>
+        <a href="incidents.html" aria-current="page">Incidents</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="collecteurs.html">Collecteurs</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Gabarits d’incident</h1><p>Préremplissez le titre, l’impact et le premier message d’un incident.</p></div>
+        <a class="btn primary" href="incident-gabarits.html?mode=nouveau#gabarit-formulaire">Créer un gabarit</a>
+      </header>
+      <div class="status-workspace">
+        <div>
+          <section class="panel" data-list-content>
+            <header class="panel-head"><h2>Gabarits de l’organisation</h2></header>
+            <ul class="choice-list">
+              <li class="choice-row"><div><h3>Latence de l’API</h3><span class="small muted">Impact majeur</span></div><a class="btn compact" href="incident-gabarits.html#gabarit-formulaire" aria-label="Modifier Latence de l’API">Modifier</a></li>
+              <li class="choice-row"><div><h3>Retard de courriels</h3><span class="small muted">Impact mineur</span></div><a class="btn compact" href="incident-gabarits.html?mode=courriel#gabarit-formulaire" aria-label="Modifier Retard de courriels">Modifier</a></li>
+            </ul>
+          </section>
+          <section class="panel pad stack status-empty" data-empty-state hidden>
+            <h2>Aucun gabarit</h2><p>Créez un gabarit pour réutiliser le premier message d’un incident.</p>
+            <a class="btn" href="incident-gabarits.html?etat=vide&amp;mode=nouveau#gabarit-formulaire">Créer le premier gabarit</a>
+          </section>
+        </div>
+        <section class="panel pad stack status-editor" id="gabarit-formulaire">
+          <h2 data-template-form-title>Modifier le gabarit</h2>
+          <form class="stack" data-demo="Gabarit enregistré dans la maquette.">
+            <div class="field"><label for="gabarit-nom">Nom du gabarit</label><input id="gabarit-nom" value="Latence de l’API" required></div>
+            <div class="field"><label for="gabarit-titre">Titre public proposé</label><input id="gabarit-titre" value="Réponses lentes de l’API" required></div>
+            <div class="field"><label for="gabarit-impact">Impact proposé</label>
+              <select id="gabarit-impact"><option value="none">Aucun</option><option value="minor">Mineur</option><option value="major" selected>Majeur</option><option value="critical">Critique</option></select>
+            </div>
+            <div class="field"><label for="gabarit-message">Premier message (Markdown)</label>
+              <textarea id="gabarit-message" data-markdown="apercu-gabarit" required>Les requêtes vers l’API prennent plus de temps que prévu.
+
+Nous analysons les délais de réponse et publierons les résultats ici.</textarea>
+            </div>
+            <details><summary>Aperçu du message public</summary><p class="status-preview status-preview-copy" id="apercu-gabarit"></p></details>
+            <button type="submit" class="btn primary">Enregistrer le gabarit</button>
+            <p class="callout" role="status"></p>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
