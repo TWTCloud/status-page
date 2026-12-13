@@ -1,0 +1,56 @@
+{% macro csrf() %}
+{% if let Some(token) = shell.page.csrf_token %}
+<input type="hidden" name="csrf_token" value="{{ token }}">
+{% endif %}
+{% endmacro %}
+
+{% macro order(control) %}
+<form class="layout-order" method="post" action="{{ control.action }}">
+  {% call csrf() %}{% endcall %}
+  <input type="hidden" name="revision" value="{{ revision }}">
+  <button type="submit" class="btn compact" name="direction" value="up" aria-label="{{ control.label_up }}"{% if !control.up %} disabled{% endif %}>
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <button type="submit" class="btn compact" name="direction" value="down" aria-label="{{ control.label_down }}"{% if !control.down %} disabled{% endif %}>
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v9.5M3.75 8.5 8 12.75l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+</form>
+{% endmacro %}
+
+{% macro group_fields(form, suffix) %}
+{% let name_id = "group-name-{}"|format(suffix) %}
+<div class="field">
+  <label for="{{ name_id }}">{{ shell.page.text("page_layout.group_name") }}</label>
+  <input id="{{ name_id }}" name="name" value="{{ form.name }}" required{% if self.invalid(name_id) %} aria-invalid="true" aria-describedby="layout-problem"{% endif %}>
+</div>
+<div class="field">
+  <label for="group-description-{{ suffix }}">{{ shell.page.text("page_layout.description") }}</label>
+  <textarea id="group-description-{{ suffix }}" name="description" rows="2">{{ form.description }}</textarea>
+</div>
+{% endmacro %}
+
+{% macro selector(panel, select_id, label, options, submit, anchor) %}
+<form class="stack" method="get" action="{{ base }}#{{ anchor }}">
+  <input type="hidden" name="panel" value="{{ panel }}">
+  <div class="field">
+    <label for="{{ select_id }}">{{ shell.page.text(label) }}</label>
+    <select id="{{ select_id }}" name="item" required>
+      <option value="">{{ shell.page.text("page_layout.choose") }}</option>
+      {% for option in options %}<option value="{{ option.id }}">{{ option.label }}</option>{% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn">{{ shell.page.text(submit) }}</button>
+</form>
+{% endmacro %}
+
+{% macro delete_confirmation(confirm, button, help) %}
+<form class="stack" method="post" action="{{ confirm.action }}">
+  {% call csrf() %}{% endcall %}
+  <p><strong>{{ confirm.name }}</strong></p>
+  <p>{{ shell.page.text(help) }}</p>
+  <div class="cluster">
+    <button class="btn layout-delete" type="submit">{{ shell.page.text(button) }}</button>
+    <a href="{{ base }}">{{ shell.page.text("page_layout.cancel") }}</a>
+  </div>
+</form>
+{% endmacro %}

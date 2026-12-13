@@ -1,0 +1,12 @@
+<h3>{{ shell.page.text("pages.preview") }}</h3>
+<div class="status-preview stack" data-appearance>
+  <div class="preview-brand">
+    <img alt="" width="32" height="32" data-preview-logo{% if let Some(logo) = preview.logo %} src="{{ logo }}"{% else %} hidden{% endif %}>
+    <strong data-preview-title data-placeholder="{{ shell.page.text("pages.preview.title") }}">{% if editor.fields.title.is_empty() %}{{ shell.page.text("pages.preview.title") }}{% else %}{{ editor.fields.title }}{% endif %}</strong>
+  </div>
+  <p class="small muted" data-preview-description{% if editor.fields.description.is_empty() %} hidden{% endif %}>{{ editor.fields.description }}</p>
+  <div class="cluster">
+    <input class="preview-color" type="color" value="{{ preview.color }}" aria-label="{{ shell.page.text("pages.accent") }}" disabled data-preview-color>
+    <span class="btn compact preview-button">{{ shell.page.text("pages.preview.button") }}</span>
+  </div>
+</div>

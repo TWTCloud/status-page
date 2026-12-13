@@ -1,0 +1,56 @@
+{% extends "admin/incidents/base.html" %}
+{% block content %}
+<div class="incident-admin">
+  <header class="page-head">
+    <h1>{{ shell.page.title }}</h1>
+    <div class="cluster">
+      <a class="btn" href="{{ templates }}">{{ shell.page.text("incidents.templates.link") }}</a>
+      {% if add %}<a class="btn primary" href="{{ new }}">{{ shell.page.text("incidents.create.title") }}</a>{% endif %}
+    </div>
+  </header>
+  <nav class="status-nav" aria-label="{{ shell.page.text("incidents.list.views") }}">
+    {% for tab in tabs %}<a href="{{ tab.href }}"{% if tab.selected %} aria-current="page"{% endif %}>{{ shell.page.text(tab.label) }}</a>{% endfor %}
+  </nav>
+  <div class="stack-lg">
+    <form class="panel pad status-toolbar" method="get" action="{{ base }}">
+      <input type="hidden" name="view" value="{{ view }}">
+      <div class="field">
+        <label for="filter-page">{{ shell.page.text("incidents.page") }}</label>
+        <select id="filter-page" name="page">
+          <option value="">{{ shell.page.text("incidents.list.all_pages") }}</option>
+          {% for page in pages %}<option value="{{ page.id }}"{% if page.id == selected %} selected{% endif %}>{% if page.fields.title.is_empty() %}{{ page.fields.slug }}{% else %}{{ page.fields.title }}{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn">{{ shell.page.text("incidents.list.filter") }}</button>
+    </form>
+    <section class="panel" aria-labelledby="incidents-list-title">
+      <header class="panel-head"><h2 id="incidents-list-title">{{ shell.page.text(heading) }}</h2></header>
+      {% if rows.is_empty() %}
+      <div class="pad status-empty"><p>{{ shell.page.text(empty) }}</p></div>
+      {% else %}
+      <ul class="choice-list">
+        {% for row in rows %}
+        <li class="choice-row status-incident-row">
+          <div>
+            <h3>{% if let Some(href) = row.href %}<a href="{{ href }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</h3>
+            <p class="small muted">
+              {{ row.page }}{% if let Some(impact) = row.impact %} · {{ shell.page.text(impact) }}{% endif %} ·
+              <time datetime="{{ row.start.iso }}">{{ row.start.label }}</time>{% if let Some(end) = row.end %} – <time datetime="{{ end.iso }}">{{ end.label }}</time>{% endif %}
+              {% if row.automatic %} · {{ shell.page.text("incidents.automatic") }}{% endif %}
+            </p>
+          </div>
+          <span class="status {{ row.tone }}">{{ shell.page.text(row.state) }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% if first.is_some() || next.is_some() %}
+    <nav class="cluster" aria-label="{{ shell.page.text("incidents.pagination") }}">
+      {% if let Some(first) = first %}<a class="btn" href="{{ first }}">{{ shell.page.text("incidents.first") }}</a>{% endif %}
+      {% if let Some(next) = next %}<a class="btn" href="{{ next }}" rel="next">{{ shell.page.text("incidents.next") }}</a>{% endif %}
+    </nav>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

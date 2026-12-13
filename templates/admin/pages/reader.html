@@ -1,0 +1,25 @@
+<div class="status-workspace">
+  <section class="panel pad stack" aria-labelledby="page-settings">
+    <h2 id="page-settings">{{ shell.page.text("pages.settings.title") }}</h2>
+    <dl class="status-summary">
+      <dt>{{ shell.page.text("pages.address") }}</dt>
+      <dd>{% if let Some(public) = row.public %}<a href="{{ public.url }}">{{ public.label }}</a>{% else %}{{ row.future_path }}{% endif %}</dd>
+      <dt>{{ shell.page.text("pages.slug") }}</dt><dd>{{ editor.fields.slug }}</dd>
+      <dt>{{ shell.page.text("pages.visibility") }}</dt><dd>{{ row.visibility }}</dd>
+      <dt>{{ shell.page.text("pages.language") }}</dt><dd>{{ row.locale }}</dd>
+      {% if !editor.fields.description.is_empty() %}<dt>{{ shell.page.text("pages.description") }}</dt><dd class="status-copy">{{ editor.fields.description }}</dd>{% endif %}
+      {% if !editor.fields.logo_url.is_empty() %}<dt>{{ shell.page.text("pages.logo") }}</dt><dd>{{ editor.fields.logo_url }}</dd>{% endif %}
+      {% if !editor.fields.favicon_url.is_empty() %}<dt>{{ shell.page.text("pages.favicon") }}</dt><dd>{{ editor.fields.favicon_url }}</dd>{% endif %}
+      {% if !editor.fields.accent_color.is_empty() %}<dt>{{ shell.page.text("pages.accent") }}</dt><dd>{{ editor.fields.accent_color }}</dd>{% endif %}
+    </dl>
+    {% if !links.is_empty() %}
+    <h3>{{ shell.page.text("pages.footer") }}</h3>
+    <ul>{% for link in links %}<li><a href="{{ link.url }}">{{ link.label }}</a></li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  <section class="panel pad stack" aria-labelledby="reader-appearance">
+    <h2 id="reader-appearance">{{ shell.page.text("pages.appearance") }}</h2>
+    {% include "admin/pages/preview.html" %}
+  </section>
+</div>
+<a class="btn" href="{{ root }}">{{ shell.page.text("pages.back") }}</a>

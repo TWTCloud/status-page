@@ -1,0 +1,138 @@
+{% extends "admin/base.html" %}
+{% import "admin/page_layout/forms.html" as forms %}
+{% block head %}
+{# Keep the Origin on native same-origin form submissions and suppress referrers to other origins. #}
+<meta name="referrer" content="same-origin">
+<link rel="stylesheet" href="/assets/admin/page_layout.css">
+<script defer src="/assets/admin/page_layout.js"></script>
+{% endblock %}
+{% block content %}
+<div class="page-layout">
+  <header class="page-head">
+    <div>
+      <div class="cluster">
+        <h1>{{ shell.page.title }}</h1>
+        {% if published %}<span class="status up">{{ shell.page.text("page_layout.page_published") }}</span>
+        {% else %}<span class="status paused">{{ shell.page.text("page_layout.page_draft") }}</span>{% endif %}
+      </div>
+      <p>{{ page_title }}</p>
+    </div>
+    {% if can_manage %}
+    <a class="btn primary" href="{{ base }}#component-editor">{{ shell.page.text("page_layout.add_component") }}</a>
+    {% endif %}
+  </header>
+
+  {% if settings.is_some() || incidents.is_some() %}
+  <nav class="layout-nav" aria-label="{{ page_title }}">
+    {% if let Some(href) = settings %}<a href="{{ href }}">{{ shell.page.text("page_layout.settings") }}</a>{% endif %}
+    <a href="{{ base }}" aria-current="page">{{ shell.page.title }}</a>
+    {% if let Some(href) = incidents %}<a href="{{ href }}">{{ shell.page.text("nav.incidents") }}</a>{% endif %}
+  </nav>
+  {% endif %}
+
+  {% if let Some((key, field, status)) = problem %}
+  {% if component_editor.confirm %}
+  <p class="panel pad callout" id="layout-problem" tabindex="-1" data-layout-focus>{{ shell.page.text(key) }}</p>
+  {% else %}
+  <div class="panel pad layout-error" id="layout-problem" tabindex="-1" autofocus role="alert" data-layout-focus>
+    {% if field.is_empty() %}{{ shell.page.text(key) }}
+    {% else %}<a href="#{{ field }}">{{ shell.page.text(key) }}</a>{% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+
+  {% if let Some(notice) = feedback %}
+  <p class="callout" id="layout-feedback" tabindex="-1" role="status" data-focus-item="{{ notice.focus }}">{{ notice.text }}</p>
+  {% endif %}
+
+  <div class="layout-workspace{% if !can_manage %} layout-readonly{% endif %}">
+    <div>
+      {% if can_manage %}
+      <p class="small muted layout-order-help" id="layout-order-help">{{ shell.page.text("page_layout.order_help") }}</p>
+      {% endif %}
+      {% if groups.is_empty() && ungrouped.components.is_empty() %}
+      <section class="panel pad stack layout-empty">
+        <h2>{{ shell.page.text("page_layout.empty_title") }}</h2>
+        {% if can_manage %}<p>{{ shell.page.text("page_layout.empty_help") }}</p>{% endif %}
+      </section>
+      {% else %}
+        {% for group in groups %}
+          {% include "admin/page_layout/group.html" %}
+        {% endfor %}
+        {% let group = ungrouped %}
+        {% include "admin/page_layout/group.html" %}
+      {% endif %}
+    </div>
+
+    {% if can_manage %}
+    <div class="layout-panels">
+      {% include "admin/page_layout/editor.html" %}
+      <details class="panel pad" id="group-editor"{% if creating_group || delete_group.is_some() %} open{% endif %}>
+        <summary>{{ shell.page.text("page_layout.group_editor") }}</summary>
+        <form class="stack" method="post" action="{{ base }}/groups">
+          {% call forms::csrf() %}{% endcall %}
+          {% call forms::group_fields(group_form, "new") %}{% endcall %}
+          <button type="submit" class="btn">{{ shell.page.text("page_layout.add_group") }}</button>
+        </form>
+        {% if !group_choices.is_empty() %}
+        <div class="inline-rule">
+          {% if let Some(confirm) = delete_group %}
+            {% call forms::delete_confirmation(confirm, "page_layout.delete_group", "page_layout.delete_group_help") %}{% endcall %}
+          {% else %}
+            {% call forms::selector("delete_group", "choose-delete-group", "page_layout.group_to_delete", group_choices, "page_layout.review_delete", "group-editor") %}{% endcall %}
+          {% endif %}
+        </div>
+        {% endif %}
+      </details>
+
+      <details class="panel pad" id="override-editor"{% if override_editor.is_some() %} open{% endif %}>
+        <summary>{{ shell.page.text("page_layout.force") }}</summary>
+        {% if let Some(editor) = override_editor %}
+        <form class="stack" method="post" action="{{ base }}/override">
+          {% call forms::csrf() %}{% endcall %}
+          <input type="hidden" name="component_id" value="{{ editor.id }}">
+          <p><strong>{{ editor.name }}</strong></p>
+          <p class="small muted">{{ shell.page.text("page_layout.current_override") }} · {{ editor.current }}{% if editor.forced %} · {{ shell.page.text("page_layout.operator") }}{% endif %}</p>
+          <div class="field">
+            <label for="override-status">{{ shell.page.text("page_layout.override_status") }}</label>
+            <select id="override-status" name="status" aria-describedby="override-help"{% if self.invalid("override-status") %} aria-invalid="true"{% endif %}>
+              <option value="">{{ shell.page.text("page_layout.automatic") }}</option>
+              {% for status in statuses %}
+              <option value="{{ status.code }}"{% if editor.status == status.code %} selected{% endif %}>{{ status.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="override-reason">{{ shell.page.text("page_layout.reason") }}</label>
+            <input id="override-reason" name="reason" value="{{ editor.reason }}" maxlength="{{ override_reason_max }}" aria-describedby="reason-help{% if self.invalid("override-reason") %} layout-problem{% endif %}"{% if self.invalid("override-reason") %} aria-invalid="true"{% endif %}>
+            <small id="reason-help">{{ shell.page.text("page_layout.reason_help") }}</small>
+          </div>
+          <p class="small muted" id="override-help">{{ shell.page.text("page_layout.override_help") }}</p>
+          <div class="cluster">
+            <button type="submit" class="btn">{{ shell.page.text("page_layout.apply_override") }}</button>
+            {% if editor.forced %}<button type="submit" class="btn" name="clear" value="1" formnovalidate>{{ shell.page.text("page_layout.clear_override") }}</button>{% endif %}
+          </div>
+          <a class="small" href="{{ base }}#override-editor">{{ shell.page.text("page_layout.choose_other") }}</a>
+        </form>
+        {% else if !component_choices.is_empty() %}
+          {% call forms::selector("force", "choose-force-component", "page_layout.component", component_choices, "page_layout.choose", "override-editor") %}{% endcall %}
+        {% else %}
+          <p class="muted small">{{ shell.page.text("page_layout.no_components") }}</p>
+        {% endif %}
+      </details>
+
+      {% if !component_choices.is_empty() %}
+      <details class="panel pad" id="component-delete"{% if delete_component.is_some() %} open{% endif %}>
+        <summary>{{ shell.page.text("page_layout.delete_component") }}</summary>
+        {% if let Some(confirm) = delete_component %}
+          {% call forms::delete_confirmation(confirm, "page_layout.delete_component", "page_layout.delete_component_help") %}{% endcall %}
+        {% else %}
+          {% call forms::selector("delete_component", "choose-delete-component", "page_layout.component", component_choices, "page_layout.review_delete", "component-delete") %}{% endcall %}
+        {% endif %}
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

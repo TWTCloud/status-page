@@ -11,6 +11,13 @@ pub use openapi::openapi;
 pub use repo::{page_occurrence, PageTarget, Resolver};
 pub(crate) use repo::{active_in, execution_rules_in};
 pub use schedule::Window;
+pub(crate) use calendar::{announcement_calendar, AnnouncementCalendar};
+pub(crate) use repo::announcement_rule;
+
+/// Use the same time zone as the scheduler when displaying its occurrences.
+pub fn schedule_zone(conn: &rusqlite::Connection, scope: crate::store::OrgScope) -> crate::error::Result<chrono_tz::Tz> {
+    repo::zone(conn, scope)
+}
 
 /// An effective execution rule compiled with the administration calendar.
 pub(crate) struct ExecutionMaintenance(schedule::Timing);

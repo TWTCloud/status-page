@@ -1,0 +1,79 @@
+{% extends "admin/incidents/base.html" %}
+{% import "admin/incidents/forms.html" as form %}
+{% block content %}
+<div class="incident-admin stack-lg">
+  <header class="page-head">
+    <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("incidents.templates.help") }}</p></div>
+    {% if editable %}<a class="btn primary" href="{{ href }}#template-editor">{{ shell.page.text("incidents.templates.create") }}</a>{% endif %}
+  </header>
+  {% if saved %}<p class="callout" role="status">{{ shell.page.text("incidents.templates.saved") }}</p>{% endif %}
+  {% call form::errors(shell.page, feedback) %}{% endcall %}
+  <div class="status-workspace">
+    <div class="stack">
+      <section class="panel" aria-labelledby="template-list-title">
+        <header class="panel-head"><h2 id="template-list-title">{{ shell.page.text("incidents.templates.organisation") }}</h2></header>
+        {% if rows.is_empty() %}
+        <div class="pad status-empty stack">
+          <h3>{{ shell.page.text("incidents.templates.empty") }}</h3>
+          {% if editable %}<a class="btn" href="{{ href }}#template-editor">{{ shell.page.text("incidents.templates.create") }}</a>{% endif %}
+        </div>
+        {% else %}
+        <ul class="choice-list">
+          {% for row in rows %}
+          <li class="choice-row status-incident-row">
+            <div><h3>{{ row.name }}</h3><span class="small muted">{{ shell.page.text(row.impact) }}</span></div>
+            <a class="btn compact" href="{{ row.href }}"{% if row.current %} aria-current="true"{% endif %} aria-label="{% if editable %}{{ shell.page.text("incidents.templates.edit") }}{% else %}{{ shell.page.text("incidents.templates.open") }}{% endif %} · {{ row.name }}">{% if editable %}{{ shell.page.text("incidents.templates.edit") }}{% else %}{{ shell.page.text("incidents.templates.open") }}{% endif %}</a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </section>
+      {% if !first || next.is_some() %}
+      <nav class="cluster" aria-label="{{ shell.page.text("incidents.pagination") }}">
+        {% if !first %}<a class="btn" href="{{ href }}">{{ shell.page.text("incidents.first") }}</a>{% endif %}
+        {% if let Some(next) = next %}<a class="btn" href="{{ next }}" rel="next">{{ shell.page.text("incidents.next") }}</a>{% endif %}
+      </nav>
+      {% endif %}
+    </div>
+    {% if editable %}
+    <section class="panel pad stack status-editor" id="template-editor" aria-labelledby="template-editor-title">
+      <div class="cluster spread">
+        <h2 id="template-editor-title">{% if editing %}{{ shell.page.text("incidents.templates.edit_title") }}{% else %}{{ shell.page.text("incidents.templates.create") }}{% endif %}</h2>
+        {% if let Some(use_href) = use_href %}<a class="btn compact" href="{{ use_href }}">{{ shell.page.text("incidents.templates.use") }}</a>{% endif %}
+      </div>
+      <form class="stack" action="{{ href }}" method="post">
+        {% call form::token(shell.page, fields.draft.key) %}{% endcall %}
+        <input type="hidden" name="template" value="{{ template_field }}">
+        <div class="field"><label for="template-name">{{ shell.page.text("incidents.templates.name") }}</label><input id="template-name" name="name" value="{{ fields.name }}" required></div>
+        <div class="field"><label for="template-title">{{ shell.page.text("incidents.templates.proposed_title") }}</label><input id="template-title" name="title" value="{{ fields.draft.title }}" required></div>
+        <div class="field">
+          <label for="template-impact">{{ shell.page.text("incidents.templates.proposed_impact") }}</label>
+          <select id="template-impact" name="impact">
+            {% for option in impacts %}<option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ shell.page.text(option.label) }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label for="template-message">{{ shell.page.text("incidents.templates.message") }}</label><textarea id="template-message" name="body_markdown" required>{{ fields.draft.body_markdown }}</textarea></div>
+        <details class="incident-preview-details"{% if feedback.preview.is_some() %} open{% endif %}>
+          <summary>{{ shell.page.text("incidents.preview.title") }}</summary>
+          <div class="stack">
+            {% call form::show_preview(shell.page, feedback) %}{% endcall %}
+            <button type="submit" class="btn" formaction="{{ href }}/preview" formnovalidate>{{ shell.page.text("incidents.preview.action") }}</button>
+          </div>
+        </details>
+        <button type="submit" class="btn primary">{{ shell.page.text("incidents.templates.submit") }}</button>
+      </form>
+    </section>
+    {% else if editing %}
+    <section class="panel pad stack" id="template-editor" aria-labelledby="template-editor-title">
+      <h2 id="template-editor-title">{{ fields.name }}</h2>
+      <dl class="status-summary">
+        <dt>{{ shell.page.text("incidents.templates.proposed_title") }}</dt><dd>{{ fields.draft.title }}</dd>
+        {% for option in impacts %}{% if option.selected %}<dt>{{ shell.page.text("incidents.templates.proposed_impact") }}</dt><dd>{{ shell.page.text(option.label) }}</dd>{% endif %}{% endfor %}
+      </dl>
+      <h3>{{ shell.page.text("incidents.templates.message") }}</h3>
+      <p class="status-preview status-preview-copy">{{ fields.draft.body_markdown }}</p>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

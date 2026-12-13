@@ -1,6 +1,7 @@
 use super::{
-    AuditActor, Component, ComponentFields, ComponentOverride, GroupFields, Lifecycle, Locale, Page, PageAudit,
-    PageAuditEvent, PageFields, PageGroup, PublishedComponent, PublishedLayout, Visibility,
+    AdminLayout, AuditActor, Component, ComponentFields, ComponentOverride, GroupFields, LayoutSource, Lifecycle,
+    Locale, Page, PageAudit, PageAuditEvent, PageFields, PageGroup, PublishedComponent, PublishedLayout, Visibility,
+    OVERRIDE_REASON_MAX, STALE_LAYOUT,
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
@@ -22,6 +23,8 @@ const COMPONENT_SELECT: &str = "SELECT c.id, c.public_id, c.updated_at, c.operat
                                 FROM page_component AS c
                                 JOIN monitor AS m ON m.org_id = c.org_id AND m.id = c.monitor_id
                                 WHERE c.org_id = ?1 AND c.page_id = ?2";
+const GROUP_ORDER: &str = " ORDER BY g.position, g.id";
+const COMPONENT_ORDER: &str = " ORDER BY c.position, c.id";
 
 #[derive(Clone)]
 pub struct PageRepo {
@@ -117,12 +120,7 @@ impl PageRepo {
             .read(move |conn| {
                 let tx = conn.unchecked_transaction()?;
                 page_in(&scope, &tx, page_id)?;
-                query_list(
-                    &tx,
-                    &format!("{GROUP_SELECT} ORDER BY g.position, g.id"),
-                    params![scope.org_id, page_id],
-                    decode_group,
-                )
+                groups_in(&scope, &tx, page_id)
             })
             .await
     }
@@ -158,8 +156,25 @@ impl PageRepo {
         id: i64,
         fields: GroupFields,
     ) -> Result<PageGroup> {
+        self.update_group_at_revision(scope, actor, page_id, id, fields, None)
+            .await
+    }
+
+    pub async fn update_group_at_revision(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        id: i64,
+        fields: GroupFields,
+        revision: Option<i64>,
+    ) -> Result<PageGroup> {
         self.write(scope, actor, "page.group.update", move |_, scope, tx| {
             let page = page_in(scope, tx, page_id)?;
+            if revision.is_some() {
+                group_in(scope, tx, page_id, id)?;
+                require_revision(&page, revision)?;
+            }
             require_changed(tx.execute(
                 "UPDATE page_group SET name = ?4, description = ?5, position = ?6, updated_at = unixepoch()
                  WHERE org_id = ?1 AND page_id = ?2 AND id = ?3",
@@ -197,12 +212,7 @@ impl PageRepo {
             .read(move |conn| {
                 let tx = conn.unchecked_transaction()?;
                 page_in(&scope, &tx, page_id)?;
-                query_list(
-                    &tx,
-                    &format!("{COMPONENT_SELECT} ORDER BY c.position, c.id"),
-                    params![scope.org_id, page_id],
-                    decode_component,
-                )
+                components_in(&scope, &tx, page_id)
             })
             .await
     }
@@ -238,10 +248,24 @@ impl PageRepo {
         id: i64,
         fields: ComponentFields,
     ) -> Result<Component> {
+        self.update_component_at_revision(scope, actor, page_id, id, fields, None)
+            .await
+    }
+
+    pub async fn update_component_at_revision(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        id: i64,
+        fields: ComponentFields,
+        revision: Option<i64>,
+    ) -> Result<Component> {
         self.write(scope, actor, "page.component.update", move |key, scope, tx| {
             let page = page_in(scope, tx, page_id)?;
             component_in(scope, tx, page_id, id)?;
             validate_component(scope, tx, key, &page, &fields)?;
+            require_revision(&page, revision)?;
             save_component(scope, tx, page_id, Some(id), &fields)?;
             Ok((component_in(scope, tx, page_id, id)?, page_id, Some(id)))
         })
@@ -261,8 +285,19 @@ impl PageRepo {
 
     /// Replace the order of every display group on this page.
     pub async fn reorder_groups(&self, scope: &OrgScope, actor: AuditActor, page_id: i64, ids: Vec<i64>) -> Result<()> {
+        self.reorder_groups_at_revision(scope, actor, page_id, ids, None).await
+    }
+
+    pub async fn reorder_groups_at_revision(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        ids: Vec<i64>,
+        revision: Option<i64>,
+    ) -> Result<()> {
         self.write(scope, actor, "page.group.reorder", move |_, scope, tx| {
-            reorder(scope, tx, "page_group", page_id, ids)?;
+            reorder(scope, tx, "page_group", page_id, ids, revision)?;
             Ok(((), page_id, None))
         })
         .await
@@ -276,11 +311,76 @@ impl PageRepo {
         page_id: i64,
         ids: Vec<i64>,
     ) -> Result<()> {
+        self.reorder_components_at_revision(scope, actor, page_id, ids, None)
+            .await
+    }
+
+    pub async fn reorder_components_at_revision(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        ids: Vec<i64>,
+        revision: Option<i64>,
+    ) -> Result<()> {
         self.write(scope, actor, "page.component.reorder", move |_, scope, tx| {
-            reorder(scope, tx, "page_component", page_id, ids)?;
+            reorder(scope, tx, "page_component", page_id, ids, revision)?;
             Ok(((), page_id, None))
         })
         .await
+    }
+
+    /// Fetch only the source metadata used by the browser layout editor.
+    pub async fn require_layout_source(&self, scope: &OrgScope, monitor_id: i64) -> Result<()> {
+        let scope = *scope;
+        self.store
+            .read(move |conn| {
+                conn.query_row(
+                    "SELECT 1 FROM monitor WHERE org_id = ?1 AND id = ?2",
+                    params![scope.org_id, monitor_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .ok_or(Error::NotFound)
+            })
+            .await
+    }
+
+    pub async fn admin_layout(&self, scope: &OrgScope, page_id: i64) -> Result<AdminLayout> {
+        let scope = *scope;
+        self.store
+            .read(move |conn| {
+                let tx = conn.unchecked_transaction()?;
+                let page = page_in(&scope, &tx, page_id)?;
+                let groups = groups_in(&scope, &tx, page_id)?;
+                let components = components_in(&scope, &tx, page_id)?;
+                let sources = query_list(
+                    &tx,
+                    "SELECT id, name, kind FROM monitor WHERE org_id = ?1 ORDER BY name, id",
+                    [scope.org_id],
+                    |row| {
+                        Ok(LayoutSource {
+                            id: row.get(0)?,
+                            name: row.get(1)?,
+                            kind: row.get(2)?,
+                        })
+                    },
+                )?;
+                let override_reasons = query_list(
+                &tx,
+                "SELECT component_id, reason FROM page_component_override_reason WHERE org_id = ?1 AND page_id = ?2",
+                params![scope.org_id, page_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?.into_iter().collect();
+                Ok(AdminLayout {
+                    page,
+                    groups,
+                    components,
+                    sources,
+                    override_reasons,
+                })
+            })
+            .await
     }
 
     pub async fn override_components(
@@ -290,8 +390,33 @@ impl PageRepo {
         page_id: i64,
         changes: Vec<ComponentOverride>,
     ) -> Result<()> {
+        self.write_overrides(scope, actor, page_id, changes, None).await
+    }
+
+    /// Save a browser operator's optional private reason alongside the current override.
+    pub async fn override_component_with_reason(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        change: ComponentOverride,
+        reason: String,
+    ) -> Result<()> {
+        self.write_overrides(scope, actor, page_id, vec![change], Some(reason))
+            .await
+    }
+
+    async fn write_overrides(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        changes: Vec<ComponentOverride>,
+        reason: Option<String>,
+    ) -> Result<()> {
         self.write(scope, actor, "page.component.override", move |_, scope, tx| {
             page_in(scope, tx, page_id)?;
+            let reason = reason.as_deref().map(str::trim).filter(|text| !text.is_empty());
             let mut seen = HashSet::new();
             let mut statement = tx.prepare(
                 "UPDATE page_component SET operator_override = ?4, updated_at = unixepoch()
@@ -306,6 +431,22 @@ impl PageRepo {
                 ])?)?;
                 if !seen.insert(change.component_id) {
                     return Err(invalid("overrides"));
+                }
+                if let Some(reason) = reason.filter(|_| change.status.is_some()) {
+                    if reason.chars().count() > OVERRIDE_REASON_MAX || reason.chars().any(char::is_control) {
+                        return Err(invalid("reason"));
+                    }
+                    tx.execute(
+                        "INSERT INTO page_component_override_reason (org_id, page_id, component_id, reason)
+                         VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (org_id, page_id, component_id) DO UPDATE SET reason = excluded.reason",
+                        params![scope.org_id, page_id, change.component_id, reason],
+                    )?;
+                } else {
+                    tx.execute(
+                        "DELETE FROM page_component_override_reason WHERE org_id = ?1 AND page_id = ?2 AND component_id = ?3",
+                        params![scope.org_id, page_id, change.component_id],
+                    )?;
                 }
             }
             Ok(((), page_id, None))
@@ -365,6 +506,24 @@ fn page_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Page> {
     )
     .optional()?
     .ok_or(Error::NotFound)
+}
+
+fn groups_in(scope: &OrgScope, conn: &Connection, page_id: i64) -> Result<Vec<PageGroup>> {
+    query_list(
+        conn,
+        &format!("{GROUP_SELECT}{GROUP_ORDER}"),
+        params![scope.org_id, page_id],
+        decode_group,
+    )
+}
+
+fn components_in(scope: &OrgScope, conn: &Connection, page_id: i64) -> Result<Vec<Component>> {
+    query_list(
+        conn,
+        &format!("{COMPONENT_SELECT}{COMPONENT_ORDER}"),
+        params![scope.org_id, page_id],
+        decode_component,
+    )
 }
 
 fn group_in(scope: &OrgScope, conn: &Connection, page_id: i64, id: i64) -> Result<PageGroup> {
@@ -533,8 +692,22 @@ fn slug_conflict(error: rusqlite::Error) -> Error {
     error.into()
 }
 
-fn reorder(scope: &OrgScope, tx: &Transaction<'_>, table: &str, page_id: i64, ids: Vec<i64>) -> Result<()> {
-    page_in(scope, tx, page_id)?;
+fn require_revision(page: &Page, revision: Option<i64>) -> Result<()> {
+    if revision.is_some_and(|expected| page.revision != expected) {
+        return Err(STALE_LAYOUT);
+    }
+    Ok(())
+}
+
+fn reorder(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    table: &str,
+    page_id: i64,
+    ids: Vec<i64>,
+    revision: Option<i64>,
+) -> Result<()> {
+    require_revision(&page_in(scope, tx, page_id)?, revision)?;
     let mut statement = tx.prepare(&format!(
         "UPDATE {table} SET position = ?4, updated_at = unixepoch() WHERE org_id = ?1 AND page_id = ?2 AND id = ?3"
     ))?;

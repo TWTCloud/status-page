@@ -6,6 +6,7 @@ use super::OrgScope;
 use crate::error::Result;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub use repo::PageRepo;
 
@@ -151,6 +152,26 @@ pub struct ComponentOverride {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub status: Option<ComponentStatus>,
 }
+
+/// Maximum length of a private operator reason in characters.
+pub const OVERRIDE_REASON_MAX: usize = 240;
+
+/// Browser administration reads. Never included in management or public DTOs.
+pub struct AdminLayout {
+    pub page: Page,
+    pub groups: Vec<PageGroup>,
+    pub components: Vec<Component>,
+    pub sources: Vec<LayoutSource>,
+    pub override_reasons: BTreeMap<i64, String>,
+}
+
+pub struct LayoutSource {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+}
+
+pub const STALE_LAYOUT: crate::error::Error = crate::error::Error::Code("page layout changed");
 
 /// Internal input to P3-D. Only published components and their display groups occur here.
 #[derive(Debug)]
