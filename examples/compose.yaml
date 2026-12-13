@@ -2,7 +2,7 @@ name: status-page
 
 services:
   status-page:
-    image: "${STATUS_PAGE_IMAGE:-twtcloud/status-page:main}"
+    image: "${STATUS_PAGE_IMAGE:-twtcloud/status-page:1}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
