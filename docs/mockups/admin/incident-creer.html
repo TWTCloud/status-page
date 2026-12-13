@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Créer un incident · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li class="crumb-parent"><a href="incidents.html">Incidents</a></li>
+          <li aria-current="page">Créer un incident</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="pages-statut.html">Pages de statut</a>
+        <a href="incidents.html" aria-current="page">Incidents</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="collecteurs.html">Collecteurs</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1>Créer un incident</h1><p>Enregistrez le premier message en brouillon, puis publiez-le depuis la fiche.</p></div>
+        <a class="btn" href="incident-gabarits.html">Gérer les gabarits</a>
+      </header>
+      <form class="status-workspace status-editor" data-demo="Brouillon créé dans la maquette." data-destination="incident-fiche.html?etat=brouillon">
+        <div class="stack-lg">
+          <section class="panel pad stack" aria-labelledby="incident-contexte">
+            <h2 id="incident-contexte">Détails de l’incident</h2>
+            <div class="form-grid">
+              <div class="field"><label for="incident-page">Page de statut</label>
+                <select id="incident-page" name="page"><option>Services publics</option><option>Documentation</option><option>Services internes</option></select>
+              </div>
+              <div class="field"><label for="incident-base">Partir d’un gabarit</label>
+                <select id="incident-base" name="incident-base" data-template-choice>
+                  <option value="">Incident vierge</option>
+                  <option value="latence" selected data-title="Réponses lentes de l’API" data-impact="major" data-body="Les requêtes vers l’API prennent plus de temps que prévu.&#10;&#10;Nous analysons les délais de réponse et publierons les résultats ici.">Latence de l’API</option>
+                  <option value="courriel" data-title="Envoi de courriels retardé" data-impact="minor" data-body="Certains messages sont retardés. Nous examinons la file d’attente.">Retard de courriels</option>
+                </select>
+              </div>
+              <div class="field full"><label for="incident-titre">Titre public</label><input id="incident-titre" name="title" value="Réponses lentes de l’API" required></div>
+              <fieldset class="full">
+                <legend>Impact</legend>
+                <div class="impact-options">
+                  <label class="check"><input type="radio" name="impact" value="none">Aucun</label>
+                  <label class="check"><input type="radio" name="impact" value="minor">Mineur</label>
+                  <label class="check"><input type="radio" name="impact" value="major" checked>Majeur</label>
+                  <label class="check"><input type="radio" name="impact" value="critical">Critique</label>
+                </div>
+              </fieldset>
+            </div>
+          </section>
+          <section class="panel pad stack" aria-labelledby="incident-composants">
+            <h2 id="incident-composants">Composants touchés</h2>
+            <p class="small muted">L’état forcé est facultatif. Il s’applique après publication et prend fin à la résolution.</p>
+            <fieldset data-affected-page="Services publics">
+              <legend class="sr-only">Choisir les composants et leur état</legend>
+                <div class="status-component-choice status-component-head" aria-hidden="true"><span>Composant</span><span>État forcé (facultatif)</span></div>
+                <div class="status-component-choice">
+                  <label class="check"><input type="checkbox" name="component" value="api" checked>API publique</label>
+                  <div class="field"><label class="sr-only" for="incident-api">État de API publique</label>
+                    <select id="incident-api" name="override-api"><option value="">Aucun état forcé</option><option value="operational">Opérationnel</option><option value="degraded_performance" selected>Performances dégradées</option><option value="partial_outage">Panne partielle</option><option value="major_outage">Panne majeure</option><option value="under_maintenance">En maintenance</option><option value="unknown">Inconnu</option></select>
+                  </div>
+                </div>
+                <div class="status-component-choice">
+                  <label class="check"><input type="checkbox" name="component" value="site">Site web</label>
+                  <div class="field"><label class="sr-only" for="incident-site">État de Site web</label>
+                    <select id="incident-site" name="override-site"><option value="">Aucun état forcé</option><option value="operational">Opérationnel</option><option value="degraded_performance">Performances dégradées</option><option value="partial_outage">Panne partielle</option><option value="major_outage">Panne majeure</option><option value="under_maintenance">En maintenance</option><option value="unknown">Inconnu</option></select>
+                  </div>
+                </div>
+                <div class="status-component-choice">
+                  <label class="check"><input type="checkbox" name="component" value="courriel">Envoi de courriels</label>
+                  <div class="field"><label class="sr-only" for="incident-courriel">État de Envoi de courriels</label>
+                    <select id="incident-courriel" name="override-courriel"><option value="">Aucun état forcé</option><option value="operational">Opérationnel</option><option value="degraded_performance">Performances dégradées</option><option value="partial_outage">Panne partielle</option><option value="major_outage">Panne majeure</option><option value="under_maintenance">En maintenance</option><option value="unknown">Inconnu</option></select>
+                  </div>
+                </div>
+            </fieldset>
+            <fieldset data-affected-page="Documentation" hidden disabled>
+              <legend class="sr-only">Composants de Documentation</legend>
+              <div class="status-component-choice">
+                <label class="check"><input type="checkbox" name="component" value="aide">Site de documentation</label>
+                <div class="field"><label class="sr-only" for="etat-documentation">État du site de documentation</label>
+                  <select id="etat-documentation" name="etat-documentation"><option value="">Aucun état forcé</option><option>Opérationnel</option><option>Performances dégradées</option><option>Panne partielle</option><option>Panne majeure</option><option>En maintenance</option><option>Inconnu</option></select>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset data-affected-page="Services internes" hidden disabled>
+              <legend class="sr-only">Composants de Services internes</legend>
+              <p class="small muted">Cette page n’a encore aucun composant.</p>
+            </fieldset>
+          </section>
+          <section class="panel pad stack" aria-labelledby="premier-message">
+            <h2 id="premier-message">Premier message</h2>
+            <div class="field"><label for="incident-message">Message (Markdown)</label>
+              <textarea id="incident-message" name="body_markdown" data-markdown="apercu-incident" required>Les requêtes vers l’API prennent **plus de temps que prévu**.
+
+Nous analysons les délais de réponse et publierons les résultats ici.</textarea>
+            </div>
+          </section>
+          <div class="cluster form-actions"><button type="submit" class="btn primary">Créer le brouillon</button><a class="btn" href="incidents.html">Annuler</a></div>
+        </div>
+        <div class="stack-lg">
+          <section class="panel pad stack" aria-labelledby="apercu-incident-titre">
+            <h2 id="apercu-incident-titre">Aperçu du message public</h2>
+            <div class="status-preview"><p id="apercu-incident" class="status-preview-copy">Les requêtes vers l’API prennent plus de temps que prévu.
+
+Nous analysons les délais de réponse et publierons les résultats ici.</p></div>
+            <p class="small muted">Le texte public est affiché sans mise en forme Markdown.</p>
+          </section>
+          <section class="panel pad stack">
+            <h2>À la publication</h2>
+            <dl class="status-summary">
+              <dt>Premier état</dt><dd><span class="status pending">En cours d’analyse</span></dd>
+              <dt>Page de destination</dt><dd data-incident-destination>Services publics</dd>
+            </dl>
+          </section>
+        </div>
+      </form>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Incidents · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li aria-current="page">Incidents</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes.html">Sondes</a>
+        <a href="pages-statut.html">Pages de statut</a>
+        <a href="incidents.html" aria-current="page">Incidents</a>
+        <a href="maintenances.html">Maintenances</a>
+        <a href="notifications.html">Notifications</a>
+        <a href="collecteurs.html">Collecteurs</a>
+        <a href="membres.html">Membres</a>
+        <a href="jetons.html">Jetons d’API</a>
+        <a href="reglages.html">Réglages</a>
+        <a href="journal.html">Journal</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <h1>Incidents</h1>
+        <div class="cluster"><a class="btn" href="incident-gabarits.html">Gabarits</a><a class="btn primary" href="incident-creer.html">Créer un incident</a></div>
+      </header>
+      <nav class="status-nav" aria-label="État des événements">
+        <a href="incidents.html?vue=actifs" data-incidents-tab="actifs" aria-current="page">Actifs</a>
+        <a href="incidents.html?vue=programmes" data-incidents-tab="programmes">Programmés</a>
+        <a href="incidents.html?vue=resolus" data-incidents-tab="resolus">Résolus</a>
+        <a href="incidents.html?vue=brouillons" data-incidents-tab="brouillons">Brouillons</a>
+      </nav>
+      <div class="stack-lg">
+        <form class="panel pad status-toolbar" action="incidents.html">
+          <div class="cluster">
+            <div class="field"><label for="filtre-page">Page de statut</label>
+              <select id="filtre-page" name="page" data-incident-filter>
+                <option value="">Toutes les pages</option><option value="services-publics">Services publics</option><option value="documentation">Documentation</option><option value="services-internes">Services internes</option>
+              </select>
+            </div>
+            <button type="submit" class="btn">Filtrer</button>
+          </div>
+          <a href="maintenance-annonce.html" class="btn">Annoncer une maintenance</a>
+        </form>
+      <section class="panel" data-incident-section="actifs" aria-label="Incidents actifs">
+        <header class="panel-head"><h2>Incidents actifs</h2></header>
+        <ul class="choice-list">
+          <li class="choice-row status-incident-row" data-page="services-publics">
+            <div><h3><a href="incident-fiche.html">Réponses lentes de l’API</a></h3><p class="small muted">Services publics · Impact majeur · 13 déc. à 10 h 00</p></div>
+            <span class="status pending">Identifié</span>
+          </li>
+        </ul>
+        <div class="pad status-empty" data-no-results hidden><p>Aucun incident actif pour cette sélection.</p></div>
+      </section>
+      <section class="panel" data-incident-section="programmes" aria-label="Maintenances programmées">
+        <header class="panel-head"><h2>Maintenances programmées</h2></header>
+        <ul class="choice-list">
+          <li class="choice-row status-incident-row" data-page="services-publics">
+            <div><h3><a href="maintenance-annonce.html?etat=publiee">Mise à jour de la messagerie</a></h3><p class="small muted">Services publics · 18 déc. de 22 h 00 à 23 h 00</p></div>
+            <span class="status maintenance">Programmée</span>
+          </li>
+        </ul>
+        <div class="pad status-empty" data-no-results hidden><p>Aucune annonce de maintenance programmée pour cette sélection.</p></div>
+      </section>
+      <section class="panel" data-incident-section="resolus" aria-label="Incidents résolus">
+        <header class="panel-head"><h2>Incidents résolus</h2></header>
+        <ul class="choice-list">
+          <li class="choice-row status-incident-row" data-page="services-publics">
+            <div><h3><a href="incident-fiche.html?etat=resolu">Envoi de courriels retardé</a></h3><p class="small muted">Services publics · Impact mineur · 9 déc. à 14 h 00</p></div>
+            <span class="status up">Résolu</span>
+          </li>
+        </ul>
+        <div class="pad status-empty" data-no-results hidden><p>Aucun incident résolu pour cette sélection.</p></div>
+      </section>
+      <section class="panel" data-incident-section="brouillons" aria-label="Brouillons d’incident">
+        <header class="panel-head"><h2>Brouillons d’incident</h2></header>
+        <ul class="choice-list">
+          <li class="choice-row status-incident-row" data-page="services-internes">
+            <div><h3><a href="incident-fiche.html?etat=brouillon&page=services-internes">Erreur de recherche</a></h3><p class="small muted">Services internes · Impact mineur · 13 déc. à 11 h 45</p></div>
+            <span class="status paused">Brouillon</span>
+          </li>
+        </ul>
+        <div class="pad status-empty" data-no-results hidden><p>Aucun brouillon pour cette sélection.</p></div>
+      </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

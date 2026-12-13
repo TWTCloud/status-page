@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Consultation en lecture seule · Administration</title>
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="pages-administration.css">
+  <script defer src="admin.js"></script>
+  <script defer src="pages-administration.js"></script>
+</head>
+<body class="status-admin">
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <div class="shell">
+    <header class="topbar">
+      <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>Menu</button>
+      <nav class="breadcrumbs" aria-label="Fil d’Ariane">
+        <ol>
+          <li class="crumb-parent"><a href="organisations.html">Espace de démonstration</a></li>
+          <li aria-current="page">Consultation en lecture seule</li>
+        </ol>
+      </nav>
+      <a class="account-link" href="securite-compte.html">Mon compte</a>
+    </header>
+    <aside class="rail" id="app-sidebar" aria-label="Espace de travail">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>Administration</a>
+      <a class="org-link" href="organisations.html">
+        <span><small>Changer d’organisation</small><strong>Espace de démonstration</strong></span>
+        <span class="org-arrow" aria-hidden="true"></span>
+      </a>
+      <nav aria-label="Administration">
+        <a href="sondes-lecture.html">Sondes</a>
+        <a href="pages-statut-lecture.html#page" aria-current="page">Pages de statut</a>
+        <a href="pages-statut-lecture.html#incidents">Incidents</a>
+        <a href="maintenances.html">Maintenances</a>
+      </nav>
+      <footer class="rail-footer">
+        <a href="securite-compte.html">Sécurité du compte</a>
+        <a href="connexion.html">Se déconnecter</a>
+      </footer>
+    </aside>
+    <main id="contenu" class="main" tabindex="-1">
+      <header class="page-head">
+        <div><div class="cluster"><h1>Services publics</h1><span class="status up">Publiée</span></div>
+          <p>Rôle Lecteur · Vous pouvez consulter les pages, les composants et les incidents de cette organisation.</p>
+        </div>
+        <a href="../status/page.html" class="btn">Voir la page publique</a>
+      </header>
+      <nav class="status-nav" aria-label="Consultation">
+        <a href="#page">Réglages</a><a href="#composants">Composants</a><a href="#incidents">Incidents</a>
+      </nav>
+      <div class="stack-lg">
+        <section class="panel pad stack" id="page">
+          <h2>Réglages de la page</h2>
+          <dl class="status-summary">
+            <dt>Adresse publique</dt><dd><a href="../status/page.html">status.example.com/p/services-publics</a></dd>
+            <dt>Visibilité</dt><dd>Publique</dd>
+            <dt>Langue</dt><dd>Français</dd>
+          </dl>
+        </section>
+        <section class="panel" id="composants">
+          <header class="panel-head"><h2>Composants · Services web</h2></header>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th scope="col">Composant</th><th scope="col">Publication</th><th scope="col">État</th></tr></thead>
+              <tbody>
+                <tr><td>Site web</td><td><span class="mobile-label" aria-hidden="true">Publication</span>Publié</td><td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td></tr>
+                <tr><td>API publique</td><td><span class="mobile-label" aria-hidden="true">Publication</span>Publié</td><td><span class="mobile-label" aria-hidden="true">État</span><span class="status pending">Performances dégradées</span></td></tr>
+                <tr><td>Recherche</td><td><span class="mobile-label" aria-hidden="true">Publication</span>Masqué</td><td><span class="mobile-label" aria-hidden="true">État</span><span class="status up">Opérationnel</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel pad stack" id="incidents">
+          <div class="cluster spread"><h2>Réponses lentes de l’API</h2><span class="status pending">Identifié</span></div>
+          <ol class="status-timeline">
+              <li>
+                <div class="cluster spread"><h3>Identifié</h3><time datetime="2026-12-13T10:20:00+01:00">13 déc. · 10 h 20</time></div>
+                <p>Une hausse du trafic ralentit certaines requêtes. Nous réduisons temporairement le débit pour stabiliser le service.</p>
+              </li>
+              <li>
+                <div class="cluster spread"><h3>En cours d’analyse</h3><time datetime="2026-12-13T10:00:00+01:00">13 déc. · 10 h 00</time></div>
+                <p>Les requêtes vers l’API prennent plus de temps que prévu.
+
+Nous analysons les délais de réponse et publierons les résultats ici.</p>
+              </li>
+          </ol>
+          <a href="../status/incident.html" class="btn">Voir l’incident public</a>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
