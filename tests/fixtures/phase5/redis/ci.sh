@@ -8,7 +8,7 @@ work=$(mktemp -d)
 container=''
 cleanup() {
     if [[ -n "$container" ]]; then
-        docker rm -f "$container" >/dev/null 2>&1 || true
+        docker rm --force --volumes "$container" >/dev/null 2>&1 || true
     fi
     rm -rf "$work"
 }
@@ -45,7 +45,7 @@ acl_hash() {
 {
     printf 'user default reset off\n'
     printf 'user monitor reset on #%s +auth +select +ping +exists %%R~probe:*\n' "$(acl_hash "$probe_password")"
-    printf 'user seed reset on #%s +auth +select +ping +set %%W~probe:present\n' "$(acl_hash "$seed_password")"
+    printf 'user seed reset on #%s +auth +select +ping +set ~probe:present\n' "$(acl_hash "$seed_password")"
 } > "$work/users.acl"
 
 image='redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe'
@@ -56,7 +56,7 @@ container=$(docker run --detach --publish 127.0.0.1::6379 --user "$(id -u):$(id 
     --save '' --appendonly no)
 
 seed_cli=(docker exec --env REDISCLI_AUTH "$container" redis-cli --tls --cacert /fixture/fixture-ca.pem
-    --host 127.0.0.1 --port 6379 --user seed -n 1 --raw)
+    --sni localhost -h 127.0.0.1 -p 6379 --user seed -n 1 --raw)
 ready=false
 for ((attempt = 0; attempt < 30; attempt++)); do
     if [[ $(REDISCLI_AUTH="$seed_password" timeout 2s "${seed_cli[@]}" PING 2>/dev/null) == PONG ]]; then
@@ -67,6 +67,7 @@ for ((attempt = 0; attempt < 30; attempt++)); do
 done
 if [[ "$ready" != true ]]; then
     printf '%s\n' 'Redis TLS fixture did not become ready.' >&2
+    docker inspect --format 'Container state {{.State.Status}}, exit code {{.State.ExitCode}}' "$container" >&2 || true
     exit 1
 fi
 [[ $(REDISCLI_AUTH="$seed_password" timeout 5s "${seed_cli[@]}" SET probe:present seeded) == OK ]]
