@@ -411,6 +411,22 @@ async fn api_and_form_report_unavailable_without_running_or_revealing_credential
         assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
         serde_json::from_slice(&body).unwrap()
     }
+    let openapi = read(
+        send(Method::GET, "/api/v1/openapi.json", "default", Value::Null)
+            .await
+            .unwrap(),
+        StatusCode::OK,
+    )
+    .await;
+    for (schema, secret_format) in [("MonitorProbeWrite", "oneOf"), ("MonitorProbeView", "properties")] {
+        let probes = openapi["components"]["schemas"][schema]["oneOf"].as_array().unwrap();
+        let redis = probes
+            .iter()
+            .find(|probe| probe["properties"]["type"]["const"] == "redis")
+            .unwrap();
+        let credentials = &redis["properties"]["spec"]["properties"]["password"]["anyOf"][0];
+        assert!(credentials[secret_format].is_array() || credentials[secret_format].is_object());
+    }
     let mut desired = json!({"name":"Readiness", "kind":redis()});
     let created = read(
         send(Method::POST, "/api/v1/monitors", "default", desired.clone())

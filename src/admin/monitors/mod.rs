@@ -99,7 +99,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             (_, "getMonitor" | "createMonitor" | "updateMonitor" | "cloneMonitor") => json!({
                 "description": "Saved monitor configuration",
                 "content": {"application/json": {"schema": {"type":"object", "required":["id", "kind", "unavailable_reason"], "properties":{
-                    "id":{"type":"integer"}, "kind":crate::collector_contract::schemas::admin_probe_view(),
+                    "id":{"type":"integer"}, "kind":{"$ref":"#/components/schemas/MonitorProbeView"},
                     "unavailable_reason":{"type":["string", "null"], "description":"Why the chosen collector cannot execute this monitor."}
                 }}}}
             }),
@@ -128,7 +128,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 "properties": {
                     "name": {"type": "string"},
                     "description": {"type": ["string", "null"]},
-                    "kind": crate::collector_contract::schemas::admin_probe(),
+                    "kind": {"$ref":"#/components/schemas/MonitorProbeWrite"},
                     "active": {"type": "boolean"},
                     "location_id": {"type": "integer", "minimum": 1, "description": "One organisation-visible location from GET /api/v1/collectors. Push and group monitors require the built-in location."},
                     "interval": {"type": "integer"},
