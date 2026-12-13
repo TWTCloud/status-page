@@ -454,17 +454,26 @@ async fn announce(editor: &Browser, public: &Browser, f: &Fixture, page: &str) -
     set(editor, "#announcement-page", page).await;
     activate(editor, "button[form=announcement-selection]").await;
     editor
-        .until("document.querySelector('#announcement-form input[name=component]')")
+        .until(&format!(
+            "new URL(location.href).searchParams.get('page_id') === {} && document.readyState === 'complete' && document.querySelector('#announcement-form input[name=component]')",
+            json!(page)
+        ))
         .await;
     editor
-        .eval("document.querySelector('#announcement-form input[name=component]').checked = true;")
+        .eval("document.querySelector('#announcement-form input[name=component]').click();")
         .await;
     set(editor, "#announcement-title", ANNOUNCEMENT).await;
     set(editor, "#announcement-message", "**Intervention prévue.**").await;
     activate(editor, "#announcement-form button[type=submit]").await;
     editor
-        .until("document.querySelector('button[form=announcement-form]')")
+        .until("location.pathname.endsWith('/preview') && document.readyState === 'complete'")
         .await;
+    assert_eq!(
+        editor
+            .eval("return document.querySelector('.announcement-copy, .announcement-error')?.textContent.trim();")
+            .await,
+        "Intervention prévue."
+    );
     capture(editor, "annonce").await;
     activate(editor, "button[form=announcement-form]").await;
     notice(editor, "published").await;
