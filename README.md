@@ -28,7 +28,7 @@ No build step is needed on the host. Choose a tag:
 | Tag | Follows |
 | --- | --- |
 | `1` | every 1.x release (recommended) |
-| `1.0`, `1.0.0` | one minor line, or one exact release |
+| `1.1`, `1.1.0` | one minor line, or one exact release |
 | `latest` | the newest release |
 | `main` | the main branch, for testing unreleased changes |
 
@@ -58,7 +58,7 @@ docker compose -f examples/compose.yaml up -d --wait
 
 Compose defaults to `twtcloud/status-page:1`. Set `STATUS_PAGE_IMAGE` in the
 Compose environment to pin a release or pull from GHCR, for example
-`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:1.0.0`.
+`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:1.1.0`.
 
 To upgrade, pull the new image and recreate the container on the same volume.
 The server applies database migrations at startup. Take a backup first (see
