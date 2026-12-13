@@ -1,6 +1,10 @@
 {% extends "admin/base.html" %}
 
 {% block head %}
+{% if editable || withdraw_key.is_some() %}
+{# Native form POSTs need their same-origin Origin header for BrowserForm. #}
+<meta name="referrer" content="same-origin">
+{% endif %}
 <link rel="stylesheet" href="/assets/admin/maintenance_announcements.css">
 {% endblock %}
 
@@ -135,7 +139,7 @@
       {% if let Some(page) = composer.page %}
       <section class="panel pad stack announcement-destination" aria-labelledby="announcement-destination">
         <h2 id="announcement-destination"{% if review.is_some() %} tabindex="-1" autofocus{% endif %}>{{ shell.page.text("maintenance_announcements.destination") }}</h2>
-        {% if let Some(href) = page_url %}<p><a href="{{ href }}">{{ page.fields.title }}</a></p>{% else %}<p>{{ page.fields.title }}</p>{% endif %}
+        {% if let Some(href) = page_url %}<p><a href="{{ href }}" rel="noreferrer">{{ page.fields.title }}</a></p>{% else %}<p>{{ page.fields.title }}</p>{% endif %}
         {% if let Some(window) = window %}<p>{{ window }}</p>{% endif %}
         {% if review.is_some() %}
         <p><strong>{{ composer.form.title }}</strong></p>

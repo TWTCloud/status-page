@@ -415,6 +415,7 @@ async fn compose_uses_scoped_published_targets_and_calendar_occurrences() {
     let start = utc(START, chrono_tz::Europe::Paris);
     let later = utc(NEXT_WEEK, chrono_tz::Europe::Paris);
     let html = f.get(3, &base).await.expect(StatusCode::OK).2;
+    assert!(html.contains(r#"<meta name="referrer" content="same-origin">"#));
     for value in [
         "lang=\"fr\"",
         "Europe/Paris",
@@ -744,6 +745,7 @@ async fn scoped_identity_and_csrf_precede_all_announcement_actions() {
     assert!(!history.contains("Foreign announcement"));
     let viewer = f.get(4, detail).await.expect(StatusCode::OK).2;
     assert!(viewer.contains("Local announcement"));
+    assert!(!viewer.contains(r#"name="referrer""#));
     for action in ["id=\"announcement-form\"", "/publish\"", "/withdraw\""] {
         assert!(!viewer.contains(action));
     }
@@ -775,6 +777,7 @@ async fn scoped_identity_and_csrf_precede_all_announcement_actions() {
             (Some(ADMIN_ORIGIN), Some("invalid")),
             (Some(ADMIN_ORIGIN), Some(other_proof.expose())),
             (Some(PUBLIC_ORIGIN), Some(proof.expose())),
+            (Some("null"), Some(proof.expose())),
             (None, Some(proof.expose())),
         ] {
             let reply = f
