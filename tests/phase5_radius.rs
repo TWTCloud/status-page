@@ -277,6 +277,8 @@ async fn pap_request_matches_the_independent_wire_vector() {
             attributes.extend_from_slice(USER.as_bytes());
             attributes.extend_from_slice(&[2, u8::try_from(expected.len() + 2).unwrap()]);
             attributes.extend_from_slice(&expected);
+            attributes.extend_from_slice(&[32, 13]);
+            attributes.extend_from_slice(b"status-page");
             let offset = 20 + attributes.len() + 2;
             attributes.extend_from_slice(&MESSAGE_AUTHENTICATOR);
             let mut wire = packet(1, request[1], &request[4..20], &attributes);
