@@ -6,6 +6,7 @@ pub(crate) mod spool;
 use async_trait::async_trait;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use client::{Client, ConfigReply};
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use spool::Spool;
 use status_page::clock;
 use status_page::collector_contract::{
@@ -42,12 +43,27 @@ pub async fn run(
     queue_dir: &Path,
     shutdown: impl Future<Output = ()>,
 ) -> Result<()> {
+    let mut roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    if let Some(path) = std::env::var_os("STATUS_PAGE_AGENT_CA_FILE") {
+        let invalid_ca = Error::Code("cannot load agent CA certificates");
+        let certs = CertificateDer::pem_file_iter(path).map_err(|_| invalid_ca.clone())?;
+        let mut added = false;
+        for certificate in certs {
+            roots
+                .add(certificate.map_err(|_| invalid_ca.clone())?)
+                .map_err(|_| invalid_ca.clone())?;
+            added = true;
+        }
+        if !added {
+            return Err(invalid_ca);
+        }
+    }
     let tls = rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
         .with_safe_default_protocol_versions()
         .map_err(|_| Error::Code("cannot configure agent TLS"))?
-        .with_root_certificates(rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        })
+        .with_root_certificates(roots)
         .with_no_client_auth();
     run_with_config(server_url, token_file, queue_dir, shutdown, Arc::new(clock::now), tls).await
 }

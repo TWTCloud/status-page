@@ -7,16 +7,27 @@ work="$(mktemp -d)"
 container="status-page-test-$arch-${work##*.}"
 volume="$container"
 fixture_pid=""
+edge_pid=""
+agent="$container-agent"
 
 cleanup() {
   local status=$?
   if ((status != 0)) && docker container inspect "$container" >/dev/null 2>&1; then
     docker logs "$container" >&2 || true
   fi
+  if ((status != 0)) && docker container inspect "$agent" >/dev/null 2>&1; then
+    docker logs "$agent" >&2 || true
+  fi
   if [[ -n "$fixture_pid" ]]; then
     kill "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
   fi
+  if [[ -n "$edge_pid" ]]; then
+    kill "$edge_pid" 2>/dev/null || true
+    wait "$edge_pid" 2>/dev/null || true
+  fi
+  docker rm -f "$agent" >/dev/null 2>&1 || true
+  docker volume rm -f "$agent" >/dev/null 2>&1 || true
   docker rm -f "$container" >/dev/null 2>&1 || true
   docker volume rm -f "$volume" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -162,5 +173,132 @@ for name, total, up, _ in beats:
 assert ready, "Each monitor must record two successful checks at distinct times"
 PY
 wait_for_health
+stop_server
+
+# Give the agent a separate private volume and route its HTTPS control
+# traffic to the same server image through a fixture CA.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Image test CA' \
+  -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+  -keyout "$work/ca.key" -out "$work/ca.pem" >/dev/null 2>&1
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=fixture.example.com' \
+  -keyout "$work/edge.key" -out "$work/edge.csr" >/dev/null 2>&1
+printf '%s\n' 'subjectAltName=DNS:fixture.example.com' 'extendedKeyUsage=serverAuth' > "$work/edge.ext"
+openssl x509 -req -in "$work/edge.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial \
+  -days 1 -extfile "$work/edge.ext" -out "$work/edge.pem" >/dev/null 2>&1
+chmod 0444 "$work/ca.pem"
+
+sudo -n python3 - "$volume_path/status-page.sqlite3" "$work" <<'PY'
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+import os
+import secrets
+import sqlite3
+import sys
+
+token = secrets.token_urlsafe(32)
+os.umask(0o077)
+path = Path(sys.argv[2]) / "agent-token"
+path.write_text(token + "\n")
+os.chown(path, 65532, 65532)
+with closing(sqlite3.connect(sys.argv[1])) as db, db:
+    db.execute("PRAGMA foreign_keys = ON")
+    org = db.execute("SELECT id FROM organization WHERE slug = 'default'").fetchone()[0]
+    account = db.execute(
+        "INSERT INTO account (email, password_hash, created_at) VALUES ('owner@example.com', '', unixepoch())"
+    ).lastrowid
+    db.execute(
+        "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?, ?, 'owner', unixepoch())",
+        (org, account),
+    )
+    collector = db.execute(
+        "INSERT INTO location (org_id, name, kind) VALUES (?, 'Image test agent', 'agent')", (org,)
+    ).lastrowid
+    db.execute(
+        "INSERT INTO api_token (org_id, name, hash, scope, agent_id, issued_by) VALUES (?, 'Image test', ?, 'agent', ?, ?)",
+        (org, sha256(token.encode()).digest(), collector, account),
+    )
+    db.execute("UPDATE monitor SET location_id = ? WHERE org_id = ? AND name = 'http-fixture'", (collector, org))
+PY
+
+docker start "$container" >/dev/null
+wait_for_health
+address="$(docker port "$container" 8787/tcp)"
+python3 - "$gateway" "${address##*:}" "$work" > "$work/edge-port" <<'PY' &
+from contextlib import closing
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import ssl
+import sys
+
+work = Path(sys.argv[3])
+
+class Edge(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def proxy(self):
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        with closing(HTTPConnection("127.0.0.1", int(sys.argv[2]), timeout=35)) as upstream:
+            upstream.request(self.command, self.path, data, dict(self.headers))
+            result = upstream.getresponse()
+            body = result.read()
+            self.send_response(result.status)
+            for name, value in result.getheaders():
+                if name.lower() not in ("connection", "transfer-encoding", "content-length"):
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    do_GET = proxy
+    do_POST = proxy
+
+with ThreadingHTTPServer((sys.argv[1], 0), Edge) as server:
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(work / "edge.pem", work / "edge.key")
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    print(server.server_port, flush=True)
+    server.serve_forever()
+PY
+edge_pid=$!
+for ((attempt = 0; attempt < 40; attempt++)); do
+  [[ -s "$work/edge-port" ]] && break
+  kill -0 "$edge_pid"
+  sleep 0.25
+done
+read -r edge_port < "$work/edge-port"
+docker run -d --name "$agent" "${hardening[@]}" --no-healthcheck --memory 128m --pids-limit 128 \
+  --add-host "fixture.example.com:$gateway" \
+  --mount "type=volume,source=$agent,target=/var/lib/status-page" \
+  --mount "type=bind,source=$work/agent-token,target=/run/secrets/agent-token,readonly" \
+  --mount "type=bind,source=$work/ca.pem,target=/run/secrets/agent-ca,readonly" \
+  --env STATUS_PAGE_AGENT_CA_FILE=/run/secrets/agent-ca \
+  "$image" agent --server-url "https://fixture.example.com:$edge_port" \
+  --token-file /run/secrets/agent-token --data-dir /var/lib/status-page >/dev/null
+[[ -z "$(docker port "$agent")" ]]
+sudo -n python3 - "$volume_path/status-page.sqlite3" <<'PY'
+from contextlib import closing
+import sqlite3
+import sys
+import time
+
+deadline = time.monotonic() + 40
+with closing(sqlite3.connect(sys.argv[1], timeout=3)) as db:
+    while time.monotonic() < deadline:
+        if db.execute(
+            """SELECT EXISTS (
+               SELECT 1 FROM collector_receipt r JOIN heartbeat h ON h.uuid = r.uuid AND h.org_id = r.org_id
+               JOIN monitor m ON m.id = h.monitor_id AND m.org_id = h.org_id
+               WHERE m.name = 'http-fixture' AND m.location_id = r.collector_id AND h.status = 1)"""
+        ).fetchone()[0]:
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("The HTTPS agent did not commit a successful remote check")
+PY
+docker stop --time 10 "$agent" >/dev/null
+[[ "$(docker container inspect --format '{{.State.ExitCode}}' "$agent")" == "0" ]]
 stop_server
 echo "Image test passed ($arch)."

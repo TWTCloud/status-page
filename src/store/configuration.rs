@@ -2,7 +2,7 @@ use super::{monitors, OrgScope, Store};
 use crate::clock;
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{invalid, Context, Error, Result};
-use crate::import::{ImportCounts, ImportDocument, NotificationInput, SecretInput};
+use crate::import::{validate_remote_location, ImportCounts, ImportDocument, NotificationInput, SecretInput};
 use crate::monitor::wire::WireKind;
 use crate::monitor::{valid_web_url, Kind, Monitor};
 use aws_lc_rs::digest::{digest, SHA256};
@@ -66,11 +66,7 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
             counts.notifications_created += 1;
         }
     }
-    let location_id = tx.query_row(
-        "SELECT id FROM location WHERE org_id IS NULL AND kind = 'local' AND name = 'local'",
-        [],
-        |row| row.get(0),
-    )?;
+    let local = local_location(tx)?;
     // Detach imported children before replacing group types. All changes remain in the
     // transaction and the final parents are attached once every name has an ID.
     let mut previous = HashMap::new();
@@ -95,8 +91,22 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
         };
         let parent = row.parent.take();
         let token = row.token.take();
-        let assigned_location = existing.as_ref().map_or(location_id, |monitor| monitor.location_id);
+        let remote = row.location.is_some();
+        let assigned_location = match &row.location {
+            Some(reference) => doc
+                .locations
+                .get(reference)
+                .copied()
+                .ok_or_else(|| invalid("location"))?,
+            None if existing.as_ref().is_some_and(|monitor| monitor.location_id != local) => {
+                return Err(invalid("location"));
+            }
+            None => local,
+        };
         let monitor = row.into_monitor(scope, existing.as_ref(), assigned_location, notifications)?;
+        if remote {
+            validate_remote_location(tx, *scope, &monitor)?;
+        }
         let saved = monitors::save(scope, tx, key, monitor, existing.is_some())?;
         apply_push_token(scope, tx, &saved, token)?;
         if let Some(parent) = parent {
@@ -113,6 +123,14 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
         monitors::set_parent(scope, tx, id, Some(parent))?;
     }
     Ok(counts)
+}
+
+fn local_location(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT id FROM location WHERE org_id IS NULL AND kind = 'local'",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 fn notification_id(scope: &OrgScope, conn: &Connection, name: &str) -> Result<i64> {
@@ -247,6 +265,8 @@ fn export_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Value> {
         notification_names.insert(id, name);
     }
     let monitors = monitors::list_in(scope, conn, key)?;
+    let local = local_location(conn)?;
+    let mut location_refs = HashMap::new();
     let names = monitors
         .iter()
         .map(|row| (row.id, row.name.as_str()))
@@ -280,6 +300,14 @@ fn export_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Value> {
         });
         if matches!(row.kind, Kind::Push) && has_push_token(scope, conn, row.id)? {
             document["token"] = json!({"set": true});
+        }
+        if row.location_id != local {
+            // These references are meaningful only within this document.
+            let next = location_refs.len() + 1;
+            let reference = location_refs
+                .entry(row.location_id)
+                .or_insert_with(|| format!("collector-{next}"));
+            document["location"] = json!(reference);
         }
         output.push(document);
     }

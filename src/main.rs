@@ -1,3 +1,5 @@
+mod agent;
+
 use status_page::backup::{self, BackupJob, RestoreSource, S3Storage};
 use status_page::clock;
 use status_page::crypto::Key;
@@ -19,7 +21,7 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::watch;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]";
+const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]\n       status-page agent --server-url URL --token-file PATH --data-dir DIR";
 
 enum Command {
     Server,
@@ -37,13 +39,40 @@ enum Command {
     },
 }
 
-struct Args {
-    command: Command,
-    settings: PathBuf,
+enum Args {
+    Agent {
+        server_url: String,
+        token_file: PathBuf,
+        data_dir: PathBuf,
+    },
+    Server {
+        command: Command,
+        settings: PathBuf,
+    },
+}
+
+fn parse_agent(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
+    let mut server_url = None;
+    let mut token_file = None;
+    let mut data_dir = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str()? {
+            "--server-url" if server_url.is_none() => server_url = Some(args.next()?.into_string().ok()?),
+            "--token-file" if token_file.is_none() => token_file = Some(args.next()?.into()),
+            "--data-dir" if data_dir.is_none() => data_dir = Some(args.next()?.into()),
+            _ => return None,
+        }
+    }
+    Some(Args::Agent {
+        server_url: server_url?,
+        token_file: token_file?,
+        data_dir: data_dir?,
+    })
 }
 
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     let mut command = match args.next()?.to_str()? {
+        "agent" => return parse_agent(args),
         "server" => Command::Server,
         "snapshot-gateway" => Command::SnapshotGateway,
         "healthcheck" => Command::Healthcheck,
@@ -97,7 +126,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         return None;
     }
     let settings = settings.unwrap_or_else(|| PathBuf::from("/etc/status-page/settings.json"));
-    Some(Args { command, settings })
+    Some(Args::Server { command, settings })
 }
 
 #[tokio::main]
@@ -106,22 +135,42 @@ async fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let settings = match load_settings(&args.settings) {
-        Ok(settings) => settings,
-        Err(error) => {
-            init_tracing("info");
-            tracing::error!(%error);
-            return ExitCode::FAILURE;
-        }
-    };
-    init_tracing(&settings.log_level);
-    match execute(args.command, settings).await {
+    match run(args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error);
             ExitCode::FAILURE
         }
     }
+}
+
+async fn run(args: Args) -> Result<()> {
+    match args {
+        Args::Agent {
+            server_url,
+            token_file,
+            data_dir,
+        } => {
+            init_tracing("info");
+            agent::run(&server_url, &token_file, &data_dir, shutdown_signal()?).await
+        }
+        Args::Server { command, settings } => {
+            let settings = load_settings(&settings).inspect_err(|_| init_tracing("info"))?;
+            init_tracing(&settings.log_level);
+            execute(command, settings).await
+        }
+    }
+}
+
+fn shutdown_signal() -> Result<impl std::future::Future<Output = ()>> {
+    let mut terminate = signal(SignalKind::terminate()).map_err(|_| Error::Code("cannot listen for SIGTERM"))?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| Error::Code("cannot listen for SIGINT"))?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
 }
 
 fn init_tracing(level: &str) {
@@ -157,9 +206,7 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
     let store = Store::open(&settings.data_dir).await?;
     match command {
         Command::Server => {
-            let mut terminate =
-                signal(SignalKind::terminate()).map_err(|_| Error::Code("cannot listen for SIGTERM"))?;
-            let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| Error::Code("cannot listen for SIGINT"))?;
+            let signal = shutdown_signal()?;
             let listener = tokio::net::TcpListener::bind(settings.listen)
                 .await
                 .map_err(|_| Error::Code("cannot bind listener"))?;
@@ -172,40 +219,43 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
                 .map(|config| BackupJob::new(config, &settings.data_dir, settings.snapshot_bucket()).map(Arc::new))
                 .transpose()?;
             let (stop_worker, requested) = watch::channel(false);
-            let phase3_worker = {
-                let (phase3, shutdown) = (phase3.clone(), stop_worker.subscribe());
-                tokio::spawn(async move { phase3.run(shutdown).await })
-            };
-            let backup_worker = backup.clone().map(|job| {
-                let (store, key, shutdown) = (store.clone(), key.clone(), stop_worker.subscribe());
-                tokio::spawn(async move { job.run_scheduled(&store, &key, shutdown).await })
-            });
-            let runtime = Runtime::new(store, key, &settings, smtp)
+            let runtime = Runtime::new(store.clone(), key.clone(), &settings, smtp)
                 .await?
                 .with_shutdown(requested.clone());
-            runtime.start_checks().await?;
             let registry = runtime.registry().clone();
             let app = runtime
-                .router_with_phase3(&phase3)
-                .layer(axum::Extension(ProjectionHealth { phase3, backup }));
+                .router_with_phase3(&phase3)?
+                .layer(axum::Extension(ProjectionHealth {
+                    phase3: phase3.clone(),
+                    backup: backup.clone(),
+                }));
+            if let Err(error) = runtime.start_checks().await {
+                registry.stop_all().await;
+                return Err(error);
+            }
+            let phase3_worker = {
+                let shutdown = stop_worker.subscribe();
+                tokio::spawn(async move { phase3.run(shutdown).await })
+            };
+            let backup_worker = backup.map(|job| {
+                let shutdown = stop_worker.subscribe();
+                tokio::spawn(async move { job.run_scheduled(&store, &key, shutdown).await })
+            });
             let workers = tokio::spawn(runtime.run_workers(requested));
             let signal_worker = stop_worker.clone();
             tracing::info!("server started");
             let shutdown = async move {
-                tokio::select! {
-                    _ = terminate.recv() => {}
-                    _ = interrupt.recv() => {}
-                }
+                signal.await;
                 signal_worker.send_replace(true);
             };
             let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
                 .with_graceful_shutdown(shutdown)
                 .await;
             stop_worker.send_replace(true);
-            registry.stop_all().await;
             if workers.await.is_err() {
                 tracing::warn!("background workers failed");
             }
+            registry.stop_all().await;
             if phase3_worker.await.is_err() {
                 tracing::warn!("public projection worker failed");
             }

@@ -81,6 +81,10 @@ pub struct ServerSnapshot {
 #[async_trait]
 pub trait ServerPlacementSource: Send + Sync {
     async fn read(&self, scope: OrgScope) -> Result<ServerSnapshot>;
+
+    fn now(&self) -> i64 {
+        clock::now()
+    }
 }
 
 pub(super) enum Placement<S> {
@@ -174,7 +178,7 @@ impl<S: Sink> Registry<S> {
             .ok_or(Error::Code("missing server placement source"))?;
         let mut tasks = self.tasks.lock().await;
         let snapshot = source.read(scope).await?;
-        self.apply_server_snapshot(&mut tasks, scope, snapshot.local, snapshot.remote, clock::now())
+        self.apply_server_snapshot(&mut tasks, scope, snapshot.local, snapshot.remote, source.now())
             .await
     }
 

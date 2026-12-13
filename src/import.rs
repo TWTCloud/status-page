@@ -1,11 +1,13 @@
 use crate::crypto::{Key, Secret};
-use crate::error::{invalid, Context, Result};
+use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::files;
+use crate::http::admin::collectors::repo::placement;
 use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::{configuration, OrgScope, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::BufReader;
 use std::path::Path;
 
@@ -41,6 +43,8 @@ pub(crate) struct ImportDocument {
     pub notifications: Vec<NotificationInput>,
     #[serde(default)]
     pub monitors: Vec<MonitorInput>,
+    #[serde(default)]
+    pub locations: BTreeMap<String, i64>,
 }
 
 fn default_organization() -> String {
@@ -106,6 +110,7 @@ impl SecretInput {
 pub(crate) struct MonitorInput {
     pub name: String,
     pub description: Option<String>,
+    pub location: Option<String>,
     #[serde(default = "active")]
     pub active: bool,
     kind: WireKind<SecretInput>,
@@ -123,6 +128,23 @@ pub(crate) struct MonitorInput {
     expiry_notification: bool,
     pub notifications: Option<Vec<String>>,
     pub token: Option<SecretInput>,
+}
+
+pub(crate) fn validate_remote_location(conn: &rusqlite::Connection, scope: OrgScope, monitor: &Monitor) -> Result<()> {
+    let chosen = placement(conn, scope, monitor.location_id).map_err(|error| match error {
+        Error::NotFound => invalid("location"),
+        other => other,
+    })?;
+    if chosen.is_local() {
+        return Err(invalid("location"));
+    }
+    if let Some(code) = chosen.check(monitor.kind.name())? {
+        return Err(Error::Validation(vec![FieldError {
+            field: "location",
+            code,
+        }]));
+    }
+    Ok(())
 }
 
 fn active() -> bool {

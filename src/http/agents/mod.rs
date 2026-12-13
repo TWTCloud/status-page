@@ -182,7 +182,12 @@ async fn monitors(State(api): State<Arc<AgentApi>>, request: Request) -> Result<
             // The adapter compares the cursor after subscribing, so a commit
             // between read and subscription cannot be missed.
             drop(body);
-            if let Ok(result) = timeout_at(deadline, api.configuration.wait_for_change(&grant, revision)).await {
+            let released = tokio::select! {
+                biased;
+                _ = api.admin.shutting_down() => return Err(ApiProblem::unavailable()),
+                released = timeout_at(deadline, api.configuration.wait_for_change(&grant, revision)) => released,
+            };
+            if let Ok(result) = released {
                 result?;
             }
         } else {

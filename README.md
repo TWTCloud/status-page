@@ -76,6 +76,41 @@ STARTTLS on port 587. Use `tls: "implicit"` for implicit TLS on port 465.
 Set `telegram_api` to the instance's Bot API base URL to enable Telegram
 delivery.
 
+## Remote collectors
+
+Create a private collector in the organisation's **Collectors** screen, or a
+shared collector in **Platform → Collectors** as a platform administrator.
+Pair it after reauthentication and save the one-time credential to a file
+readable only by the agent's user. Select the collector when configuring each
+probe. Push and group monitors run on the built-in collector.
+
+The same image runs the agent. Give each agent its own persistent queue volume
+and mount the credential file read-only. The file must be readable by UID
+`65532`. The agent initiates HTTPS connections to the server, so it needs no
+published port. Disable the image's server health check for this role.
+
+```bash
+docker run -d --name status-page-agent --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --no-healthcheck \
+  --mount type=volume,source=status-page-agent-data,target=/var/lib/status-page \
+  --mount "type=bind,source=$PWD/agent-token,target=/run/secrets/agent-token,readonly" \
+  "$image" agent --server-url https://status.example.com \
+  --token-file /run/secrets/agent-token --data-dir /var/lib/status-page
+```
+
+The binary also runs as `status-page agent --server-url https://status.example.com
+--token-file ./agent-token --data-dir ./agent-data`. Use a private queue directory
+owned by the agent's user. Keep it across disconnects and restarts so the agent
+can replay pending results for the same collector.
+
+For a private CA or local qualification, terminate HTTPS at a reverse proxy
+using a certificate whose subject alternative name matches the agent's URL.
+Set `STATUS_PAGE_AGENT_CA_FILE` to the PEM CA certificate bundle when starting
+the agent. In Docker, mount the bundle read-only and use its container path.
+The bundle extends the default trust roots and the agent verifies the
+certificate chain and hostname.
+
 ## Import, export and backup
 
 Start the server once to create the instance key. Adapt
@@ -115,7 +150,13 @@ See the [Uptime Kuma migration guide](docs/migrating-from-uptime-kuma.md) for
 field mappings and JSONPath examples.
 
 Export writes monitor and notification configuration as JSON. Secret values
-appear as `{"set":true}` markers. Backup takes an online SQLite snapshot at a
+appear as `{"set":true}` markers. Remote monitors export a document-local
+`location` reference such as `collector-1`. Before importing, add a top-level
+`"locations": {"collector-1": 42}` mapping to the target collector IDs visible
+in the target organisation. Every remote reference needs a mapping to a
+collector eligible for that probe. Local monitor entries omit `location`.
+
+Backup takes an online SQLite snapshot at a
 new path. Keep a copy off the volume and store the original instance key
 separately so encrypted settings can be recovered.
 
