@@ -19,3 +19,13 @@ pub struct CheckSpec<'a> {
 pub async fn check(_spec: CheckSpec<'_>, _timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
     Failure::Unavailable.result()
 }
+
+#[doc(hidden)]
+pub async fn check_with_ca(
+    spec: CheckSpec<'_>,
+    timeout: Duration,
+    ctx: &ProbeCtx,
+    _additional_ca: Option<&str>,
+) -> ProbeResult {
+    check(spec, timeout, ctx).await
+}
