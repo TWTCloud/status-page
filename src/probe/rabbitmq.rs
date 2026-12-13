@@ -76,7 +76,6 @@ pub async fn check(spec: &RabbitMqSpec, timeout: Duration, _ctx: &ProbeCtx) -> P
 mod enabled {
     use super::{validate, Failure, RabbitMqSpec, LOCALE, MIN_FRAME_SIZE, START_OK_PREFIX};
     use crate::probe::{tls, Deadline, TlsInfo};
-    use amqprs::ShortStr;
     use rustls::pki_types::ServerName;
     use std::{io, sync::Arc, time::Duration};
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -110,7 +109,7 @@ mod enabled {
     const NORMAL_CLOSE: &[u8] = &[0, 200, 0, 0, 0, 0, 0];
 
     struct OpenArguments<'a> {
-        virtual_host: ShortStr,
+        virtual_host: &'a str,
         username: &'a str,
         password: &'a str,
     }
@@ -126,7 +125,7 @@ mod enabled {
             .and_then(|host| host.strip_suffix(']'))
             .unwrap_or(&spec.host);
         let args = OpenArguments {
-            virtual_host: ShortStr::try_from(spec.virtual_host.as_str()).map_err(|_| Failure::InvalidConfiguration)?,
+            virtual_host: &spec.virtual_host,
             username: username.expose(),
             password: password.expose(),
         };
@@ -136,10 +135,6 @@ mod enabled {
             .map_err(|error| Failure::from_io(&error))?;
         socket.set_nodelay(true).map_err(|error| Failure::from_io(&error))?;
 
-        // amqprs 2.1.5 owns its dial, flattens connection.close into text
-        // during startup, and assumes types in peer-supplied server properties.
-        // Own this small exchange so reply codes stay typed and cancelling the
-        // session drops both halves of the socket without any spawned workers.
         let name = ServerName::try_from(host.to_owned()).map_err(|_| Failure::Tls)?;
         let (config, leaf) = tls::recording_client_config(spec.tls.ca_pem())?;
         let socket = TlsConnector::from(Arc::new(config))
@@ -157,6 +152,7 @@ mod enabled {
     ) -> Result<u32, Failure> {
         socket.write_all(b"AMQP\0\0\x09\x01").await.map_err(transport_failure)?;
         socket.flush().await.map_err(transport_failure)?;
+        // The session owns both halves and drops them when the deadline expires.
         let (reader, writer) = tokio::io::split(socket);
         let mut connection = Connection {
             reader,
@@ -211,8 +207,9 @@ mod enabled {
             connection.heartbeat = Some(ticker);
         }
 
-        let vhost = args.virtual_host.as_ref().as_bytes();
+        let vhost = args.virtual_host.as_bytes();
         let mut open = Vec::with_capacity(vhost.len() + 3);
+        // Validation bounds the virtual host to an AMQP short string.
         open.push(vhost.len() as u8);
         open.extend_from_slice(vhost);
         open.extend_from_slice(&[0, 0]); // Reserved short string and bits.
