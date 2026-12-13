@@ -613,6 +613,7 @@ async fn complete_permutation_keeps_hidden_and_other_group_positions() {
     let html = body(f.get(1, target.split('#').next().unwrap()).await).await;
     assert!(html.contains("Two · position 2 of 3."));
     assert!(html.contains(&format!("id=\"component-{two}\" tabindex=\"-1\"")));
+    assert!(html.contains("autofocus aria-describedby=\"layout-feedback\""));
     assert_eq!(f.digest().await.3, vec![one, other_one, two, other_two, hidden]);
     let before = f.digest().await;
     assert_eq!(
@@ -967,6 +968,36 @@ impl Drop for BrowserServer {
     }
 }
 
+async fn activate_with_enter(browser: &webdriver::Browser) {
+    // Include the character event that activates a focused native button.
+    browser
+        .cdp(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyDown", "key": "Enter", "code": "Enter",
+                "windowsVirtualKeyCode": 13, "text": "\r", "unmodifiedText": "\r",
+            }),
+        )
+        .await;
+    browser
+        .cdp(
+            "Input.dispatchKeyEvent",
+            json!({"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}),
+        )
+        .await;
+}
+
+async fn expect_move_redirect(submissions: &mut tokio::sync::mpsc::UnboundedReceiver<StatusCode>) {
+    let response = tokio::time::timeout(std::time::Duration::from_secs(8), submissions.recv())
+        .await
+        .expect("Enter should submit the focused move button");
+    assert_eq!(
+        response,
+        Some(StatusCode::SEE_OTHER),
+        "the browser POST should reorder and redirect"
+    );
+}
+
 #[tokio::test]
 #[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn browser_keyboard_move_restores_item_focus_with_and_without_scripts() {
@@ -999,21 +1030,38 @@ async fn browser_keyboard_move_restores_item_focus_with_and_without_scripts() {
         .await;
     let base = f.base();
     let destination = base.clone();
-    let app = f.app.clone().route(
-        "/fixture/sign-in",
-        axum::routing::get(move || async move {
-            (
-                [(
-                    header::SET_COOKIE,
-                    format!(
-                        "{SESSION_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax",
-                        session(3)
-                    ),
-                )],
-                axum::response::Redirect::to(&destination),
-            )
-        }),
-    );
+    let (observed, mut submissions) = tokio::sync::mpsc::unbounded_channel();
+    let app = f
+        .app
+        .clone()
+        .route(
+            "/fixture/sign-in",
+            axum::routing::get(move || async move {
+                (
+                    [(
+                        header::SET_COOKIE,
+                        format!(
+                            "{SESSION_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax",
+                            session(3)
+                        ),
+                    )],
+                    axum::response::Redirect::to(&destination),
+                )
+            }),
+        )
+        .layer(axum::middleware::from_fn(
+            move |request: Request<Body>, next: axum::middleware::Next| {
+                let observed = observed.clone();
+                async move {
+                    let movement = request.method() == Method::POST && request.uri().path().ends_with("/move");
+                    let response = next.run(request).await;
+                    if movement {
+                        let _ = observed.send(response.status());
+                    }
+                    response
+                }
+            },
+        ));
     let _server = BrowserServer(tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }));
     browser.cdp("Network.enable", json!({})).await;
     browser
@@ -1026,11 +1074,11 @@ async fn browser_keyboard_move_restores_item_focus_with_and_without_scripts() {
         .await;
     browser.key("Tab", 9).await;
     assert_eq!(browser.eval("return document.activeElement.value;").await, "up");
-    browser.key("Enter", 13).await;
+    activate_with_enter(&browser).await;
+    expect_move_redirect(&mut submissions).await;
+    browser.until(&format!("location.hash === '#component-{second}'")).await;
     browser
-        .until(&format!(
-            "location.hash === '#component-{second}' && document.activeElement.id === 'component-{second}'"
-        ))
+        .until(&format!("document.activeElement.id === 'component-{second}'"))
         .await;
     assert_eq!(
         browser
@@ -1061,11 +1109,11 @@ async fn browser_keyboard_move_restores_item_focus_with_and_without_scripts() {
         .await;
     browser.key("Tab", 9).await;
     assert_eq!(browser.eval("return document.activeElement.value;").await, "down");
-    browser.key("Enter", 13).await;
+    activate_with_enter(&browser).await;
+    expect_move_redirect(&mut submissions).await;
+    browser.until(&format!("location.hash === '#group-{group}'")).await;
     browser
-        .until(&format!(
-            "document.activeElement.id === 'group-{group}' && location.hash === '#group-{group}'"
-        ))
+        .until(&format!("document.activeElement.id === 'group-{group}'"))
         .await;
     assert_eq!(
         browser

@@ -1,5 +1,5 @@
 {% let group_anchor = "group-{}"|format(group.id) %}
-<section class="panel layout-group" id="{{ group_anchor }}" tabindex="-1" aria-labelledby="{{ group_anchor }}-title"{% if let Some(notice) = feedback %}{% if notice.focus == group_anchor %} aria-describedby="layout-feedback"{% endif %}{% endif %}>
+<section class="panel layout-group" id="{{ group_anchor }}" tabindex="-1" aria-labelledby="{{ group_anchor }}-title"{% if let Some(notice) = feedback %}{% if notice.focus == group_anchor %} autofocus aria-describedby="layout-feedback"{% endif %}{% endif %}>
   <header class="panel-head cluster spread">
     <div>
       <h2 id="{{ group_anchor }}-title">{{ group.name }}</h2>
@@ -25,7 +25,7 @@
       <tbody>
         {% for row in group.components %}
         {% let anchor = "component-{}"|format(row.id) %}
-        <tr id="{{ anchor }}" tabindex="-1" aria-labelledby="{{ anchor }}-name"{% if let Some(notice) = feedback %}{% if notice.focus == anchor %} aria-describedby="layout-feedback"{% endif %}{% endif %}>
+        <tr id="{{ anchor }}" tabindex="-1" aria-labelledby="{{ anchor }}-name"{% if let Some(notice) = feedback %}{% if notice.focus == anchor %} autofocus aria-describedby="layout-feedback"{% endif %}{% endif %}>
           <td><strong id="{{ anchor }}-name">{{ row.name }}</strong><span class="secondary small muted">{{ row.source }}</span></td>
           <td>
             <span class="mobile-label" aria-hidden="true">{{ shell.page.text("page_layout.publication") }}</span>
