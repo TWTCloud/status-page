@@ -1,0 +1,65 @@
+{% let group_anchor = "group-{}"|format(group.id) %}
+<section class="panel layout-group" id="{{ group_anchor }}" tabindex="-1" aria-labelledby="{{ group_anchor }}-title"{% if let Some(notice) = feedback %}{% if notice.focus == group_anchor %} aria-describedby="layout-feedback"{% endif %}{% endif %}>
+  <header class="panel-head cluster spread">
+    <div>
+      <h2 id="{{ group_anchor }}-title">{{ group.name }}</h2>
+      {% if !group.description.is_empty() %}<p class="small muted">{{ group.description }}</p>{% endif %}
+    </div>
+    {% if can_manage %}
+      {% if let Some(control) = group.order %}{% call forms::order(control) %}{% endcall %}{% endif %}
+    {% endif %}
+  </header>
+  {% if group.components.is_empty() %}
+  <p class="pad small muted">{% if group.id == 0 %}{{ shell.page.text("page_layout.empty_ungrouped") }}{% else %}{{ shell.page.text("page_layout.empty_group") }}{% endif %}</p>
+  {% else %}
+  <div class="table-scroll">
+    <table class="data-table layout-table" aria-labelledby="{{ group_anchor }}-title">
+      <thead>
+        <tr>
+          <th scope="col">{{ shell.page.text("page_layout.component_source") }}</th>
+          <th scope="col">{{ shell.page.text("page_layout.publication") }}</th>
+          <th scope="col">{{ shell.page.text("page_layout.status") }}</th>
+          {% if can_manage %}<th scope="col">{{ shell.page.text("page_layout.order_settings") }}</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in group.components %}
+        {% let anchor = "component-{}"|format(row.id) %}
+        <tr id="{{ anchor }}" tabindex="-1" aria-labelledby="{{ anchor }}-name"{% if let Some(notice) = feedback %}{% if notice.focus == anchor %} aria-describedby="layout-feedback"{% endif %}{% endif %}>
+          <td><strong id="{{ anchor }}-name">{{ row.name }}</strong><span class="secondary small muted">{{ row.source }}</span></td>
+          <td>
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("page_layout.publication") }}</span>
+            {% if row.published %}<span class="status up">{{ shell.page.text("page_layout.published") }}</span>
+            {% else %}<span class="status paused">{{ shell.page.text("page_layout.hidden") }}</span>{% endif %}
+          </td>
+          <td>
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("page_layout.status") }}</span>
+            <span class="status {{ row.tone }}">{{ row.status }}</span>
+            {% if row.forced %}<span class="secondary small muted">{{ shell.page.text("page_layout.operator") }}{% if !row.reason.is_empty() %} · {{ row.reason }}{% endif %}</span>{% endif %}
+          </td>
+          {% if can_manage %}
+          <td class="layout-controls">
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("page_layout.order_settings") }}</span>
+            <div class="layout-order">
+              {% call forms::order(row.order) %}{% endcall %}
+              <a class="btn compact" href="{{ base }}?panel=edit_component&amp;item={{ row.id }}#component-editor" aria-label="{{ shell.page.text("page_layout.edit") }} {{ row.name }}">{{ shell.page.text("page_layout.edit") }}</a>
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if can_manage && group.id != 0 %}
+  <details class="pad"{% if group.editing %} open{% endif %}>
+    <summary>{{ shell.page.text("page_layout.edit") }} {{ group.name }}</summary>
+    <form class="stack" method="post" action="{{ base }}/groups/{{ group.id }}">
+      {% call forms::csrf() %}{% endcall %}
+      {% call forms::group_fields(group.edit, group.id) %}{% endcall %}
+      <button type="submit" class="btn">{{ shell.page.text("page_layout.save_group") }}</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
