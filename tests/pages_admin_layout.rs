@@ -726,8 +726,8 @@ async fn upgrade_from_0009_keeps_existing_override_without_a_reason() {
     store
         .read(|conn| {
             assert_eq!(
-                conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-                10
+                conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
+                Store::SCHEMA_VERSION
             );
             assert!(!conn.prepare("PRAGMA foreign_key_check")?.exists([])?);
             Ok(())

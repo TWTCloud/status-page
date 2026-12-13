@@ -47,6 +47,7 @@ const ADMINISTRATION: &str = include_str!("migrations/0003_administration.sql");
 const MONITOR_TLS: &str = include_str!("migrations/0004_monitor_tls.sql");
 const STATUS_PAGES: &str = pages::SCHEMA;
 const INCIDENTS: &str = incidents::SCHEMA;
+const PHASE5_REBUILD: M<'_> = M::up(include_str!("migrations/0011_phase5_monitors.sql")).foreign_key_check();
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
     M::up(CERT_NOTICE),
@@ -58,6 +59,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0008_collector_results.sql")),
     M::up(include_str!("migrations/0009_collector_administration.sql")),
     M::up(include_str!("migrations/0010_component_override_reasons.sql")),
+    PHASE5_REBUILD,
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -99,6 +101,12 @@ impl Store {
     #[doc(hidden)]
     pub async fn open_phase_three_fixture(data_dir: &Path) -> Result<Self> {
         Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..6]).await
+    }
+
+    /// Create a fixture at the schema shipped in 1.1.0.
+    #[doc(hidden)]
+    pub async fn open_phase_four_fixture(data_dir: &Path) -> Result<Self> {
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..10]).await
     }
 
     async fn open_with_migrations(data_dir: &Path, steps: &'static [M<'static>]) -> Result<Self> {
@@ -256,7 +264,16 @@ fn migrate(conn: &mut Connection, data_dir: &Path, steps: &[M<'_>]) -> Result<()
     for next in current + 1..=steps.len() {
         let snapshot = data_dir.join(format!("before-{next:04}.sqlite3"));
         backup_to(conn, &snapshot, true)?;
-        migrations.to_version(conn, next).or_code("database migration failed")?;
+        let rebuild = steps[next - 1] == PHASE5_REBUILD;
+        if rebuild {
+            conn.pragma_update(None, "foreign_keys", false)?;
+        }
+        let result = migrations.to_version(conn, next).or_code("database migration failed");
+        if rebuild {
+            conn.pragma_update(None, "legacy_alter_table", false)?;
+            conn.pragma_update(None, "foreign_keys", true)?;
+        }
+        result?;
     }
     Ok(())
 }
