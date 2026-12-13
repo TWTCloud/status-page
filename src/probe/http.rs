@@ -6,6 +6,7 @@ use serde_json::{Number, Value};
 use serde_json_path::JsonPath;
 use std::cmp::Ordering;
 use std::error::Error;
+use std::future::Future;
 use std::io;
 use std::time::Duration;
 use tokio::time::{self, Instant};
@@ -13,14 +14,14 @@ use tokio::time::{self, Instant};
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
 const BODY_LIMIT_MESSAGE: &str = "response body limit reached (2 MiB)";
 
-type CheckResult<T> = Result<T, &'static str>;
+pub(super) type CheckResult<T> = Result<T, &'static str>;
 
 /// Check a monitor under one deadline, including redirects and any response body reads.
 pub async fn http(spec: &HttpSpec, extra: HttpCheck<'_>, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     let start = Instant::now();
     let mut result = down("timeout");
     let _ = time::timeout(timeout, async {
-        let response = match final_response(spec, ctx).await {
+        let mut response = match final_response(spec, ctx).await {
             Ok(response) => response,
             Err(message) => {
                 result = down(message);
@@ -32,7 +33,8 @@ pub async fn http(spec: &HttpSpec, extra: HttpCheck<'_>, timeout: Duration, ctx:
         } else {
             None
         };
-        result = check_response(response, spec, extra, start).await;
+        result = check_response(&mut response, spec, extra, start).await;
+        drop(response);
         if let Some((origin, peer)) = target {
             // Certificate metadata is optional. A stalled refresh keeps the HTTP result.
             result.tls = ctx.certificates.read(origin, peer, spec.ignore_tls).await;
@@ -48,13 +50,28 @@ async fn final_response(spec: &HttpSpec, ctx: &ProbeCtx) -> CheckResult<Response
     } else {
         &ctx.no_redirect_client
     };
-    let mut request = build_request(client, spec)?;
-    let mut remaining = spec.max_redirects;
+    follow_redirects(
+        build_request(client, spec)?,
+        spec.max_redirects,
+        |outgoing| async move { client.execute(outgoing).await.map_err(request_error) },
+    )
+    .await
+}
+
+pub(super) async fn follow_redirects<F>(
+    mut request: Request,
+    max_redirects: u8,
+    mut send: impl FnMut(Request) -> F + Send,
+) -> CheckResult<Response>
+where
+    F: Future<Output = CheckResult<Response>> + Send,
+{
+    let mut remaining = max_redirects;
     loop {
         let outgoing = request.try_clone().ok_or("invalid HTTP request")?;
-        let response = client.execute(outgoing).await.map_err(request_error)?;
+        let response = send(outgoing).await?;
         let status = response.status();
-        if spec.max_redirects == 0
+        if max_redirects == 0
             || !matches!(
                 status,
                 StatusCode::MOVED_PERMANENTLY
@@ -104,7 +121,7 @@ async fn final_response(spec: &HttpSpec, ctx: &ProbeCtx) -> CheckResult<Response
     }
 }
 
-fn build_request(client: &Client, spec: &HttpSpec) -> CheckResult<Request> {
+pub(super) fn build_request(client: &Client, spec: &HttpSpec) -> CheckResult<Request> {
     let url = spec.request_url();
     if !valid_web_url(&url) {
         return Err("invalid HTTP target");
@@ -129,7 +146,12 @@ fn build_request(client: &Client, spec: &HttpSpec) -> CheckResult<Request> {
     request.build().map_err(request_error)
 }
 
-async fn check_response(mut response: Response, spec: &HttpSpec, extra: HttpCheck<'_>, start: Instant) -> ProbeResult {
+pub(super) async fn check_response(
+    response: &mut Response,
+    spec: &HttpSpec,
+    extra: HttpCheck<'_>,
+    start: Instant,
+) -> ProbeResult {
     let code = response.status().as_u16();
     let mut result = ProbeResult {
         verdict: if spec.accepts_status(code) {
@@ -145,7 +167,7 @@ async fn check_response(mut response: Response, spec: &HttpSpec, extra: HttpChec
         return result;
     }
 
-    let body = match read_body(&mut response).await {
+    let body = match read_body(response).await {
         Ok(body) => body,
         Err(message) => return down(message),
     };
