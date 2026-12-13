@@ -132,12 +132,13 @@ fn access_request(
     let ciphertext = &mut padded[..password.len().next_multiple_of(16)];
     ciphertext[..password.len()].copy_from_slice(password);
     let mut previous = *request_authenticator;
-    for block in ciphertext.chunks_exact_mut(16) {
+    let (blocks, _) = ciphertext.as_chunks_mut::<16>();
+    for block in blocks {
         let mask = Md5::new().chain_update(secret).chain_update(previous).finalize();
         for (byte, mask_byte) in block.iter_mut().zip(mask.iter()) {
             *byte ^= mask_byte;
         }
-        previous.copy_from_slice(block);
+        previous = *block;
     }
 
     let codec_failure = |_| Failure::UnexpectedReply;
