@@ -600,8 +600,8 @@ pub(super) fn validate(kind: &Kind, check: &mut impl FnMut(bool, &'static str)) 
         }
         Kind::RabbitMq(s) => {
             endpoint!(s);
-            credentials!(s, true, true);
-            tls!(s, true);
+            credentials!(s, s.password.is_some(), s.username.is_some());
+            tls!(s, s.username.is_some() || s.password.is_some());
             check(nonempty(&s.virtual_host, 255), "virtual_host");
         }
         Kind::KafkaProducer(s) => {

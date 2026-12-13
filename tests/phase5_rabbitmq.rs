@@ -449,3 +449,33 @@ mod enabled {
         );
     }
 }
+#[test]
+fn normal_monitor_validation_accepts_plain_only_without_credentials() {
+    use status_page::monitor::{validate, Kind, Monitor, Timing};
+
+    let mut config = spec(5672);
+    let mut monitor = Monitor {
+        id: 1,
+        org_id: 1,
+        name: "RabbitMQ fixture".into(),
+        description: None,
+        active: true,
+        location_id: 1,
+        kind: Kind::RabbitMq(config.clone()),
+        timing: Timing::default(),
+        parent: None,
+        upside_down: false,
+        expiry_notification: false,
+        notifications: Vec::new(),
+    };
+    assert!(validate(&monitor).is_ok(), "credential-free plain monitor rejected");
+
+    config.username = Some(Secret::new("probe"));
+    config.password = Some(Secret::new(PASSWORD));
+    monitor.kind = Kind::RabbitMq(config.clone());
+    assert!(validate(&monitor).unwrap_err().iter().any(|e| e.field == "tls_mode"));
+
+    config.tls = TlsMode::Verified { ca_pem: None };
+    monitor.kind = Kind::RabbitMq(config);
+    assert!(validate(&monitor).is_ok(), "verified monitor with credentials rejected");
+}
