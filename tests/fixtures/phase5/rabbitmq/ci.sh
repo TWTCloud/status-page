@@ -60,11 +60,16 @@ for ((attempt = 0; attempt < 30; attempt++)); do
         ready=true
         break
     fi
+    if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then
+        break
+    fi
     sleep 1
 done
 if [[ "$ready" != true ]]; then
     printf '%s\n' 'RabbitMQ fixture did not become ready.' >&2
     docker inspect --format 'Container state {{.State.Status}}, exit code {{.State.ExitCode}}' "$container" >&2 || true
+    docker logs --tail 60 "$container" 2>&1 |
+        sed -E "s/$RABBITMQ_DEFAULT_PASS|$PHASE5_RABBITMQ_WRONG_PASSWORD/[redacted]/g" >&2 || true
     exit 1
 fi
 
