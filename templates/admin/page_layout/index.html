@@ -1,6 +1,8 @@
 {% extends "admin/base.html" %}
 {% import "admin/page_layout/forms.html" as forms %}
 {% block head %}
+{# Keep the Origin on native same-origin form submissions and suppress referrers to other origins. #}
+<meta name="referrer" content="same-origin">
 <link rel="stylesheet" href="/assets/admin/page_layout.css">
 <script defer src="/assets/admin/page_layout.js"></script>
 {% endblock %}
