@@ -537,7 +537,8 @@ async fn account(ctx: Context, State(state): State<AdminState>, guard: SessionRe
             "csrf_token": csrf.expose(),
         })).into_response())
     } else {
-        ui::account(&account, &csrf, AccountPanel::Settings(Notice::None), StatusCode::OK)
+        let navigation = ui::account_navigation(&state, &account, guard.credential_digest()).await?;
+        ui::account(&account, &csrf, AccountPanel::Settings(Notice::None), StatusCode::OK, &navigation)
     }
 }
 
@@ -546,8 +547,7 @@ async fn preferences(
 ) -> Reply {
     match ctx.identity.preferences(ctx.session_digest()?, form.locale, form.time_zone, state.now()).await? {
         Ok(()) if ctx.api => Ok(StatusCode::NO_CONTENT.into_response()),
-        Ok(()) => ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(),
-            AccountPanel::Settings(Notice::PreferencesSaved), StatusCode::OK),
+        Ok(()) => account_panel(&ctx, &state, &guard, AccountPanel::Settings(Notice::PreferencesSaved), StatusCode::OK).await,
         Err(_) => Err(ApiProblem::unauthorized()),
     }
 }
@@ -562,8 +562,7 @@ async fn send_verification(
     if ctx.api {
         Ok((StatusCode::ACCEPTED, Json(json!({"result": "accepted"}))).into_response())
     } else {
-        ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(),
-            AccountPanel::Settings(Notice::CodeRequested), StatusCode::ACCEPTED)
+        account_panel(&ctx, &state, &guard, AccountPanel::Settings(Notice::CodeRequested), StatusCode::ACCEPTED).await
     }
 }
 
@@ -583,7 +582,7 @@ async fn verify_email(ctx: Context, State(state): State<AdminState>, Input(guard
 }
 
 async fn reauthentication_page(ctx: Context, State(state): State<AdminState>, guard: SessionRequest) -> Reply {
-    ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(), AccountPanel::Reauthenticate(Notice::None), StatusCode::OK)
+    account_panel(&ctx, &state, &guard, AccountPanel::Reauthenticate(Notice::None), StatusCode::OK).await
 }
 
 async fn reauthenticate(
@@ -616,8 +615,8 @@ async fn security(ctx: Context, state: AdminState, guard: SessionRequest, form: 
     };
     match decision {
         Ok(SecurityUpdate::Enrolment(seed)) if ctx.api => Ok(Json(json!({"setup_key": seed.expose()})).into_response()),
-        Ok(SecurityUpdate::Enrolment(seed)) => ui::account(&load_account(&ctx, &state).await?, &guard.csrf_token(),
-            AccountPanel::Enrolment { setup: Some(&seed), notice: Notice::None }, StatusCode::OK),
+        Ok(SecurityUpdate::Enrolment(seed)) => account_panel(&ctx, &state, &guard,
+            AccountPanel::Enrolment { setup: Some(&seed), notice: Notice::None }, StatusCode::OK).await,
         Ok(SecurityUpdate::Rotated(grant)) => {
             let mut response = ctx.status(StatusCode::NO_CONTENT, ACCOUNT.web);
             session_cookie(&mut response, grant);
@@ -641,12 +640,21 @@ async fn confirm_totp(ctx: Context, State(state): State<AdminState>, Input(guard
         let codes: Vec<_> = codes.iter().map(Secret::expose).collect();
         Json(json!({"recovery_codes": codes})).into_response()
     } else {
-        let account = ctx.identity.account(credential_digest(grant.token.expose()), state.now()).await?
-            .ok_or_else(ApiProblem::unauthorized)?;
-        ui::account(&account, &csrf_token(grant.token.expose()), AccountPanel::RecoveryCodes(&codes), StatusCode::OK)?
+        let digest = credential_digest(grant.token.expose());
+        let account = ctx.identity.account(digest, state.now()).await?.ok_or_else(ApiProblem::unauthorized)?;
+        let navigation = ui::account_navigation(&state, &account, digest).await?;
+        ui::account(&account, &csrf_token(grant.token.expose()), AccountPanel::RecoveryCodes(&codes), StatusCode::OK, &navigation)?
     };
     session_cookie(&mut response, grant);
     Ok(response)
+}
+
+async fn account_panel(
+    ctx: &Context, state: &AdminState, guard: &SessionRequest, panel: AccountPanel<'_>, status: StatusCode,
+) -> Reply {
+    let account = load_account(ctx, state).await?;
+    let navigation = ui::account_navigation(state, &account, guard.credential_digest()).await?;
+    ui::account(&account, &guard.csrf_token(), panel, status, &navigation)
 }
 
 async fn account_denied(
@@ -656,5 +664,6 @@ async fn account_denied(
         return ctx.deny(denied, |_| unreachable!("HTML is rendered only for browser routes"));
     }
     let account = load_account(ctx, state).await?;
-    ctx.deny(denied, |status| ui::account(&account, &guard.csrf_token(), panel, status))
+    let navigation = ui::account_navigation(state, &account, guard.credential_digest()).await?;
+    ctx.deny(denied, |status| ui::account(&account, &guard.csrf_token(), panel, status, &navigation))
 }

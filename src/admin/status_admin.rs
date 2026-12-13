@@ -217,7 +217,12 @@ impl StatusNavigation {
     }
 
     pub(crate) fn for_actor(state: &AdminState, actor: &Actor, locale: Locale) -> Self {
-        Self::communications(state, &actor.organisation().slug, actor.allows(Permission::Read), locale)
+        Self::communications(
+            state,
+            &actor.organisation().slug,
+            actor.allows(Permission::Read),
+            locale,
+        )
     }
 
     pub fn links(&self) -> Vec<NavigationLink<'_>> {
