@@ -8,6 +8,7 @@ use super::{
 };
 use crate::collector_contract::LocationKind;
 use crate::error::Error;
+use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
 use crate::store::monitor_administration::{self as repo, Command};
 use askama::Template;
@@ -41,6 +42,7 @@ struct Workspace<'a> {
     request: &'a OrgRequest,
     base: String,
     collectors: String,
+    status_navigation: StatusNavigation,
     locale: Locale,
     zone: Tz,
     can_manage: bool,
@@ -48,13 +50,14 @@ struct Workspace<'a> {
 }
 
 impl<'a> Workspace<'a> {
-    fn new(request: &'a OrgRequest) -> Result<Self, ApiProblem> {
+    fn new(state: &AdminState, request: &'a OrgRequest) -> Result<Self, ApiProblem> {
         let actor = request.actor();
         let identity = actor.session().ok_or_else(ApiProblem::unauthorized)?;
         Ok(Self {
             request,
             base: format!("/app/o/{}/monitors", actor.organisation().slug),
             collectors: format!("/app/o/{}/collectors", actor.organisation().slug),
+            status_navigation: StatusNavigation::for_actor(state, actor, identity.locale),
             locale: identity.locale,
             zone: identity.time_zone.parse().unwrap_or(chrono_tz::UTC),
             can_manage: actor.allows(Permission::ManageMonitors),
@@ -97,11 +100,13 @@ impl<'a> Workspace<'a> {
         }
     }
 
-    fn navigation(&self) -> [NavigationLink<'_>; 2] {
-        [
+    fn navigation(&self) -> Vec<NavigationLink<'_>> {
+        let mut links = vec![
             NavigationLink { href: &self.base, label: self.text("nav.monitors"), current: true },
             NavigationLink { href: &self.collectors, label: self.text("nav.collectors"), current: false },
-        ]
+        ];
+        links.splice(1..1, self.status_navigation.links());
+        links
     }
 
     fn breadcrumbs<'b>(&'b self, title: &'b str) -> [NavigationLink<'b>; 2] {
@@ -428,7 +433,7 @@ fn kinds(ws: &Workspace<'_>) -> Vec<OptionLabel> {
 async fn dashboard(
     State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
-    let ws = Workspace::new(&org)?;
+    let ws = Workspace::new(&state, &org)?;
     let selection: DashboardQuery = query(&uri)?;
     let list: ListQuery = query(&uri)?;
     let filters = list.filters()?;
@@ -508,7 +513,7 @@ struct EventQuery {
 async fn browser_events(
     State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
-    let workspace = Workspace::new(&org)?;
+    let workspace = Workspace::new(&state, &org)?;
     let actor = workspace.actor();
     let cursor = query::<EventQuery>(&uri)?.since;
     let since = cursor.as_deref().map(|cursor| {
@@ -546,7 +551,7 @@ async fn detail(
 async fn render_detail(
     state: &AdminState, org: &OrgRequest, id: i64, period: Period, table: bool, feedback: (StatusCode, String),
 ) -> Result<Response, ApiProblem> {
-    let ws = Workspace::new(org)?;
+    let ws = Workspace::new(state, org)?;
     let view = probe(state, &ws, id, DetailOptions { period, compact: false, table, now: state.now() }).await?;
     let title = view.name.clone();
     let nav = ws.navigation();
@@ -675,7 +680,7 @@ struct FormQuery {
 async fn initial_form(
     state: &AdminState, org: &OrgRequest, mode: FormMode, uri: Option<&Uri>,
 ) -> Result<Response, ApiProblem> {
-    let ws = Workspace::new(org)?;
+    let ws = Workspace::new(state, org)?;
     let data = previous(state, &ws, mode).await?;
     let query = uri.map(query::<FormQuery>).transpose()?.unwrap_or_default();
     let mut data = data.map(|detail| (detail.monitor, detail.tags, detail.children));
@@ -805,7 +810,7 @@ async fn error_fields(problem: ApiProblem) -> Result<Vec<String>, ApiProblem> {
 async fn save(
     state: &AdminState, org: &OrgRequest, mode: FormMode, form: Form,
 ) -> Result<Response, ApiProblem> {
-    let ws = Workspace::new(org)?;
+    let ws = Workspace::new(state, org)?;
     let previous = previous(state, &ws, mode).await?;
     let options = repo::form_options(&state.store, ws.actor().scope()).await?;
     let kind = parse_kind(form::value(&form, "kind"))?;
@@ -859,7 +864,7 @@ async fn update_monitor(
 async fn bulk(
     State(state): State<AdminState>, BrowserForm { guard, form }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Response, ApiProblem> {
-    let ws = Workspace::new(&guard)?;
+    let ws = Workspace::new(&state, &guard)?;
     let action = form::value(&form, "intent");
     let active = match action {
         "pause" => false,
@@ -875,7 +880,7 @@ async fn pause(
     State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Redirect, ApiProblem> {
-    let ws = Workspace::new(&guard)?;
+    let ws = Workspace::new(&state, &guard)?;
     command(&state, ws.actor(), active_command(vec![id], false)?, None).await?;
     Ok(Redirect::to(&ws.path(id)))
 }
@@ -884,7 +889,7 @@ async fn resume(
     State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Redirect, ApiProblem> {
-    let ws = Workspace::new(&guard)?;
+    let ws = Workspace::new(&state, &guard)?;
     command(&state, ws.actor(), active_command(vec![id], true)?, None).await?;
     Ok(Redirect::to(&ws.path(id)))
 }
@@ -893,7 +898,7 @@ async fn remove(
     State(state): State<AdminState>, MonitorId(id): MonitorId,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Redirect, ApiProblem> {
-    let ws = Workspace::new(&guard)?;
+    let ws = Workspace::new(&state, &guard)?;
     command(&state, ws.actor(), Command::Delete { id }, None).await?;
     Ok(Redirect::to(&format!("{}?completed=1&action=delete", ws.base)))
 }
@@ -908,7 +913,7 @@ async fn test_now(
     State(state): State<AdminState>, MonitorId(id): MonitorId, headers: HeaderMap,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Form>,
 ) -> Result<Response, ApiProblem> {
-    let ws = Workspace::new(&guard)?;
+    let ws = Workspace::new(&state, &guard)?;
     let (status, feedback) = match run_test(&state, ws.actor(), id, None).await {
         Ok(result) => {
             let mut feedback = ws.label("test", result.code);

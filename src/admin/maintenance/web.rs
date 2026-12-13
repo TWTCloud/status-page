@@ -2,6 +2,7 @@ use super::calendar::{self, Calendar, CalendarQuery, Entry};
 use super::repo::{self, validation, Command, Draft, Immediate, Maintenance, Target};
 use super::schedule::Schedule;
 use super::{execute, parse_query, rule_id, ApiResult, IMMEDIATE_NAME};
+use crate::http::admin::status_admin::{paths, StatusFeature, StatusNavigation};
 use crate::http::admin::{
     AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell,
     REGISTERED_FEATURES,
@@ -37,6 +38,10 @@ struct RuleId {
 
 struct Workspace<'a> {
     organisation: &'a str,
+    slug: &'a str,
+    status_navigation: StatusNavigation,
+    announcements: bool,
+    can_announce: bool,
     base: String,
     org_path: String,
     locale: Locale,
@@ -45,12 +50,16 @@ struct Workspace<'a> {
 }
 
 impl<'a> Workspace<'a> {
-    fn new(guard: &'a OrgRequest) -> ApiResult<Self> {
+    fn new(state: &AdminState, guard: &'a OrgRequest) -> ApiResult<Self> {
         let actor = guard.actor();
         let session = actor.session().ok_or_else(ApiProblem::unauthorized)?;
         let org_path = format!("/app/o/{}", actor.organisation().slug);
         Ok(Self {
             organisation: &actor.organisation().name,
+            slug: &actor.organisation().slug,
+            status_navigation: StatusNavigation::for_actor(state, actor, session.locale),
+            announcements: actor.allows(Permission::Read) && StatusFeature::MaintenanceAnnouncements.is_available(state),
+            can_announce: actor.allows(Permission::ManageIncidents),
             base: format!("{org_path}/maintenances"),
             org_path,
             locale: session.locale,
@@ -73,6 +82,7 @@ struct Page<'a> {
     editor: Option<Editor>,
     quick: Option<Quick>,
     org_zone: &'a str,
+    announcement_label: &'a str,
 }
 
 struct WeekView {
@@ -100,6 +110,7 @@ struct RuleView {
     start: Option<String>,
     end: Option<String>,
     action: Option<(&'static str, &'static str)>,
+    announcement: Option<String>,
 }
 
 struct Editor {
@@ -417,6 +428,7 @@ impl RuleView {
             start: start.and_then(format),
             end: end.and_then(format),
             action,
+            announcement: ws.announcements.then(|| paths::maintenance_announcements(ws.slug, rule.id)),
         }
     }
 }
@@ -502,6 +514,8 @@ fn render(
             });
         }
     }
+    let position = usize::from(REGISTERED_FEATURES.contains(&"monitors"));
+    nav.splice(position..position, ws.status_navigation.links());
     let mut crumbs = vec![NavigationLink {
         href: if orgs { "/app/organisations" } else { &ws.base },
         label: ws.organisation,
@@ -547,6 +561,11 @@ fn render(
         editor,
         quick,
         org_zone,
+        announcement_label: ws.text(if ws.can_announce {
+            "maintenance.announce"
+        } else {
+            "nav.maintenance_announcements"
+        }),
     }
     .render()
     .map_err(|_| ApiProblem::internal())?;
@@ -574,7 +593,7 @@ async fn listing(
     query: CalendarQuery,
     feedback: Feedback,
 ) -> ApiResult<Response> {
-    let ws = Workspace::new(guard)?;
+    let ws = Workspace::new(state, guard)?;
     guard.actor().require(Permission::Read)?;
     let scope = guard.actor().scope();
     let limit = query.limit;
@@ -625,7 +644,7 @@ async fn editing(
     id: i64,
     submitted: Option<(Form, ApiProblem)>,
 ) -> ApiResult<Response> {
-    let ws = Workspace::new(guard)?;
+    let ws = Workspace::new(state, guard)?;
     let scope = guard.actor().scope();
     let rule = repo::get(&state.store, scope, id).await?;
     guard.actor().require(Permission::ManageMaintenance)?;
@@ -670,7 +689,7 @@ async fn update(
 }
 
 async fn save_form(state: &AdminState, guard: &OrgRequest, id: Option<i64>, form: Form) -> ApiResult<Response> {
-    let ws = Workspace::new(guard)?;
+    let ws = Workspace::new(state, guard)?;
     let result = match form.draft() {
         Ok(draft) => {
             let command = match id {
@@ -701,7 +720,7 @@ async fn save_form(state: &AdminState, guard: &OrgRequest, id: Option<i64>, form
 }
 
 async fn immediate(State(state): State<AdminState>, Post { guard, form }: Post) -> ApiResult<Response> {
-    let ws = Workspace::new(&guard)?;
+    let ws = Workspace::new(&state, &guard)?;
     let id = value(&form, "monitor_id")
         .parse()
         .map_err(|_| ApiProblem::not_found())?;
@@ -726,7 +745,7 @@ async fn immediate(State(state): State<AdminState>, Post { guard, form }: Post) 
 }
 
 async fn action(state: &AdminState, guard: &OrgRequest, command: Command) -> ApiResult<Response> {
-    let ws = Workspace::new(guard)?;
+    let ws = Workspace::new(state, guard)?;
     execute(state, guard.actor(), command, None).await?;
     Ok(Redirect::to(&ws.base).into_response())
 }

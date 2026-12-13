@@ -78,7 +78,10 @@ fn phase3_router(
     );
     operations.extend(manage_status::openapi());
     base_router(state)
-        .merge(admin::router_with_operations(admin, operations))
+        .merge(admin::router_with_operations(
+            admin.with_status_admin(phase3),
+            operations,
+        ))
         .merge(management)
         .merge(public)
 }

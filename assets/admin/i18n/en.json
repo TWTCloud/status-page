@@ -114,6 +114,7 @@
   "incidents.update.state": "State after the update",
   "incidents.update.submit": "Publish update",
   "incidents.update.title": "Add an update",
+  "maintenance.announce": "Announce",
   "maintenance_announcements.apply_selection": "Apply selection",
   "maintenance_announcements.back": "Back to the calendar",
   "maintenance_announcements.choose_occurrence": "Choose an occurrence",

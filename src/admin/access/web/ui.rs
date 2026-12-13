@@ -3,6 +3,7 @@ use super::super::{members, organisations, random_secret, tokens, CommandResult}
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
 use crate::error::invalid;
+use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
     embedded_asset, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm, IdempotencyRequest, Locale,
     MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest, Shell, REGISTERED_FEATURES,
@@ -83,14 +84,17 @@ struct Context {
     actor: Actor,
     csrf: Secret,
     root: String,
+    status_navigation: StatusNavigation,
 }
 
 impl Context {
-    fn new(scoped: &OrgRequest) -> CommandResult<Self> {
+    fn new(state: &AdminState, scoped: &OrgRequest) -> CommandResult<Self> {
         let csrf = scoped.csrf_token().ok_or_else(ApiProblem::unauthorized)?;
         let actor = scoped.actor().clone();
         let root = format!("/app/o/{}", actor.organisation().slug);
-        Ok(Self { actor, csrf, root })
+        let locale = actor.session().ok_or_else(ApiProblem::unauthorized)?.locale;
+        let status_navigation = StatusNavigation::for_actor(state, &actor, locale);
+        Ok(Self { actor, csrf, root, status_navigation })
     }
 
     fn locale(&self) -> Locale {
@@ -180,6 +184,8 @@ impl Context {
                 current: *active == Some(section),
             })
             .collect();
+        let position = usize::from(REGISTERED_FEATURES.contains(&"monitors"));
+        links.splice(position..position, self.status_navigation.links());
         if REGISTERED_FEATURES.contains(&"collectors")
             && self.actor.session().is_some_and(|identity| identity.platform_admin)
         {
@@ -290,6 +296,7 @@ async fn chooser(State(state): State<AdminState>, session: SessionRequest) -> Co
     let choices = organisations::choices(&state.store, &session).await?;
     let token = session.csrf_token();
     let locale = session.identity.locale;
+    let status_navigation = organisations::selected_status_navigation(&state, &choices, locale);
     html(
         Chooser {
             shell: AppShell {
@@ -300,7 +307,7 @@ async fn chooser(State(state): State<AdminState>, session: SessionRequest) -> Co
                     csrf_token: Some(token.expose()),
                 },
                 organisation: None,
-                navigation: &[],
+                navigation: &status_navigation.links(),
                 breadcrumbs: &[],
                 account: REGISTERED_FEATURES.contains(&"identity").then_some(NavigationLink {
                     href: "/app/account",
@@ -338,8 +345,8 @@ struct Home<'a> {
     role: &'a str,
 }
 
-async fn home(request: OrgRequest) -> CommandResult<Response> {
-    let context = Context::new(&request)?;
+async fn home(State(state): State<AdminState>, request: OrgRequest) -> CommandResult<Response> {
+    let context = Context::new(&state, &request)?;
     context.actor.require(Permission::Read)?;
     if REGISTERED_FEATURES.contains(&"monitors") {
         return Ok(Redirect::to(&format!("{}/monitors", context.root)).into_response());
@@ -401,7 +408,7 @@ async fn members(
     request: OrgRequest,
     Parameters(p): Parameters<MemberPagination>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&request)?;
+    let context = Context::new(&state, &request)?;
     let member_page = page(
         &state,
         &context.actor,
@@ -560,7 +567,7 @@ async fn members_command(
     request: OrgRequest,
     command: impl FnOnce(&rusqlite::Transaction<'_>, &Actor, i64) -> CommandResult<()> + Send + 'static,
 ) -> CommandResult<Response> {
-    let context = Context::new(&request)?;
+    let context = Context::new(&state, &request)?;
     let actor = context.actor.clone();
     let now = state.now();
     let result = state.store.write_with(move |tx| command(tx, &actor, now)).await;
@@ -581,7 +588,7 @@ struct Settings<'a> {
 }
 
 async fn settings(State(state): State<AdminState>, request: OrgRequest) -> CommandResult<Response> {
-    let context = Context::new(&request)?;
+    let context = Context::new(&state, &request)?;
     let actor = &context.actor;
     actor.require(Permission::ManageOrganisation)?;
     let settings = scoped_read(&state, actor, organisations::settings).await?;
@@ -614,7 +621,7 @@ async fn save_settings(
     State(state): State<AdminState>,
     BrowserForm { guard, form }: BrowserForm<OrgRequest, SettingsForm>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&guard)?;
+    let context = Context::new(&state, &guard)?;
     let default_channel_id = match form.default_channel_id.as_str() {
         "keep" => None,
         "" => Some(None),
@@ -643,7 +650,7 @@ async fn remove_organisation(
     State(state): State<AdminState>,
     BrowserForm { guard, form }: BrowserForm<OrgRequest, super::api::ConfirmDelete>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&guard)?;
+    let context = Context::new(&state, &guard)?;
     match delete_organisation(&state, context.actor.clone(), form.confirm).await {
         Ok(()) => Ok(Redirect::to(CHOOSER).into_response()),
         Err(problem) => context.feedback(Section::Settings, Err(problem)),
@@ -687,7 +694,7 @@ async fn tokens(
     request: OrgRequest,
     Parameters(p): Parameters<Pagination>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&request)?;
+    let context = Context::new(&state, &request)?;
     let now = state.now();
     let result = page(
         &state,
@@ -761,7 +768,7 @@ async fn issue(
     OriginalUri(uri): OriginalUri,
     BrowserForm { guard, form }: BrowserForm<OrgRequest, IssueForm>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&guard)?;
+    let context = Context::new(&state, &guard)?;
     let now = state.now();
     let expires_at = if form.expires_on.is_empty() {
         None
@@ -830,7 +837,7 @@ async fn revoke_token(
     Id(id): Id,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Empty>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&guard)?;
+    let context = Context::new(&state, &guard)?;
     let actor = context.actor.clone();
     let now = state.now();
     let result = state
@@ -859,7 +866,7 @@ async fn audit(
     request: OrgRequest,
     Parameters(p): Parameters<Pagination>,
 ) -> CommandResult<Response> {
-    let context = Context::new(&request)?;
+    let context = Context::new(&state, &request)?;
     let result = audit_page(&state, &context.actor, p).await?;
     let locale = context.locale();
     let label = |field: &str, code: &str| {
