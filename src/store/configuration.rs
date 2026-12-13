@@ -1,5 +1,6 @@
 use super::{monitors, OrgScope, Store};
 use crate::clock;
+use crate::collector_contract::{eligibility, Capabilities, LocationKind, UnavailableReason};
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::http::admin::collectors::repo::placement;
@@ -125,11 +126,24 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
 }
 
 fn validate_location(conn: &Connection, scope: OrgScope, monitor: &Monitor, explicit_remote: bool) -> Result<()> {
+    if !explicit_remote {
+        // The local location is resolved above. Its capability check is independent
+        // of the agent contact schema, including when importing into old snapshots.
+        return match eligibility(
+            &LocationKind::Local,
+            Capabilities::for_this_build(),
+            monitor.kind.name(),
+            monitor.kind.transport(),
+        ) {
+            Ok(()) | Err(UnavailableReason::UnsupportedKind | UnavailableReason::UnsupportedTransport) => Ok(()),
+            Err(_) => Err(invalid("location")),
+        };
+    }
     let chosen = placement(conn, scope, monitor.location_id).map_err(|error| match error {
         Error::NotFound => invalid("location"),
         other => other,
     })?;
-    if explicit_remote && chosen.is_local() {
+    if chosen.is_local() {
         return Err(invalid("location"));
     }
     if let Some(code) = chosen.save_blocker(monitor.kind.name(), monitor.kind.transport())? {
