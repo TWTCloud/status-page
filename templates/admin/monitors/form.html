@@ -277,7 +277,7 @@
     {% if variant != "group" && variant != "push" %}
       {% if test.is_some() %}
       <button class="btn" type="submit" form="monitor-test-form" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
-      {% else if !remote_source %}
+      {% else if !remote_source && location_reason.is_empty() %}
       <button class="btn" type="button" disabled aria-describedby="test-first-save" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
       <span id="test-first-save" class="small muted" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.save_to_test") }}</span>
       {% endif %}

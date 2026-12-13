@@ -580,8 +580,7 @@ pub(super) fn validate(kind: &Kind, check: &mut impl FnMut(bool, &'static str)) 
             );
             check(
                 s.request.as_ref().is_some_and(|v| {
-                    v.expose().len() <= 256 * 1024
-                        && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(v.expose()).is_ok()
+                    v.expose().len() <= 256 * 1024 && serde_json::from_str::<serde_json::Value>(v.expose()).is_ok()
                 }),
                 "request",
             );
@@ -703,8 +702,13 @@ fn header(value: &Option<Secret>) -> bool {
 
 fn numeric_oid(oid: &str) -> bool {
     let mut arcs = oid.trim_start_matches('.').split('.');
-    let first = arcs.next().and_then(|arc| arc.parse::<u32>().ok());
-    let second = arcs.next().and_then(|arc| arc.parse::<u32>().ok());
+    let parse_arc = |arc: &str| {
+        (!arc.is_empty() && arc.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| arc.parse::<u32>().ok())
+            .flatten()
+    };
+    let first = arcs.next().and_then(parse_arc);
+    let second = arcs.next().and_then(parse_arc);
     oid.len() <= 512
         && !oid.starts_with("..")
         && matches!((first, second), (Some(0 | 1), Some(0..=39)) | (Some(2), Some(_)))
