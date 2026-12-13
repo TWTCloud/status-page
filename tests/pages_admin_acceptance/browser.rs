@@ -476,7 +476,9 @@ async fn announce(editor: &Browser, public: &Browser, f: &Fixture, page: &str) -
     );
     capture(editor, "annonce").await;
     activate(editor, "button[form=announcement-form]").await;
-    notice(editor, "published").await;
+    editor
+        .until("new URL(location.href).searchParams.get('published') === 'true'")
+        .await;
     public_page(public, f).await;
     public
         .until("document.querySelector('.event-card h3')?.textContent === 'Mise à jour planifiée'")
