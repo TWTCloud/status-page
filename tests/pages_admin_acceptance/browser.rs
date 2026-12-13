@@ -125,11 +125,11 @@ async fn activate(browser: &Browser, selector: &str) {
 async fn set(browser: &Browser, selector: &str, value: &str) {
     assert_eq!(
         browser.eval(&format!(
-            "const el = document.querySelector({}); if (!el.labels?.length) return false; el.value = {}; return el.value === {};",
+            "const el = document.querySelector({}); if (!el.labels?.length || el.disabled) return false; el.value = {}; return el.value === {};",
             json!(selector), json!(value), json!(value)
         )).await,
         true,
-        "label and value for {selector}"
+        "enabled field, label and value for {selector}"
     );
 }
 
@@ -359,9 +359,7 @@ async fn incident_flow(editor: &Browser, public: &Browser, f: &Fixture, page: &s
     set(editor, "#incident-title", INCIDENT).await;
     set(editor, "#incident-message", TIMELINE[3].1).await;
     editor
-        .eval(&format!(
-            "document.querySelector('[name=component_{id}]').checked = true;"
-        ))
+        .eval(&format!("document.querySelector('[name=component_{id}]').click();"))
         .await;
     set(editor, &format!("#override-{id}"), "degraded_performance").await;
     activate(editor, "main form[method=post] .btn.primary").await;
