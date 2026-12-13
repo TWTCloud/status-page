@@ -1,0 +1,170 @@
+name: phase5-probes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase5-probes-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: cargo +1.95.0 build --locked
+
+  features:
+    name: features (${{ matrix.probe }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        probe:
+          - probe-snmp
+          - probe-mysql
+          - probe-postgres
+          - probe-sqlserver
+          - probe-mongodb
+          - probe-redis
+          - probe-grpc-keyword
+          - probe-mqtt
+          - probe-rabbitmq
+          - probe-kafka-producer
+          - all
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Clippy and Phase 5 tests
+        env:
+          PROBE: ${{ matrix.probe }}
+        run: |
+          args=(--locked)
+          if [[ "$PROBE" == all ]]; then
+            args+=(--all-features)
+          else
+            args+=(--features "$PROBE")
+          fi
+          tests=()
+          for file in tests/phase5_*.rs; do
+            tests+=(--test "$(basename "$file" .rs)")
+          done
+          cargo +stable clippy "${args[@]}" --all-targets -- -D warnings
+          cargo +stable test "${args[@]}" "${tests[@]}"
+
+  musl-features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain and musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.95.0 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Locked build with all reserved features
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo +1.95.0 build --locked --all-features --target x86_64-unknown-linux-musl
+          binary=target/x86_64-unknown-linux-musl/debug/status-page
+          file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
+          "$binary" check-settings --settings examples/settings.example.json
+
+  musl-size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          path: phase5-base
+          persist-credentials: false
+      - name: Toolchain and musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl
+      - name: Measure stripped default binaries
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_DIR: ${{ runner.temp }}/phase5-size-target
+        run: |
+          target=x86_64-unknown-linux-musl
+          binary="$CARGO_TARGET_DIR/$target/release/status-page"
+          cargo +stable build --release --locked --target "$target" --manifest-path phase5-base/Cargo.toml
+          before=$(stat -c '%s' "$binary")
+          cargo +stable build --release --locked --target "$target"
+          after=$(stat -c '%s' "$binary")
+          file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
+          "$binary" check-settings --settings examples/settings.example.json
+          printf 'Default musl binary (bytes): before %s, after %s, delta %+d\n' \
+            "$before" "$after" "$((after - before))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  discover-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      modules: ${{ steps.fixtures.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Discover fixture entry scripts
+        id: fixtures
+        shell: bash
+        run: |
+          shopt -s nullglob
+          modules=()
+          for script in tests/fixtures/phase5/*/ci.sh; do
+            module=$(basename "$(dirname "$script")")
+            [[ "$module" =~ ^[a-z][a-z0-9_]*$ ]] || exit 1
+            modules+=("$module")
+          done
+          if (( ${#modules[@]} )); then
+            matrix=$(printf '%s\n' "${modules[@]}" | jq -Rc . | jq -sc .)
+          else
+            echo 'No Phase 5 fixture scripts were found.'
+            matrix='[]'
+          fi
+          printf 'modules=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
+  fixture:
+    name: fixture (${{ matrix.module }})
+    needs: discover-fixtures
+    if: needs.discover-fixtures.outputs.modules != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.discover-fixtures.outputs.modules) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run fixture entry script
+        env:
+          MODULE: ${{ matrix.module }}
+        run: bash "tests/fixtures/phase5/$MODULE/ci.sh"
