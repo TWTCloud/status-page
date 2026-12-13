@@ -15,6 +15,9 @@ cleanup() {
   if ((status != 0)) && docker container inspect "$container" >/dev/null 2>&1; then
     docker logs "$container" >&2 || true
   fi
+  if ((status != 0)) && docker container inspect "$agent" >/dev/null 2>&1; then
+    docker logs "$agent" >&2 || true
+  fi
   if [[ -n "$fixture_pid" ]]; then
     kill "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
@@ -182,6 +185,7 @@ openssl req -new -newkey rsa:2048 -nodes -subj '/CN=fixture.example.com' \
 printf '%s\n' 'subjectAltName=DNS:fixture.example.com' 'extendedKeyUsage=serverAuth' > "$work/edge.ext"
 openssl x509 -req -in "$work/edge.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial \
   -days 1 -extfile "$work/edge.ext" -out "$work/edge.pem" >/dev/null 2>&1
+chmod 0444 "$work/ca.pem"
 
 sudo -n python3 - "$volume_path/status-page.sqlite3" "$work" <<'PY'
 from contextlib import closing
@@ -203,6 +207,10 @@ with closing(sqlite3.connect(sys.argv[1])) as db, db:
     account = db.execute(
         "INSERT INTO account (email, password_hash, created_at) VALUES ('owner@example.com', '', unixepoch())"
     ).lastrowid
+    db.execute(
+        "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?, ?, 'owner', unixepoch())",
+        (org, account),
+    )
     collector = db.execute(
         "INSERT INTO location (org_id, name, kind) VALUES (?, 'Image test agent', 'agent')", (org,)
     ).lastrowid
