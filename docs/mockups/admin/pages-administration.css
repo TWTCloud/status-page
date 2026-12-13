@@ -69,3 +69,6 @@ a.status-demo-link { font-size: .8125rem; color: var(--muted); }
   .status-order { flex-wrap: wrap; }
 }
 .status-component-choice select:disabled { color: var(--muted); background-color: var(--surface-subtle); }
+.status-admin .data-table .status { white-space: nowrap; }
+.status-link-pair .btn { min-block-size: 36px; }
+.status-group .data-table th, .status-group .data-table td { overflow-wrap: break-word; }
