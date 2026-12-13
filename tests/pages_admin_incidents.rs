@@ -908,6 +908,19 @@ async fn scheduled_view_uses_announcement_occurrences_and_filters_by_page() {
 #[allow(dead_code)]
 mod webdriver;
 
+async fn press_space(browser: &webdriver::Browser) {
+    for phase in ["rawKeyDown", "keyUp"] {
+        browser
+            .cdp(
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type":phase, "key":" ", "code":"Space", "windowsVirtualKeyCode":32
+                }),
+            )
+            .await;
+    }
+}
+
 #[tokio::test]
 #[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn browser_incident_forms_use_keyboard_and_fit_narrow_viewports() {
@@ -958,16 +971,7 @@ async fn browser_incident_forms_use_keyboard_and_fit_narrow_viewports() {
     browser
         .eval(&format!("document.querySelector('[name={checkbox}]').focus();"))
         .await;
-    for phase in ["rawKeyDown", "keyUp"] {
-        browser
-            .cdp(
-                "Input.dispatchKeyEvent",
-                json!({
-                    "type":phase, "key":" ", "code":"Space", "windowsVirtualKeyCode":32
-                }),
-            )
-            .await;
-    }
+    press_space(&browser).await;
     browser
         .until(&format!("!document.getElementById('{override_id}').disabled"))
         .await;
@@ -976,8 +980,16 @@ async fn browser_incident_forms_use_keyboard_and_fit_narrow_viewports() {
         .until(&format!("document.activeElement.id === '{override_id}'"))
         .await;
     browser.eval("document.getElementById('incident-title').value = 'Réponses lentes de l’API'; document.getElementById('incident-message').value = '**Texte** du brouillon.'; document.querySelector('button[formaction]').focus();").await;
-    browser.key("Enter", 13).await;
-    browser.until("document.activeElement.id === 'public-text' && document.activeElement.textContent.includes('Texte du brouillon.')").await;
+    press_space(&browser).await;
+    browser.until("location.pathname.endsWith('/new/preview')").await;
+    browser.until("document.readyState === 'complete'").await;
+    assert_eq!(
+        browser
+            .eval("return document.querySelector('#public-text')?.textContent.trim();")
+            .await,
+        "Texte du brouillon."
+    );
+    assert_eq!(browser.eval("return document.activeElement.id;").await, "public-text");
     browser
         .cdp(
             "Emulation.setDeviceMetricsOverride",
@@ -993,7 +1005,7 @@ async fn browser_incident_forms_use_keyboard_and_fit_narrow_viewports() {
     browser
         .eval("document.querySelector('.status-editor .form-actions button').focus();")
         .await;
-    browser.key("Enter", 13).await;
+    press_space(&browser).await;
     browser.until("document.querySelector('h1')?.textContent === 'Réponses lentes de l’API' && document.querySelector('[role=status]')?.textContent.includes('Brouillon')").await;
     assert_eq!(
         browser
