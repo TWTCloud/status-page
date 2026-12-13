@@ -8,6 +8,7 @@ use chrono::DateTime;
 use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 pub(super) const MAX_TARGETS: usize = 50;
 pub(super) const MAX_NAME: usize = 120;
@@ -198,6 +199,50 @@ pub(super) async fn get(store: &Store, scope: OrgScope, id: i64) -> StoreResult<
             get_in(&tx, scope, id)
         })
         .await
+}
+
+pub(super) fn announcement_rule_in(conn: &Connection, scope: OrgScope, id: i64) -> StoreResult<(Maintenance, Tz)> {
+    Ok((get_in(conn, scope, id)?, zone(conn, scope)?))
+}
+
+pub(crate) async fn announcement_rule(store: &Store, scope: OrgScope, id: i64) -> StoreResult<(String, Tz)> {
+    store
+        .read(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let (rule, zone) = announcement_rule_in(&tx, scope, id)?;
+            Ok((rule.name, zone))
+        })
+        .await
+}
+
+/// Published pages with at least one published component covered by the rule.
+pub(super) fn announcement_coverage(
+    conn: &Connection,
+    scope: OrgScope,
+    rule: i64,
+) -> StoreResult<HashMap<i64, HashSet<i64>>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT c.page_id, c.monitor_id FROM page_component c
+         JOIN status_page p ON p.org_id = c.org_id AND p.id = c.page_id
+         WHERE c.org_id = ?1 AND c.published = 1 AND p.lifecycle = 'published'",
+    )?;
+    let candidates = statement.query_map([scope.org_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?)))?;
+    let mut applicable = conn.prepare(&format!("SELECT 1 WHERE ?3 IN ({APPLICABLE})"))?;
+    let mut by_monitor = HashMap::new();
+    let mut by_page: HashMap<i64, HashSet<i64>> = HashMap::new();
+    for candidate in candidates {
+        let (page, monitor) = candidate?;
+        let covered = match by_monitor.entry(monitor) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                *entry.insert(applicable.exists(params![scope.org_id, monitor, rule])?)
+            }
+        };
+        if covered {
+            by_page.entry(page).or_default().insert(monitor);
+        }
+    }
+    Ok(by_page)
 }
 
 pub(super) fn list(

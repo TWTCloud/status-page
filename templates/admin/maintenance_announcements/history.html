@@ -1,0 +1,50 @@
+{% extends "admin/base.html" %}
+
+{% block head %}
+<link rel="stylesheet" href="/assets/admin/maintenance_announcements.css">
+{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ shell.page.title }}</h1>
+    <p>{{ name }}</p>
+  </div>
+  <div class="cluster">
+    <a class="btn" href="{{ calendar_href }}">{{ shell.page.text("maintenance_announcements.back") }}</a>
+    {% if let Some(href) = create_href %}<a class="btn primary" href="{{ href }}">{{ shell.page.text("maintenance_announcements.title") }}</a>{% endif %}
+  </div>
+</header>
+<div class="announcement-flow stack-lg">
+  {% if withdrawn %}<p class="callout" role="status">{{ shell.page.text("maintenance_announcements.withdrawn") }}</p>{% endif %}
+  {% if rows.is_empty() %}
+  <section class="panel pad announcement-empty"><h2>{{ shell.page.text("maintenance_announcements.no_announcements") }}</h2></section>
+  {% else %}
+  <div class="panel">
+    <div class="table-scroll" tabindex="0" role="region" aria-label="{{ shell.page.title }}">
+      <table class="data-table announcement-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ shell.page.text("maintenance_announcements.public_title") }}</th>
+            <th scope="col">{{ shell.page.text("maintenance_announcements.page") }}</th>
+            <th scope="col">{{ shell.page.text("maintenance_announcements.occurrence") }}</th>
+            <th scope="col">{{ shell.page.text("maintenance_announcements.status") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <th scope="row"><a href="{{ row.detail_href }}">{{ row.title }}</a></th>
+            <td><span class="mobile-label">{{ shell.page.text("maintenance_announcements.page") }}</span>{{ row.page }}</td>
+            <td><span class="mobile-label">{{ shell.page.text("maintenance_announcements.occurrence") }}</span>{% if let Some(window) = row.window %}{{ window }}{% else %}—{% endif %}</td>
+            <td><span class="status maintenance">{{ shell.page.text(row.status) }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  {% if let Some(href) = next_href %}<a class="btn" href="{{ href }}">{{ shell.page.text("maintenance_announcements.next_page") }}</a>{% endif %}
+</div>
+{% endblock %}

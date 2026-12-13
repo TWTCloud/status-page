@@ -11,6 +11,8 @@ pub use openapi::openapi;
 pub use repo::{page_occurrence, PageTarget, Resolver};
 pub(crate) use repo::{active_in, execution_rules_in};
 pub use schedule::Window;
+pub(crate) use calendar::{announcement_calendar, AnnouncementCalendar};
+pub(crate) use repo::announcement_rule;
 
 /// An effective execution rule compiled with the administration calendar.
 pub(crate) struct ExecutionMaintenance(schedule::Timing);

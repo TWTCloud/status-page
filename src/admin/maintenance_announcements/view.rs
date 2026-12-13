@@ -1,0 +1,351 @@
+use super::compose::{Composer, Invalid};
+use super::{paths, AdminState, ApiProblem, Result, StatusActor};
+use crate::http::admin::access::random_secret;
+use crate::http::admin::maintenance::announcement_rule;
+use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
+use crate::http::admin::{AppShell, Locale, NavigationLink, PageSize, Permission, Shell, REGISTERED_FEATURES};
+use crate::store::incidents::{preview_text, AdminPagination, AnnouncementFilter};
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Response};
+use chrono::DateTime;
+use chrono_tz::Tz;
+use serde::Deserialize;
+use std::collections::HashMap;
+
+pub(super) enum Feedback {
+    None,
+    Invalid(Invalid),
+    Review(String, String),
+}
+
+struct Workspace<'a> {
+    state: &'a AdminState,
+    actor: &'a StatusActor,
+    locale: Locale,
+    calendar: String,
+    base: String,
+    nav: StatusNavigation,
+}
+
+impl<'a> Workspace<'a> {
+    fn new(state: &'a AdminState, actor: &'a StatusActor, rule: i64) -> Self {
+        let organisation = actor.actor().organisation();
+        let locale = actor
+            .actor()
+            .session()
+            .map_or_else(Locale::default, |session| session.locale);
+        Self {
+            state,
+            actor,
+            locale,
+            calendar: format!("/app/o/{}/maintenances", organisation.slug),
+            base: paths::maintenance_announcements(&organisation.slug, rule),
+            nav: StatusNavigation::new(state, actor.actor(), locale, Some(StatusSection::Maintenance)),
+        }
+    }
+
+    fn render(&self, title: &'static str, action: impl FnOnce(AppShell<'_>) -> Result<Response>) -> Result<Response> {
+        let organisation = self.actor.actor().organisation();
+        let org_link = REGISTERED_FEATURES.contains(&"access").then_some(NavigationLink {
+            href: "/app/organisations",
+            label: &organisation.name,
+            current: false,
+        });
+        let identity = REGISTERED_FEATURES.contains(&"identity");
+        let title = self.locale.text(title);
+        let breadcrumbs = [
+            org_link.unwrap_or(NavigationLink {
+                href: &self.calendar,
+                label: &organisation.name,
+                current: false,
+            }),
+            NavigationLink {
+                href: &self.calendar,
+                label: self.locale.text("nav.maintenance"),
+                current: false,
+            },
+            NavigationLink {
+                href: &self.base,
+                label: title,
+                current: true,
+            },
+        ];
+        action(AppShell {
+            page: Shell {
+                locale: self.locale,
+                title,
+                home_href: &self.calendar,
+                csrf_token: Some(self.actor.csrf_token().expose()),
+            },
+            organisation: org_link,
+            navigation: &self.nav.links(),
+            breadcrumbs: &breadcrumbs,
+            account: identity.then_some(NavigationLink {
+                href: "/app/account",
+                label: self.locale.text("nav.account"),
+                current: false,
+            }),
+            sign_out: identity.then_some("/app/sign-out"),
+        })
+    }
+
+    fn can_edit(&self) -> bool {
+        self.actor.actor().allows(Permission::ManageIncidents)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "admin/maintenance_announcements/editor.html")]
+struct Editor<'a> {
+    shell: AppShell<'a>,
+    calendar_href: &'a str,
+    history_href: String,
+    select_href: &'a str,
+    form_href: String,
+    next_occurrences: Option<String>,
+    first_occurrences: Option<String>,
+    composer: Composer,
+    occurrences: Vec<Occurrence>,
+    window: Option<String>,
+    page_url: Option<String>,
+    editable: bool,
+    show_selection: bool,
+    empty: Option<&'static str>,
+    message: Option<Invalid>,
+    review: Option<String>,
+    preview: Option<String>,
+    withdraw_key: Option<String>,
+}
+
+struct Occurrence {
+    key: String,
+    label: String,
+}
+
+fn window_label(locale: Locale, zone: Tz, start: i64, end: Option<i64>) -> Option<String> {
+    let start_label = locale.format_datetime(start, zone)?;
+    let Some(end) = end else { return Some(start_label) };
+    let start = DateTime::from_timestamp(start, 0)?.with_timezone(&zone);
+    let end_local = DateTime::from_timestamp(end, 0)?.with_timezone(&zone);
+    let end_label = if start.date_naive() == end_local.date_naive() {
+        end_local.format("%H:%M %:z").to_string()
+    } else {
+        locale.format_datetime(end, zone)?
+    };
+    Some(format!("{start_label} – {end_label}"))
+}
+
+fn html(status: StatusCode, template: impl Template) -> Result<Response> {
+    let html = template.render().map_err(|_| ApiProblem::internal())?;
+    Ok((status, Html(html)).into_response())
+}
+
+pub(super) fn editor(
+    state: &AdminState,
+    actor: &StatusActor,
+    mut composer: Composer,
+    feedback: Feedback,
+) -> Result<Response> {
+    let ws = Workspace::new(state, actor, composer.rule);
+    let zone = composer.calendar.zone;
+    let upcoming = &composer.calendar.upcoming;
+    let now = state.now();
+    if matches!(feedback, Feedback::Invalid(Invalid::Occurrence))
+        && composer.notice.is_none()
+        && composer.window.is_none_or(|window| window.starts_at <= now)
+    {
+        composer.window = upcoming.first().copied();
+        if let Some(window) = composer.window {
+            composer.form.occurrence = window.starts_at.to_string();
+        }
+    }
+    let window = composer
+        .window
+        .and_then(|window| window_label(ws.locale, zone, window.starts_at, window.ends_at));
+    let future = composer.window.is_some_and(|window| window.starts_at > now);
+    let show_selection =
+        ws.can_edit() && composer.notice.is_none() && !upcoming.is_empty() && !composer.pages.is_empty();
+    let editable = ws.can_edit() && future && !composer.components.is_empty();
+    let empty = if !future && (upcoming.is_empty() || composer.notice.is_some()) {
+        Some(if composer.notice.is_some() {
+            "maintenance_announcements.edit_unavailable"
+        } else {
+            "maintenance_announcements.no_occurrences"
+        })
+    } else if composer.pages.is_empty() {
+        Some("maintenance_announcements.no_pages")
+    } else if composer.components.is_empty() {
+        Some("maintenance_announcements.no_components")
+    } else {
+        None
+    };
+    let mut windows = upcoming.clone();
+    if let Some(window) = composer.window.filter(|window| window.starts_at > now) {
+        if !windows.contains(&window) {
+            windows.insert(0, window);
+        }
+    }
+    let occurrences = windows
+        .into_iter()
+        .filter_map(|window| {
+            Some(Occurrence {
+                key: window.starts_at.to_string(),
+                label: window_label(ws.locale, zone, window.starts_at, window.ends_at)?,
+            })
+        })
+        .collect();
+    let history_href = format!("{}/history", ws.base);
+    let form_href = composer
+        .notice
+        .map_or_else(|| ws.base.clone(), |id| format!("{}/{id}", ws.base));
+    let page_query = composer
+        .form
+        .page_id
+        .map_or_else(String::new, |id| format!("page_id={id}"));
+    let first_occurrences = (ws.can_edit() && composer.after.is_some()).then(|| format!("{}?{page_query}", ws.base));
+    let next_occurrences = upcoming
+        .last()
+        .filter(|_| show_selection && composer.calendar.more)
+        .map(|window| format!("{}?after={}&{page_query}", ws.base, window.starts_at));
+    let page_url = composer
+        .page
+        .as_ref()
+        .and_then(|page| ws.state.status_admin().ok()?.published_page_url(page))
+        .map(|url| url.to_string());
+    let withdraw_key = (ws.can_edit() && composer.notice.is_some())
+        .then(|| random_secret("").map(|key| key.expose().to_owned()))
+        .transpose()?;
+    let saved_preview = || composer.notice.and_then(|_| preview_text(&composer.form.markdown).ok());
+    let (status, message, preview, review) = match feedback {
+        Feedback::None => (StatusCode::OK, None, saved_preview(), None),
+        Feedback::Invalid(error) => (StatusCode::UNPROCESSABLE_ENTITY, Some(error), None, None),
+        Feedback::Review(text, token) => (StatusCode::OK, None, Some(text), Some(token)),
+    };
+    let title = match composer.notice {
+        Some(_) if editable => "maintenance_announcements.edit",
+        Some(_) => "maintenance_announcements.detail",
+        None => "maintenance_announcements.title",
+    };
+    ws.render(title, |shell| {
+        html(
+            status,
+            Editor {
+                shell,
+                calendar_href: &ws.calendar,
+                history_href,
+                select_href: &ws.base,
+                form_href,
+                next_occurrences,
+                first_occurrences,
+                composer,
+                occurrences,
+                window,
+                page_url,
+                editable,
+                show_selection,
+                empty,
+                message,
+                review,
+                preview,
+                withdraw_key,
+            },
+        )
+    })
+}
+
+#[derive(Deserialize)]
+pub(super) struct HistoryQuery {
+    cursor: Option<String>,
+    #[serde(default)]
+    withdrawn: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin/maintenance_announcements/history.html")]
+struct History<'a> {
+    shell: AppShell<'a>,
+    name: String,
+    calendar_href: &'a str,
+    create_href: Option<&'a str>,
+    rows: Vec<HistoryRow>,
+    next_href: Option<String>,
+    withdrawn: bool,
+}
+
+struct HistoryRow {
+    title: String,
+    page: String,
+    window: Option<String>,
+    status: &'static str,
+    detail_href: String,
+}
+
+pub(super) async fn history(
+    state: &AdminState,
+    actor: &StatusActor,
+    rule: i64,
+    query: HistoryQuery,
+) -> Result<Response> {
+    let ws = Workspace::new(state, actor, rule);
+    let scope = actor.scope();
+    let repos = state.status_admin()?;
+    let (name, zone) = announcement_rule(&state.store, scope, rule).await?;
+    let now = state.now();
+    let announcements = repos
+        .incidents
+        .admin_announcements(
+            &scope,
+            &actor.incident_actor().authority,
+            AnnouncementFilter::Maintenance(rule),
+            AdminPagination {
+                codec: &state.cursor_codec()?,
+                size: PageSize::default(),
+                cursor: query.cursor.as_deref(),
+            },
+            now,
+        )
+        .await?;
+    let pages = repos
+        .pages
+        .list(&scope)
+        .await?
+        .into_iter()
+        .map(|page| (page.id, page.fields.title))
+        .collect::<HashMap<_, _>>();
+    let rows = announcements
+        .items
+        .into_iter()
+        .map(|record| HistoryRow {
+            title: record.name,
+            page: pages.get(&record.page_id).cloned().unwrap_or_default(),
+            window: record
+                .window
+                .and_then(|window| window_label(ws.locale, zone, window.starts_at, Some(window.ends_at))),
+            status: match record.window {
+                None => "maintenance_announcements.unavailable",
+                Some(window) if window.starts_at > now => "maintenance_announcements.scheduled",
+                Some(window) if window.ends_at <= now => "maintenance_announcements.completed",
+                Some(_) => "maintenance_announcements.in_progress",
+            },
+            detail_href: format!("{}/{}", ws.base, record.id),
+        })
+        .collect();
+    let next_href = announcements
+        .next_cursor
+        .map(|cursor| format!("{}/history?cursor={cursor}", ws.base));
+    ws.render("maintenance_announcements.history", |shell| {
+        html(
+            StatusCode::OK,
+            History {
+                shell,
+                name,
+                calendar_href: &ws.calendar,
+                create_href: ws.can_edit().then_some(ws.base.as_str()),
+                rows,
+                next_href,
+                withdrawn: query.withdrawn,
+            },
+        )
+    })
+}
