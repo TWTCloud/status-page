@@ -1,6 +1,3 @@
-#[path = "../src/http/agents/mod.rs"]
-mod agents;
-
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{header, Request, StatusCode};
@@ -16,8 +13,8 @@ use status_page::collector_contract::{
     MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, REPLAY_HORIZON_S, VERSION_HEADER,
 };
 use status_page::http::admin::{credential_digest, AdminState, SESSION_COOKIE};
+use status_page::http::agents;
 use status_page::store::{OrgScope, Store};
-use status_page::{collector_contract, http};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
