@@ -1,18 +1,40 @@
 # status-page
 
-status-page is a self-hosted monitoring service written in Rust. Its built-in
-collector records heartbeats and uptime statistics in SQLite. It supports HTTP,
-keyword, JSONPath, DNS, TCP, ICMP, push and group monitors, certificate expiry
-checks, and webhook and Discord notifications.
+status-page is a self-hosted monitoring service and status page, written in
+Rust and shipped as one container image.
+
+- **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, push and group
+  monitors, with certificate expiry checks. Heartbeats, uptime statistics and
+  retention are stored in SQLite.
+- **Notifications:** webhook, Discord, ntfy, Telegram, Slack, Microsoft Teams
+  and email.
+- **Administration:** accounts with two-factor authentication, organisations,
+  roles, API tokens, maintenance windows and an audit log, in English and
+  French, with a versioned HTTP API described by OpenAPI.
+- **Status pages:** public pages, components, incidents and maintenance
+  announcements, served as a static page and cacheable public JSON, with
+  badges, an embeddable widget and RSS and Atom feeds.
+- **Collectors:** probes can run from private or shared collectors, agents
+  that use the same image and connect outbound over HTTPS.
+- **Operations:** import from an Uptime Kuma export, scheduled backups to
+  S3-compatible storage and a frozen copy of public pages for outages.
 
 ## Start with Docker
 
-The image runs `status-page server` and is available for Linux amd64 and arm64.
-Use the `main` tag from GHCR or Docker Hub.
+The image runs `status-page server` and is available for Linux amd64 and arm64
+on Docker Hub (`twtcloud/status-page`) and GHCR (`ghcr.io/twtcloud/status-page`).
+No build step is needed on the host. Choose a tag:
+
+| Tag | Follows |
+| --- | --- |
+| `1` | every 1.x release (recommended) |
+| `1.0`, `1.0.0` | one minor line, or one exact release |
+| `latest` | the newest release |
+| `main` | the main branch, for testing unreleased changes |
 
 ```bash
-image=ghcr.io/twtcloud/status-page:main
-# For Docker Hub, use image=twtcloud/status-page:main.
+image=twtcloud/status-page:1
+# Or image=ghcr.io/twtcloud/status-page:1
 docker run -d --name status-page --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
@@ -34,9 +56,13 @@ From the repository checkout, start the service defined in
 docker compose -f examples/compose.yaml up -d --wait
 ```
 
-Compose defaults to the Docker Hub image. Set
-`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:main` in the Compose environment
-to pull from GHCR.
+Compose defaults to `twtcloud/status-page:1`. Set `STATUS_PAGE_IMAGE` in the
+Compose environment to pin a release or pull from GHCR, for example
+`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:1.0.0`.
+
+To upgrade, pull the new image and recreate the container on the same volume.
+The server applies database migrations at startup. Take a backup first (see
+[Import, export and backup](#import-export-and-backup)).
 
 ## Settings and storage
 
@@ -75,6 +101,55 @@ authenticated relay, `username` and `password_file`. The default is required
 STARTTLS on port 587. Use `tls: "implicit"` for implicit TLS on port 465.
 Set `telegram_api` to the instance's Bot API base URL to enable Telegram
 delivery.
+
+## Status pages
+
+Pages, components and incidents are managed through the HTTP API. Create an
+API token with the `write` scope in the organisation's **Access** screen and
+keep it in a private file. The OpenAPI document at `/api/v1/openapi.json`
+lists every operation.
+
+```bash
+base=https://status.example.com
+auth="Authorization: Bearer $(cat ./api-token)"
+page=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"slug":"example","title":"Example services","visibility":"public"}' \
+  "$base/api/v1/pages" | jq .id)
+curl -fsS -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"monitor_id":1,"name":"Website","published":true}' \
+  "$base/api/v1/pages/$page/components"
+curl -fsS -H "$auth" -X POST "$base/api/v1/pages/$page/publish"
+```
+
+Each component follows one monitor. Groups, ordering, operator overrides,
+incidents (`/api/v1/incidents`) and their updates use the same token. An
+`"visibility":"unlisted"` page is reachable by its URL and asks search engines
+not to index it.
+
+The published page is served at `/p/{slug}/`, with its history at
+`/p/{slug}/history`. The browser loads a static shell and reads public JSON
+from the same origin: `summary.json`, `history.json`, `incidents.json`,
+`incidents/{id}.json` and `components/{id}.json` under `/p/{slug}/`. These
+responses need no token and set no cookie. They carry
+`CDN-Cache-Control: max-age=60` (`max-age=300` for `history.json`), so a CDN
+in front of the server absorbs traffic peaks while the server answers each
+document at most once per cache lifetime and edge location.
+See [public status assets](web/public-status/README.md) for the widget and
+for hosting the shell elsewhere.
+
+### Behind Cloudflare
+
+Expose the server on its public host name through a proxied DNS record or a
+Cloudflare Tunnel, and set `public_url` to that origin. Cloudflare caches
+the shell's CSS and scripts by default, but not HTML or JSON. Add a cache
+rule for the host with **Eligible for cache** on requests whose path starts
+with `/p/`, and keep the edge TTL on **Use cache-control header if present**
+so that the server's `CDN-Cache-Control` sets the lifetime. Do not cache
+`/app`, `/api` or `/healthz`.
+
+Frozen snapshot responses send `no-store` and are never cached. To keep a
+page readable while the server is down, configure the optional `snapshot`
+publisher described in [frozen public snapshots](src/public_snapshot/README.md).
 
 ## Remote collectors
 

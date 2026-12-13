@@ -66,9 +66,9 @@
           <div class="stack">
             <section class="panel pad stack" id="inviter"><h2>Inviter un membre</h2><form class="stack" method="post" data-demo="Invitation mise en file dans la maquette.">
         <div class="form-grid"><div class="field"><label for="member-email">Adresse à inviter</label>
-          <input id="member-email" type="email" required placeholder="prenom@example.com"></div>
+          <input id="member-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="prenom@example.com"></div>
         <div class="field"><label for="member-role">Rôle attribué</label>
-          <select id="member-role"><option value="viewer">Lecteur</option>
+          <select id="member-role" name="member-role"><option value="viewer">Lecteur</option>
             <option value="editor">Éditeur</option>
             <option value="admin">Administrateur</option>
             <option value="owner">Propriétaire</option></select></div></div>
@@ -77,17 +77,17 @@
       </form><a class="small" href="accepter-invitation.html">Voir l’écran d’acceptation</a></section>
             <section class="panel pad stack" id="role-membre"><h2>Modifier un rôle</h2><form class="stack" method="post" data-demo="Nouveau rôle enregistré dans la maquette.">
         <div class="form-grid"><div class="field"><label for="selected-member">Membre</label>
-          <select id="selected-member"><option value="sacha">Sacha</option>
+          <select id="selected-member" name="selected-member"><option value="sacha">Sacha</option>
             <option value="noa">Noa</option></select></div>
         <div class="field"><label for="updated-role">Nouveau rôle</label>
-          <select id="updated-role"><option value="viewer">Lecteur</option>
+          <select id="updated-role" name="updated-role"><option value="viewer">Lecteur</option>
             <option value="editor">Éditeur</option>
             <option value="admin">Administrateur</option>
             <option value="owner">Propriétaire</option></select></div></div>
         <button type="submit" class="btn primary">Enregistrer le rôle</button><p class="callout" role="status"></p>
       </form></section>
           </div>
-          <section class="panel pad stack"><h2>Droits des rôles</h2><dl class="list-detail">
+          <section class="panel pad stack"><h2>Droits des rôles</h2><dl class="list-detail stacked">
             <div><dt><strong>Propriétaire</strong></dt><dd>Administration et suppression de l’organisation.</dd></div>
             <div><dt><strong>Administrateur</strong></dt><dd>Gestion des sondes, canaux, jetons et membres.</dd></div>
             <div><dt><strong>Éditeur</strong></dt><dd>Gestion des maintenances, pause et reprise des sondes.</dd></div>

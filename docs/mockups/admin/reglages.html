@@ -47,31 +47,31 @@
       <div class="stack-lg content-narrow">
         <section class="panel pad stack"><h2>Préférences</h2><form class="stack" method="post" data-demo="Réglages enregistrés dans la maquette.">
         <div class="form-grid">
-          <div class="field"><label for="org-name">Nom affiché</label><input id="org-name" type="text" value="Atelier" required></div>
-          <div class="field"><label for="org-slug">Identifiant d’URL</label><input id="org-slug" type="text" value="atelier" required></div>
+          <div class="field"><label for="org-name">Nom affiché</label><input id="org-name" name="org-name" type="text" value="Atelier" required></div>
+          <div class="field"><label for="org-slug">Identifiant d’URL</label><input id="org-slug" name="org-slug" type="text" value="atelier" required></div>
           <div class="field"><label for="org-zone">Fuseau horaire des maintenances</label>
-            <select id="org-zone"><option value="utc">UTC</option>
+            <select id="org-zone" name="org-zone"><option value="utc">UTC</option>
                 <option value="paris">Europe/Paris</option></select></div>
           <div class="field"><label for="org-channel">Canal par défaut des nouvelles sondes</label>
-            <select id="org-channel"><option value="mail">Courriel d’astreinte</option>
+            <select id="org-channel" name="org-channel"><option value="mail">Courriel d’astreinte</option>
               <option value="slack">Équipe exploitation · Slack</option>
               <option value="none">Aucun</option></select></div>
             <div class="field"><label for="audit-days">Conservation du journal (jours)</label>
-              <input id="audit-days" type="number" min="1" value="365" required></div>
+              <input id="audit-days" name="audit-days" type="number" min="1" value="365" required></div>
         </div>
         <button type="submit" class="btn primary">Enregistrer les réglages</button><p class="callout" role="status"></p>
       </form></section>
         <section class="panel pad stack"><h2>Supprimer l’organisation</h2><details><summary>Afficher la confirmation de suppression</summary><form class="stack" method="post" data-demo="Suppression simulée. La maquette reste disponible.">
         <p class="muted">La suppression efface les sondes, maintenances, canaux et jetons d’Atelier. Elle est réservée au propriétaire.</p>
         <div class="field"><label for="confirm-org">Saisissez Atelier pour confirmer</label>
-          <input id="confirm-org" type="text" required pattern="Atelier"></div>
+          <input id="confirm-org" name="confirm-org" type="text" required pattern="Atelier"></div>
         <fieldset class="inline-rule">
             <legend>Vérifiez votre identité</legend>
             <div class="form-grid">
               <div class="field"><label for="delete-org-password">Mot de passe actuel</label>
-                <input id="delete-org-password" type="password" autocomplete="current-password" required></div>
+                <input id="delete-org-password" name="delete-org-password" type="password" autocomplete="current-password" required></div>
               <div class="field"><label for="delete-org-2fa">Code de vérification en deux étapes</label>
-                <input id="delete-org-2fa" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+                <input id="delete-org-2fa" name="delete-org-2fa" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
             </div>
           </fieldset>
           <button type="submit" class="btn danger">Supprimer Atelier</button><p class="callout" role="status"></p>

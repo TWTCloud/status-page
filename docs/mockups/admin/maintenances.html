@@ -79,16 +79,16 @@
           <section class="panel pad stack" id="planifier"><h2>Planifier une maintenance</h2><form class="stack" method="post" data-demo="Maintenance enregistrée dans la maquette.">
         <div class="form-grid">
           <div class="field"><label for="maintenance-name">Nom de la maintenance</label>
-            <input id="maintenance-name" type="text" required placeholder="Mise à jour des services publics"></div>
+            <input id="maintenance-name" name="maintenance-name" type="text" required placeholder="Mise à jour des services publics"></div>
           <div class="field"><label for="maintenance-type">Planification</label>
-            <select id="maintenance-type" data-variants><option value="manual">Manuelle</option>
+            <select id="maintenance-type" name="maintenance-type" data-variants><option value="manual">Manuelle</option>
               <option value="single">Une seule fois</option>
               <option value="interval">Intervalle récurrent</option>
               <option value="weekdays">Jours de la semaine</option>
               <option value="monthdays">Jours du mois</option>
               <option value="cron">Expression cron</option></select></div>
           <div class="field"><label for="maintenance-target">Cible</label>
-            <select id="maintenance-target"><option value="site">Sonde · Site vitrine</option>
+            <select id="maintenance-target" name="maintenance-target"><option value="site">Sonde · Site vitrine</option>
               <option value="group">Groupe · Services publics</option></select></div>
         </div>
         <fieldset class="stack" data-when="manual">
@@ -97,12 +97,12 @@
         </fieldset>
         <fieldset class="stack" data-when="single interval">
           <legend>Début</legend>
-          <div class="form-grid"><div class="field"><label for="starts">Date et heure de début</label><input id="starts" type="datetime-local"></div></div>
+          <div class="form-grid"><div class="field"><label for="starts">Date et heure de début</label><input id="starts" name="starts" type="datetime-local"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="interval">
           <legend>Répétition</legend>
           <div class="form-grid"><div class="field"><label for="every">Répéter tous les N jours</label>
-            <input id="every" type="number" value="7" min="1"></div></div>
+            <input id="every" name="every" type="number" value="7" min="1"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="weekdays">
           <legend>Jours de la semaine</legend>
@@ -111,32 +111,32 @@
         <fieldset class="stack" data-when="monthdays">
           <legend>Jours du mois</legend>
           <div class="form-grid"><div class="field"><label for="days">Jours du mois, séparés par des virgules</label>
-            <input id="days" type="text" placeholder="1, 15"></div></div>
+            <input id="days" name="days" type="text" placeholder="1, 15"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="weekdays monthdays">
           <legend>Heure locale</legend>
           <div class="form-grid"><div class="field"><label for="start-time">Heure de début</label>
-            <input id="start-time" type="time" value="23:00"></div></div>
+            <input id="start-time" name="start-time" type="time" value="23:00"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="cron">
           <legend>Expression</legend>
           <div class="form-grid"><div class="field"><label for="cron">Expression cron</label>
-            <input id="cron" type="text" placeholder="0 23 * * 5"></div></div>
+            <input id="cron" name="cron" type="text" placeholder="0 23 * * 5"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="single interval weekdays monthdays cron">
           <legend>Durée</legend>
           <div class="form-grid"><div class="field"><label for="duration">Durée en minutes</label>
-            <input id="duration" type="number" value="30" min="1"></div></div>
+            <input id="duration" name="duration" type="number" value="30" min="1"></div></div>
         </fieldset>
         <button type="submit" class="btn primary">Enregistrer la maintenance</button>
         <p class="callout" role="status"></p>
       </form></section>
           <section class="panel pad stack" id="maintenant"><h2>Maintenance immédiate</h2><form class="stack" method="post" data-demo="Maintenance immédiate démarrée dans la maquette.">
         <div class="form-grid"><div class="field"><label for="now-target">Cible</label>
-          <select id="now-target"><option value="site">Site vitrine</option>
+          <select id="now-target" name="now-target"><option value="site">Site vitrine</option>
             <option value="group">Services publics</option></select></div>
         <div class="field"><label for="now-duration">Durée en minutes</label>
-          <input id="now-duration" type="number" value="15" min="1" required></div></div>
+          <input id="now-duration" name="now-duration" type="number" value="15" min="1" required></div></div>
         <button type="submit" class="btn primary">Démarrer maintenant</button><p class="callout" role="status"></p>
       </form></section>
         </div>

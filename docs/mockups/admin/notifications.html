@@ -67,9 +67,9 @@
         </section>
         <section class="panel pad stack content-narrow" id="nouveau-canal"><h2>Nouveau canal</h2><form class="stack" method="post" data-demo="Canal ajouté dans la maquette.">
         <div class="form-grid">
-          <div class="field"><label for="channel-name">Nom du canal</label><input id="channel-name" type="text" required></div>
+          <div class="field"><label for="channel-name">Nom du canal</label><input id="channel-name" name="channel-name" type="text" required></div>
           <div class="field"><label for="channel-type">Type</label>
-            <select id="channel-type" data-variants><option value="email">E-mail</option>
+            <select id="channel-type" name="channel-type" data-variants><option value="email">E-mail</option>
               <option value="slack">Slack</option>
               <option value="teams">Microsoft Teams</option>
               <option value="telegram">Telegram</option>
@@ -80,28 +80,28 @@
         <fieldset class="stack" data-when="email">
           <legend>Adresse de livraison</legend>
           <div class="form-grid"><div class="field"><label for="recipient">Destinataire</label>
-            <input id="recipient" type="email" placeholder="astreinte@example.com"></div></div>
+            <input id="recipient" name="recipient" type="email" placeholder="astreinte@example.com"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="slack teams webhook discord">
           <legend>Destination</legend>
           <div class="form-grid"><div class="field"><label for="destination">URL de notification</label>
-            <input id="destination" type="password" aria-describedby="destination-aide" autocomplete="off"><small id="destination-aide">Cette valeur ne sera pas affichée après enregistrement.</small></div></div>
+            <input id="destination" name="destination" type="password" aria-describedby="destination-aide" autocomplete="off"><small id="destination-aide">Cette valeur ne sera pas affichée après enregistrement.</small></div></div>
         </fieldset>
         <fieldset class="stack" data-when="telegram">
           <legend>Paramètres Telegram</legend>
           <div class="form-grid"><div class="field"><label for="bot">Jeton du robot</label>
-            <input id="bot" type="password" autocomplete="off"></div>
+            <input id="bot" name="bot" type="password" autocomplete="off"></div>
           <div class="field"><label for="chat">Conversation de destination</label>
-            <input id="chat" type="text"></div></div>
+            <input id="chat" name="chat" type="text"></div></div>
         </fieldset>
         <fieldset class="stack" data-when="ntfy">
           <legend>Paramètres ntfy</legend>
           <div class="form-grid"><div class="field"><label for="server">Serveur</label>
-            <input id="server" type="url" placeholder="https://alertes.example.org"></div>
+            <input id="server" name="server" type="url" placeholder="https://alertes.example.org"></div>
           <div class="field"><label for="topic">Sujet</label>
-            <input id="topic" type="text"></div>
+            <input id="topic" name="topic" type="text"></div>
           <div class="field"><label for="ntfy-token">Jeton (facultatif)</label>
-            <input id="ntfy-token" type="password" autocomplete="off"></div></div>
+            <input id="ntfy-token" name="ntfy-token" type="password" autocomplete="off"></div></div>
         </fieldset>
         <label class="check"><input type="checkbox"> <span>Associer par défaut aux prochaines sondes</span></label>
         <button type="submit" class="btn primary">Ajouter le canal</button>
