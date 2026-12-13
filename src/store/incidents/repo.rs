@@ -37,7 +37,7 @@ impl Change {
     }
 }
 
-const INCIDENT_FIELDS: &str =
+pub(super) const INCIDENT_FIELDS: &str =
     "id, page_id, public_id, name, impact, status, automatic, created_at, updated_at, published_at, resolved_at";
 
 impl IncidentRepo {
@@ -434,7 +434,7 @@ pub(super) fn rows<T>(
     Ok(records.collect::<rusqlite::Result<_>>()?)
 }
 
-fn require_active_org(scope: &OrgScope, conn: &Connection) -> Result<()> {
+pub(super) fn require_active_org(scope: &OrgScope, conn: &Connection) -> Result<()> {
     conn.query_row(
         "SELECT id FROM organization WHERE id = ?1 AND suspended_at IS NULL",
         [scope.org_id],
@@ -456,7 +456,7 @@ fn incident_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Incident>
     with_components(scope, conn, record)
 }
 
-fn read_incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
+pub(super) fn read_incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
     Ok(Incident {
         id: row.get(0)?,
         page_id: row.get(1)?,
@@ -549,7 +549,7 @@ fn read_template(row: &Row<'_>) -> rusqlite::Result<Template> {
     })
 }
 
-fn template_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Template> {
+pub(super) fn template_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Template> {
     conn.query_row(
         "SELECT id, name, title, impact, body_markdown FROM incident_template WHERE org_id = ?1 AND id = ?2",
         params![scope.org_id, id],
