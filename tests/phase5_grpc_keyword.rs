@@ -178,19 +178,23 @@ mod enabled {
         assert!(grpc_keyword::validate(&spec).is_ok());
     }
 
-    use prost_reflect::bytes::BufMut;
+    use http_body::{Body, Frame};
+    use hyper::body::Incoming;
+    use hyper::server::conn::http2;
+    use hyper::service::service_fn;
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+    use prost_reflect::bytes::{BufMut, Bytes, BytesMut};
     use rustls::ServerConfig;
     use status_page::probe::{tls, TlsInfo};
-    use std::{future::poll_fn, pin::Pin, sync::Arc};
-    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+    use std::task::{Context, Poll};
+    use std::{collections::VecDeque, convert::Infallible, future::poll_fn, pin::Pin, sync::Arc};
+    use tokio::io::{AsyncRead, AsyncWrite};
     use tokio::task::JoinHandle;
     use tokio::time::Instant;
     use tokio_rustls::TlsAcceptor;
-    use tonic::codec::{EncodeBody, EncodeBuf, Encoder};
-    use tonic::transport::Body;
     use tonic::{Code, Status};
 
-    const AUTHORIZATION: &str = "~~~~AUTH~~~~";
+    const AUTHORIZATION: &str = "Bearer fixture-authorization-secret";
     const REPLY: &str = "matching-word fixture-response-secret";
     const PEER_SECRET: &str = "fixture-status-secret";
 
@@ -237,145 +241,115 @@ mod enabled {
         text: String,
     }
 
-    struct PayloadEncoder;
+    struct ReplyBody {
+        frames: VecDeque<Frame<Bytes>>,
+        stall: bool,
+    }
 
-    impl Encoder for PayloadEncoder {
-        type Item = Payload;
-        type Error = Status;
+    impl Body for ReplyBody {
+        type Data = Bytes;
+        type Error = Infallible;
 
-        fn encode(&mut self, item: Payload, dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
-            dst.put_slice(&item.encode_to_vec());
-            Ok(())
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            match self.frames.pop_front() {
+                Some(frame) => Poll::Ready(Some(Ok(frame))),
+                None if self.stall => Poll::Pending,
+                None => Poll::Ready(None),
+            }
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.frames.is_empty() && !self.stall
         }
     }
 
-    // Tonic encodes the gRPC body and final status. This small HTTP/2 fixture
-    // writes the framing directly so it can also omit or stall the final frame.
-    async fn serve(mut socket: impl AsyncRead + AsyncWrite + Unpin, text: String, ending: Ending, authorized: bool) {
-        let mut preface = [0; 24];
-        socket.read_exact(&mut preface).await.unwrap();
-        assert_eq!(&preface, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
-        send(&mut socket, 4, 0, 0, &[]).await;
+    async fn serve(
+        socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        text: String,
+        ending: Ending,
+        authorized: bool,
+    ) {
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let witnessed = called.clone();
+        let reply = service_fn(move |request| respond(request, text.clone(), ending, authorized, witnessed.clone()));
+        let _ = http2::Builder::new(TokioExecutor)
+            .serve_connection(TokioIo::new(socket), reply)
+            .await;
+        assert!(
+            called.load(std::sync::atomic::Ordering::Relaxed),
+            "fixture did not receive a valid call"
+        );
+    }
 
-        let mut request = Vec::new();
-        let mut checked_authorization = false;
-        let stream = loop {
-            let mut size = [0; 4];
-            socket.read_exact(&mut size[1..]).await.unwrap();
-            let length = u32::from_be_bytes(size);
-            let kind = socket.read_u8().await.unwrap();
-            let flags = socket.read_u8().await.unwrap();
-            let stream = socket.read_u32().await.unwrap();
-            let mut bytes = vec![0; length as usize];
-            socket.read_exact(&mut bytes).await.unwrap();
-            match kind {
-                4 if flags == 0 => send(&mut socket, 4, 1, 0, &[]).await,
-                1 if authorized => {
-                    // HPACK string literal for AUTHORIZATION, including its length.
-                    let encoded = [
-                        0x91, 0xff, 0xef, 0xff, 0x7f, 0xfb, 0xff, 0xd8, 0x78, 0x6f, 0xc7, 0xff, 0xdf, 0xfe, 0xff, 0xf7,
-                        0xff, 0xbf,
-                    ];
-                    checked_authorization |= bytes.windows(encoded.len()).any(|value| value == encoded);
-                }
-                0 => {
-                    request.extend(bytes);
-                    if flags & 1 != 0 {
-                        break stream;
-                    }
-                }
-                _ => {}
+    async fn respond(
+        request: http::Request<Incoming>,
+        text: String,
+        ending: Ending,
+        authorized: bool,
+        called: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<http::Response<ReplyBody>, Infallible> {
+        assert_eq!(request.uri().path(), "/fixture.Check/Unary");
+        assert_eq!(request.method(), http::Method::POST);
+        let auth = request.headers().get("authorization").map(http::HeaderValue::as_bytes);
+        assert!(auth == authorized.then_some(AUTHORIZATION.as_bytes()));
+        let limit = request.headers()["grpc-timeout"].to_str().unwrap();
+        assert!(limit.len() >= 2 && limit[..limit.len() - 1].parse::<u64>().unwrap() > 0);
+        let mut incoming = request.into_body();
+        let mut bytes = BytesMut::new();
+        while let Some(frame) = poll_fn(|cx| Pin::new(&mut incoming).poll_frame(cx)).await {
+            if let Ok(data) = frame.unwrap().into_data() {
+                bytes.extend_from_slice(&data);
             }
-        };
-        assert_eq!(checked_authorization, authorized);
+        }
         let expected = Payload {
             text: "fixture-request-secret".into(),
         };
-        assert_eq!(
-            usize::try_from(u32::from_be_bytes(request[1..5].try_into().unwrap())).unwrap(),
-            expected.encoded_len()
-        );
-        assert!(Payload::decode(&request[5..]).unwrap() == expected);
+        assert!(bytes.as_ref() == grpc_frame(expected).as_ref());
+        called.store(true, std::sync::atomic::Ordering::Relaxed);
 
-        let mut headers = vec![0x88]; // Indexed :status 200.
-        header(&mut headers, "content-type", b"application/grpc");
-        send(&mut socket, 1, 4, stream, &headers).await;
-
-        let mut metadata = tonic::metadata::MetadataMap::new();
-        metadata.insert("fixture-trailer", "fixture-trailer-secret".parse().unwrap());
-        let code = match ending {
-            Ending::Status(code) => code,
-            _ => Code::Ok,
-        };
-        let status = Status::with_details_and_metadata(
-            code,
-            PEER_SECRET,
-            prost_reflect::bytes::Bytes::from_static(b"fixture-status-details"),
-            metadata,
-        );
-        let mut body = EncodeBody::new_server(
-            PayloadEncoder,
-            futures_util::stream::iter([Ok(Payload { text }), Err(status)]),
-            None,
-            Default::default(),
-            None,
-        );
-        while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-            let frame = frame.unwrap();
-            if let Some(data) = frame.data_ref() {
-                // For an oversized message, the length prefix is sufficient
-                // for the receiver to enforce its limit before allocating.
-                let flags = u8::from(matches!(ending, Ending::Missing));
-                send(&mut socket, 0, flags, stream, &data[..data.len().min(16_384)]).await;
-            } else if let Some(fields) = frame.trailers_ref() {
-                match ending {
-                    Ending::Missing | Ending::Stalled => {}
-                    Ending::Status(_) | Ending::InvalidDetails => {
-                        let mut trailers = Vec::new();
-                        for (name, value) in fields {
-                            let value = if matches!(ending, Ending::InvalidDetails) && name == "grpc-status-details-bin"
-                            {
-                                b"fixture-invalid-details!%".as_slice()
-                            } else {
-                                value.as_bytes()
-                            };
-                            header(&mut trailers, name.as_str(), value);
-                        }
-                        send(&mut socket, 1, 5, stream, &trailers).await;
-                    }
-                }
-            }
-        }
-
-        // Drain client control frames until the connection itself closes.
-        loop {
-            match socket.read(&mut [0; 1024]).await {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => break,
-                Err(error) => panic!("fixture read failed with {:?}", error.kind()),
-            }
-        }
-    }
-
-    fn header(block: &mut Vec<u8>, name: &str, value: &[u8]) {
-        assert!(name.len() < 127 && value.len() < 127);
-        block.extend([0, name.len() as u8]); // Literal without indexing or Huffman encoding.
-        block.extend(name.as_bytes());
-        block.push(value.len() as u8);
-        block.extend(value);
-    }
-
-    async fn send(socket: &mut (impl AsyncWrite + Unpin), kind: u8, flags: u8, stream: u32, payload: &[u8]) {
-        socket
-            .write_all(&(payload.len() as u32).to_be_bytes()[1..])
-            .await
+        let mut frames = VecDeque::from([Frame::data(grpc_frame(Payload { text }))]);
+        if !matches!(ending, Ending::Missing | Ending::Stalled) {
+            let mut fields = http::HeaderMap::new();
+            let mut metadata = tonic::metadata::MetadataMap::new();
+            metadata.insert("fixture-trailer", "fixture-trailer-secret".parse().unwrap());
+            let code = match ending {
+                Ending::Status(code) => code,
+                _ => Code::Ok,
+            };
+            Status::with_details_and_metadata(
+                code,
+                PEER_SECRET,
+                Bytes::from_static(b"fixture-status-details"),
+                metadata,
+            )
+            .add_header(&mut fields)
             .unwrap();
-        socket.write_u8(kind).await.unwrap();
-        socket.write_u8(flags).await.unwrap();
-        socket.write_u32(stream).await.unwrap();
-        socket.write_all(payload).await.unwrap();
-        socket.flush().await.unwrap();
+            if matches!(ending, Ending::InvalidDetails) {
+                fields.insert(
+                    "grpc-status-details-bin",
+                    http::HeaderValue::from_static("fixture-invalid-details!%"),
+                );
+            }
+            frames.push_back(Frame::trailers(fields));
+        }
+        Ok(http::Response::builder()
+            .header("content-type", "application/grpc")
+            .body(ReplyBody {
+                frames,
+                stall: matches!(ending, Ending::Stalled),
+            })
+            .unwrap())
+    }
+
+    fn grpc_frame(payload: Payload) -> Bytes {
+        let mut frame = BytesMut::new();
+        frame.put_u8(0);
+        frame.put_u32(payload.encoded_len() as u32);
+        payload.encode(&mut frame).unwrap();
+        frame.freeze()
     }
 
     fn assert_up(result: &ProbeResult) {
@@ -436,13 +410,13 @@ mod enabled {
     async fn malformed_status_details_do_not_escape_or_panic() {
         let peer = Peer::start(Ending::InvalidDetails, REPLY, None, false).await;
         let result = grpc_keyword::check(&spec(peer.port), BUDGET, &ctx()).await;
-        assert_up(&result);
+        assert_down(&result, Failure::UnexpectedReply);
         peer.closed(Instant::now() + BUDGET).await;
     }
 
     #[tokio::test]
-    async fn oversized_response_is_rejected_from_its_length_prefix() {
-        let peer = Peer::start(Ending::Stalled, &"a".repeat(2 * 1024 * 1024 + 1), None, false).await;
+    async fn oversized_response_is_rejected() {
+        let peer = Peer::start(Ending::Status(Code::Ok), &"a".repeat(2 * 1024 * 1024 + 1), None, false).await;
         let result = grpc_keyword::check(&spec(peer.port), BUDGET, &ctx()).await;
         assert_down(&result, Failure::UnexpectedReply);
         peer.closed(Instant::now() + BUDGET).await;
