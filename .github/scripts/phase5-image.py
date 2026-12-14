@@ -327,14 +327,47 @@ def agent(stack, image, work, server, name, tls, cert):
     return collection
 
 
+def container_process(name):
+    pid = int(docker("inspect", "--format", "{{.State.Pid}}", name))
+    assert pid > 0, "the image role stopped during qualification"
+    return Path(f"/proc/{pid}")
+
+
+def children_of(process):
+    children = set()
+    for task in (process / "task").iterdir():
+        try:
+            children.update(process.parent / pid for pid in (task / "children").read_text().split())
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # The thread stopped between listing and reading.
+    return children
+
+
+def kafka_workers(children):
+    workers = set()
+    for child in children:
+        try:
+            command = (child / "cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if b"--internal-kafka-probe" in command:
+            workers.add(child)
+    return workers
+
+
 def check_workers(container_name, external, role):
+    process = container_process(container_name)
     until((external / f"kafka-stalled-{role}").is_file, label="stalled Kafka metadata request")
-    def worker_present():
-        return "--internal-kafka-probe" in docker("top", container_name, "-eo", "args")
-    until(worker_present, seconds=1, label="running Kafka child")
-    until(lambda: not worker_present(), seconds=3, label="Kafka worker reaping")
+    observed = until(lambda: kafka_workers(children_of(process)), seconds=1, label="running Kafka child")
+
+    def workers_reaped():
+        children = children_of(process)
+        # A zombie has no command line but still appears in the parent's child list.
+        return not (observed & children or kafka_workers(children))
+
+    until(workers_reaped, seconds=3, label="Kafka worker reaping")
     time.sleep(0.4)
-    assert not worker_present(), "Kafka worker survived or restarted after the deadline"
+    assert workers_reaped(), "Kafka worker survived or restarted after the deadline"
     assert (external / f"kafka-closed-{role}").is_file(), "Kafka broker sockets survived the deadline"
 
 
@@ -377,8 +410,7 @@ def publish_samples(server, ids):
 
 
 def measure_rss(name, seconds):
-    pid = docker("inspect", "--format", "{{.State.Pid}}", name)
-    process = Path(f"/proc/{pid}")
+    process = container_process(name)
 
     def rss_bytes(instance):
         try:
@@ -390,13 +422,7 @@ def measure_rss(name, seconds):
     deadline = time.monotonic() + seconds
     peak = 0
     while time.monotonic() < deadline:
-        children = set()
-        for task in (process / "task").iterdir():
-            try:
-                children.update((task / "children").read_text().split())
-            except FileNotFoundError:
-                continue
-        peak = max(peak, rss_bytes(process) + sum(rss_bytes(Path("/proc") / child) for child in children))
+        peak = max(peak, rss_bytes(process) + sum(rss_bytes(child) for child in children_of(process)))
         time.sleep(0.25)
     assert peak > 0, "server RSS could not be sampled"
     return peak
