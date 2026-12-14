@@ -870,9 +870,8 @@ async fn publication_rechecks_the_page_and_selected_components() {
 async fn scheduled_view_uses_announcement_occurrences_and_filters_by_page() {
     let f = Fixture::new().await;
     let start = (clock::now().max(NOW) + clock::DAY).div_euclid(60) * 60;
-    let local = chrono::DateTime::from_timestamp(start, 0)
-        .unwrap()
-        .with_timezone(&chrono_tz::Europe::Paris);
+    let zone = jiff::tz::TimeZoneDatabase::bundled().get("Europe/Paris").unwrap();
+    let local = jiff::Timestamp::from_second(start).unwrap().to_zoned_datetime(zone);
     let id = id(&f
         .api(
             Method::POST,
@@ -880,7 +879,7 @@ async fn scheduled_view_uses_announcement_occurrences_and_filters_by_page() {
             "/api/v1/maintenances",
             json!({
                 "name":"Fixture maintenance","monitor_ids":[f.monitor],
-                "schedule":{"kind":"single","starts":local.format("%Y-%m-%dT%H:%M").to_string(),"duration_minutes":30}
+                "schedule":{"kind":"single","starts":local.strftime("%Y-%m-%dT%H:%M").to_string(),"duration_minutes":30}
             }),
         )
         .await);
@@ -896,7 +895,7 @@ async fn scheduled_view_uses_announcement_occurrences_and_filters_by_page() {
     .await;
     let selected = html(f.get(4, &format!("{LIST}?view=scheduled&page={}", f.page)).await).await;
     assert!(selected.contains("Upcoming maintenance notice"));
-    assert!(selected.contains(&local.format("%:z").to_string()));
+    assert!(selected.contains(&local.strftime("%:z").to_string()));
     if !status_page::http::admin::REGISTERED_FEATURES.contains(&"maintenance_announcements") {
         assert!(!selected.contains(&format!("/maintenances/{id}/announcements")));
     }

@@ -4,7 +4,7 @@ use super::{channel_id, ApiResult, ChannelPath};
 use crate::crypto::Secret;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
-    AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell,
+    time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
 };
 use crate::import::SecretInput;
@@ -13,8 +13,6 @@ use askama::Template;
 use axum::extract::{RawQuery, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use chrono::DateTime;
-use chrono_tz::Tz;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -246,7 +244,7 @@ async fn render(
     let session = actor.session().ok_or_else(ApiProblem::unauthorized)?;
     let scope = actor.scope();
     let locale = session.locale;
-    let zone = session.time_zone.parse().unwrap_or(chrono_tz::UTC);
+    let zone = session.time_zone.parse().unwrap_or(Zone::UTC);
     let can_manage = actor.allows(Permission::ManageChannels);
     let (rows, next, form) = if let Some(id) = id {
         require_manage(state, guard, id).await?;
@@ -317,7 +315,7 @@ async fn render(
     Ok(response)
 }
 
-fn channel_row(locale: Locale, zone: Tz, channel: repo::Channel) -> ChannelRow {
+fn channel_row(locale: Locale, zone: Zone, channel: repo::Channel) -> ChannelRow {
     let (outcome, status_class) = match channel.last_delivery_outcome.as_deref() {
         None => ("channels.delivery.none", "paused"),
         Some("sent") => ("channels.delivery.sent", "up"),
@@ -327,7 +325,7 @@ fn channel_row(locale: Locale, zone: Tz, channel: repo::Channel) -> ChannelRow {
         Some(_) => ("channels.delivery.failed", "down"),
     };
     let timestamp = channel.last_delivery_at.and_then(|time| {
-        Some((DateTime::from_timestamp(time, 0)?.to_rfc3339(), locale.format_datetime(time, zone)?))
+        Some((time_iso(time)?, locale.format_datetime(time, zone)?))
     });
     let count = channel.monitor_count;
     let plural = count != 1 && (count != 0 || locale != Locale::Fr);

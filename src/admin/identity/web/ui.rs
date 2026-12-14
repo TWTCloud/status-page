@@ -1,11 +1,10 @@
 use super::{Account, Reply, ACCOUNT, SIGN_IN, SIGN_OUT};
 use crate::crypto::Secret;
 use crate::http::admin::status_admin::StatusNavigation;
-use crate::http::admin::{AdminState, ApiProblem, AppShell, Locale, NavigationLink, Shell};
+use crate::http::admin::{time_zone_names, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Shell, ZoneName};
 use askama::Template;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse};
-use chrono_tz::Tz;
 
 #[derive(Clone, Copy)]
 pub(super) enum AuthPage {
@@ -110,7 +109,7 @@ struct AccountView<'a> {
     account: &'a Account,
     enabled: bool,
     panel: AccountPanel<'a>,
-    zones: &'static [Tz],
+    zones: &'static [ZoneName],
 }
 
 pub(super) async fn account_navigation(
@@ -139,7 +138,7 @@ pub(super) fn account(
         account,
         enabled: account.seed.is_some(),
         panel,
-        zones: &chrono_tz::TZ_VARIANTS,
+        zones: time_zone_names(),
     })
 }
 

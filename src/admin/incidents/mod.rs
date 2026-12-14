@@ -8,13 +8,11 @@ mod templates;
 
 pub use super::status_admin::openapi;
 use super::status_admin::{paths, StatusActor, StatusNavigation, StatusSection};
-use crate::http::admin::{embedded_asset, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Permission, Shell};
+use crate::http::admin::{time_iso, Zone, embedded_asset, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Permission, Shell};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::DateTime;
-use chrono_tz::Tz;
 use crate::store::pages::Page;
 
 pub fn routes() -> Router<AdminState> {
@@ -42,7 +40,7 @@ struct Screen<'a> {
     actor: &'a StatusActor,
     slug: &'a str,
     locale: Locale,
-    zone: Tz,
+    zone: Zone,
     list: String,
     templates: String,
 }
@@ -56,7 +54,7 @@ impl<'a> Screen<'a> {
             actor,
             slug,
             locale: session.locale,
-            zone: session.time_zone.parse().unwrap_or(chrono_tz::UTC),
+            zone: session.time_zone.parse().unwrap_or(Zone::UTC),
             list: paths::incidents(slug),
             templates: paths::incident_templates(slug),
         })
@@ -109,10 +107,10 @@ impl<'a> Screen<'a> {
         Ok((status, Html(html)).into_response())
     }
 
-    fn time(&self, at: i64, zone: Tz) -> Time {
+    fn time(&self, at: i64, zone: Zone) -> Time {
         Time {
             label: self.locale.format_datetime(at, zone).unwrap_or_default(),
-            iso: DateTime::from_timestamp(at, 0).map(|time| time.to_rfc3339()).unwrap_or_default(),
+            iso: time_iso(at).unwrap_or_default(),
         }
     }
 }

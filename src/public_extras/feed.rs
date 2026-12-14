@@ -1,7 +1,8 @@
 use super::port::{Document, FeedPage, ProjectionError, PublishedUpdate};
 use super::{is_public_id, xml::escape};
 use crate::store::pages::Locale;
-use chrono::{DateTime, Datelike, SecondsFormat, Utc};
+use jiff::civil::{datetime, DateTime};
+use jiff::SignedDuration;
 use std::collections::HashSet;
 use std::fmt::Write;
 use url::Url;
@@ -16,7 +17,7 @@ pub(super) enum Feed {
 
 struct Entry {
     link: String,
-    display_at: DateTime<Utc>,
+    display_at: DateTime,
     name: String,
     body: String,
 }
@@ -74,9 +75,13 @@ fn child_url(page: &Url, segments: &[&str]) -> Url {
     url
 }
 
-fn timestamp(seconds: i64) -> Result<DateTime<Utc>, ProjectionError> {
-    DateTime::from_timestamp(seconds, 0)
-        .filter(|date| (0..=9999).contains(&date.year()))
+fn timestamp(seconds: i64) -> Result<DateTime, ProjectionError> {
+    // The feed accepts the entire four-digit UTC year range, including the
+    // last day of year 9999 where a zoned Jiff timestamp has narrower bounds.
+    datetime(1970, 1, 1, 0, 0, 0, 0)
+        .checked_add(SignedDuration::from_secs(seconds))
+        .ok()
+        .filter(|date| date.year() >= 0)
         .ok_or(ProjectionError::Unavailable)
 }
 
@@ -107,7 +112,7 @@ fn rss(page: &FeedPage, entries: &[Entry]) -> String {
             body,
             display_at,
         } = entry;
-        let date = display_at.format("%a, %d %b %Y %H:%M:%S GMT");
+        let date = display_at.strftime("%a, %d %b %Y %H:%M:%S GMT");
         // RSS readers can interpret item descriptions as HTML after XML decoding.
         let description = escape(body);
         writeln!(
@@ -129,7 +134,7 @@ fn atom(page: &FeedPage, entries: &[Entry]) -> Result<String, ProjectionError> {
         Some(entry) => entry.display_at,
         None => timestamp(page.updated_at)?,
     }
-    .to_rfc3339_opts(SecondsFormat::Secs, true);
+    .strftime("%Y-%m-%dT%H:%M:%SZ");
     let mut xml = format!(
         r#"{DECLARATION}
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="{language}">
@@ -144,7 +149,7 @@ fn atom(page: &FeedPage, entries: &[Entry]) -> Result<String, ProjectionError> {
             body,
             display_at,
         } = entry;
-        let updated = display_at.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let updated = display_at.strftime("%Y-%m-%dT%H:%M:%SZ");
         writeln!(
             xml,
             r#"<entry><title type="text">{name}</title><id>{link}</id><link href="{link}"/><updated>{updated}</updated><summary type="text">{body}</summary></entry>"#

@@ -375,13 +375,15 @@ fn weekly(duration: u32) -> Value {
     json!({"kind":"weekdays", "days":[7], "time":"22:00", "duration_minutes":duration})
 }
 
-fn utc(local: &str, zone: chrono_tz::Tz) -> i64 {
-    chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M")
+fn utc(local: &str, name: &str) -> i64 {
+    let local = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", local).unwrap();
+    jiff::tz::TimeZoneDatabase::bundled()
+        .get(name)
         .unwrap()
-        .and_local_timezone(zone)
-        .single()
+        .to_ambiguous_timestamp(local)
+        .unambiguous()
         .unwrap()
-        .timestamp()
+        .as_second()
 }
 
 fn form(page: i64, start: i64, title: &str, components: &[i64]) -> Vec<(String, String)> {
@@ -413,8 +415,8 @@ async fn compose_uses_scoped_published_targets_and_calendar_occurrences() {
     let f = Fixture::new().await;
     let rule = f.create_rule("default", &[f.group, f.direct_monitor], weekly(50)).await;
     let base = maintenance_announcements("default", rule);
-    let start = utc(START, chrono_tz::Europe::Paris);
-    let later = utc(NEXT_WEEK, chrono_tz::Europe::Paris);
+    let start = utc(START, "Europe/Paris");
+    let later = utc(NEXT_WEEK, "Europe/Paris");
     let html = f.get(3, &base).await.expect(StatusCode::OK).2;
     assert!(html.contains(r#"<meta name="referrer" content="same-origin">"#));
     for value in [
@@ -708,7 +710,7 @@ async fn publish_replaces_one_occurrence_and_withdraws_without_changing_the_sche
     let targets = [f.direct_monitor, f.group];
     let rule = f.create_rule("default", &targets, weekly(50)).await;
     let base = maintenance_announcements("default", rule);
-    let start = utc(START, chrono_tz::Europe::Paris);
+    let start = utc(START, "Europe/Paris");
     let mut fields = form(f.page, start, "Scheduled update", &[f.component, f.ancestor_component]);
     let before = f.effects().await;
     let unconfirmed = f
@@ -789,7 +791,7 @@ async fn publish_replaces_one_occurrence_and_withdraws_without_changing_the_sche
 
     let mixed = form(
         f.page,
-        utc(NEXT_WEEK, chrono_tz::Europe::Paris),
+        utc(NEXT_WEEK, "Europe/Paris"),
         "Wrong occurrence",
         &[f.component],
     );
@@ -839,7 +841,7 @@ async fn publish_replaces_one_occurrence_and_withdraws_without_changing_the_sche
     assert!(calendar.contains("Private calendar rule"));
     assert_eq!(
         hidden(&calendar, "occurrence"),
-        utc(NEXT_WEEK, chrono_tz::Europe::Paris).to_string()
+        utc(NEXT_WEEK, "Europe/Paris").to_string()
     );
 }
 
@@ -849,7 +851,7 @@ async fn publication_revalidates_current_schedule_and_confirmation() {
     let targets = [f.direct_monitor, f.group];
     let rule = f.create_rule("default", &targets, weekly(30)).await;
     let base = maintenance_announcements("default", rule);
-    let start = utc(START, chrono_tz::Europe::Paris);
+    let start = utc(START, "Europe/Paris");
     let mut fields = form(f.page, start, "Uncommitted update", &[f.component]);
     let review = f.review(1, &base, &fields).await;
     fields.push(("review".into(), review));
@@ -912,7 +914,7 @@ async fn scoped_identity_and_csrf_precede_all_announcement_actions() {
     let foreign_base = maintenance_announcements("other", foreign_rule);
     let disguised = maintenance_announcements("default", foreign_rule);
     let missing = maintenance_announcements("default", i64::MAX);
-    let start = utc(START, chrono_tz::Europe::Paris);
+    let start = utc(START, "Europe/Paris");
     let mut fields = form(f.page, start, "Local announcement", &[f.component]);
     let confirmation = f.review(1, &base, &fields).await;
     fields.push(("review".into(), confirmation));
@@ -924,7 +926,7 @@ async fn scoped_identity_and_csrf_precede_all_announcement_actions() {
     let local_id = detail.rsplit('/').next().unwrap();
     let mut foreign_fields = form(
         f.foreign_page,
-        utc(START, chrono_tz::UTC),
+        utc(START, "UTC"),
         "Foreign announcement",
         &[f.foreign_component],
     );

@@ -595,12 +595,12 @@ async fn rss_and_atom_have_stable_entry_ids() {
         assert_eq!(id, link);
         let date = if i == 0 {
             assert!(timestamp.ends_with(" GMT"));
-            chrono::DateTime::parse_from_rfc2822(timestamp).unwrap()
+            jiff::fmt::rfc2822::parse(timestamp).unwrap().timestamp()
         } else {
             assert!(timestamp.ends_with('Z'));
-            chrono::DateTime::parse_from_rfc3339(timestamp).unwrap()
+            timestamp.parse::<jiff::Timestamp>().unwrap()
         };
-        assert_eq!(date.timestamp(), DISPLAY_AT + 1);
+        assert_eq!(date.as_second(), DISPLAY_AT + 1);
         let alias = path.strip_prefix("/p/services").unwrap();
         assert_eq!(
             get_path(&app, path).await.body,
@@ -655,9 +655,12 @@ async fn feeds_include_published_incidents_and_maintenance_only() {
         .xml("application/atom+xml");
     assert_eq!(empty.child("id").text, "https://status.example.org/atom.xml");
     assert_eq!(
-        chrono::DateTime::parse_from_rfc3339(&empty.child("updated").text)
+        empty
+            .child("updated")
+            .text
+            .parse::<jiff::Timestamp>()
             .unwrap()
-            .timestamp(),
+            .as_second(),
         DISPLAY_AT
     );
     assert!(entries(&empty).is_empty());

@@ -2,7 +2,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde_json::{json, Value};
 use status_page::crypto::Key;
 use status_page::http::admin::contract::{
@@ -100,7 +100,7 @@ fn session(id: i64) -> String {
 }
 
 fn stamp(value: &str) -> i64 {
-    DateTime::parse_from_rfc3339(value).unwrap().timestamp()
+    value.parse::<Timestamp>().unwrap().as_second()
 }
 
 struct Fixture {
@@ -486,6 +486,60 @@ async fn malformed_civil_inputs_keep_the_same_validation_codes() {
             .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["code"], "invalid_week");
+    }
+}
+
+#[tokio::test]
+async fn maintenance_reflects_iana_2026f_rule_changes() {
+    let fixture = Fixture::new("1966-06-30T00:00:00Z").await;
+    for (zone, local, old_utc, new_utc) in [
+        // IANA 2026f retains Cuba's summer offset past November 1, 2026.
+        (
+            "America/Havana",
+            "2026-11-02T09:00",
+            "2026-11-02T14:00:00Z",
+            "2026-11-02T13:00:00Z",
+        ),
+        // The IANA 2026d US rules included in 2026f replace these links to
+        // city zones. The previous database applied local DST in July 1966.
+        (
+            "CST6CDT",
+            "1966-07-01T09:00",
+            "1966-07-01T14:00:00Z",
+            "1966-07-01T15:00:00Z",
+        ),
+        (
+            "EST5EDT",
+            "1966-07-01T09:00",
+            "1966-07-01T13:00:00Z",
+            "1966-07-01T14:00:00Z",
+        ),
+        (
+            "MST7MDT",
+            "1966-07-01T09:00",
+            "1966-07-01T15:00:00Z",
+            "1966-07-01T16:00:00Z",
+        ),
+        (
+            "PST8PDT",
+            "1966-07-01T09:00",
+            "1966-07-01T16:00:00Z",
+            "1966-07-01T17:00:00Z",
+        ),
+    ] {
+        fixture.timezone(zone).await;
+        let id = fixture
+            .create(3, json!({"kind": "single", "starts": local, "duration_minutes": 15}))
+            .await;
+        assert!(fixture.covered(3, new_utc).await, "{zone} {new_utc}");
+        assert!(!fixture.covered(3, old_utc).await, "{zone} {old_utc}");
+        assert_eq!(
+            fixture
+                .api(Some(1), Method::DELETE, &format!("{API}/{id}"), None, None)
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
     }
 }
 

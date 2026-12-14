@@ -3,9 +3,8 @@ use super::super::{append_audit, AuditAction, AuditResource};
 use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::status_admin::{StatusFeature, StatusNavigation};
-use crate::http::admin::{Actor, AdminState, ApiProblem, Locale, Permission, SessionRequest};
+use crate::http::admin::{Zone, Actor, AdminState, ApiProblem, Locale, Permission, SessionRequest};
 use crate::store::{OrgScope, Store};
-use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::{sync::watch, time};
@@ -87,7 +86,7 @@ pub(super) fn update(
         current.slug = slug;
     }
     if let Some(zone) = input.time_zone {
-        current.time_zone = zone.parse::<Tz>().map_err(|_| invalid("time_zone"))?.name().into();
+        current.time_zone = zone.parse::<Zone>().map_err(|_| invalid("time_zone"))?.name().into();
     }
     if let Some(days) = input.audit_retention_days {
         if days <= 0 {

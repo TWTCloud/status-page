@@ -1,11 +1,9 @@
-use super::schedule::{Schedule, Timing, Window, LOCAL_STAMP, MAX_NOW_DURATION};
+use super::schedule::{Schedule, Timing, Window, MAX_NOW_DURATION};
 use crate::error::{invalid, Error, Result as StoreResult};
 use crate::http::admin::contract::{AdapterFuture, MaintenanceLookup};
-use crate::http::admin::{append_audit, Actor, ApiProblem, AuditAction, AuditResource, PageSize};
+use crate::http::admin::{Zone, append_audit, Actor, ApiProblem, AuditAction, AuditResource, PageSize};
 use crate::store::{OrgScope, Store};
 use axum::http::StatusCode;
-use chrono::DateTime;
-use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -41,7 +39,7 @@ fn enabled() -> bool {
 }
 
 impl Draft {
-    fn validate(&mut self, zone: Tz) -> Result<(), ApiProblem> {
+    fn validate(&mut self, zone: Zone) -> Result<(), ApiProblem> {
         self.name = self.name.trim().to_owned();
         if self.name.is_empty() || self.name.chars().count() > MAX_NAME || self.name.chars().any(char::is_control) {
             return Err(validation("invalid_name"));
@@ -94,7 +92,7 @@ pub(super) struct Maintenance {
 }
 
 impl Maintenance {
-    pub fn timing(&self, zone: Tz) -> StoreResult<Timing> {
+    pub fn timing(&self, zone: Zone) -> StoreResult<Timing> {
         self.schedule
             .compile(zone, self.started_at, self.ended_at)
             .map_err(|_| Error::Code("invalid stored maintenance schedule"))
@@ -124,7 +122,7 @@ pub(super) async fn targets(store: &Store, scope: OrgScope) -> StoreResult<Vec<T
         .await
 }
 
-pub(super) fn zone(conn: &Connection, scope: OrgScope) -> StoreResult<Tz> {
+pub(super) fn zone(conn: &Connection, scope: OrgScope) -> StoreResult<Zone> {
     let name = conn
         .query_row(
             "SELECT time_zone FROM organization_preference WHERE org_id = ?1",
@@ -134,7 +132,7 @@ pub(super) fn zone(conn: &Connection, scope: OrgScope) -> StoreResult<Tz> {
         .optional()?;
     match name {
         Some(name) => name.parse().map_err(|_| Error::Code("invalid organisation time zone")),
-        None => Ok(chrono_tz::UTC),
+        None => Ok(Zone::UTC),
     }
 }
 
@@ -201,11 +199,11 @@ pub(super) async fn get(store: &Store, scope: OrgScope, id: i64) -> StoreResult<
         .await
 }
 
-pub(super) fn announcement_rule_in(conn: &Connection, scope: OrgScope, id: i64) -> StoreResult<(Maintenance, Tz)> {
+pub(super) fn announcement_rule_in(conn: &Connection, scope: OrgScope, id: i64) -> StoreResult<(Maintenance, Zone)> {
     Ok((get_in(conn, scope, id)?, zone(conn, scope)?))
 }
 
-pub(crate) async fn announcement_rule(store: &Store, scope: OrgScope, id: i64) -> StoreResult<(String, Tz)> {
+pub(crate) async fn announcement_rule(store: &Store, scope: OrgScope, id: i64) -> StoreResult<(String, Zone)> {
     store
         .read(move |conn| {
             let tx = conn.unchecked_transaction()?;
@@ -384,11 +382,8 @@ impl Command {
                     return Err(validation("invalid_now_duration"));
                 }
                 let org_zone = zone(tx, scope)?;
-                let starts = DateTime::from_timestamp(now, 0)
-                    .ok_or_else(ApiProblem::internal)?
-                    .with_timezone(&org_zone)
-                    .format(LOCAL_STAMP)
-                    .to_string();
+                let (local, _) = org_zone.local_at(now).ok_or_else(ApiProblem::internal)?;
+                let starts = local.iso_local();
                 let draft = Draft {
                     name: super::IMMEDIATE_NAME.into(),
                     description: None,

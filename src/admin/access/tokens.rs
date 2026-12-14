@@ -106,7 +106,7 @@ pub(super) fn issue(
     let name = label(input.name, "name")?;
     if input
         .expires_at
-        .is_some_and(|at| at <= now || chrono::DateTime::from_timestamp(at, 0).is_none())
+        .is_some_and(|at| at <= now || !crate::http::admin::valid_timestamp(at))
     {
         return Err(invalid("expires_at").into());
     }

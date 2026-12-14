@@ -2,8 +2,9 @@
 
 use crate::error::{Context, Error, Result};
 use aws_lc_rs::{digest, hmac};
-use chrono::DateTime;
 use http::{header, HeaderMap, HeaderValue, Method};
+use jiff::civil::datetime;
+use jiff::SignedDuration;
 use rusty_s3::Credentials;
 use std::fmt::Write as _;
 use url::{Position, Url};
@@ -16,9 +17,10 @@ pub(crate) struct Signer<'a> {
 impl Signer<'_> {
     pub fn headers(&self, method: &Method, url: &Url, fields: &[(&str, &str)], checksum: &str) -> Result<HeaderMap> {
         let authority = &url[Position::BeforeHost..Position::AfterPort];
-        let date = DateTime::from_timestamp(crate::clock::now(), 0)
-            .ok_or(Error::Code("invalid S3 signing time"))?
-            .format("%Y%m%dT%H%M%SZ")
+        let date = datetime(1970, 1, 1, 0, 0, 0, 0)
+            .checked_add(SignedDuration::from_secs(crate::clock::now()))
+            .or_code("invalid S3 signing time")?
+            .strftime("%Y%m%dT%H%M%SZ")
             .to_string();
         let day = &date[..8];
         let mut signed = vec![

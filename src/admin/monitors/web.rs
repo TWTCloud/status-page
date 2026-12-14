@@ -11,7 +11,7 @@ use super::{
 use crate::collector_contract::{LocationKind, Transport};
 use crate::error::Error;
 use crate::http::admin::status_admin::StatusNavigation;
-use crate::http::admin::{Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
+use crate::http::admin::{time_iso, Zone, Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
 use crate::store::monitor_administration::{self as repo, Command};
 use askama::Template;
 use axum::body::to_bytes;
@@ -20,8 +20,6 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
 use form::{Draft, Form};
 use serde::Deserialize;
 
@@ -46,7 +44,7 @@ struct Workspace<'a> {
     collectors: String,
     status_navigation: StatusNavigation,
     locale: Locale,
-    zone: Tz,
+    zone: Zone,
     can_manage: bool,
     can_operate: bool,
 }
@@ -61,7 +59,7 @@ impl<'a> Workspace<'a> {
             collectors: format!("/app/o/{}/collectors", actor.organisation().slug),
             status_navigation: StatusNavigation::for_actor(state, actor, identity.locale),
             locale: identity.locale,
-            zone: identity.time_zone.parse().unwrap_or(chrono_tz::UTC),
+            zone: identity.time_zone.parse().unwrap_or(Zone::UTC),
             can_manage: actor.allows(Permission::ManageMonitors),
             can_operate: actor.allows(Permission::OperateMonitors),
         })
@@ -137,7 +135,7 @@ impl<'a> Workspace<'a> {
     fn time(&self, seconds: i64) -> TimeView {
         TimeView {
             label: self.locale.format_datetime(seconds, self.zone).unwrap_or_default(),
-            iso: DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339()).unwrap_or_default(),
+            iso: time_iso(seconds).unwrap_or_default(),
         }
     }
 
@@ -208,7 +206,7 @@ struct PeriodLink {
 struct ChartView {
     data: String,
     has_data: bool,
-    zone: Tz,
+    zone: Zone,
     height: u16,
     peak: String,
     label: String,

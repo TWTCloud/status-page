@@ -26,7 +26,3 @@ allow = ["CC0-1.0"]
 [advisories]
 unmaintained = "all"
 unsound = "all"
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "Maintenance notice without a reported vulnerability or a patched release. The chrono migration is separate from Phase 5 qualification." },
-    { id = "RUSTSEC-2026-0555", reason = "Maintenance notice without a reported vulnerability or a patched release. The timezone migration is part of the separate chrono work." },
-]

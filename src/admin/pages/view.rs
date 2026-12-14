@@ -9,8 +9,7 @@ use crate::store::pages::{FooterLink, Lifecycle, Locale as PageLocale, Page, Vis
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
+use crate::http::admin::{time_iso, Zone};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use url::Url;
@@ -20,7 +19,7 @@ pub(super) struct Screen<'a> {
     actor: &'a StatusActor,
     pub repos: &'a StatusAdmin,
     pub locale: Locale,
-    zone: Tz,
+    zone: Zone,
     slug: &'a str,
     pub root: String,
     can_write: bool,
@@ -35,7 +34,7 @@ impl<'a> Screen<'a> {
             actor,
             repos: state.status_admin()?,
             locale: identity.locale,
-            zone: identity.time_zone.parse().unwrap_or(chrono_tz::UTC),
+            zone: identity.time_zone.parse().unwrap_or(Zone::UTC),
             slug,
             root: paths::pages(slug),
             can_write: actor.actor().allows(Permission::ManagePages),
@@ -61,7 +60,7 @@ impl<'a> Screen<'a> {
                 IncidentStatus::Resolved => "pages.incident.resolved",
             }),
             date: self.locale.format_datetime(record.created_at, self.zone),
-            iso: DateTime::<Utc>::from_timestamp(record.created_at, 0).map(|time| time.to_rfc3339()).unwrap_or_default(),
+            iso: time_iso(record.created_at).unwrap_or_default(),
         }
     }
 
