@@ -108,14 +108,15 @@ fn validates_v3_security_combinations_and_passphrase_length() {
 }
 
 #[test]
-fn accepts_snmp_algorithm_spellings_from_existing_and_new_configurations() {
+fn accepts_only_canonical_snmp_algorithm_spellings() {
     for (auth, privacy, protocol) in [
-        ("sha256", "aes128-cfb", SnmpAuth::Sha256),
-        ("sha-256", "aes-128-cfb", SnmpAuth::Sha256),
-        ("sha1", "aes128-cfb", SnmpAuth::Sha1),
-        ("sha-1", "aes-128-cfb", SnmpAuth::Sha1),
+        ("sha256", "aes128-cfb", Some(SnmpAuth::Sha256)),
+        ("sha1", "aes128-cfb", Some(SnmpAuth::Sha1)),
+        ("sha-256", "aes128-cfb", None),
+        ("sha-1", "aes128-cfb", None),
+        ("sha256", "aes-128-cfb", None),
     ] {
-        let spec: SnmpSpec = serde_json::from_value(serde_json::json!({
+        let parsed = serde_json::from_value::<SnmpSpec>(serde_json::json!({
             "host": "example.com",
             "version": "v3",
             "oid": OID,
@@ -126,8 +127,12 @@ fn accepts_snmp_algorithm_spellings_from_existing_and_new_configurations() {
             "security_name": "monitor",
             "auth_passphrase": PASSPHRASE,
             "privacy_passphrase": PASSPHRASE,
-        }))
-        .unwrap();
+        }));
+        let Some(protocol) = protocol else {
+            assert!(parsed.is_err());
+            continue;
+        };
+        let spec = parsed.unwrap();
         assert_eq!(spec.port, 161);
         assert_eq!(spec.auth_protocol, Some(protocol));
         assert_eq!(spec.privacy_protocol, Some(SnmpPrivacy::Aes128Cfb));
