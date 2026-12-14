@@ -122,13 +122,17 @@ impl Fixture {
     }
 
     async fn form(&self, path: &str, key: &str, csrf: bool) -> Response {
+        self.form_with(path, key, csrf, &[]).await
+    }
+
+    async fn form_with(&self, path: &str, key: &str, csrf: bool, extra: &[(&str, &str)]) -> Response {
         let cookie = session(OWNER);
         let token = csrf_token(&cookie);
-        let fields = if csrf {
-            vec![("request_key", key), ("csrf_token", token.expose())]
-        } else {
-            vec![("request_key", key)]
-        };
+        let mut fields = extra.to_vec();
+        fields.push(("request_key", key));
+        if csrf {
+            fields.push(("csrf_token", token.expose()));
+        }
         self.app
             .clone()
             .oneshot(
@@ -150,6 +154,58 @@ async fn body(response: Response) -> String {
 
 async fn json_body(response: Response) -> Value {
     serde_json::from_str(&body(response).await).unwrap()
+}
+
+#[tokio::test]
+async fn collector_form_limits_expiry_to_four_digit_civil_years() {
+    let f = Fixture::new().await;
+    let path = format!("{WEB}/10/rotate");
+    for (date, key) in [
+        ("10000-01-01", "plain-out-of-range"),
+        ("+10000-01-01", "signed-out-of-range"),
+    ] {
+        let response = f.form_with(&path, key, true, &[("expires_on", date)]).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{date}");
+        assert!(body(response).await.contains("Choose an expiry date in the future."));
+    }
+    let response = f
+        .form_with(&path, "final-day", true, &[("expires_on", "9999-12-31")])
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn collector_api_limits_expiry_to_the_last_civil_second_in_utc() {
+    let f = Fixture::new().await;
+    for (account, path) in [
+        (OWNER, "/api/v1/collectors/10/rotate"),
+        (OPERATOR, "/api/v1/platform/collectors/20/pair"),
+    ] {
+        let response = f
+            .api(
+                account,
+                "default",
+                Method::POST,
+                path,
+                json!({"expires_at": 253_402_300_800_i64}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            json_body(response).await["errors"],
+            json!([{"field": "expires_at", "code": "invalid"}])
+        );
+        let response = f
+            .api(
+                account,
+                "default",
+                Method::POST,
+                path,
+                json!({"expires_at": 253_402_300_799_i64}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
 }
 
 #[tokio::test]

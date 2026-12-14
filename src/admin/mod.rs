@@ -7,7 +7,7 @@ pub mod status_admin;
 use crate::clock;
 use crate::collector_contract::{CollectorAdminActor, CollectorChange, CollectorCommand, CollectorSummary};
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
-use crate::error::{Error, Result};
+use crate::error::{invalid, Error, Result};
 use crate::http::admin::ApiProblem;
 use crate::phase3::Phase3;
 use crate::store::{OrgScope, Store};
@@ -17,7 +17,7 @@ use contract::{
     AccessLookup, AccountMail, AdapterFuture, ChannelDelivery, CollectorAdministration, IdentityLookup, MailQueue,
     MaintenanceLookup, Membership, MonitorRuntime, SessionIdentity, TestProbe, TokenIdentity,
 };
-use jiff::civil::{datetime, Date, DateTime, Time};
+use jiff::civil::{datetime, Date, DateTime};
 use jiff::tz::{Offset, TimeZone, TimeZoneDatabase};
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Transaction;
@@ -57,11 +57,6 @@ pub(crate) fn time_zone_names() -> &'static [ZoneName] {
     &NAMES
 }
 
-// The previous transition tables ended in 2099. Keep their fixed-offset
-// behavior past that horizon while applying the current IANA data through it.
-const LAST_ZONE_YEAR: i32 = 2099;
-const END_OF_ZONE_RULES: i64 = 4_102_444_800; // 2100-01-01 00:00 UTC
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Zone(&'static str);
 
@@ -88,99 +83,42 @@ impl Zone {
         self.0
     }
 
-    fn bundled(self) -> TimeZone {
-        BUNDLED_ZONES.get(self.0).expect("validated bundled time zone")
+    pub(crate) fn bundled(self) -> TimeZone {
+        BUNDLED_ZONES.get(self.0).unwrap_or(TimeZone::UTC)
     }
 
-    pub(crate) fn for_year(self, year: i32) -> TimeZone {
-        match year {
-            ..=-10_000 => self.bundled().to_offset(Timestamp::MIN).to_time_zone(),
-            -9999..=LAST_ZONE_YEAR => self.bundled(),
-            _ => self.offset_at(END_OF_ZONE_RULES).to_time_zone(),
-        }
-    }
-
-    fn offset_at(self, seconds: i64) -> Offset {
-        let sample = seconds.clamp(Timestamp::MIN.as_second(), END_OF_ZONE_RULES);
-        self.bundled()
-            .to_offset(Timestamp::from_second(sample).expect("representable time zone sample"))
-    }
-
-    pub(crate) fn local_at(self, seconds: i64) -> Option<(CivilTime, Offset)> {
+    pub(crate) fn local_at(self, seconds: i64) -> Option<(DateTime, Offset)> {
         if !valid_timestamp(seconds) {
             return None;
         }
-        let offset = self.offset_at(seconds);
-        Some((CivilTime::from_seconds(seconds + i64::from(offset.seconds())), offset))
+        // Jiff reserves room in Timestamp for every possible UTC offset.
+        // Bundled zones have no transition in the remaining hours of 9999.
+        let sample = Timestamp::from_second(seconds.min(Timestamp::MAX.as_second())).ok()?;
+        let offset = self.bundled().to_offset(sample);
+        Some((utc_datetime(seconds + i64::from(offset.seconds()))?, offset))
     }
 }
 
-// Keep the signed UTC range accepted by the token API and rendered by the
-// existing admin views. Outside Jiff's civil range, the Gregorian calendar
-// repeats every 400 years. The representative date supplies its month and day.
-const SUPPORTED_YEARS: std::ops::RangeInclusive<i32> = -262_143..=262_142;
-const SUPPORTED_SECONDS: std::ops::Range<i64> = -8_334_601_228_800..8_210_266_876_800;
-const CIVIL_EPOCH: DateTime = datetime(1970, 1, 1, 0, 0, 0, 0);
-const GREGORIAN_CYCLE: i64 = 146_097 * clock::DAY;
+pub(crate) const LAST_CIVIL_SECOND: i64 = 253_402_300_799;
 
 pub(crate) fn valid_timestamp(seconds: i64) -> bool {
-    SUPPORTED_SECONDS.contains(&seconds)
+    (-62_135_596_800..=LAST_CIVIL_SECOND).contains(&seconds)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CivilTime {
-    pub(crate) datetime: DateTime,
-    pub(crate) year: i32,
+pub(crate) fn utc_datetime(seconds: i64) -> Option<DateTime> {
+    datetime(1970, 1, 1, 0, 0, 0, 0)
+        .checked_add(SignedDuration::from_secs(seconds))
+        .ok()
 }
 
-impl CivilTime {
-    pub(crate) fn from_seconds(seconds: i64) -> Self {
-        if let Ok(datetime) = CIVIL_EPOCH.checked_add(SignedDuration::from_secs(seconds)) {
-            return Self::from(datetime);
-        }
-        let datetime = CIVIL_EPOCH
-            .checked_add(SignedDuration::from_secs(seconds.rem_euclid(GREGORIAN_CYCLE)))
-            .expect("one Gregorian cycle fits in a civil datetime");
-        let cycles = i32::try_from(seconds.div_euclid(GREGORIAN_CYCLE)).expect("supported civil year");
-        Self {
-            datetime,
-            year: i32::from(datetime.year()) + 400 * cycles,
-        }
-    }
-
-    pub(crate) fn seconds(self) -> i64 {
-        let cycles = i64::from(self.year - i32::from(self.datetime.year())) / 400;
-        self.datetime.duration_since(CIVIL_EPOCH).as_secs() + cycles * GREGORIAN_CYCLE
-    }
-
-    fn year_label(self) -> String {
-        match self.year {
-            ..=-1 => format!("-{:04}", self.year.unsigned_abs()),
-            0..=9999 => format!("{:04}", self.year),
-            _ => format!("+{}", self.year),
-        }
-    }
-
-    pub(crate) fn iso_date(self) -> String {
-        format!("{}{}", self.year_label(), self.datetime.strftime("-%m-%d"))
-    }
-
-    pub(crate) fn iso_local(self) -> String {
-        format!("{}{}", self.year_label(), self.datetime.strftime("-%m-%dT%H:%M:%S"))
-    }
-}
-
-impl From<DateTime> for CivilTime {
-    fn from(datetime: DateTime) -> Self {
-        Self {
-            year: i32::from(datetime.year()),
-            datetime,
-        }
-    }
+pub(crate) fn civil_seconds(local: DateTime) -> i64 {
+    local.duration_since(datetime(1970, 1, 1, 0, 0, 0, 0)).as_secs()
 }
 
 pub(crate) fn time_iso(seconds: i64) -> Option<String> {
-    valid_timestamp(seconds).then(|| format!("{}+00:00", CivilTime::from_seconds(seconds).iso_local()))
+    utc_datetime(seconds)
+        .filter(|utc| utc.year() > 0)
+        .map(|utc| format!("{utc}+00:00"))
 }
 
 pub(crate) fn minute_offset(offset: Offset) -> String {
@@ -199,31 +137,26 @@ pub(crate) fn civil_pair(value: &str) -> Option<i8> {
     value.parse().ok()
 }
 
-pub(crate) fn parse_civil_date(value: &str) -> Option<CivilTime> {
+pub(crate) fn parse_civil_date(value: &str) -> Option<Date> {
     let (year_month, day) = value.rsplit_once('-')?;
     let (year, month) = year_month.rsplit_once('-')?;
     let year = year.trim_start();
     if !year.starts_with(['-', '+']) && year.len() > 4 {
         return None;
     }
-    let year: i32 = year.parse().ok()?;
-    if !SUPPORTED_YEARS.contains(&year) {
-        return None;
-    }
-    let representative = i16::try_from(year)
-        .ok()
-        .filter(|year| (-9999..=9999).contains(year))
-        .unwrap_or(2000 + year.rem_euclid(400) as i16);
-    let date = Date::new(representative, civil_pair(month)?, civil_pair(day)?).ok()?;
-    Some(CivilTime {
-        datetime: DateTime::from_parts(date, Time::MIN),
-        year,
-    })
+    let year = year.parse().ok().filter(|year| (1..=9999).contains(year))?;
+    Date::new(year, civil_pair(month)?, civil_pair(day)?).ok()
 }
 
-pub(crate) fn expiry_midnight(value: &str) -> Option<i64> {
-    let seconds = parse_civil_date(value)?.seconds() + clock::DAY;
-    valid_timestamp(seconds).then_some(seconds)
+pub(crate) fn expiry_midnight(value: &str) -> Result<Option<i64>> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let end = parse_civil_date(value)
+        .ok_or_else(|| invalid("expires_at"))?
+        .at(23, 59, 59, 0);
+    // The usual exclusive midnight falls outside the range on its final day.
+    Ok(Some((civil_seconds(end) + 1).min(LAST_CIVIL_SECOND)))
 }
 
 #[derive(Clone)]
@@ -514,13 +447,11 @@ impl Locale {
 
     pub fn format_datetime(self, seconds: i64, zone: Zone) -> Option<String> {
         let (local, offset) = zone.local_at(seconds)?;
-        let year = local.year_label();
-        let time = local.datetime.strftime("%H:%M");
-        let offset = minute_offset(offset);
-        Some(match self {
-            Self::En => format!("{}, {year}, {time} {offset}", local.datetime.strftime("%b %d")),
-            Self::Fr => format!("{}/{year} {time} {offset}", local.datetime.strftime("%d/%m")),
-        })
+        let format = match self {
+            Self::En => "%b %d, %Y, %H:%M",
+            Self::Fr => "%d/%m/%Y %H:%M",
+        };
+        Some(format!("{} {}", local.strftime(format), minute_offset(offset)))
     }
 }
 

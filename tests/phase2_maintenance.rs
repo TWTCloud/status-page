@@ -306,6 +306,37 @@ async fn maintenance_follows_the_organisation_zone() {
 }
 
 #[tokio::test]
+async fn a_single_maintenance_uses_paris_summer_time_in_2100() {
+    let fixture = Fixture::new("2099-12-31T00:00:00Z").await;
+    fixture.timezone("Europe/Paris").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "single", "starts": "2100-07-01T09:00", "duration_minutes": 5}),
+        )
+        .await;
+    // The old fixed +01:00 offset put this occurrence at 08:00 UTC.
+    assert!(fixture.covered(3, "2100-07-01T07:00:00Z").await);
+    assert!(!fixture.covered(3, "2100-07-01T08:00:00Z").await);
+}
+
+#[tokio::test]
+async fn a_recurring_maintenance_keeps_paris_dst_after_the_end_of_2099() {
+    let fixture = Fixture::new("2099-12-01T00:00:00Z").await;
+    fixture.timezone("Europe/Paris").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "monthdays", "days": [1], "time": "09:00", "duration_minutes": 5}),
+        )
+        .await;
+    assert!(fixture.covered(3, "2099-12-01T08:00:00Z").await);
+    assert!(fixture.covered(3, "2100-01-01T08:00:00Z").await);
+    assert!(fixture.covered(3, "2100-07-01T07:00:00Z").await);
+    assert!(!fixture.covered(3, "2100-07-01T08:00:00Z").await);
+}
+
+#[tokio::test]
 async fn recurrence_handles_clock_changes() {
     let fixture = Fixture::new("2025-03-29T00:00:00Z").await;
     fixture.timezone("Europe/Paris").await;
@@ -742,6 +773,30 @@ async fn calendar_marks_scheduled_and_active() {
     );
     assert_eq!(body["items"][1]["maintenance"]["id"], active);
     assert_eq!(body["items"][1]["active"]["starts_at"], stamp("2026-12-11T13:45:00Z"));
+}
+
+#[tokio::test]
+async fn the_final_calendar_week_keeps_occurrences_through_the_last_civil_day() {
+    let fixture = Fixture::new("9999-12-27T00:00:00Z").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "monthdays", "days": [31], "time": "23:55", "duration_minutes": 5}),
+        )
+        .await;
+    let (status, body) = fixture
+        .api(
+            Some(1),
+            Method::GET,
+            &format!("{API}/calendar?week=9999-12-31"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["week"], "9999-12-27");
+    assert_eq!(body["days"].as_array().unwrap().last().unwrap()["date"], "9999-12-31");
+    assert_eq!(body["items"][0]["scheduled"]["starts_at"], 253_402_300_500_i64);
 }
 
 #[tokio::test]

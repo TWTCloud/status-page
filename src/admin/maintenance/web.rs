@@ -4,7 +4,7 @@ use super::schedule::Schedule;
 use super::{execute, parse_query, rule_id, ApiResult, IMMEDIATE_NAME};
 use crate::http::admin::status_admin::{paths, StatusFeature, StatusNavigation};
 use crate::http::admin::{
-    AdminState, ApiProblem, AppShell, BrowserForm, CivilTime, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
+    AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
 };
 use askama::Template;
@@ -14,6 +14,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use jiff::civil::Date;
+use jiff::ToSpan;
 use serde::Deserialize;
 
 const LIST: &str = "/app/o/{slug}/maintenances";
@@ -363,20 +364,19 @@ fn choices(targets: &[Target], selected: &[i64]) -> Vec<TargetOption> {
         .collect()
 }
 
-fn label_date(locale: Locale, first: Date, last: CivilTime) -> String {
+fn label_date(locale: Locale, first: Date, last: Date) -> String {
     let month = |date: Date| locale.text(MONTHS[(date.month() - 1) as usize]);
-    let last_date = last.datetime.date();
-    if i32::from(first.year()) == last.year && first.month() == last_date.month() {
+    if first.year() == last.year() && first.month() == last.month() {
         return match locale {
-            Locale::Fr => format!("{}–{} {} {}", first.day(), last_date.day(), month(first), first.year()),
-            Locale::En => format!("{} {}–{}, {}", month(first), first.day(), last_date.day(), first.year()),
+            Locale::Fr => format!("{}–{} {} {}", first.day(), last.day(), month(first), first.year()),
+            Locale::En => format!("{} {}–{}, {}", month(first), first.day(), last.day(), first.year()),
         };
     }
-    let full = |date: Date, year| match locale {
-        Locale::Fr => format!("{} {} {year}", date.day(), month(date)),
-        Locale::En => format!("{} {}, {year}", month(date), date.day()),
+    let full = |date: Date| match locale {
+        Locale::Fr => format!("{} {} {}", date.day(), month(date), date.year()),
+        Locale::En => format!("{} {}, {}", month(date), date.day(), date.year()),
     };
-    format!("{} – {}", full(first, i32::from(first.year())), full(last_date, last.year))
+    format!("{} – {}", full(first), full(last))
 }
 
 impl RuleView {
@@ -446,7 +446,7 @@ fn week_view(ws: &Workspace<'_>, calendar: Calendar, targets: &[Target], limit: 
         }
         format!("{}?{}", ws.base, query.finish())
     };
-    let title = label_date(ws.locale, calendar.week, calendar.days[6].date);
+    let title = label_date(ws.locale, calendar.week, calendar.week.saturating_add(6.days()));
     let mut rows: Vec<_> = calendar
         .items
         .into_iter()
@@ -472,7 +472,7 @@ fn week_view(ws: &Workspace<'_>, calendar: Calendar, targets: &[Target], limit: 
             .zip(SHORT_DAYS)
             .map(|(day, weekday)| DayView {
                 weekday,
-                date: day.date.datetime.day() as u32,
+                date: day.date.day() as u32,
                 active: day.active,
                 scheduled: day.scheduled,
             })
