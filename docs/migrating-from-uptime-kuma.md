@@ -25,7 +25,7 @@ a `spec`. The other fields below go on the monitor itself.
 | `interval`, `retryInterval` | `interval`, `retry_interval` | Use 20 to 86,400 seconds. `interval` defaults to 60 and `retry_interval` defaults to `interval`. |
 | `maxretries`, `timeout` | `max_retries`, `timeout` | Use 0 to 10 retries. Use whole seconds for `timeout`, from 1 through 80% of `interval` rounded down. The default is 48 seconds capped to that limit. |
 | `resendInterval` | `resend_interval` | Use 0 to 1,000 consecutive DOWN beats between reminders. Zero disables reminders. |
-| `upsideDown`, `expiryNotification` | `upside_down`, `expiry_notification` | Use booleans. Expiry notifications concern TLS certificates on HTTPS or TLS port checks. |
+| `upsideDown`, `expiryNotification` | `upside_down`, `expiry_notification` | Use booleans. Use expiry notifications for probes that [record certificate dates](operations/phase5-monitors.md#certificate-expiry). |
 | `parent` | `parent` | Replace the Kuma group ID with its converted group name. Omit for a top-level monitor. |
 | `notificationIDList` | `notifications` | Replace enabled channel IDs with channel names. At the top level, each channel supplies `name`, `type` (`webhook` or `discord`), `url` and optional `default`. |
 
@@ -62,16 +62,45 @@ For push monitors, each sender posts JSON to
 records a successful beat. `status` also accepts `down`, and `ping_ms` is
 optional. Send a beat within the configured monitor interval to keep it UP.
 
+## Phase 5 import fields
+
+Use the following fields in `kind.spec`. Pick a location whose build
+advertises the probe and transport. Copy credentials into the private input
+file. An export uses presence markers that preserve existing credentials
+when reimported into the same monitor.
+
+| Kuma probe | `kind.type` | Fields to convert |
+| --- | --- | --- |
+| SNMP | `snmp` | `host`, optional `port`, `version` (`v1`, `v2c`, `v3`), numeric `oid`, and `condition` with `operator` and `value`. Use `community` for v1/v2c. For v3 use `security` and `security_name`, with `auth_protocol` (`sha256` or `sha1`), `auth_passphrase`, `privacy_protocol` (`aes128-cfb`) and `privacy_passphrase` as applicable. |
+| MySQL/MariaDB, PostgreSQL, SQL Server | `mysql`, `postgres`, `sqlserver` | `host`, optional `port`, `database`, `tls`, `username`, `password`. Replace SQL with `read.relation`, `read.column` and optional `read.where_equal` containing a column and scalar value. Without `read` the probe checks connectivity and a trivial read. |
+| MongoDB | `mongodb` | Convert the connection string to one `host` and `port`, `database`, `auth_database`, verified `tls`, `username` and `password`. Optional `read.collection` and `read.where_equal` with `field` and scalar `value`. |
+| Redis | `redis` | `host`, optional `port`, `tls`, numeric `database`, optional ACL `username` and `password`, and optional `key` to check for existence. |
+| SMTP | `smtp` | `host`, `port` and `tls` (`plain`, `starttls`, or `implicit_tls`). The check sends EHLO and can negotiate TLS. |
+| gRPC(s) - Keyword | `grpc-keyword` | `address` with `host` and `port`, `service`, `method`, `tls`, `schema`, JSON-encoded `request`, optional `authorization`, `keyword`, and `inverted`. Schema takes base64 `data` with `format: "descriptor_set"` or a map of `files` with `format: "proto_files"`. |
+| MQTT | `mqtt` | `host`, `port`, `tls`, optional `username` and `password`, and optional `subscription` with exact `topic` and `payload`. |
+| RabbitMQ | `rabbitmq` | `host`, `port`, `virtual_host`, verified `tls`, `username`, and `password`. |
+| Kafka Producer | `kafka-producer` | `bootstrap` array of `host` and `port` objects, `topic`, `partition`, `tls`, and optional SCRAM `username` and `password`. Use a dedicated, pre-created topic. |
+| RADIUS | `radius` | `host`, optional `port`, `username`, `password`, and `shared_secret`. Use a trusted network and a peer that supports Message-Authenticator. |
+| SIP Options | `sip-options` | `uri`, `host`, `port`, `transport` (`udp`, `tcp`, `tls`) and optional `statuses` containing accepted final reply codes. |
+| WebSocket Upgrade | `websocket-upgrade` | `url`, optional `authorization`, `query` and expected `subprotocol`. |
+
+For probes with a TLS mode object, use `{"mode":"verified"}` or
+`{"mode":"plain"}` where allowed. A verified mode may include `ca_pem`.
+Use verified TLS for credentials on database and broker connections.
+
+For each HTTP-family monitor that references a Kuma proxy, put its
+`scheme`, `host`, `port` and optional `auth` object with `username` and
+`password` alongside the HTTP settings. Supported schemes are `http`,
+`https`, `socks4`, `socks4a`, `socks5` and `socks5h`. The legacy
+`socks` alias selects `socks5h`. SOCKS4a and SOCKS5h resolve the origin
+through the proxy.
+
 ## Probes and options outside the current import
 
-- SNMP, MySQL/MariaDB, PostgreSQL, SQL Server, MongoDB, Redis, SMTP, gRPC keyword,
-  MQTT, RabbitMQ, Kafka Producer, RADIUS, SIP and WebSocket Upgrade are outside
-  the current engine. Where the application exposes a health endpoint, use an
-  HTTP probe. A script running the original check can report via a push monitor.
 - Docker Container, GameDig, Steam, Tailscale Ping, Globalping and real-browser
   checks require another checker. Keep them in Kuma if you still need those
   checks during migration.
-- Per-monitor proxies, browser flows, dynamic HTTP auth, ICMP packet size and
+- Browser flows, dynamic HTTP auth, ICMP packet size and
   per-packet timeout settings, and domain registration expiry have no current
   mapping. TLS certificate expiry has its own `expiry_notification` setting.
 - The file importer supports webhook and Discord channels. Recreate other
