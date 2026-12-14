@@ -47,7 +47,7 @@ mod enabled {
     use base64::{alphabet, engine::DecodePaddingMode, Engine};
     use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
     use http::uri::PathAndQuery;
-    use http::{HeaderMap, HeaderValue, StatusCode, Uri};
+    use http::{HeaderMap, StatusCode, Uri};
     use http_body::{Body, Frame};
     use hyper::body::Incoming;
     use hyper::client::conn::http2::{Builder, SendRequest};
