@@ -57,7 +57,11 @@ async fn send(app: &Router, mut request: Request<Body>, status: StatusCode) -> V
     request
         .extensions_mut()
         .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 1234))));
+    let config_poll = request.uri().path() == MONITORS_PATH;
     let response = app.clone().oneshot(request).await.unwrap();
+    if config_poll {
+        assert_eq!(response.headers().get("status-page-agent-organisation").unwrap(), "1");
+    }
     let actual = response.status();
     let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 262_144).await.unwrap()).unwrap();
     assert_eq!(actual, status, "response code: {}", body["code"]);

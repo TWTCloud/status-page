@@ -6,7 +6,10 @@ Pair and start the agent before assigning a phase 5 probe to it. An
 assignment already in storage is unavailable when its collector loses
 the required capability. It produces no target outage while unavailable.
 The shared collector is restricted to its original probe types and
-direct transports.
+direct transports. The agent learns its private organisation from the
+authenticated configuration response. An older server that omits this
+information leaves the agent under the shared collector policy. Upgrade
+the server and agent before assigning Phase 5 probes to an agent.
 
 ## Cargo and image builds
 

@@ -5,10 +5,11 @@ use reqwest::{Response, StatusCode};
 use serde::de::DeserializeOwned;
 use status_page::collector_contract::{
     BatchAck, ExecutionSnapshot, HeartbeatBatch, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolResult,
-    ProtocolVersion, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH,
-    OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, VERSION_HEADER,
+    ProtocolVersion, AGENT_ORGANISATION_HEADER, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
+    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, VERSION_HEADER,
 };
 use status_page::error::{Error, Result};
+use status_page::store::OrgScope;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -32,6 +33,7 @@ pub(super) struct Client {
 pub(super) struct ConfigReply {
     pub(super) tag: HeaderValue,
     pub(super) snapshot: Option<ExecutionSnapshot>,
+    pub(super) organisation: Option<OrgScope>,
 }
 
 struct Failure {
@@ -158,6 +160,7 @@ impl Client {
             .filter(|tag| valid_etag(tag))
             .cloned()
             .ok_or(ProtocolError::InvalidHeaders)?;
+        let organisation = configuration_owner(response.headers())?;
         let snapshot = if status == StatusCode::OK {
             Some(json(response, MAX_CONFIG_BYTES).await?)
         } else if previous != Some(&tag) {
@@ -165,7 +168,11 @@ impl Client {
         } else {
             None
         };
-        Ok(ConfigReply { tag, snapshot })
+        Ok(ConfigReply {
+            tag,
+            snapshot,
+            organisation,
+        })
     }
 
     async fn post_batch(&self, batch: &HeartbeatBatch) -> RequestResult<BatchAck> {
@@ -217,6 +224,23 @@ impl Client {
         url.set_path(path);
         url
     }
+}
+
+fn configuration_owner(headers: &header::HeaderMap) -> ProtocolResult<Option<OrgScope>> {
+    let mut values = headers.get_all(AGENT_ORGANISATION_HEADER).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(ProtocolError::InvalidHeaders);
+    }
+    let org_id = value
+        .to_str()
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|&id| id > 0)
+        .ok_or(ProtocolError::InvalidHeaders)?;
+    Ok(Some(OrgScope { org_id }))
 }
 
 #[async_trait]

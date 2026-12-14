@@ -22,6 +22,7 @@ pub const PROTOCOL_HEADER: &str = "status-page-agent-protocol";
 pub const VERSION_HEADER: &str = "status-page-agent-version";
 pub const KINDS_HEADER: &str = "status-page-agent-kinds";
 pub const OPTIONS_HEADER: &str = "status-page-agent-options";
+pub const AGENT_ORGANISATION_HEADER: &str = "status-page-agent-organisation";
 pub const MAX_CAPABILITY_HEADER_BYTES: usize = 512;
 pub const MAX_BATCH_BYTES: usize = 512 * 1024;
 pub const MAX_BATCH_BEATS: usize = 250;
@@ -1517,7 +1518,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         "Cache-Control":{"schema":{"const":"no-store"}},
         "RateLimit":{"schema":{"type":"string"}},
         "RateLimit-Policy":{"schema":{"type":"string"}},
-        (PROTOCOL_HEADER):{"schema":{"const":"1"}, "description":"Selected protocol version."}
+        (PROTOCOL_HEADER):{"schema":{"const":"1"}, "description":"Selected protocol version."},
+        (AGENT_ORGANISATION_HEADER):{"schema":{"type":"integer","minimum":1},
+            "description":"Owner of the authenticated private collector. Omitted for shared collectors."}
     });
     let security = json!([{"bearerAuth":[]}]);
     let get = json!({

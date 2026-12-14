@@ -2,8 +2,9 @@
 //! including validation at commit and the durable effects of a heartbeat.
 use crate::collector_contract::{
     AgentAuthority, AgentAuthorization, AgentConfiguration, AgentGrant, HeartbeatBatch, HeartbeatIngestion,
-    ProtocolError, ProtocolOffer, ProtocolResult, ProtocolVersion, ReceiveClock, HEARTBEATS_PATH, KINDS_HEADER,
-    MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, VERSION_HEADER,
+    ProtocolError, ProtocolOffer, ProtocolResult, ProtocolVersion, ReceiveClock, AGENT_ORGANISATION_HEADER,
+    HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER,
+    VERSION_HEADER,
 };
 use crate::http::admin::{
     admin_headers, agent_bearer_digest, enforce_token_quota, AdminState, ApiProblem, OpenApiOperation,
@@ -211,6 +212,11 @@ async fn monitors(State(api): State<Arc<AgentApi>>, request: Request) -> Result<
                 reply
                     .headers_mut()
                     .insert(PROTOCOL_HEADER, HeaderValue::from(version.get()));
+                if let AgentAuthority::Organisation(owner) = grant.principal.authority {
+                    reply
+                        .headers_mut()
+                        .insert(AGENT_ORGANISATION_HEADER, HeaderValue::from(owner.org_id));
+                }
                 return Ok(reply);
             }
             stale_attempts += 1;
