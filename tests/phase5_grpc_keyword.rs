@@ -275,7 +275,7 @@ mod enabled {
         let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let witnessed = called.clone();
         let reply = service_fn(move |request| respond(request, text.clone(), ending, authorized, witnessed.clone()));
-        let _ = http2::Builder::new(TokioExecutor)
+        let _ = http2::Builder::new(TokioExecutor::new())
             .serve_connection(TokioIo::new(socket), reply)
             .await;
         assert!(
