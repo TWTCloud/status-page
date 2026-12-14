@@ -21,7 +21,7 @@ openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
 cat > "$fixture_dir/leaf.ext" <<'EXT'
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
-extendedKeyUsage=serverAuth
+extendedKeyUsage=serverAuth,clientAuth
 subjectAltName=DNS:localhost,IP:127.0.0.1
 EXT
 openssl x509 -req -in "$fixture_dir/leaf.csr" -CA "$fixture_dir/server/ca.pem" \
@@ -57,7 +57,7 @@ assert(admin.dropUser("bootstrap"));
 JS
 
 image='mongo:8.0@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908'
-docker run --detach --rm --name "$container" --publish 127.0.0.1::27017 \
+docker run --detach --name "$container" --publish 127.0.0.1::27017 \
   --mount "type=bind,source=$fixture_dir/server,target=/fixture,readonly" \
   --entrypoint bash "$image" -ec '
     install -o mongodb -g mongodb -m 0600 /fixture/server.pem /tmp/server.pem
@@ -71,14 +71,19 @@ shell_args=(mongosh --norc --quiet --host 127.0.0.1 --tls --tlsCAFile /tmp/ca.pe
 ready=false
 for ((attempt = 0; attempt < 30; attempt++)); do
   if timeout 3s docker exec "$container" "${shell_args[@]}" \
-    --eval 'assert.commandWorked(db.runCommand({ping: 1}))' >/dev/null 2>&1; then
+    --eval 'assert.commandWorked(db.runCommand({ping: 1}))' >"$fixture_dir/readiness.log" 2>&1; then
     ready=true
+    break
+  fi
+  if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then
     break
   fi
   sleep 1
 done
 if [[ "$ready" != true ]]; then
   echo 'MongoDB fixture did not become ready' >&2
+  cat "$fixture_dir/readiness.log" >&2
+  docker logs --tail 30 "$container" >&2 || true
   exit 1
 fi
 
