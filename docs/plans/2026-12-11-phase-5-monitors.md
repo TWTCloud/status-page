@@ -138,7 +138,7 @@ ranges. Measure each build because Cargo features can share dependencies.
 | RADIUS | `radius-tokio 0.1.0`, `md-5 0.11.0` | BSD-2-Clause, Dual | 0.08–0.30 | No | Packet codec and authenticator verification. RustCrypto MD5 for the legacy PAP transform. |
 | SIP OPTIONS | `rsipstack 0.8.13`, `tokio-rustls 0.26.6` | MIT, Dual | 0.10–0.40 | No | SIP codec with `platform-tokio`, with owned UDP, TCP and TLS I/O. |
 | WebSocket upgrade | `tokio-tungstenite 0.30.0`, `tokio-rustls 0.26.6` | MIT, Dual | 0.15–0.45 | No | Verified upgrade with `client_async` over an owned TCP or rustls stream. |
-| Per-monitor HTTP/SOCKS | `reqwest 0.13.5` | Dual | 0.05–0.25 | No | `rustls`, `socks` and `stream`. `TlsInfo` and the target verifier report the HTTPS origin leaf through the same proxy connection. |
+| Per-monitor HTTP/SOCKS | `reqwest 0.13.5` | Dual | 0.05–0.25 | No | `rustls-no-provider`, `socks` and `stream` with the application's AWS-LC configuration. `TlsInfo` and the target verifier report the HTTPS origin leaf through the same proxy connection. |
 
 Dependency gates for implementation:
 

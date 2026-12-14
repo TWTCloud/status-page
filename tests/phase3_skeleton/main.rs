@@ -645,7 +645,12 @@ async fn binary_serves_the_rendered_status_page() {
         }).to_string()).unwrap();
         let mut process = Binary(Command::new(env!("CARGO_BIN_EXE_status-page"))
             .args(["server", "--settings"]).arg(&settings).spawn().unwrap());
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let tls = status_page::probe::tls::verified_client_config(None).unwrap();
+    let client = reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .no_proxy()
+        .build()
+        .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let health = format!("{origin}/healthz");
         while !client.get(&health).send().await.is_ok_and(|response| response.status().is_success()) {

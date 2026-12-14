@@ -96,7 +96,6 @@ jobs:
       matrix:
         build:
           - minimal
-          - reqwest-no-provider
           - probe-snmp
           - probe-mysql
           - probe-postgres
@@ -109,6 +108,9 @@ jobs:
           - probe-kafka-producer
           - candidate
         include:
+          # Same application, before removing reqwest's built-in provider.
+          - build: reqwest-provider
+            ref: 01cfadfe2575c5ed116ec62bcfa2a21d826d8ea8
           # Phase 4 is the first parent of G1 merge #61. Each revision uses its lockfile.
           - build: phase4
             ref: 0cf846f1dc89e14d703920c9b1fb7aeaca58c283
@@ -147,26 +149,6 @@ jobs:
             probe-*) args+=(--no-default-features --features "$BUILD") ;;
             minimal) args+=(--no-default-features) ;;
             candidate) args+=(--all-features) ;;
-            reqwest-no-provider)
-              # Cargo prunes optional TLS edges when rewriting the lockfile.
-              # Verify the comparison keeps every retained crate version and checksum.
-              cargo +1.95.0 fetch --locked
-              cp Cargo.lock "$RUNNER_TEMP/reqwest-original.lock"
-              sed -i '/^reqwest = /s/"rustls"/"rustls-no-provider"/' Cargo.toml
-              cargo +1.95.0 metadata --offline --format-version 1 --all-features >/dev/null
-              python3 - "$RUNNER_TEMP/reqwest-original.lock" <<'PY'
-          import sys, tomllib
-
-          def fingerprints(path):
-              with open(path, "rb") as source:
-                  return {
-                      (p["name"], p["version"], p.get("source"), p.get("checksum"))
-                      for p in tomllib.load(source)["package"]
-                  }
-
-          assert fingerprints("Cargo.lock") <= fingerprints(sys.argv[1])
-          PY
-              ;;
           esac
           cargo +1.95.0 build "${args[@]}"
           binary="$CARGO_TARGET_DIR/$target/release/status-page"
@@ -202,7 +184,7 @@ jobs:
           {
             echo '| x86_64 musl release | Bytes | Δ phase 4 | Δ phase 5 minimal |'
             echo '|---|---:|---:|---:|'
-            for build in phase4 minimal reqwest-no-provider probe-*.bytes candidate; do
+            for build in phase4 minimal reqwest-provider probe-*.bytes candidate; do
               build=${build%.bytes}
               bytes=$(cat "$build.bytes")
               printf '| %s | %d | %+d | %+d |\n' "$build" "$bytes" "$((bytes - base))" "$((bytes - minimal))"
