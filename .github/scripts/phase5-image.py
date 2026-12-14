@@ -270,13 +270,17 @@ class Server:
             raise RuntimeError("fixture HTTP transport failed") from None
         with response:
             payload = response.read()
-            assert response.status == status, (path, response.status, status)
+            if response.status != status:
+                problem = json.loads(payload) if "application/problem+json" in response.headers.get("Content-Type", "") else {}
+                fields = [(entry["field"], entry["code"]) for entry in problem.get("errors", [])]
+                raise AssertionError((path, response.status, status, problem.get("code"), fields))
             return json.loads(payload) if payload else None
 
     def monitor(self, case, location=None, status=201):
         name, kind, spec, _ = case
         data = {"name": name, "interval": 20, "timeout": 3, "kind": {"type": kind, "spec": spec}}
         if location is not None:
+            data["name"] = f"remote-{name}"
             data["location_id"] = location
         return self.request(MONITORS, data, status=status)
 
