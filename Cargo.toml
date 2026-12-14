@@ -19,11 +19,10 @@ probe-mongodb = ["dep:mongodb"]
 probe-redis = ["dep:redis"]
 probe-grpc-keyword = ["dep:tonic", "dep:prost-reflect", "dep:protox"]
 probe-mqtt = ["dep:rumqttc"]
-probe-rabbitmq = ["dep:amqprs"]
+probe-rabbitmq = []
 probe-kafka-producer = ["dep:krafka"]
 
 [dependencies]
-amqprs = { version = "=2.1.5", default-features = false, features = ["tls"], optional = true }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 async-trait = { version = "0.1", default-features = false }
