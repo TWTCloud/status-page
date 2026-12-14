@@ -129,8 +129,18 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     Some(Args::Server { command, settings })
 }
 
+fn main() -> ExitCode {
+    #[cfg(feature = "probe-kafka-producer")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(status_page::probe::kafka_producer::WORKER_ARG))
+    {
+        return status_page::probe::kafka_producer::run_worker();
+    }
+    run_main()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn run_main() -> ExitCode {
     let Some(args) = parse_args(std::env::args_os().skip(1)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
