@@ -251,6 +251,7 @@ struct Scenario {
     summaries: Mutex<usize>,
     snapshot: Mutex<serde_json::Value>,
     hold_results: AtomicBool,
+    organisation: AtomicI64,
     now: Arc<AtomicI64>,
     redirect_requests: mpsc::UnboundedSender<()>,
 }
@@ -260,22 +261,30 @@ async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Respo
     assert!(headers.contains_key(header::AUTHORIZATION));
     let conditional = headers.contains_key(header::IF_NONE_MATCH);
     state.polled.send(conditional).unwrap();
-    if conditional {
+    let mut reply = if conditional {
         assert_eq!(headers[header::IF_NONE_MATCH], "\"fixture\"");
-        return tokio::select! {
-            _ = state.refused.notified() => StatusCode::UNAUTHORIZED.into_response(),
+        tokio::select! {
+            _ = state.refused.notified() => return StatusCode::UNAUTHORIZED.into_response(),
             _ = tokio::time::sleep(Duration::from_secs(1)) => (
                 StatusCode::NOT_MODIFIED,
                 [(header::ETAG.as_str(), "\"fixture\""), (PROTOCOL_HEADER, "1")],
             ).into_response(),
-        };
+        }
+    } else {
+        let snapshot = state.snapshot.lock().unwrap().clone();
+        (
+            [(header::ETAG.as_str(), "\"fixture\""), (PROTOCOL_HEADER, "1")],
+            Json(snapshot),
+        )
+            .into_response()
+    };
+    let organisation = state.organisation.load(Relaxed);
+    if organisation > 0 {
+        reply
+            .headers_mut()
+            .insert("status-page-agent-organisation", organisation.into());
     }
-    let snapshot = state.snapshot.lock().unwrap().clone();
-    (
-        [(header::ETAG.as_str(), "\"fixture\""), (PROTOCOL_HEADER, "1")],
-        Json(snapshot),
-    )
-        .into_response()
+    reply
 }
 
 async fn upload(State(state): State<Arc<Scenario>>, headers: HeaderMap, Json(batch): Json<HeartbeatBatch>) -> Response {
@@ -399,6 +408,7 @@ impl Server {
             summaries: Mutex::default(),
             snapshot: Mutex::new(snapshot),
             hold_results: AtomicBool::new(false),
+            organisation: AtomicI64::new(0),
             now: Arc::new(AtomicI64::new(NOW)),
             redirect_requests: redirect_tx,
         });
@@ -559,6 +569,73 @@ async fn upload_does_not_follow_redirects() {
     let (_, second) = server.next_batch().await;
     assert_eq!(first.beats, second.beats);
     assert!(server.redirects.try_recv().is_err());
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn authenticated_private_agent_executes_phase5_assignment() {
+    let mut server = Server::start([], COLLECTOR).await;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.write_all(b"220 example.com ready\r\n").await.unwrap();
+        let mut ehlo = [0; 18];
+        socket.read_exact(&mut ehlo).await.unwrap();
+        assert_eq!(&ehlo, b"EHLO example.com\r\n");
+        socket.write_all(b"250 example.com\r\n").await.unwrap();
+        let mut quit = [0; 6];
+        socket.read_exact(&mut quit).await.unwrap();
+        assert_eq!(&quit, b"QUIT\r\n");
+    });
+    let mut snapshot = fixtures::snapshot();
+    snapshot["collector_id"] = COLLECTOR.into();
+    snapshot["assignments"][0]["probe"] = serde_json::json!({
+        "type":"smtp", "spec":{"host":Ipv4Addr::LOCALHOST.to_string(), "port":port, "tls":"plain"}
+    });
+    let organisation = snapshot["assignments"][0]["settings"]["org_id"].as_i64().unwrap();
+    let monitor = snapshot["assignments"][0]["settings"]["monitor_id"].as_i64().unwrap();
+    *server.state.snapshot.lock().unwrap() = snapshot;
+    server.state.organisation.store(organisation, Relaxed);
+    server.state.now.store(status_page::clock::now(), Relaxed);
+    let dir = tempdir().unwrap();
+    let (stop, task) = server.run(dir.path());
+
+    let result = timeout(Duration::from_secs(5), async {
+        while let Some((_, batch)) = server.seen.recv().await {
+            if let Some(beat) = batch.beats.into_iter().find(|beat| beat.monitor_id == monitor) {
+                return beat;
+            }
+        }
+        panic!("agent stopped before delivering the SMTP result")
+    })
+    .await;
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+    let beat = result.expect("private agent did not execute its SMTP assignment");
+    assert_eq!(beat.status, status_page::engine::Status::Up);
+    assert_eq!(beat.diagnostic, status_page::collector_contract::Diagnostic::Up);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn agent_without_authenticated_organisation_retains_shared_policy() {
+    let mut server = Server::start([], COLLECTOR).await;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let mut snapshot = fixtures::snapshot();
+    snapshot["collector_id"] = COLLECTOR.into();
+    snapshot["assignments"][0]["probe"] = serde_json::json!({
+        "type":"smtp",
+        "spec":{"host":Ipv4Addr::LOCALHOST.to_string(), "port":listener.local_addr().unwrap().port(), "tls":"plain"}
+    });
+    *server.state.snapshot.lock().unwrap() = snapshot;
+    server.state.now.store(status_page::clock::now(), Relaxed);
+    let dir = tempdir().unwrap();
+    let (stop, task) = server.run(dir.path());
+
+    assert!(server.next_batch().await.1.beats.is_empty());
+    assert!(timeout(Duration::from_millis(300), listener.accept()).await.is_err());
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
 }

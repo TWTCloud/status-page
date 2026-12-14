@@ -93,7 +93,12 @@ async fn browser_acceptance_en_fr() {
             .spawn()
             .unwrap(),
     );
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let tls = status_page::probe::tls::verified_client_config(None).unwrap();
+    let client = reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .no_proxy()
+        .build()
+        .unwrap();
     eventually(async || {
         client
             .get(format!("{origin}/healthz"))

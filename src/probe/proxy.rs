@@ -221,7 +221,7 @@ async fn attempt(spec: CheckSpec<'_>, deadline: Deadline, additional_ca: Option<
     if result.verdict == Verdict::Up {
         result.msg = "ok".into();
         result.ping_ms = Some(deadline.elapsed_ms());
-    } else {
+    } else if http.accepts_status(response.status().as_u16()) {
         result = safe_failure(&result.msg).result();
     }
     result.tls = response

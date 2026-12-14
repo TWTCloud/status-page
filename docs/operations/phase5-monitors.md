@@ -1,0 +1,79 @@
+# Phase 5 monitor operations
+
+Both roles run from the same binary. A server uses its own build flags for
+its built-in collector and the advertised capabilities for a paired agent.
+Pair and start the agent before assigning a phase 5 probe to it. An
+assignment already in storage is unavailable when its collector loses
+the required capability. It produces no target outage while unavailable.
+The shared collector is restricted to its original probe types and
+direct transports. The agent learns its private organisation from the
+authenticated configuration response. An older server that omits this
+information leaves the agent under the shared collector policy. Upgrade
+the server and agent before assigning Phase 5 probes to an agent.
+
+## Cargo and image builds
+
+| Probe | Enabled by |
+| --- | --- |
+| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, HTTP/SOCKS proxies | Every build |
+| SNMP | `probe-snmp` |
+| MySQL/MariaDB | `probe-mysql` |
+| PostgreSQL | `probe-postgres` |
+| SQL Server | `probe-sqlserver` |
+| MongoDB | `probe-mongodb` on Unix |
+| Redis | `probe-redis` |
+| gRPC keyword | `probe-grpc-keyword` |
+| MQTT | `probe-mqtt` |
+| RabbitMQ | `probe-rabbitmq` |
+| Kafka producer | `probe-kafka-producer` |
+
+For a sparse image, pass a comma-separated feature list to the Dockerfile
+argument `PROBE_FEATURES`, or leave it empty. For a build from source use
+`cargo build --release --locked --no-default-features --features probe-redis,probe-mqtt`.
+The standard published image enables all ten optional features. The image
+workflow verifies the compressed size and peak server RSS on amd64 and
+arm64, with 20 active monitors against synthetic peers. The featureless
+image exercises mixed server and agent builds.
+
+## Certificate expiry
+
+| Phase 5 probe | Records a verified target leaf |
+| --- | --- |
+| SNMP | No |
+| MySQL/MariaDB | No |
+| PostgreSQL | Verified TLS |
+| SQL Server | No |
+| MongoDB | Verified TLS through the attempt-owned relay |
+| Redis | Verified TLS |
+| SMTP | STARTTLS or implicit TLS |
+| gRPC keyword | Verified TLS |
+| MQTT | Verified TLS |
+| RabbitMQ | Verified TLS |
+| Kafka producer | No |
+| RADIUS | No |
+| SIP OPTIONS | TLS transport |
+| WebSocket upgrade | Verified WSS |
+| HTTP, keyword and JSON query over a proxy | Verified HTTPS origin over the selected proxy |
+
+MySQL/MariaDB, SQL Server and Kafka support TLS verification. Their
+drivers do not provide the target leaf to the expiry notification path.
+Plaintext checks leave certificate data empty. A proxy certificate
+protects the proxy hop. Expiry for an HTTPS monitor concerns the
+verified origin.
+
+## Non-root image with a read-only root filesystem
+
+Mount a writable volume at `/var/lib/status-page` for each server and
+agent. The image uses UID/GID 65532 and sets
+`TMPDIR=/var/lib/status-page`. MongoDB creates a private directory and
+Unix socket under that path for each attempt. If that path is unwritable
+or cannot host the socket, the check reports the fixed
+`connection failed` result. For source builds keep the temporary path
+short enough for a Unix-domain socket.
+
+Kafka runs a short-lived subprocess of the same executable. The image
+requires permission to execute its entrypoint again. Kafka reports UP
+after the broker acknowledges the record with an offset. Use a dedicated
+topic with short retention and a narrowly scoped producer account.
+The SQL Server Developer image is a CI fixture and is separate from the
+status-page image.

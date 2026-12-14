@@ -10,13 +10,14 @@ use rustls::pki_types::{pem::PemObject, CertificateDer};
 use spool::Spool;
 use status_page::clock;
 use status_page::collector_contract::{
-    BeatEnvelope, Capabilities, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolVersion,
-    LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT,
+    BeatEnvelope, Capabilities, HeartbeatDelivery, Location, LocationKind, ProtocolError, ProtocolOffer,
+    ProtocolVersion, LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT,
 };
 use status_page::crypto::Key;
 use status_page::engine::{AgentQueue, AgentQueueSink, Registry};
 use status_page::error::{Error, Result};
 use status_page::probe::ProbeCtx;
+use status_page::store::OrgScope;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -110,7 +111,19 @@ pub(crate) async fn run_with_config(
         .map_err(|_| Error::Code("cannot initialize agent probe key"))?;
     let context = ProbeCtx::new(Key::from_bytes(&key)).map_err(|_| Error::Code("cannot create agent probe context"))?;
     drop(key);
-    let registry = Registry::new_baseline_agent(queue.clone(), PROBE_CONCURRENCY, context, collector_id)?;
+    let registry = match initial.organisation {
+        Some(owner) => Registry::new_agent(
+            queue.clone(),
+            PROBE_CONCURRENCY,
+            context,
+            Location {
+                id: collector_id,
+                kind: LocationKind::Private { owner },
+            },
+        )?,
+        // Old servers omit the authenticated owner, so retain shared restrictions.
+        None => Registry::new_baseline_agent(queue.clone(), PROBE_CONCURRENCY, context, collector_id)?,
+    };
     if replaying {
         drop(snapshot);
     } else if let Err(err) = registry.reconcile_agent(snapshot, &offer.capabilities).await {
@@ -123,7 +136,10 @@ pub(crate) async fn run_with_config(
         biased;
         _ = &mut shutdown => Ok(()),
         result = upload(&queue, &client, ready) => result,
-        result = poll(&client, &offer, &registry, collector_id, initial.tag, replaying, waiting) => result,
+        result = poll(
+            &client, &offer, &registry, (collector_id, initial.organisation),
+            initial.tag, replaying, waiting,
+        ) => result,
         result = retain(&queue) => result,
     };
     registry.stop_all().await;
@@ -144,11 +160,12 @@ async fn poll(
     client: &Client,
     offer: &ProtocolOffer,
     registry: &Registry<AgentQueueSink>,
-    collector_id: i64,
+    identity: (i64, Option<OrgScope>),
     initial_tag: reqwest::header::HeaderValue,
     mut waiting: bool,
     ready: watch::Receiver<bool>,
 ) -> Result<()> {
+    let (collector_id, organisation) = identity;
     let mut tag = Some(initial_tag);
     let mut backoff = Backoff::new();
     loop {
@@ -160,6 +177,9 @@ async fn poll(
         }
         match client.poll(offer, tag.as_ref()).await {
             Ok(reply) => {
+                if reply.organisation != organisation {
+                    return Err(Error::Code("agent location authority changed"));
+                }
                 if let Some(snapshot) = reply.snapshot {
                     if snapshot.collector_id != collector_id {
                         return Err(Error::Code("agent spool identity mismatch"));

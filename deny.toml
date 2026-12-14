@@ -1,0 +1,32 @@
+[licenses]
+include-build = true
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# 0BSD permits redistribution without MIT's notice condition.
+[[licenses.exceptions]]
+crate = "quoted_printable@=0.5.2"
+allow = ["0BSD"]
+
+# MongoDB reaches tiny-keccak only through the const-random-macro proc macro.
+# This build-time dependency is not linked into status-page.
+[[licenses.exceptions]]
+crate = "tiny-keccak@=2.0.2"
+allow = ["CC0-1.0"]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "Maintenance notice without a reported vulnerability or a patched release. The chrono migration is separate from Phase 5 qualification." },
+    { id = "RUSTSEC-2026-0555", reason = "Maintenance notice without a reported vulnerability or a patched release. The timezone migration is part of the separate chrono work." },
+]

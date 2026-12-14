@@ -1,4 +1,4 @@
-use super::{HttpCheck, ProbeCtx, ProbeResult, Verdict};
+use super::{Failure, HttpCheck, ProbeCtx, ProbeResult, Verdict};
 use crate::monitor::{valid_web_url, HttpSpec, JsonOperator, JsonSpec};
 use http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use reqwest::{Client, Request, Response};
@@ -144,6 +144,13 @@ pub(super) fn build_request(client: &Client, spec: &HttpSpec) -> CheckResult<Req
         request = request.body(body.expose().to_owned());
     }
     request.build().map_err(request_error)
+}
+
+/// Only accept the canonical rendering of a parsed HTTP status.
+pub(super) fn is_status_message(message: &str) -> bool {
+    message.strip_prefix("HTTP ").is_some_and(|code| {
+        code.len() == 3 && StatusCode::from_bytes(code.as_bytes()).is_ok_and(|status| status.as_str() == code)
+    })
 }
 
 pub(super) async fn check_response(
@@ -293,7 +300,7 @@ fn request_error(error: reqwest::Error) -> &'static str {
         return "timeout";
     }
     if error.is_dns() {
-        return "host not found";
+        return Failure::ResolutionFailed.message();
     }
     let mut source = error.source();
     while let Some(cause) = source {

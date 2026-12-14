@@ -29,9 +29,18 @@ impl Placement {
     }
 
     pub fn check(&self, kind: &str, transport: Transport) -> Result<Option<&'static str>> {
-        // Before first contact, assignments can be prepared for baseline probes.
         let caps: Capabilities = self.capabilities.as_ref().map_or_else(
-            || Ok(Capabilities::compiled()),
+            || {
+                let mut caps = Capabilities::compiled();
+                if !self.is_local() {
+                    // Unknown agent builds can only be assumed to have the baseline probes.
+                    caps.kinds.retain(|kind| {
+                        !crate::collector_contract::phase5_configuration(kind.as_str(), Transport::Direct)
+                    });
+                    caps.options.clear();
+                }
+                Ok(caps)
+            },
             |json| serde_json::from_str(json).or_code("invalid stored collector capabilities"),
         )?;
         let reason = match eligibility(&self.location.kind, &caps, kind, transport) {
@@ -43,16 +52,6 @@ impl Placement {
             Ok(()) if self.suspended => Some("location_suspended"),
             Ok(()) => None,
         };
-        Ok(reason)
-    }
-
-    pub(crate) fn save_blocker(&self, kind: &str, transport: Transport) -> Result<Option<&'static str>> {
-        let reason = self.check(kind, transport)?;
-        if crate::collector_contract::phase5_configuration(kind, transport) && matches!(reason,
-            Some("location_unsupported_kind" | "location_unsupported_transport")) {
-            // Trusted locations can retain a valid config awaiting support.
-            return Ok(None);
-        }
         Ok(reason)
     }
 

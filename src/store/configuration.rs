@@ -146,7 +146,7 @@ fn validate_location(conn: &Connection, scope: OrgScope, monitor: &Monitor, expl
     if chosen.is_local() {
         return Err(invalid("location"));
     }
-    if let Some(code) = chosen.save_blocker(monitor.kind.name(), monitor.kind.transport())? {
+    if let Some(code) = chosen.check(monitor.kind.name(), monitor.kind.transport())? {
         return Err(Error::Validation(vec![FieldError {
             field: "location",
             code,

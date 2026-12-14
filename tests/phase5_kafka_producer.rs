@@ -83,6 +83,7 @@ mod enabled {
         StallProduce,
         DenyProduce,
         MissingOffset,
+        Acknowledge,
     }
 
     #[derive(Clone, Copy)]
@@ -287,7 +288,8 @@ mod enabled {
                     put(&mut body, 1i32);
                     put(&mut body, 0i32);
                     put(&mut body, if behavior == Behavior::DenyProduce { 29i16 } else { 0 });
-                    put(&mut body, -1i64); // no offset
+                    let offset = if behavior == Behavior::Acknowledge { 42i64 } else { -1 };
+                    put(&mut body, offset);
                     put(&mut body, -1i64); // log append time
                     put(&mut body, 0i64); // log start offset
                     put(&mut body, 0i32); // record errors
@@ -389,10 +391,60 @@ mod enabled {
         );
     }
 
+    #[tokio::test]
+    async fn accepts_an_acknowledged_record_with_an_offset() {
+        let mut spec = spec(0);
+        let broker = FakeBroker::start(Behavior::Acknowledge, spec.topic.clone()).await;
+        spec.bootstrap[0].port = broker.port;
+        let result = check(&spec, Duration::from_secs(3), &ctx()).await;
+        assert_eq!(result.verdict, Verdict::Up);
+        assert_eq!(result.msg, "ok");
+    }
+
+    #[tokio::test]
+    #[ignore = "fixture for the read-only container qualification"]
+    async fn image_brokers() {
+        // The live service job also runs ignored protocol tests.
+        let Some(dir) = std::env::var_os("PHASE5_IMAGE_FIXTURES").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let topic = spec(0).topic;
+        let success = FakeBroker::start(Behavior::Acknowledge, topic.clone()).await;
+        std::fs::write(dir.join("kafka-ok.port"), success.port.to_string()).unwrap();
+        tokio::join!(
+            record_image_stall(&dir, "server", &topic),
+            record_image_stall(&dir, "agent", &topic)
+        );
+    }
+
+    async fn record_image_stall(dir: &std::path::Path, role: &str, topic: &str) {
+        let mut broker = FakeBroker::start(Behavior::StallMetadata, topic.into()).await;
+        std::fs::write(dir.join(format!("kafka-stall-{role}.port")), broker.port.to_string()).unwrap();
+        let mut started = false;
+        let mut active = 0;
+        while let Some((_, event)) = broker.events.recv().await {
+            match event {
+                Event::Connected => active += 1,
+                Event::TargetMetadata if !started => {
+                    started = true;
+                    std::fs::File::create(dir.join(format!("kafka-stalled-{role}"))).unwrap();
+                }
+                Event::Closed => {
+                    active -= 1;
+                    if started && active == 0 {
+                        std::fs::File::create(dir.join(format!("kafka-closed-{role}"))).unwrap();
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("fake Kafka broker stopped");
+    }
+
     #[test]
     fn pem_roots_match_the_locked_webpki_roots() {
         use rustls::pki_types::{pem::PemObject, CertificateDer};
-        let pem = include_bytes!("fixtures/phase5/kafka_producer/webpki-roots.pem");
+        let pem = include_bytes!("../src/probe/kafka_producer/webpki-roots.pem");
         let mut roots = rustls::RootCertStore::empty();
         for cert in CertificateDer::pem_slice_iter(pem) {
             roots.add(cert.unwrap()).unwrap();

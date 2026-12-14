@@ -769,8 +769,8 @@ fn render_form(
         let local = choice.is_local();
         let reason = choice.check(variant, Transport::Direct)?.map_or_else(String::new, |code| ws.label("placement", code));
         let proxy_reason = if http { choice.check(variant, Transport::Proxy)?.map_or_else(String::new, |code| ws.label("placement", code)) } else { String::new() };
-        let blocked = choice.save_blocker(variant, Transport::Direct)?.is_some();
-        let proxy_blocked = http && choice.save_blocker(variant, Transport::Proxy)?.is_some();
+        let blocked = choice.check(variant, Transport::Direct)?.is_some();
+        let proxy_blocked = http && choice.check(variant, Transport::Proxy)?.is_some();
         Ok::<_, ApiProblem>(LocationChoice {
             group, id: choice.location.id, label: choice.label(ws.locale).into(), local,
             selected: choice.location.id == selected, reason, proxy_reason, blocked, proxy_blocked,

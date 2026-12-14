@@ -428,15 +428,27 @@ async fn api_and_form_report_unavailable_without_running_or_revealing_credential
         assert!(credentials[secret_format].is_array() || credentials[secret_format].is_object());
     }
     let mut desired = json!({"name":"Readiness", "kind":redis()});
-    let created = read(
-        send(Method::POST, "/api/v1/monitors", "default", desired.clone())
-            .await
-            .unwrap(),
-        StatusCode::CREATED,
-    )
-    .await;
-    let id = created["id"].as_i64().unwrap();
-    if !Capabilities::compiled().supports_kind("redis") {
+    let available = Capabilities::compiled().supports_kind("redis");
+    let (id, created) = if available {
+        let created = read(
+            send(Method::POST, "/api/v1/monitors", "default", desired.clone())
+                .await
+                .unwrap(),
+            StatusCode::CREATED,
+        )
+        .await;
+        (created["id"].as_i64().unwrap(), created)
+    } else {
+        // A portable import can supply an existing configuration after a build downgrade.
+        apply_import(&store, &key, document(redis())).await.unwrap();
+        let id = repo::list(&SCOPE, &store, &key).await.unwrap()[0].id;
+        let created = read(
+            send(Method::GET, &format!("/api/v1/monitors/{id}"), "default", Value::Null)
+                .await
+                .unwrap(),
+            StatusCode::OK,
+        )
+        .await;
         assert_eq!(created["unavailable_reason"], "location_unsupported_kind");
         let tested = read(
             send(
@@ -464,7 +476,8 @@ async fn api_and_form_report_unavailable_without_running_or_revealing_credential
             })
             .await
             .unwrap();
-    }
+        (id, created)
+    };
     assert_eq!(created["kind"]["spec"]["password"], json!({"set":true}));
     assert!(!created.to_string().contains(PASSWORD));
     let path = format!("/api/v1/monitors/{id}");
@@ -485,6 +498,10 @@ async fn api_and_form_report_unavailable_without_running_or_revealing_credential
     let html = std::str::from_utf8(&edit).unwrap();
     assert!(html.contains("Secret saved") && html.contains("clear_password"));
     assert!(!html.contains(PASSWORD));
+    if !available {
+        runtime.registry().stop_all().await;
+        return;
+    }
     desired["kind"]["spec"]["password"] = json!({"set":true});
     let kept = read(
         send(Method::PUT, &path, "default", desired.clone()).await.unwrap(),

@@ -247,6 +247,18 @@ With Compose, use `docker compose -f examples/compose.yaml exec -T status-page`
 in place of `docker exec status-page`, and `docker compose -f examples/compose.yaml cp`
 in place of `docker cp`.
 
+## Monitor capabilities by build
+
+A build with no Cargo features includes the baseline probes, SMTP, RADIUS,
+SIP OPTIONS, WebSocket upgrade and per-monitor HTTP/SOCKS proxy support.
+The standard published image enables all ten optional protocol probes.
+Individual Cargo features select them for custom builds. The same binary can run
+as a server or as an outbound agent. Before assigning a probe, the server
+checks the capabilities of the collector selected for it.
+
+See [phase 5 monitor operations](docs/operations/phase5-monitors.md) for
+the feature flags, certificate expiry coverage and image settings.
+
 ## Build and test
 
 Use stable Rust and a C compiler for the bundled libraries.

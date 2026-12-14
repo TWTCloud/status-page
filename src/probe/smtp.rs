@@ -77,14 +77,8 @@ fn target_host(host: &str) -> Option<Cow<'_, str>> {
 }
 
 async fn dialogue(spec: &SmtpSpec, deadline: Deadline, ca: Option<&str>) -> Result<(u32, Option<TlsInfo>), Failure> {
-    let host = target_host(&spec.host).ok_or(Failure::ConnectionRefused)?;
-    let addresses = deadline
-        .resolve(&host, spec.port)
-        .await
-        .map_err(|failure| match failure {
-            Failure::Timeout => Failure::Timeout,
-            _ => Failure::ConnectionRefused,
-        })?;
+    let host = target_host(&spec.host).ok_or(Failure::InvalidConfiguration)?;
+    let addresses = deadline.resolve(&host, spec.port).await?;
     let socket = deadline
         .run(TcpStream::connect(addresses.as_slice()))
         .await?
@@ -209,5 +203,25 @@ fn io_failure(error: io::Error, fallback: Failure) -> Failure {
     match error.kind() {
         ErrorKind::TimedOut => Failure::Timeout,
         _ => fallback,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::Key;
+
+    #[tokio::test]
+    async fn unresolved_host_is_a_dns_failure() {
+        let spec = SmtpSpec {
+            host: "smtp.invalid".into(),
+            port: 25,
+            tls: SmtpMode::Plain,
+        };
+        let ctx = ProbeCtx::new(Key::from_bytes(&[1; 32])).unwrap();
+        assert_eq!(
+            check(&spec, Duration::from_secs(5), &ctx).await,
+            Failure::ResolutionFailed.result()
+        );
     }
 }

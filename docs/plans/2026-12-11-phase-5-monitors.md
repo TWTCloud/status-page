@@ -124,21 +124,21 @@ ranges. Measure each build because Cargo features can share dependencies.
 
 | Type | Crate and version | Licence | Est. MiB | Optional Cargo feature | Verified API or build choice |
 |---|---|---|---:|---|---|
-| SNMP v1/v2c/v3 | `snmp2 0.5.3` | Dual | 0.25–0.80 | `probe-snmp` | `AsyncSession::{new_v1,new_v2c,new_v3,init,get}` with `tokio` and `crypto-rust`. Keep OpenSSL and MIB loading off. |
-| MySQL/MariaDB | `mysql_async 0.37.1` | Dual | 0.9–2.2 | `probe-mysql` | Tokio `Conn` with `minimal-rust`, `rustls-tls`, `aws-lc-rs` and `tls12`. The minimal feature uses the Rust flate2 backend. |
-| PostgreSQL | `tokio-postgres 0.7.19`, `tokio-postgres-rustls 0.14.0` | Dual, MIT | 0.5–1.2 | `probe-postgres` | `runtime` for the asynchronous connection and `aws-lc-rs` for the `MakeRustlsConnect` adapter. |
-| SQL Server | `tiberius 0.13.0`, `tokio-util 0.7.20` | Dual, MIT | 0.8–1.8 | `probe-sqlserver` | `Client::connect` on a supplied stream with `tds80`, `rustls-webpki-roots` and `compat`. Tiberius uses the installed provider or aws-lc-rs. The registry declares the older `MIT/Apache-2.0` spelling. |
-| MongoDB | `mongodb 3.10.2` | Apache-2.0 | 2.5–5.5 | `probe-mongodb` | Direct client with `compat-3-3-0`, `bson-3`, `rustls-tls-aws-lc` and `redact-errors`. Keep SRV, compression, in-use encryption, cloud and Kerberos auth off. |
-| Redis | `redis 1.8.4` | BSD-3-Clause | 0.35–1.0 | `probe-redis` | Tokio multiplexed API with `tokio-rustls-comp` and `tls-rustls-webpki-roots`. The application's provider serves its rustls 0.23 dependency. |
-| SMTP | `tokio 1.54.1`, `tokio-rustls 0.26.6` | MIT, Dual | 0.02–0.10 | No | Reuse Tokio TCP and `TlsConnector` with `aws_lc_rs` and `tls12` for the bounded SMTP dialogue. |
-| gRPC keyword | `tonic 0.14.10`, `prost-reflect 0.16.5`, `protox 0.10.0` | MIT, Dual, Dual | 1.2–3.0 | `probe-grpc-keyword` | `Grpc::unary` with `channel`, `tls-aws-lc` and `tls-webpki-roots`. Use `DynamicMessage` with `serde` and parse through an in-memory `FileResolver`. |
-| MQTT | `rumqttc 0.25.1` | Apache-2.0 | 0.25–0.75 | `probe-mqtt` | `AsyncClient` with a polled `EventLoop`, `use-rustls-no-provider` and the application's aws-lc-rs `ClientConfig`. |
-| RabbitMQ | `amqprs 2.1.5` | MIT | 0.45–1.25 | `probe-rabbitmq` | Tokio AMQP 0-9-1 with `tls` and `TlsAdaptor::new` using the existing provider. Keep `traces` and URI parsing off. |
-| Kafka producer | `krafka 0.33.1` | Dual | 1.5–4.0 | `probe-kafka-producer` | Acknowledged producer with `close_with` and `rustls-aws-lc-rs`. Keep default `ring` and optional zstd and cloud identity off. |
-| RADIUS | `radius-tokio 0.1.0`, `md-5 0.11.0` | BSD-2-Clause, Dual | 0.08–0.30 | No | `PacketBuffer`, `authenticator::verify_response` and `message_authenticator::verify` with defaults and RadSec off. Use RustCrypto MD5 for the protocol's legacy PAP transform. |
-| SIP OPTIONS | `rsipstack 0.8.13`, `tokio-rustls 0.26.6` | MIT, Dual | 0.10–0.40 | No | `sip::{Request,Response,SipMessage}` with `platform-tokio` over owned I/O. Use the existing TLS adapter with WebSocket, SRV and default ring support off. |
-| WebSocket upgrade | `tokio-tungstenite 0.30.0`, `tokio-rustls 0.26.6` | MIT, Dual | 0.15–0.45 | No | `handshake` and `client_async` over a bound TCP or rustls stream. |
-| Per-monitor HTTP/SOCKS | `reqwest 0.13.5` | Dual | 0.05–0.25 | No | `ClientBuilder::{no_proxy,tls_info}` and `Proxy::all` with `rustls` and `socks`. The connector distinguishes local SOCKS DNS from proxy DNS. |
+| SNMP v1/v2c/v3 | `snmp2 0.5.3` | Dual | 0.25–0.80 | `probe-snmp` | SNMP BER/ASN.1 through `snmp2`; USM discovery, SHA-256/SHA-1 and AES-128-CFB over the existing aws-lc-rs provider. |
+| MySQL/MariaDB | `mysql_async 0.37.1` | Dual | 0.9–2.2 | `probe-mysql` | One-shot Tokio connection with `minimal-rust`, `rustls-tls`, `aws-lc-rs` and `tls12`. |
+| PostgreSQL | `tokio-postgres 0.7.19`, `tokio-postgres-rustls 0.14.0` | Dual, MIT | 0.5–1.2 | `probe-postgres` | Owned TCP stream with a scoped connection future and an aws-lc-rs TLS adapter. |
+| SQL Server | `tiberius 0.13.0`, `tokio-util 0.7.20` | Dual, MIT | 0.8–1.8 | `probe-sqlserver` | Owned stream, `tds80`, `rustls-webpki-roots` and `compat`. Tiberius declares the older `MIT/Apache-2.0` spelling. |
+| MongoDB | `mongodb 3.10.2` | Apache-2.0 | 2.5–5.5 | `probe-mongodb` | Direct driver with `compat-3-3-0`, `bson-3`, `rustls-tls-aws-lc` and `redact-errors`. An attempt-owned Unix socket relay verifies the target TLS and owns its connections. |
+| Redis | `redis 1.8.4` | BSD-3-Clause | 0.35–1.0 | `probe-redis` | Owned stream with a scoped multiplexed driver, `tokio-rustls-comp` and `tls-rustls-webpki-roots`. |
+| SMTP | `tokio 1.54.1`, `tokio-rustls 0.26.6` | MIT, Dual | 0.02–0.10 | No | Bounded SMTP dialogue over Tokio TCP and verified rustls. |
+| gRPC keyword | `tonic 0.14.10`, `prost-reflect 0.16.5`, `protox 0.10.0`, `hyper 1.13.1`, `hyper-util 0.1.22`, `http-body 1.1.0` | MIT, Dual, Dual, MIT, MIT, MIT | 1.2–3.0 | `probe-grpc-keyword` | Dynamic unary codec and owned HTTP/2 transport. Control trailers before Tonic processes them because 0.14.10 can panic on malformed `grpc-status-details-bin`. |
+| MQTT | `rumqttc 0.25.1` | Apache-2.0 | 0.25–0.75 | `probe-mqtt` | Packet codec with defaults and TLS features disabled. The probe owns TCP and verified rustls. |
+| RabbitMQ | Owned AMQP 0-9-1 dialogue | — | 0.45–1.25 | `probe-rabbitmq` | Shared Tokio/rustls stack. The reserved `amqprs` dependency was removed. |
+| Kafka producer | `krafka 0.33.1` | Dual | 1.5–4.0 | `probe-kafka-producer` | Acknowledged producer with `close_with` and `rustls-aws-lc-rs` in a worker process of the same executable. The owner kills and reaps it within the deadline. |
+| RADIUS | `radius-tokio 0.1.0`, `md-5 0.11.0` | BSD-2-Clause, Dual | 0.08–0.30 | No | Packet codec and authenticator verification. RustCrypto MD5 for the legacy PAP transform. |
+| SIP OPTIONS | `rsipstack 0.8.13`, `tokio-rustls 0.26.6` | MIT, Dual | 0.10–0.40 | No | SIP codec with `platform-tokio`, with owned UDP, TCP and TLS I/O. |
+| WebSocket upgrade | `tokio-tungstenite 0.30.0`, `tokio-rustls 0.26.6` | MIT, Dual | 0.15–0.45 | No | Verified upgrade with `client_async` over an owned TCP or rustls stream. |
+| Per-monitor HTTP/SOCKS | `reqwest 0.13.5` | Dual | 0.05–0.25 | No | `rustls-no-provider`, `socks` and `stream` with the application's AWS-LC configuration. `TlsInfo` and the target verifier report the HTTPS origin leaf through the same proxy connection. |
 
 Dependency gates for implementation:
 
@@ -261,7 +261,7 @@ peers. Use one GET and require the matching OID with a value that satisfies
 the condition. v3 engine discovery and a bounded resynchronisation share
 the deadline. Require the configured security level for the actual reply.
 
-- [ ] **Steps 1–5:** fail tests for v1/v2c fake UDP replies, absent OID,
+- [x] **Steps 1–5:** fail tests for v1/v2c fake UDP replies, absent OID,
   condition mismatch, invalid v3 authentication/privacy, untrusted discovery
   response and discovery timeout. Use independent stored v3 auth/privacy
   vectors for valid authenticated and encrypted replies. If interoperability
@@ -282,7 +282,7 @@ in a read-only transaction. Check for a row in the optional read. Avoid
 multi-statements, local file loading, reset-on-drop pools and automatic
 TLS fallback. Roll back within the budget or close the connection.
 
-- [ ] **Steps 1–5:** fail `read_shape_rejects_writes`, slow greeting/TLS
+- [x] **Steps 1–5:** fail `read_shape_rejects_writes`, slow greeting/TLS
   tests against a fake TCP peer, then CI tests against `mysql:8.4` and
   `mariadb:11.4` in separate matrix jobs. Bootstrap with the respective
   `MYSQL_ROOT_PASSWORD` or `MARIADB_ROOT_PASSWORD`, force TLS with a
@@ -302,7 +302,7 @@ transaction and `statement_timeout` bounded by remaining time, and
 execute `SELECT 1` or a bound read with `LIMIT 1`. Roll back or close on
 expiry. No detached driver task.
 
-- [ ] **Steps 1–5:** fail tests on invalid shape and a local fake that
+- [x] **Steps 1–5:** fail tests on invalid shape and a local fake that
   stalls after accepting a socket. In CI use `postgres:17-alpine`,
   `POSTGRES_PASSWORD`, a signed fixture leaf, `hostssl` with SCRAM and
   a fixture login granted only `CONNECT`, schema usage and one `SELECT`.
@@ -321,7 +321,7 @@ certificate validation. `Up` after login and `SELECT 1` or one bound
 dedicated login granted `SELECT` on the configured relation. Enforce
 read-only access through database grants and the generated statement.
 
-- [ ] **Steps 1–5:** fail tests on invalid shape and fake TDS pre-login
+- [x] **Steps 1–5:** fail tests on invalid shape and fake TDS pre-login
   stalling. In public CI tests on x86-64, use the approved SQL Server
   Developer fixture `mssql/server:2022-latest` from the vendor registry,
   pinned by digest. Set `ACCEPT_EULA=Y` and `MSSQL_PID=Developer`, and use
@@ -346,12 +346,12 @@ only. Pass `max_time` for the find, within the remaining budget. No user
 commands, aggregation or URI options. Expect a database or collection
 read role provisioned on the server.
 
-- [ ] **Steps 1–2:** fail malformed read shape, connection stall and
+- [x] **Steps 1–2:** fail malformed read shape, connection stall and
   `mongodb_connections_close_by_deadline` tests. Simulate a peer stalling
   after authentication and a response stalling after the command reaches
   the peer. Assert that the operation task stops and its sockets close by
   the attempt deadline.
-- [ ] **Steps 3–4:** qualify a disposable client per attempt. Drive the
+- [x] **Steps 3–4:** qualify a disposable client per attempt. Drive the
   operation in a scoped task with driver timeouts and reserve time for
   `Client::shutdown().immediate(true)` on a cloned handle. Pass the
   deadline test for both stall scenarios. If the supported API cannot
@@ -361,7 +361,7 @@ read role provisioned on the server.
   TLS, bootstrap a temporary admin, grant the probe `read` on the fixture
   database, and cover bad auth/CA, matching and missing documents and a
   denied write.
-- [ ] **Step 5:** commit and open G2e after the cancellation gate passes.
+- [x] **Step 5:** commit and open G2e after the cancellation gate passes.
 
 ### Task 5.7: Redis
 
@@ -374,7 +374,7 @@ pipelines or Lua. Own the I/O driver or prove its handle closes the live
 socket on timeout. The fixture ACL grants only required handshake commands,
 `PING` and one scoped `EXISTS` permission.
 
-- [ ] **Steps 1–5:** fail tests with fake RESP peers for `PONG`, missing
+- [x] **Steps 1–5:** fail tests with fake RESP peers for `PONG`, missing
   key, malformed reply and stalled authentication. Verify real ACL behaviour
   with `redis:7.4-alpine` in CI using TLS-only port 6379, a generated ACL
   file, and one seeded key. Assert a denied write and no retry after timeout.
@@ -391,7 +391,7 @@ reply to `STARTTLS`, then perform verified TLS and repeat EHLO. Report
 the TLS leaf and close. Limit reply lines and bytes. Never authenticate,
 send mail or pass greeting text to diagnostics.
 
-- [ ] **Steps 1–5:** fake TCP servers for multiline replies, no STARTTLS,
+- [x] **Steps 1–5:** fake TCP servers for multiline replies, no STARTTLS,
   negative upgrade, valid TLS leaf, bad certificate and a peer that trickles
   a line across the deadline. Implement, pass, commit G2g.
 
@@ -410,7 +410,7 @@ propagate the remaining deadline as a gRPC timeout and enforce a 2 MiB
 decode limit. On `OK`, match the keyword in the JSON representation of
 the decoded message. Treat trailers, status details and output as private.
 
-- [ ] **Steps 1–5:** use a local HTTP/2 gRPC fixture with unary frames and
+- [x] **Steps 1–5:** use a local HTTP/2 gRPC fixture with unary frames and
   trailers. Fail tests on keyword mismatch, inverted match, non-OK trailers,
   invalid schema or streaming method, oversized message, trust failure and
   missing final trailers across the deadline. Implement, pass, commit G2h.
@@ -426,7 +426,7 @@ subscribe at QoS 0, require successful SUBACK and match one bounded message
 on that topic. Retained matching messages count. Disable reconnect and
 publish. Poll the event loop only while the attempt is alive.
 
-- [ ] **Steps 1–5:** fake brokers for refused CONNACK, successful connection,
+- [x] **Steps 1–5:** fake brokers for refused CONNACK, successful connection,
   denied subscription, retained match, wrong topic/payload, oversized packet
   and silence after SUBACK. Implement, pass, commit G2i.
 
@@ -441,7 +441,7 @@ cancelled when a peer stalls during open or close. No queue declaration,
 consumption or publish. A probe account needs permission to open the
 fixture virtual host.
 
-- [ ] **Steps 1–5:** fake the AMQP handshake and channel-open replies.
+- [x] **Steps 1–5:** fake the AMQP handshake and channel-open replies.
   Cover refused authentication or virtual host, stalled open/close and
   a negative AMQPS certificate case. Use `rabbitmq:4-alpine` in CI if the
   fake cannot independently demonstrate worker cleanup or interoperability.
@@ -469,7 +469,7 @@ sending. Prove that timeout does not leave reconnects or sends running.
 Require an ACL scoped to the dedicated topic and idempotent write when
 the broker requires it. Document a short topic retention period.
 
-- [ ] **Steps 1–5:** for `kafka_producer_stops_by_deadline`, fake a stalled
+- [x] **Steps 1–5:** for `kafka_producer_stops_by_deadline`, fake a stalled
   broker at metadata and produce stages and check that reconnects and sends
   stop by the attempt deadline. In public CI run
   `apache/kafka:4.1.2` as one KRaft broker/controller, with an internal
@@ -496,7 +496,7 @@ packets within the original deadline. Fail closed if Message-Authenticator
 is missing or duplicated. Explain that UDP RADIUS belongs on a trusted
 network and that peer support for Message-Authenticator is required.
 
-- [ ] **Steps 1–5:** fake from independent packet vectors for authenticated
+- [x] **Steps 1–5:** fake from independent packet vectors for authenticated
   accept and reject, wrong peer/identifier, missing or invalid authenticator,
   malformed attribute lengths and deadline on silence. Prove that reply
   attributes are never emitted. Implement, pass, commit G2l.
@@ -513,7 +513,7 @@ use verified TLS for the TLS mode, and keep the status reason and body out
 of messages. A redirect or authentication challenge does not cause a
 follow-up request. No registration or call initiation.
 
-- [ ] **Steps 1–5:** fake UDP/TCP/TLS peers for matched and mismatched
+- [x] **Steps 1–5:** fake UDP/TCP/TLS peers for matched and mismatched
   responses, provisional then final, invalid framing, invalid certificate
   and deadline after an incomplete stream reply. Implement, pass, commit G2m.
 
@@ -528,7 +528,7 @@ expected subprotocol. Bound the HTTP/1.1 handshake bytes and use
 Report the verified WSS leaf and drop the connection on completion. Do not
 follow redirects or start a WebSocket message exchange.
 
-- [ ] **Steps 1–5:** fake peers for valid upgrade, wrong accept header,
+- [x] **Steps 1–5:** fake peers for valid upgrade, wrong accept header,
   unexpected subprotocol, redirect, TLS mismatch and oversized/stalled
   handshake. Implement, pass, commit G2n.
 
@@ -556,7 +556,7 @@ the verified target leaf, qualify certificate inspection over the same
 proxy under the same deadline before advertising expiry support. No direct
 certificate dial. The existing direct HTTP dispatch remains in phase 1.
 
-- [ ] **Steps 1–5:** fake forward/CONNECT and SOCKS servers. Check HTTPS
+- [x] **Steps 1–5:** fake forward/CONNECT and SOCKS servers. Check HTTPS
   to the proxy, credentials on their proper hops, HTTP/keyword/JSON
   through the proxy, local versus proxy DNS, IPv4/IPv6 rules, redirects,
   bad credentials, no direct fallback, target leaf versus proxy leaf,
@@ -600,12 +600,48 @@ services only for interoperability and backend access-control assertions.
   exclude the SQL Server Developer fixture, and either can include Kafka
   only after its shutdown-by-deadline test passes. Document capabilities
   by build, flags, TLS caveats and supported migration fields.
-- [ ] **Step 4:** rerun each selected release build and the sparse agent build.
+- [x] **Step 4:** rerun each selected release build and the sparse agent build.
   Confirm each kind can be authored, assigned and exercised from its normal
   entry point, with public results constrained by the existing allow-list.
 - [ ] **Step 5:** commit and open pull request G3.
 
-## Open decisions
+## Certificate expiry decision
 
-- Certificate expiry coverage for drivers that hide the peer leaf. Review
-  each adapter against the same-session rule before publishing the flag.
+Record the verified target leaf on PostgreSQL, MongoDB, Redis, SMTP
+(STARTTLS and implicit TLS), gRPC keyword, MQTT, RabbitMQ, SIP over TLS
+and WSS. HTTP, keyword and JSON query through a proxy record the verified
+HTTPS origin leaf. An HTTPS proxy protecting a plaintext origin does not
+supply an origin expiry date.
+
+MySQL/MariaDB, SQL Server and Kafka can verify TLS but report no leaf.
+SNMP and UDP RADIUS have no TLS certificate. Plaintext and skipped
+verification do not produce phase 5 expiry data. See
+[monitor operations](../operations/phase5-monitors.md) for mode details.
+
+The full-graph licence gate covers the direct licences above and the
+permissive transitive licences in `deny.toml`, including Unicode data,
+WebPKI root certificates and the Kafka compression graph.
+
+## Release build decision
+
+Use the standard image tag for the candidate with all ten optional features.
+The compressed image and peak RSS are below 40 MB and 100 MB respectively
+on both qualification architectures. Keep the sparse image available
+through the Dockerfile feature argument. The Kafka worker deadline and the
+non-root server and agent checks are part of the image job.
+
+The image run on commit `741314b` measured these bytes with 20 active
+monitors against synthetic peers.
+
+| Build | Architecture | Compressed OCI bytes | Peak server RSS in bytes |
+|---|---|---:|---:|
+| Standard | amd64 | 15459862 | 44298240 |
+| Standard | arm64 | 14719811 | 34082816 |
+| Sparse | amd64 | 10704252 | 26599424 |
+| Sparse | arm64 | 10125705 | 22122496 |
+
+Both architectures exercised the private agent, including Kafka worker
+reaping and MongoDB's Unix relay with a read-only root filesystem.
+
+The chrono and chrono-tz maintenance notices (RUSTSEC-2026-0543 and
+RUSTSEC-2026-0555) are tracked for a separate migration.
