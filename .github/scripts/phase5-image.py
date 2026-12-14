@@ -376,11 +376,20 @@ def assert_results(server, ids, location=None):
         rows = server.recent(ids, location)
         return rows if len({row[0] for row in rows}) == len(ids) else None
 
-    rows = until(collected, seconds=45, label="normal probe heartbeats")
+    try:
+        rows = until(collected, seconds=45, label="normal probe heartbeats")
+    except AssertionError:
+        seen = {row[0] for row in server.recent(ids, location)}
+        missing = [ids[identifier][0] for identifier in ids.keys() - seen]
+        role = "agent" if location is not None else "server"
+        raise AssertionError(f"{role} did not record results for {missing}") from None
     for identifier, status, message in rows:
         name, up = ids[identifier]
         assert status == int(up), (name, status)
-        if name == "kafka-stall":
+        if location is not None:
+            # Agent envelopes retain the status but discard the probe message.
+            assert message == ("Probe succeeded" if up else "Probe failed"), name
+        elif name == "kafka-stall":
             assert message == "timeout", "Kafka stall did not exhaust the probe deadline"
         elif not up:
             assert message in {"connection refused", "connection failed", "unexpected reply", "timeout"}, name
