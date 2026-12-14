@@ -404,7 +404,10 @@ mod enabled {
     #[tokio::test]
     #[ignore = "fixture for the read-only container qualification"]
     async fn image_brokers() {
-        let dir = std::path::PathBuf::from(std::env::var_os("PHASE5_IMAGE_FIXTURES").unwrap());
+        // The live service job also runs ignored protocol tests.
+        let Some(dir) = std::env::var_os("PHASE5_IMAGE_FIXTURES").map(std::path::PathBuf::from) else {
+            return;
+        };
         let topic = spec(0).topic;
         let success = FakeBroker::start(Behavior::Acknowledge, topic.clone()).await;
         std::fs::write(dir.join("kafka-ok.port"), success.port.to_string()).unwrap();
