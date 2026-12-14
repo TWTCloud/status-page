@@ -2,12 +2,13 @@
 
 # rust:1.99.1-alpine3.24: musl is the native target, so the binary is static.
 FROM rust:1.99.1-alpine3.24@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383 AS build
-RUN apk add --no-cache musl-dev
+RUN apk add --no-cache musl-dev cmake
 WORKDIR /src
+ARG PROBE_FEATURES=
 # Dependencies first, in their own layer, so that source changes rebuild fast.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
-    && cargo build --release --locked \
+    && cargo build --release --locked --no-default-features --features "$PROBE_FEATURES" \
     && rm -rf src
 COPY src ./src
 COPY build.rs ./
@@ -15,7 +16,7 @@ COPY templates/admin ./templates/admin
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
 RUN touch src/main.rs src/lib.rs \
-    && cargo build --release --locked \
+    && cargo build --release --locked --no-default-features --features "$PROBE_FEATURES" \
     && test -x ./target/release/status-page
 # The data directory must exist in the image, private to the runtime
 # account, so that a new named volume inherits its owner and mode.

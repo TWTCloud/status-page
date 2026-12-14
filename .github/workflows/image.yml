@@ -17,6 +17,9 @@ concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  PHASE5_IMAGE_FEATURES: probe-snmp,probe-mysql,probe-postgres,probe-sqlserver,probe-mongodb,probe-redis,probe-grpc-keyword,probe-mqtt,probe-rabbitmq,probe-kafka-producer
+
 jobs:
   test:
     name: test (${{ matrix.arch }})
@@ -29,7 +32,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -41,25 +44,109 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: status-page
-      - name: Build
+      - name: Build the release candidate
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
-          load: true
-          tags: status-page:test
+          outputs: |
+            type=docker
+            type=oci,dest=${{ runner.temp }}/candidate.oci.tar,compression=gzip
+          tags: status-page:candidate
           provenance: false
           sbom: false
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
+            PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
+      - name: Build the sparse agent image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          outputs: |
+            type=docker
+            type=oci,dest=${{ runner.temp }}/minimal.oci.tar,compression=gzip
+          tags: status-page:minimal
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=image-minimal-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=image-minimal-${{ matrix.arch }}
       - name: Test the image
         env:
           ARCH: ${{ matrix.arch }}
-        run: bash .github/scripts/test-image.sh status-page:test "$ARCH"
+        run: bash .github/scripts/test-image.sh status-page:candidate "$ARCH"
+      - name: Exercise phase 5 probes in both image roles
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          umask 077
+          fixtures=$(mktemp -d)
+          cleanup() {
+            if [[ -n "${kafka_pid:-}" ]]; then kill "$kafka_pid" 2>/dev/null || true; fi
+            if [[ -n "${mongo_pid:-}" ]]; then kill "$mongo_pid" 2>/dev/null || true; fi
+            wait || true
+            rm -rf "$fixtures"
+          }
+          trap cleanup EXIT
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked --no-run --features probe-kafka-producer,probe-mongodb \
+            --test phase5_kafka_producer --test phase5_mongodb --message-format json > "$fixtures/build.json"
+          # The deadline gate also runs here, before testing the candidate that includes Kafka.
+          kafka=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "phase5_kafka_producer") | .executable // empty' "$fixtures/build.json")
+          mongo=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "phase5_mongodb") | .executable // empty' "$fixtures/build.json")
+          "$kafka" --exact enabled::kafka_producer_stops_by_deadline
+          export PHASE5_IMAGE_FIXTURES="$fixtures"
+          "$kafka" --exact enabled::image_brokers --ignored > "$fixtures/kafka.log" 2>&1 &
+          kafka_pid=$!
+          "$mongo" --exact enabled::image_mongodb --ignored > "$fixtures/mongo.log" 2>&1 &
+          mongo_pid=$!
+          for ((attempt = 0; attempt < 100; attempt++)); do
+            kill -0 "$kafka_pid" "$mongo_pid"
+            [[ -s "$fixtures/kafka-stall-server.port" && -s "$fixtures/kafka-stall-agent.port" && -s "$fixtures/mongo.json" ]] && break
+            sleep 0.1
+          done
+          : > "$RUNNER_TEMP/phase5-rss.json"
+          sudo -n python3 .github/scripts/phase5-image.py status-page:candidate status-page:minimal \
+            "$fixtures" "$RUNNER_TEMP/phase5-rss.json"
+          kill -0 "$kafka_pid" "$mongo_pid"
+      - name: Report compressed image bytes and peak RSS
+        if: always()
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os, tarfile
+          from pathlib import Path
+
+          def compressed_bytes(path):
+              with tarfile.open(path) as archive:
+                  def read(name):
+                      return json.load(archive.extractfile(name))
+                  index = read("index.json")
+                  assert len(index["manifests"]) == 1
+                  descriptor = index["manifests"][0]
+                  manifest = read("blobs/" + descriptor["digest"].replace(":", "/"))
+                  layers = manifest["layers"]
+                  assert all(layer["mediaType"].endswith("+gzip") for layer in layers)
+                  return sum(layer["size"] for layer in layers) + manifest["config"]["size"] + descriptor["size"]
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          output = root / "phase5-rss.json"
+          rss = json.loads(output.read_text()) if output.exists() and output.stat().st_size else {}
+          print("| Build | Architecture | Compressed OCI bytes | Peak RSS (20 monitors, bytes) |")
+          print("|---|---|---:|---:|")
+          for build in ("candidate", "minimal"):
+              archive = root / (build + ".oci.tar")
+              size = compressed_bytes(archive) if archive.exists() else "unavailable"
+              print(f"| {build} | {os.environ['ARCH']} | {size} | {rss.get(build, 'unavailable')} |")
+          PY
       - name: Validate the Compose example
         run: docker compose -f examples/compose.yaml config --quiet
 
