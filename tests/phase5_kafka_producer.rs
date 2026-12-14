@@ -392,7 +392,7 @@ mod enabled {
     #[test]
     fn pem_roots_match_the_locked_webpki_roots() {
         use rustls::pki_types::{pem::PemObject, CertificateDer};
-        let pem = include_bytes!("fixtures/phase5/kafka_producer/webpki-roots.pem");
+        let pem = include_bytes!("../src/probe/kafka_producer/webpki-roots.pem");
         let mut roots = rustls::RootCertStore::empty();
         for cert in CertificateDer::pem_slice_iter(pem) {
             roots.add(cert.unwrap()).unwrap();

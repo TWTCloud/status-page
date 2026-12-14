@@ -137,7 +137,7 @@ mod enabled {
     const RECORD_VALUE: &[u8] = b"status-page probe";
     // krafka's PEM setter replaces WebPKI roots. Carry the matching Mozilla
     // certificates in PEM form so the configured CA extends the same trust set.
-    const PUBLIC_ROOTS: &[u8] = include_bytes!("../../tests/fixtures/phase5/kafka_producer/webpki-roots.pem");
+    const PUBLIC_ROOTS: &[u8] = include_bytes!("kafka_producer/webpki-roots.pem");
 
     #[derive(Serialize, Deserialize)]
     struct Request {
