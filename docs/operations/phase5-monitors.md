@@ -27,8 +27,10 @@ direct transports.
 For a sparse image, pass a comma-separated feature list to the Dockerfile
 argument `PROBE_FEATURES`, or leave it empty. For a build from source use
 `cargo build --release --locked --no-default-features --features probe-redis,probe-mqtt`.
-The release candidate enables the ten optional features. The size and
-runtime gates run on amd64 and arm64.
+The standard published image enables all ten optional features. The image
+workflow verifies the compressed size and peak server RSS on amd64 and
+arm64, with 20 active monitors against synthetic peers. The featureless
+image exercises mixed server and agent builds.
 
 ## Certificate expiry
 

@@ -251,7 +251,8 @@ in place of `docker cp`.
 
 A build with no Cargo features includes the baseline probes, SMTP, RADIUS,
 SIP OPTIONS, WebSocket upgrade and per-monitor HTTP/SOCKS proxy support.
-Cargo features add the optional protocol probes. The same binary can run
+The standard published image enables all ten optional protocol probes.
+Individual Cargo features select them for custom builds. The same binary can run
 as a server or as an outbound agent. Before assigning a probe, the server
 checks the capabilities of the collector selected for it.
 

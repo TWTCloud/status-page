@@ -621,3 +621,14 @@ verification do not produce phase 5 expiry data. See
 The full-graph licence gate covers the direct licences above and the
 permissive transitive licences in `deny.toml`, including Unicode data,
 WebPKI root certificates and the Kafka compression graph.
+
+## Release build decision
+
+Use the standard image tag for the candidate with all ten optional features.
+The compressed image and peak RSS are below 40 MB and 100 MB respectively
+on both qualification architectures. Keep the sparse image available
+through the Dockerfile feature argument. The Kafka worker deadline and the
+non-root server and agent checks are part of the image job.
+
+The chrono and chrono-tz maintenance notices (RUSTSEC-2026-0543 and
+RUSTSEC-2026-0555) are tracked for a separate migration.

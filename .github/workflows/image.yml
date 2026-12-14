@@ -147,6 +147,13 @@ jobs:
               archive = root / (build + ".oci.tar")
               size = compressed_bytes(archive) if archive.exists() else "unavailable"
               print(f"| {build} | {os.environ['ARCH']} | {size} | {rss.get(build, 'unavailable')} |")
+              if build == "candidate":
+                  candidate_bytes = size
+
+          if not isinstance(candidate_bytes, int) or "candidate" not in rss:
+              raise SystemExit("The release image and its RSS sample are required")
+          if candidate_bytes >= 40_000_000 or rss["candidate"] >= 100_000_000:
+              raise SystemExit("The release image exceeded its compressed size or RSS target")
           PY
       - name: Validate the Compose example
         run: docker compose -f examples/compose.yaml config --quiet
@@ -208,6 +215,7 @@ jobs:
             VERSION=${{ steps.meta.outputs.version }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
+            PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
       - name: Export the digest
         env:
