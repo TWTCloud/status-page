@@ -365,6 +365,37 @@ mod enabled {
     }
 
     #[tokio::test]
+    #[ignore = "fixture for the read-only container qualification"]
+    async fn image_mongodb() {
+        let dir = std::path::PathBuf::from(std::env::var_os("PHASE5_IMAGE_FIXTURES").unwrap());
+        let (ca, _, accept) = certificate(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let input = spec(listener.local_addr().unwrap().port(), Some(ca));
+        let password = input.password.as_ref().unwrap().expose();
+        let temporary = dir.join("mongo.json.tmp");
+        let body = serde_json::json!({
+            "host": input.host, "port": input.port, "database": input.database,
+            "auth_database": input.auth_database, "tls": input.tls, "username": USER, "password": password
+        });
+        std::fs::write(&temporary, body.to_string()).unwrap();
+        std::fs::rename(temporary, dir.join("mongo.json")).unwrap();
+        loop {
+            let mut monitor = accept.accept(listener.accept().await.unwrap().0).await.unwrap();
+            hello(&mut monitor).await;
+            let mut operation = accept.accept(listener.accept().await.unwrap().0).await.unwrap();
+            authenticate(&mut operation, password).await;
+            let (id, opcode, request) = receive(&mut operation).await;
+            assert_eq!(request.get_i32("ping").ok(), Some(1));
+            operation.write_all(&reply(id, opcode, doc! {"ok": 1.0})).await.unwrap();
+            timeout(BUDGET, async {
+                tokio::join!(expect_close(&mut monitor, 0), expect_close(&mut operation, 0));
+            })
+            .await
+            .expect("container left a MongoDB fixture connection open");
+        }
+    }
+
+    #[tokio::test]
     async fn mongodb_connections_close_by_deadline() {
         for scenario in [Scenario::AfterAuthentication, Scenario::PartialFindReply] {
             let (result, _) = exchange(scenario).await;
