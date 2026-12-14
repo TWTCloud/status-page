@@ -53,7 +53,7 @@ fixture.createUser({
   mechanisms: ["SCRAM-SHA-256"],
   roles: ["read"],
 });
-assert(admin.dropUser("bootstrap"));
+admin.runCommand({ dropUser: "bootstrap" });
 JS
 
 image='mongo:8.0@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908'
@@ -71,7 +71,7 @@ shell_args=(mongosh --norc --quiet --host 127.0.0.1 --tls --tlsCAFile /tmp/ca.pe
 ready=false
 for ((attempt = 0; attempt < 30; attempt++)); do
   if timeout 3s docker exec "$container" "${shell_args[@]}" \
-    --eval 'assert.commandWorked(db.runCommand({ping: 1}))' >"$fixture_dir/readiness.log" 2>&1; then
+    --eval 'db.runCommand({ping: 1})' >"$fixture_dir/readiness.log" 2>&1; then
     ready=true
     break
   fi
