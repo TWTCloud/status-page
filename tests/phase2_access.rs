@@ -804,6 +804,114 @@ async fn issued_secret_is_only_returned_once() {
 }
 
 #[tokio::test]
+async fn token_form_limits_expiry_to_four_digit_civil_years() {
+    let f = Fixture::new().await;
+    let path = "/app/o/default/tokens";
+    for (date, key) in [
+        ("10000-01-01", "plain-out-of-range"),
+        ("+10000-01-01", "signed-out-of-range"),
+    ] {
+        let response = f
+            .browser(
+                1,
+                Method::POST,
+                path,
+                &[
+                    ("name", key),
+                    ("scope", "read"),
+                    ("expires_on", date),
+                    ("request_key", key),
+                ],
+                true,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{date}");
+        assert_eq!(
+            json_body(response).await["errors"],
+            json!([{"field": "expires_at", "code": "invalid"}])
+        );
+    }
+
+    let response = f
+        .browser(
+            1,
+            Method::POST,
+            path,
+            &[
+                ("name", "Final day"),
+                ("scope", "read"),
+                ("expires_on", "9999-12-31"),
+                ("request_key", "final-day"),
+            ],
+            true,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn token_api_limits_expiry_to_the_last_civil_second_in_utc() {
+    let f = Fixture::new().await;
+    let response = f
+        .session(
+            1,
+            "default",
+            Method::POST,
+            "/api/v1/tokens",
+            json!({"name": "Beyond final second", "scope": "read", "expires_at": 253_402_300_800_i64}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json_body(response).await["errors"],
+        json!([{"field": "expires_at", "code": "invalid"}])
+    );
+
+    let (id, _) = f.issue("read", json!({"expires_at": 253_402_300_799_i64})).await;
+    let listing = f
+        .session(1, "default", Method::GET, "/api/v1/tokens", Value::Null)
+        .await;
+    assert_eq!(listing.status(), StatusCode::OK);
+    let listing = json_body(listing).await;
+    assert_eq!(listing["items"][0]["id"], id);
+    assert_eq!(listing["items"][0]["expires_at"], 253_402_300_799_i64);
+}
+
+#[tokio::test]
+async fn legacy_token_expiry_still_authenticates_and_the_list_keeps_its_row() {
+    let f = Fixture::new().await;
+    let token = "fixture-legacy-expiry";
+    f.store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO api_token (org_id, hash, name, scope, expires_at, issued_by, created_at)
+                 VALUES (1, ?1, 'Legacy expiry', 'read', 8210266876799, 1, ?2)",
+                params![credential_digest(token).as_slice(), NOW],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        f.bearer(token, None, Method::GET, "/fixture/read", Value::Null)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT,
+    );
+    let listing = f.browser(1, Method::GET, "/app/o/default/tokens", &[], false).await;
+    assert_eq!(listing.status(), StatusCode::OK);
+    let listing = body_text(listing).await;
+    let row = listing
+        .split_once("Legacy expiry")
+        .unwrap()
+        .1
+        .split_once("</tr>")
+        .unwrap()
+        .0;
+    assert!(row.contains("</span>—</td>"), "{row}");
+}
+
+#[tokio::test]
 async fn query_credentials_are_refused() {
     let f = Fixture::new().await;
     let (_, admin) = f.issue("admin", json!({})).await;

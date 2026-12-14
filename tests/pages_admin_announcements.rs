@@ -705,6 +705,82 @@ async fn invalid_token_expiry_reports_the_same_field_error() {
 }
 
 #[tokio::test]
+async fn stored_max_end_times_keep_admin_calendar_announcements_and_feeds_available() {
+    let f = Fixture::new().await;
+    let rule = f
+        .create_rule("default", &[f.direct_monitor], json!({"kind": "manual"}))
+        .await;
+    let start = NOW - 60;
+    let (page, component) = (f.page, f.component);
+    let incident = f
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE maintenance SET started_at = ?1, ended_at = ?2 WHERE id = ?3",
+                params![start, i64::MAX, rule],
+            )?;
+            tx.execute(
+                "INSERT INTO maintenance_announcement
+                 (org_id, page_id, maintenance_id, occurrence, name, body_markdown, body_text, created_at, updated_at)
+                 VALUES (1, ?1, ?2, ?3, 'Long maintenance notice', 'Work continues.', 'Work continues.', ?4, ?4)",
+                params![page, rule, start.to_string(), start],
+            )?;
+            tx.execute(
+                "INSERT INTO maintenance_announcement_component (org_id, page_id, announcement_id, component_id)
+                 VALUES (1, ?1, last_insert_rowid(), ?2)",
+                params![page, component],
+            )?;
+            tx.execute(
+                "INSERT INTO incident
+                 (org_id, page_id, name, impact, status, automatic, created_at, updated_at, published_at, resolved_at)
+                 VALUES (1, ?1, 'Long incident', 'none', 'resolved', 0, ?2, ?2, ?2, ?3)",
+                params![page, start, i64::MAX],
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at)
+                 VALUES (1, ?1, 'resolved', 'Work complete.', 'Work complete.', ?2)",
+                params![id, NOW],
+            )?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+
+    let calendar = api(
+        &f.app,
+        Method::GET,
+        "default",
+        "/api/v1/maintenances/calendar",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(calendar["items"][0]["active"]["ends_at"], i64::MAX);
+    for (path, title) in [
+        ("/app/o/default/maintenances".into(), "Private calendar rule"),
+        (
+            format!("{}/history", maintenance_announcements("default", rule)),
+            "Long maintenance notice",
+        ),
+        ("/app/o/default/incidents?view=resolved".into(), "Long incident"),
+        (format!("/app/o/default/incidents/{incident}"), "Long incident"),
+    ] {
+        let body = f.get(1, &path).await.expect(StatusCode::OK).2;
+        assert!(body.contains(title), "{path}");
+    }
+
+    for file in ["atom.xml", "rss.xml"] {
+        let path = format!("/p/primary/{file}");
+        let body = send(&f.app, request(&path, None).body(Body::empty()).unwrap())
+            .await
+            .expect(StatusCode::OK)
+            .2;
+        assert!(body.contains("Long maintenance notice"), "{path}");
+        assert!(body.contains("Long incident"), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn publish_replaces_one_occurrence_and_withdraws_without_changing_the_schedule() {
     let f = Fixture::new().await;
     let targets = [f.direct_monitor, f.group];
