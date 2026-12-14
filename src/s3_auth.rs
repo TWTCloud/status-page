@@ -2,8 +2,9 @@
 
 use crate::error::{Context, Error, Result};
 use aws_lc_rs::{digest, hmac};
-use chrono::DateTime;
 use http::{header, HeaderMap, HeaderValue, Method};
+use jiff::civil::datetime;
+use jiff::SignedDuration;
 use rusty_s3::Credentials;
 use std::fmt::Write as _;
 use url::{Position, Url};
@@ -16,9 +17,10 @@ pub(crate) struct Signer<'a> {
 impl Signer<'_> {
     pub fn headers(&self, method: &Method, url: &Url, fields: &[(&str, &str)], checksum: &str) -> Result<HeaderMap> {
         let authority = &url[Position::BeforeHost..Position::AfterPort];
-        let date = DateTime::from_timestamp(crate::clock::now(), 0)
-            .ok_or(Error::Code("invalid S3 signing time"))?
-            .format("%Y%m%dT%H%M%SZ")
+        let date = datetime(1970, 1, 1, 0, 0, 0, 0)
+            .checked_add(SignedDuration::from_secs(crate::clock::now()))
+            .or_code("invalid S3 signing time")?
+            .strftime("%Y%m%dT%H%M%SZ")
             .to_string();
         let day = &date[..8];
         let mut signed = vec![
@@ -80,4 +82,27 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         write!(value, "{byte:02x}").expect("write to string");
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock;
+
+    #[test]
+    fn sigv4_uses_the_compact_utc_timestamp_in_both_headers() {
+        let credentials = Credentials::new("example-key", "example-secret");
+        let signer = Signer {
+            region: "us-east-1",
+            credentials: &credentials,
+        };
+        let url = Url::parse("https://example.org/object").unwrap();
+        let before = clock::now();
+        let headers = signer.headers(&Method::GET, &url, &[], "UNSIGNED-PAYLOAD").unwrap();
+        let after = clock::now();
+        let date = headers["x-amz-date"].to_str().unwrap();
+        assert!((before..=after).any(|time| date == clock::stamp(time).replace(['-', ':'], "")));
+        let scope = format!("Credential=example-key/{}/us-east-1/s3/aws4_request,", &date[..8]);
+        assert!(headers[header::AUTHORIZATION].to_str().unwrap().contains(&scope));
+    }
 }

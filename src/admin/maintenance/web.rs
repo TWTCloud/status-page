@@ -4,7 +4,7 @@ use super::schedule::Schedule;
 use super::{execute, parse_query, rule_id, ApiResult, IMMEDIATE_NAME};
 use crate::http::admin::status_admin::{paths, StatusFeature, StatusNavigation};
 use crate::http::admin::{
-    AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell,
+    AdminState, ApiProblem, AppShell, BrowserForm, CivilTime, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
 };
 use askama::Template;
@@ -13,8 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::{Datelike, NaiveDate};
-use chrono_tz::Tz;
+use jiff::civil::Date;
 use serde::Deserialize;
 
 const LIST: &str = "/app/o/{slug}/maintenances";
@@ -45,7 +44,7 @@ struct Workspace<'a> {
     base: String,
     org_path: String,
     locale: Locale,
-    zone: Tz,
+    zone: Zone,
     can_edit: bool,
 }
 
@@ -63,7 +62,7 @@ impl<'a> Workspace<'a> {
             base: format!("{org_path}/maintenances"),
             org_path,
             locale: session.locale,
-            zone: session.time_zone.parse().unwrap_or(chrono_tz::UTC),
+            zone: session.time_zone.parse().unwrap_or(Zone::UTC),
             can_edit: actor.allows(Permission::ManageMaintenance),
         })
     }
@@ -364,19 +363,20 @@ fn choices(targets: &[Target], selected: &[i64]) -> Vec<TargetOption> {
         .collect()
 }
 
-fn label_date(locale: Locale, first: NaiveDate, last: NaiveDate) -> String {
-    let month = |date: NaiveDate| locale.text(MONTHS[date.month0() as usize]);
-    if first.year() == last.year() && first.month() == last.month() {
+fn label_date(locale: Locale, first: Date, last: CivilTime) -> String {
+    let month = |date: Date| locale.text(MONTHS[(date.month() - 1) as usize]);
+    let last_date = last.datetime.date();
+    if i32::from(first.year()) == last.year && first.month() == last_date.month() {
         return match locale {
-            Locale::Fr => format!("{}–{} {} {}", first.day(), last.day(), month(first), first.year()),
-            Locale::En => format!("{} {}–{}, {}", month(first), first.day(), last.day(), first.year()),
+            Locale::Fr => format!("{}–{} {} {}", first.day(), last_date.day(), month(first), first.year()),
+            Locale::En => format!("{} {}–{}, {}", month(first), first.day(), last_date.day(), first.year()),
         };
     }
-    let full = |date: NaiveDate| match locale {
-        Locale::Fr => format!("{} {} {}", date.day(), month(date), date.year()),
-        Locale::En => format!("{} {}, {}", month(date), date.day(), date.year()),
+    let full = |date: Date, year| match locale {
+        Locale::Fr => format!("{} {} {year}", date.day(), month(date)),
+        Locale::En => format!("{} {}, {year}", month(date), date.day()),
     };
-    format!("{} – {}", full(first), full(last))
+    format!("{} – {}", full(first, i32::from(first.year())), full(last_date, last.year))
 }
 
 impl RuleView {
@@ -435,7 +435,7 @@ impl RuleView {
 
 fn week_view(ws: &Workspace<'_>, calendar: Calendar, targets: &[Target], limit: Option<u32>) -> WeekView {
     let (previous, following) = calendar::adjacent(calendar.week);
-    let link = |date: NaiveDate, cursor: Option<&str>| {
+    let link = |date: Date, cursor: Option<&str>| {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query.append_pair("week", &date.to_string());
         if let Some(cursor) = cursor {
@@ -472,7 +472,7 @@ fn week_view(ws: &Workspace<'_>, calendar: Calendar, targets: &[Target], limit: 
             .zip(SHORT_DAYS)
             .map(|(day, weekday)| DayView {
                 weekday,
-                date: day.date.day(),
+                date: day.date.datetime.day() as u32,
                 active: day.active,
                 scheduled: day.scheduled,
             })

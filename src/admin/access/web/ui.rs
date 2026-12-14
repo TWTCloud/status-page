@@ -5,8 +5,9 @@ use crate::crypto::Secret;
 use crate::error::invalid;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
-    embedded_asset, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm, IdempotencyRequest, Locale,
-    MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest, Shell, REGISTERED_FEATURES,
+    embedded_asset, expiry_midnight, time_zone_names, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm,
+    IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest, Shell, Zone,
+    ZoneName, REGISTERED_FEATURES,
 };
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, OriginalUri, State};
@@ -14,8 +15,6 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::NaiveDate;
-use chrono_tz::Tz;
 use serde::Deserialize;
 
 const CHOOSER: &str = "/app/organisations";
@@ -105,8 +104,8 @@ impl Context {
         let zone = self
             .actor
             .session()
-            .and_then(|identity| identity.time_zone.parse::<Tz>().ok())
-            .unwrap_or(chrono_tz::UTC);
+            .and_then(|identity| identity.time_zone.parse::<Zone>().ok())
+            .unwrap_or(Zone::UTC);
         self.locale().format_datetime(at, zone).unwrap_or_else(|| "—".into())
     }
 
@@ -581,7 +580,7 @@ struct Settings<'a> {
     root: &'a str,
     settings: &'a organisations::Settings,
     channels: &'a [(i64, String)],
-    zones: &'a [Tz],
+    zones: &'a [ZoneName],
     owner: bool,
     fresh: bool,
     reauth: Option<&'a str>,
@@ -599,7 +598,7 @@ async fn settings(State(state): State<AdminState>, request: OrgRequest) -> Comma
             root,
             settings: &settings,
             channels: &channels,
-            zones: &chrono_tz::TZ_VARIANTS,
+            zones: time_zone_names(),
             owner: actor.allows(Permission::DeleteOrganisation),
             fresh: actor.require_recent_reauthentication(state.now()).is_ok(),
             reauth: context.identity_routes().then_some(REAUTH),
@@ -773,11 +772,7 @@ async fn issue(
     let expires_at = if form.expires_on.is_empty() {
         None
     } else {
-        let end = NaiveDate::parse_from_str(&form.expires_on, "%Y-%m-%d")
-            .ok()
-            .and_then(|day| day.succ_opt())
-            .ok_or_else(|| invalid("expires_at"))?;
-        Some(end.and_hms_opt(0, 0, 0).expect("midnight").and_utc().timestamp())
+        Some(expiry_midnight(&form.expires_on).ok_or_else(|| invalid("expires_at"))?)
     };
     let monitor_id = if form.monitor_id.is_empty() {
         None

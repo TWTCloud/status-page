@@ -2,7 +2,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde_json::{json, Value};
 use status_page::crypto::Key;
 use status_page::http::admin::contract::{
@@ -100,7 +100,7 @@ fn session(id: i64) -> String {
 }
 
 fn stamp(value: &str) -> i64 {
-    DateTime::parse_from_rfc3339(value).unwrap().timestamp()
+    value.parse::<Timestamp>().unwrap().as_second()
 }
 
 struct Fixture {
@@ -307,18 +307,18 @@ async fn maintenance_follows_the_organisation_zone() {
 
 #[tokio::test]
 async fn recurrence_handles_clock_changes() {
-    let fixture = Fixture::new("2026-03-28T00:00:00Z").await;
+    let fixture = Fixture::new("2025-03-29T00:00:00Z").await;
     fixture.timezone("Europe/Paris").await;
     for schedule in [
         json!({"kind": "weekdays", "days": [7], "time": "02:30", "duration_minutes": 15}),
-        json!({"kind": "monthdays", "days": [25, 29], "time": "02:30", "duration_minutes": 15}),
+        json!({"kind": "monthdays", "days": [26, 30], "time": "02:30", "duration_minutes": 15}),
         json!({"kind": "cron", "expression": "30 2 * * 7", "duration_minutes": 15}),
     ] {
         let id = fixture.create(3, schedule).await;
-        assert!(!fixture.covered(3, "2026-03-29T00:30:00Z").await);
-        assert!(!fixture.covered(3, "2026-03-29T01:30:00Z").await);
-        assert!(fixture.covered(3, "2026-10-25T00:30:00Z").await);
-        assert!(!fixture.covered(3, "2026-10-25T01:30:00Z").await);
+        assert!(!fixture.covered(3, "2025-03-30T00:30:00Z").await);
+        assert!(!fixture.covered(3, "2025-03-30T01:30:00Z").await);
+        assert!(fixture.covered(3, "2025-10-26T00:30:00Z").await);
+        assert!(!fixture.covered(3, "2025-10-26T01:30:00Z").await);
         assert_eq!(
             fixture
                 .api(Some(1), Method::DELETE, &format!("{API}/{id}"), None, None)
@@ -330,20 +330,217 @@ async fn recurrence_handles_clock_changes() {
     fixture
         .create(
             4,
-            json!({"kind": "single", "starts": "2026-03-29T02:30", "duration_minutes": 15}),
+            json!({"kind": "single", "starts": "2025-03-30T02:30", "duration_minutes": 15}),
         )
         .await;
-    assert!(!fixture.covered(4, "2026-03-29T01:30:00Z").await);
+    assert!(!fixture.covered(4, "2025-03-30T01:30:00Z").await);
 
     fixture
         .create(
             3,
-            json!({"kind": "interval", "starts": "2026-03-28T08:00", "every_days": 1, "duration_minutes": 5}),
+            json!({"kind": "interval", "starts": "2025-03-29T08:00", "every_days": 1, "duration_minutes": 5}),
         )
         .await;
-    assert!(!fixture.covered(3, "2026-03-27T07:00:00Z").await);
-    assert!(fixture.covered(3, "2026-03-29T07:00:00Z").await);
-    assert!(!fixture.covered(3, "2026-03-29T06:00:00Z").await);
+    assert!(!fixture.covered(3, "2025-03-28T07:00:00Z").await);
+    assert!(fixture.covered(3, "2025-03-30T07:00:00Z").await);
+    assert!(!fixture.covered(3, "2025-03-30T06:00:00Z").await);
+}
+
+#[tokio::test]
+async fn southern_recurrence_skips_the_gap_and_uses_the_first_fold_instant() {
+    let fixture = Fixture::new("2025-04-05T00:00:00Z").await;
+    fixture.timezone("Australia/Sydney").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "weekdays", "days": [7], "time": "02:30", "duration_minutes": 15}),
+        )
+        .await;
+    assert!(fixture.covered(3, "2025-04-05T15:30:00Z").await);
+    assert!(!fixture.covered(3, "2025-04-05T16:30:00Z").await);
+    assert!(!fixture.covered(3, "2025-10-04T15:30:00Z").await);
+    assert!(!fixture.covered(3, "2025-10-04T16:30:00Z").await);
+    assert!(fixture.covered(3, "2025-10-11T15:30:00Z").await);
+}
+
+#[tokio::test]
+async fn calendar_midnight_gap_starts_the_cell_at_the_transition() {
+    let fixture = Fixture::new("2025-09-05T00:00:00Z").await;
+    fixture.timezone("America/Santiago").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "single", "starts": "2025-09-06T23:30", "duration_minutes": 30}),
+        )
+        .await;
+    // Sunday starts at 01:00 local (04:00 UTC). Saturday's window ends there.
+    let calendar = format!("{API}/calendar?week=2025-09-07");
+    let (status, before) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        before["days"][5],
+        json!({"date": "2025-09-06", "active": false, "scheduled": true})
+    );
+    assert_eq!(
+        before["days"][6],
+        json!({"date": "2025-09-07", "active": false, "scheduled": false})
+    );
+    fixture
+        .create(
+            4,
+            json!({"kind": "single", "starts": "2025-09-07T01:00", "duration_minutes": 1}),
+        )
+        .await;
+    let (status, after) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        after["days"][6],
+        json!({"date": "2025-09-07", "active": false, "scheduled": true})
+    );
+    assert_eq!(
+        after["items"][0]["scheduled"]["starts_at"],
+        stamp("2025-09-07T04:00:00Z")
+    );
+}
+
+#[tokio::test]
+async fn calendar_handles_month_end_leap_day_and_an_iso_week_across_years() {
+    let fixture = Fixture::new("2024-12-29T00:00:00Z").await;
+    fixture.timezone("Europe/Paris").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "monthdays", "days": [29, 31], "time": "09:00", "duration_minutes": 15}),
+        )
+        .await;
+    assert!(fixture.covered(3, "2024-01-31T08:00:00Z").await);
+    assert!(!fixture.covered(3, "2023-02-28T08:00:00Z").await);
+    assert!(fixture.covered(3, "2024-02-29T08:00:00Z").await);
+    assert!(!fixture.covered(3, "2024-03-01T08:00:00Z").await);
+    let (status, body) = fixture
+        .api(
+            Some(1),
+            Method::GET,
+            &format!("{API}/calendar?week=2025-01-03"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["week"], "2024-12-30");
+    assert_eq!(
+        body["days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|day| day["date"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "2024-12-30",
+            "2024-12-31",
+            "2025-01-01",
+            "2025-01-02",
+            "2025-01-03",
+            "2025-01-04",
+            "2025-01-05"
+        ]
+    );
+    assert_eq!(body["days"][1]["scheduled"], true);
+    assert_eq!(body["days"][2]["scheduled"], false);
+}
+
+#[tokio::test]
+async fn malformed_civil_inputs_keep_the_same_validation_codes() {
+    let fixture = Fixture::new("2026-07-06T09:00:00Z").await;
+    for (schedule, code) in [
+        (
+            json!({"kind": "single", "starts": "2027-02-29T12:00", "duration_minutes": 15}),
+            "invalid_start",
+        ),
+        (
+            json!({"kind": "single", "starts": "2028-02-29T12", "duration_minutes": 15}),
+            "invalid_start",
+        ),
+        (
+            json!({"kind": "single", "starts": "2028-02-29T24:00", "duration_minutes": 15}),
+            "invalid_start",
+        ),
+        (
+            json!({"kind": "weekdays", "days": [7], "time": "24:00", "duration_minutes": 15}),
+            "invalid_time",
+        ),
+        (
+            json!({"kind": "weekdays", "days": [7], "time": "12", "duration_minutes": 15}),
+            "invalid_time",
+        ),
+    ] {
+        let (status, body) = fixture
+            .api(Some(1), Method::POST, API, Some(draft(3, schedule)), None)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], code);
+    }
+    for date in ["2027-02-29", "2028-02", "2028-2-29", "2028-02-29T24:00"] {
+        let (status, body) = fixture
+            .api(Some(1), Method::GET, &format!("{API}/calendar?week={date}"), None, None)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "invalid_week");
+    }
+}
+
+#[tokio::test]
+async fn maintenance_reflects_iana_2026f_rule_changes() {
+    let fixture = Fixture::new("1966-06-30T00:00:00Z").await;
+    for (zone, local, old_utc, new_utc) in [
+        // IANA 2026f retains Cuba's summer offset past November 1, 2026.
+        (
+            "America/Havana",
+            "2026-11-02T09:00",
+            "2026-11-02T14:00:00Z",
+            "2026-11-02T13:00:00Z",
+        ),
+        // The IANA 2026d US rules included in 2026f replace these links to
+        // city zones. The previous database applied local DST in July 1966.
+        (
+            "CST6CDT",
+            "1966-07-01T09:00",
+            "1966-07-01T14:00:00Z",
+            "1966-07-01T15:00:00Z",
+        ),
+        (
+            "EST5EDT",
+            "1966-07-01T09:00",
+            "1966-07-01T13:00:00Z",
+            "1966-07-01T14:00:00Z",
+        ),
+        (
+            "MST7MDT",
+            "1966-07-01T09:00",
+            "1966-07-01T15:00:00Z",
+            "1966-07-01T16:00:00Z",
+        ),
+        (
+            "PST8PDT",
+            "1966-07-01T09:00",
+            "1966-07-01T16:00:00Z",
+            "1966-07-01T17:00:00Z",
+        ),
+    ] {
+        fixture.timezone(zone).await;
+        let id = fixture
+            .create(3, json!({"kind": "single", "starts": local, "duration_minutes": 15}))
+            .await;
+        assert!(fixture.covered(3, new_utc).await, "{zone} {new_utc}");
+        assert!(!fixture.covered(3, old_utc).await, "{zone} {old_utc}");
+        assert_eq!(
+            fixture
+                .api(Some(1), Method::DELETE, &format!("{API}/{id}"), None, None)
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+    }
 }
 
 #[tokio::test]

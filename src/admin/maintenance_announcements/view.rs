@@ -3,13 +3,11 @@ use super::{paths, AdminState, ApiProblem, Result, StatusActor};
 use crate::http::admin::access::random_secret;
 use crate::http::admin::maintenance::announcement_rule;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
-use crate::http::admin::{AppShell, Locale, NavigationLink, PageSize, Permission, Shell, REGISTERED_FEATURES};
+use crate::http::admin::{minute_offset, Zone, AppShell, Locale, NavigationLink, PageSize, Permission, Shell, REGISTERED_FEATURES};
 use crate::store::incidents::{preview_text, AdminPagination, AnnouncementFilter};
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use chrono::DateTime;
-use chrono_tz::Tz;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -123,17 +121,32 @@ struct Occurrence {
     label: String,
 }
 
-fn window_label(locale: Locale, zone: Tz, start: i64, end: Option<i64>) -> Option<String> {
+fn window_label(locale: Locale, zone: Zone, start: i64, end: Option<i64>) -> Option<String> {
     let start_label = locale.format_datetime(start, zone)?;
     let Some(end) = end else { return Some(start_label) };
-    let start = DateTime::from_timestamp(start, 0)?.with_timezone(&zone);
-    let end_local = DateTime::from_timestamp(end, 0)?.with_timezone(&zone);
-    let end_label = if start.date_naive() == end_local.date_naive() {
-        end_local.format("%H:%M %:z").to_string()
+    let (start, _) = zone.local_at(start)?;
+    let (end_local, offset) = zone.local_at(end)?;
+    let end_label = if start.year == end_local.year && start.datetime.date() == end_local.datetime.date() {
+        format!("{} {}", end_local.datetime.strftime("%H:%M"), minute_offset(offset))
     } else {
         locale.format_datetime(end, zone)?
     };
     Some(format!("{start_label} – {end_label}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn announcement_offsets_round_historical_seconds_to_the_nearest_minute() {
+        let zone = "America/Chicago".parse().unwrap();
+        let start = -2_838_888_000; // 1880-01-15 12:00 UTC, Chicago local mean time.
+        assert_eq!(
+            window_label(Locale::En, zone, start, Some(start + 50 * 60)).as_deref(),
+            Some("Jan 15, 1880, 06:09 -05:51 – 06:59 -05:51")
+        );
+    }
 }
 
 fn html(status: StatusCode, template: impl Template) -> Result<Response> {

@@ -163,7 +163,7 @@ impl Identity {
     }
 
     async fn preferences(&self, digest: Digest, locale: Locale, time_zone: String, now: i64) -> Result<Decision<()>> {
-        let zone = time_zone.parse::<chrono_tz::Tz>().map_err(|_| invalid("time_zone"))?;
+        let zone = time_zone.parse::<crate::http::admin::Zone>().map_err(|_| invalid("time_zone"))?;
         self.store.write(move |tx| {
             let Some(session) = repository::active_session(tx, digest, now)? else {
                 return Ok(Err(Denied::Invalid));

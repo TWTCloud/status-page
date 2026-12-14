@@ -1,6 +1,6 @@
 //! A five-field cron expression over civil minutes.
 
-use chrono::{Datelike, NaiveDate, NaiveTime};
+use jiff::civil::{Date, Time};
 
 pub(super) struct Cron {
     minute: Field,
@@ -41,22 +41,22 @@ impl Cron {
         })
     }
 
-    pub fn times(&self, date: NaiveDate) -> impl Iterator<Item = NaiveTime> + '_ {
-        let monthday = self.monthday.contains(date.day());
-        let weekday = self.weekday.contains(date.weekday().num_days_from_sunday());
+    pub fn times(&self, date: Date) -> impl Iterator<Item = Time> + '_ {
+        let monthday = self.monthday.contains(date.day() as u32);
+        let weekday = self.weekday.contains(date.weekday().to_sunday_zero_offset() as u32);
         // When both day fields are restricted, standard cron matches either one.
         let day = if self.monthday.wildcard || self.weekday.wildcard {
             monthday && weekday
         } else {
             monthday || weekday
         };
-        let hours = if day && self.month.contains(date.month()) {
+        let hours = if day && self.month.contains(date.month() as u32) {
             self.hour.bits
         } else {
             0
         };
         values(hours).flat_map(|hour| {
-            values(self.minute.bits).filter_map(move |minute| NaiveTime::from_hms_opt(hour, minute, 0))
+            values(self.minute.bits).filter_map(move |minute| Time::new(hour as i8, minute as i8, 0, 0).ok())
         })
     }
 }

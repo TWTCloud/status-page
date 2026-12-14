@@ -1,11 +1,12 @@
 use super::repo::{self, Maintenance};
 use super::schedule::{day_start, monday, Window};
 use super::{ApiResult, Pagination};
+use crate::clock::DAY;
 use crate::error::{Error, Result};
-use crate::http::admin::{AdminState, ApiProblem};
+use crate::http::admin::{AdminState, ApiProblem, CivilTime, Zone};
 use crate::store::OrgScope;
-use chrono::{DateTime, Days, NaiveDate};
-use chrono_tz::Tz;
+use jiff::civil::Date;
+use jiff::ToSpan;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +22,7 @@ pub(super) struct CalendarQuery {
 #[derive(Serialize)]
 pub(super) struct Calendar {
     #[serde(serialize_with = "serialize_date")]
-    pub week: NaiveDate,
+    pub week: Date,
     pub time_zone: &'static str,
     pub days: Vec<Day>,
     pub items: Vec<Entry>,
@@ -30,14 +31,18 @@ pub(super) struct Calendar {
 
 #[derive(Serialize)]
 pub(super) struct Day {
-    #[serde(serialize_with = "serialize_date")]
-    pub date: NaiveDate,
+    #[serde(serialize_with = "serialize_day")]
+    pub date: CivilTime,
     pub active: bool,
     pub scheduled: bool,
 }
 
-fn serialize_date<S: serde::Serializer>(date: &NaiveDate, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+fn serialize_date<S: serde::Serializer>(date: &Date, serializer: S) -> std::result::Result<S::Ok, S::Error> {
     serializer.collect_str(date)
+}
+
+fn serialize_day<S: serde::Serializer>(day: &CivilTime, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&day.iso_date())
 }
 
 #[derive(Serialize)]
@@ -84,16 +89,13 @@ fn in_snapshot(
     now: i64,
 ) -> ApiResult<Calendar> {
     let zone = repo::zone(conn, scope)?;
-    let today = DateTime::from_timestamp(now, 0)
-        .ok_or_else(ApiProblem::internal)?
-        .with_timezone(&zone)
-        .date_naive();
+    let (today, _) = zone.local_at(now).ok_or_else(ApiProblem::internal)?;
     let selected = match query.week {
-        Some(week) => NaiveDate::parse_from_str(&week, "%Y-%m-%d")
+        Some(week) => Date::strptime("%Y-%m-%d", &week)
             .ok()
             .filter(|date| date.to_string() == week && supported(*date))
             .ok_or_else(|| ApiProblem::bad_request("invalid_week"))?,
-        None => today,
+        None => today.datetime.date(),
     };
     let week = monday(selected).ok_or_else(|| ApiProblem::bad_request("invalid_week"))?;
     let bytes = week.to_string();
@@ -108,12 +110,13 @@ fn in_snapshot(
     Ok(projection)
 }
 
-fn supported(date: NaiveDate) -> bool {
-    (1..=9999).contains(&chrono::Datelike::year(&date))
+fn supported(date: Date) -> bool {
+    (1..=9999).contains(&date.year())
 }
 
-fn project(rules: Vec<Maintenance>, week: NaiveDate, zone: Tz, now: i64) -> Result<Calendar> {
-    let dates: Vec<_> = week.iter_days().take(8).collect();
+fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<Calendar> {
+    let first = CivilTime::from(week.at(0, 0, 0, 0)).seconds();
+    let dates: Vec<_> = (0..8).map(|day| CivilTime::from_seconds(first + day * DAY)).collect();
     let times = dates
         .iter()
         .map(|&date| day_start(zone, date))
@@ -162,16 +165,16 @@ fn project(rules: Vec<Maintenance>, week: NaiveDate, zone: Tz, now: i64) -> Resu
     })
 }
 
-pub(super) fn adjacent(week: NaiveDate) -> (Option<NaiveDate>, Option<NaiveDate>) {
+pub(super) fn adjacent(week: Date) -> (Option<Date>, Option<Date>) {
     (
-        week.checked_sub_days(Days::new(7)).filter(|&date| supported(date)),
-        week.checked_add_days(Days::new(7)).filter(|&date| supported(date)),
+        week.checked_sub(7.days()).ok().filter(|&date| supported(date)),
+        week.checked_add(7.days()).ok().filter(|&date| supported(date)),
     )
 }
 
 pub(crate) struct AnnouncementCalendar {
     pub name: String,
-    pub zone: Tz,
+    pub zone: Zone,
     pub selected: Option<Window>,
     pub upcoming: Vec<Window>,
     pub more: bool,

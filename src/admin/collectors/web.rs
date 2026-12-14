@@ -5,8 +5,8 @@ use crate::engine::Status;
 use crate::error::invalid;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
-    embedded_asset, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission,
-    SessionRequest, Shell, REGISTERED_FEATURES,
+    embedded_asset, expiry_midnight, time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink,
+    OrgRequest, Permission, SessionRequest, Shell, Zone, REGISTERED_FEATURES,
 };
 use crate::store::collectors::{CollectorEvent, CollectorEventKind};
 use askama::Template;
@@ -15,8 +15,6 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use chrono::{DateTime, NaiveDate, Utc};
-use chrono_tz::Tz;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -61,7 +59,7 @@ struct Page {
     caller: Caller,
     csrf: Secret,
     locale: Locale,
-    zone: Tz,
+    zone: Zone,
     base: String,
     status_navigation: StatusNavigation,
 }
@@ -69,7 +67,7 @@ struct Page {
 impl Page {
     async fn new(state: &AdminState, caller: Caller) -> Result<Self, ApiProblem> {
         let identity = caller.identity()?;
-        let (locale, zone) = (identity.locale, identity.time_zone.parse().unwrap_or(chrono_tz::UTC));
+        let (locale, zone) = (identity.locale, identity.time_zone.parse().unwrap_or(Zone::UTC));
         let base = caller
             .organisation()
             .map_or_else(|| PLATFORM_WEB.into(), |org| format!("/app/o/{}/collectors", org.slug));
@@ -105,7 +103,7 @@ impl Page {
         let timestamp = time?;
         Some(Time {
             label: self.locale.format_datetime(timestamp, self.zone)?,
-            iso: DateTime::<Utc>::from_timestamp(timestamp, 0)?.to_rfc3339(),
+            iso: time_iso(timestamp)?,
         })
     }
 
@@ -459,12 +457,7 @@ impl Form {
         if self.expires_on.is_empty() {
             return Ok(None);
         }
-        let next = NaiveDate::parse_from_str(&self.expires_on, "%Y-%m-%d")
-            .ok()
-            .and_then(|d| d.succ_opt())
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
-            .ok_or_else(|| invalid("expires_at"))?;
-        Ok(Some(next.and_utc().timestamp()))
+        Ok(Some(expiry_midnight(&self.expires_on).ok_or_else(|| invalid("expires_at"))?))
     }
 }
 

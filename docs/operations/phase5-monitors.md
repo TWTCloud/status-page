@@ -35,6 +35,15 @@ workflow verifies the compressed size and peak server RSS on amd64 and
 arm64, with 20 active monitors against synthetic peers. The featureless
 image exercises mixed server and agent builds.
 
+## Time zone data
+
+The server and collector agent use the IANA data embedded by `jiff-tzdb`
+through the bundled database, independently of the host's zoneinfo tree and
+`TZDIR`. To refresh the data, update `jiff-tzdb` in the lockfile with
+`cargo update -p jiff-tzdb` and rebuild both modes from the new lockfile.
+Review changes to the form catalogue and the UTC start times of scheduled
+maintenance before rolling out the rebuilt binary.
+
 ## Certificate expiry
 
 | Phase 5 probe | Records a verified target leaf |

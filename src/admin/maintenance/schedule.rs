@@ -1,12 +1,13 @@
 use super::cron::Cron;
-use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
-use chrono_tz::Tz;
+use crate::clock::{self, DAY};
+use crate::http::admin::{civil_pair, parse_civil_date, valid_timestamp, CivilTime, Zone};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::ToSpan;
 use serde::{Deserialize, Serialize};
 
-const DAY: i64 = 86_400;
 pub(super) const MAX_DURATION: u32 = 7 * 24 * 60;
 pub(super) const MAX_NOW_DURATION: u32 = 24 * 60;
-pub(super) const LOCAL_STAMP: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Calendar inputs are civil values in the organisation's zone. Resolved
 /// occurrences and manual transitions use UTC Unix seconds.
@@ -61,7 +62,7 @@ impl Schedule {
         }
     }
 
-    pub fn compile(&self, zone: Tz, started_at: Option<i64>, ended_at: Option<i64>) -> Result<Timing, &'static str> {
+    pub fn compile(&self, zone: Zone, started_at: Option<i64>, ended_at: Option<i64>) -> Result<Timing, &'static str> {
         let (starts, duration) = match self {
             Self::Manual => {
                 return Ok(Timing {
@@ -76,7 +77,7 @@ impl Schedule {
             } => {
                 let local = local_datetime(starts).ok_or("invalid_start")?;
                 (
-                    Starts::Single(started_at.or_else(|| resolve(zone, local))),
+                    Starts::Single(started_at.or_else(|| resolve(&zone.for_year(local.year), local))),
                     *duration_minutes,
                 )
             }
@@ -90,7 +91,7 @@ impl Schedule {
                     return Err("invalid_interval");
                 }
                 (
-                    Starts::Interval(resolve(zone, local), i64::from(*every_days) * DAY),
+                    Starts::Interval(resolve(&zone.for_year(local.year), local), i64::from(*every_days) * DAY),
                     *duration_minutes,
                 )
             }
@@ -129,18 +130,20 @@ impl Schedule {
     }
 }
 
-fn local_datetime(value: &str) -> Option<NaiveDateTime> {
-    let local = NaiveDateTime::parse_from_str(value, LOCAL_STAMP)
-        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))
-        .ok()?;
-    ((1..=9999).contains(&local.year()) && local.nanosecond() == 0).then_some(local)
+fn local_datetime(value: &str) -> Option<CivilTime> {
+    let (date, time) = value.split_once('T')?;
+    let date = parse_civil_date(date)?;
+    if !(1..=9999).contains(&date.year) {
+        return None;
+    }
+    Some(DateTime::from_parts(date.datetime.date(), local_time(time)?).into())
 }
 
-fn local_time(value: &str) -> Option<NaiveTime> {
-    let time = NaiveTime::parse_from_str(value, "%H:%M:%S")
-        .or_else(|_| NaiveTime::parse_from_str(value, "%H:%M"))
-        .ok()?;
-    (time.nanosecond() == 0).then_some(time)
+fn local_time(value: &str) -> Option<Time> {
+    let (hour, rest) = value.split_once(':')?;
+    let (minute, second) = rest.split_once(':').unwrap_or((rest, "0"));
+    // Time::new rejects second 60. Jiff's text parser would constrain it to 59.
+    Time::new(civil_pair(hour)?, civil_pair(minute)?, civil_pair(second)?, 0).ok()
 }
 
 fn day_mask(days: &[u8], max: u8) -> Result<u32, &'static str> {
@@ -154,21 +157,27 @@ fn day_mask(days: &[u8], max: u8) -> Result<u32, &'static str> {
     Ok(mask)
 }
 
-fn resolve(zone: Tz, local: NaiveDateTime) -> Option<i64> {
-    zone.from_local_datetime(&local).earliest().map(|time| time.timestamp())
+fn resolve(zone: &TimeZone, local: CivilTime) -> Option<i64> {
+    // Rules skip nonexistent civil times and use the earlier instant in a fold.
+    let offset = match zone.to_ambiguous_timestamp(local.datetime).offset() {
+        AmbiguousOffset::Gap { .. } => return None,
+        AmbiguousOffset::Fold { before, .. } => before,
+        AmbiguousOffset::Unambiguous { offset } => offset,
+    };
+    Some(local.seconds() - i64::from(offset.seconds()))
 }
 
 enum Starts {
     Manual(Option<i64>, Option<i64>),
     Single(Option<i64>),
     Interval(Option<i64>, i64),
-    Weekdays(u32, NaiveTime),
-    Monthdays(u32, NaiveTime),
+    Weekdays(u32, Time),
+    Monthdays(u32, Time),
     Cron(Cron),
 }
 
 pub(super) struct Timing {
-    zone: Tz,
+    zone: Zone,
     starts: Starts,
     duration: i64,
 }
@@ -228,7 +237,7 @@ impl Timing {
                 range.contains(&start).then_some(start)
             }
             Starts::Weekdays(days, time) => first_local(self.zone, from, to, |date| {
-                (days & (1 << date.weekday().number_from_monday()) != 0).then_some(*time)
+                (days & (1 << date.weekday().to_monday_one_offset()) != 0).then_some(*time)
             }),
             Starts::Monthdays(days, time) => first_local(self.zone, from, to, |date| {
                 (days & (1 << date.day()) != 0).then_some(*time)
@@ -238,19 +247,28 @@ impl Timing {
     }
 }
 
-fn first_local<I>(zone: Tz, from: i64, to: i64, times: impl Fn(NaiveDate) -> I) -> Option<i64>
+fn first_local<I>(zone: Zone, from: i64, to: i64, times: impl Fn(Date) -> I) -> Option<i64>
 where
-    I: IntoIterator<Item = NaiveTime>,
+    I: IntoIterator<Item = Time>,
 {
     // All IANA UTC offsets are shorter than a day in either direction.
     // Include the adjacent civil dates even across date-line transitions.
-    let earliest = DateTime::from_timestamp(from.checked_sub(DAY)?, 0)?.date_naive();
-    let latest = DateTime::from_timestamp(to.checked_add(DAY - 1)?, 0)?.date_naive();
+    let earliest = from.checked_sub(DAY)?;
+    let latest = to.checked_add(DAY - 1)?;
+    if !valid_timestamp(earliest) || !valid_timestamp(latest) {
+        return None;
+    }
     let range = from..to;
-    for day in earliest.iter_days().take_while(|day| *day <= latest) {
-        if let Some(start) = times(day)
+    for day in (clock::day_start(earliest)..=clock::day_start(latest)).step_by(DAY as usize) {
+        let day = CivilTime::from_seconds(day);
+        let date = day.datetime.date();
+        let zone = zone.for_year(day.year);
+        if let Some(start) = times(date)
             .into_iter()
-            .filter_map(|time| resolve(zone, day.and_time(time)))
+            .filter_map(|time| resolve(&zone, CivilTime {
+                datetime: DateTime::from_parts(date, time),
+                year: day.year,
+            }))
             .find(|start| range.contains(start))
         {
             return Some(start);
@@ -259,17 +277,21 @@ where
     None
 }
 
-pub(super) fn day_start(zone: Tz, day: NaiveDate) -> Option<i64> {
-    let midnight = day.and_hms_opt(0, 0, 0)?;
+pub(super) fn day_start(zone: Zone, midnight: CivilTime) -> Option<i64> {
+    let zone = zone.for_year(midnight.year);
     // A calendar cell starts at the first valid instant of the date even if
-    // midnight falls in a gap. Rules at nonexistent times still get skipped.
-    resolve(zone, midnight).or_else(|| {
-        chrono_tz::GapInfo::new(&midnight, &zone)?
-            .end
-            .map(|time| time.timestamp())
-    })
+    // midnight falls inside a gap. The next transition gives the gap's end.
+    let ambiguous = zone.to_ambiguous_timestamp(midnight.datetime);
+    if let AmbiguousOffset::Gap { after, .. } = ambiguous.offset() {
+        let before_gap = ambiguous.earlier().ok()?;
+        return zone
+            .following(before_gap)
+            .find(|transition| transition.offset() == after)
+            .map(|transition| transition.timestamp().as_second());
+    }
+    resolve(&zone, midnight)
 }
 
-pub(super) fn monday(date: NaiveDate) -> Option<NaiveDate> {
-    date.checked_sub_days(Days::new(u64::from(date.weekday().num_days_from_monday())))
+pub(super) fn monday(date: Date) -> Option<Date> {
+    date.checked_sub(i64::from(date.weekday().to_monday_zero_offset()).days()).ok()
 }

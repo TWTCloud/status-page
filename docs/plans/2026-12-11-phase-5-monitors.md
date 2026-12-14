@@ -643,5 +643,5 @@ monitors against synthetic peers.
 Both architectures exercised the private agent, including Kafka worker
 reaping and MongoDB's Unix relay with a read-only root filesystem.
 
-The chrono and chrono-tz maintenance notices (RUSTSEC-2026-0543 and
-RUSTSEC-2026-0555) are tracked for a separate migration.
+The jiff migration removed chrono and chrono-tz and retired the exceptions
+for their maintenance notices (RUSTSEC-2026-0543 and RUSTSEC-2026-0555).

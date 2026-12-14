@@ -185,9 +185,10 @@ async fn serve(State(fixture): State<Arc<Fixture>>, uri: Uri, headers: HeaderMap
         "/incidents.json" => fixture.archive(&uri),
         "/snapshot/manifest.json" => match fixture.frozen_at {
             Some(at) => {
-                let generated = chrono::DateTime::parse_from_rfc3339(at).unwrap();
-                let expires_at =
-                    (generated + chrono::TimeDelta::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                let generated = at.parse::<jiff::Timestamp>().unwrap();
+                let expires_at = (generated + jiff::SignedDuration::from_hours(24))
+                    .strftime("%Y-%m-%dT%H:%M:%SZ")
+                    .to_string();
                 Json(json!({
                     "generation": "00000000-0000-4000-8000-000000000001",
                     "generated_at": at,
