@@ -545,6 +545,22 @@ fn entries(feed: &Element) -> Vec<(&str, &str, &str)> {
 }
 
 #[tokio::test]
+async fn feed_timestamps_keep_their_exact_wire_formats() {
+    let port = Fixture::projection();
+    let app = application(&port);
+    let rss = get_path(&app, "/p/services/rss.xml").await;
+    assert_eq!(rss.status, StatusCode::OK);
+    let rss = std::str::from_utf8(&rss.body).unwrap();
+    assert!(rss.contains("<pubDate>Fri, 11 Dec 2026 14:40:00 GMT</pubDate>"));
+    assert!(rss.contains("<pubDate>Fri, 11 Dec 2026 14:39:59 GMT</pubDate>"));
+    let atom = get_path(&app, "/p/services/atom.xml").await;
+    assert_eq!(atom.status, StatusCode::OK);
+    let atom = std::str::from_utf8(&atom.body).unwrap();
+    assert_eq!(atom.matches("<updated>2026-12-11T14:40:00Z</updated>").count(), 2);
+    assert!(atom.contains("<updated>2026-12-11T14:39:59Z</updated>"));
+}
+
+#[tokio::test]
 async fn rss_and_atom_have_stable_entry_ids() {
     let port = Fixture::projection();
     let app = application(&port);

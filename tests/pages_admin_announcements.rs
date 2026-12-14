@@ -419,8 +419,8 @@ async fn compose_uses_scoped_published_targets_and_calendar_occurrences() {
     for value in [
         "lang=\"fr\"",
         "Europe/Paris",
-        "29/03/2026 22:00 +02:00",
-        "05/04/2026 22:00 +02:00",
+        "29/03/2026 22:00 +02:00 – 22:50 +02:00",
+        "05/04/2026 22:00 +02:00 – 22:50 +02:00",
         "Public services",
         "Direct component",
         "Ancestor component",
@@ -498,6 +498,118 @@ async fn compose_uses_scoped_published_targets_and_calendar_occurrences() {
         .expect(StatusCode::OK)
         .2;
     assert!(html.contains("No published status page has an eligible component for this window"));
+}
+
+#[tokio::test]
+async fn time_zone_forms_keep_the_same_names_and_order_without_zoneinfo() {
+    const CHILD: &str = "STATUS_PAGE_TEST_EMPTY_TZDIR";
+    if std::env::var_os(CHILD).is_none() {
+        let empty = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "time_zone_forms_keep_the_same_names_and_order_without_zoneinfo",
+            ])
+            .env(CHILD, "1")
+            .env("TZDIR", empty.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+
+    let f = Fixture::new().await;
+    let organisation = f.get(1, "/app/o/default/settings").await.expect(StatusCode::OK).2;
+    let choices = organisation.split_once("<datalist id=\"org-zones\">").unwrap().1;
+    let choices = choices.split_once("</datalist>").unwrap().0;
+    let names: Vec<_> = choices
+        .split("<option value=\"")
+        .skip(1)
+        .map(|option| option.split_once('"').unwrap().0)
+        .collect();
+    assert_eq!(names.len(), 597);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, names.join("\n").as_bytes());
+    let fingerprint: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(
+        fingerprint,
+        "e662bd9ba4b0674e7070f14a950012a955ed21928cfb151b8fdfbbfe3d60d30d"
+    );
+
+    let account = f.get(1, "/app/account").await.expect(StatusCode::OK).2;
+    let choices = account
+        .split_once(r#"<select id="account-zone" name="time_zone">"#)
+        .unwrap()
+        .1;
+    let choices = choices.split_once("</select>").unwrap().0;
+    let account_names: Vec<_> = choices
+        .split("<option")
+        .skip(1)
+        .map(|option| option.split_once('>').unwrap().1.split_once("</option>").unwrap().0)
+        .collect();
+    assert_eq!(account_names, names);
+    assert!(choices.contains("<option selected>America/New_York</option>"));
+
+    for (method, path) in [
+        (Method::PATCH, "/api/v1/organisation"),
+        (Method::POST, "/api/v1/account/preferences"),
+    ] {
+        for unknown in ["Unknown/Zone", "europe/paris", "Factory"] {
+            let mut fields = json!({ "time_zone": unknown });
+            if method == Method::POST {
+                fields["locale"] = json!("en");
+            }
+            let response = send(
+                &f.app,
+                request(path, Some(1))
+                    .method(method.clone())
+                    .header(header::ORIGIN, ADMIN_ORIGIN)
+                    .header(CSRF_HEADER, csrf_token(&session(1)).expose())
+                    .header(ORGANISATION_HEADER, "default")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(fields.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .expect(StatusCode::UNPROCESSABLE_ENTITY)
+            .json();
+            assert_eq!(response["errors"], json!([{"field": "time_zone", "code": "invalid"}]));
+        }
+    }
+
+    let rule = f.create_rule("default", &[f.direct_monitor], weekly(50)).await;
+    let response = f
+        .get(3, &maintenance_announcements("default", rule))
+        .await
+        .expect(StatusCode::OK);
+    assert!(response.2.contains("29/03/2026 22:00 +02:00 – 22:50 +02:00"));
+}
+
+#[tokio::test]
+async fn invalid_token_expiry_reports_the_same_field_error() {
+    let f = Fixture::new().await;
+    for expires_on in ["2026-02-29", "2028-02", "2028-02-29T24:00"] {
+        let reply = f
+            .post(
+                1,
+                "/app/o/default/tokens",
+                &[
+                    ("name".into(), "Report access".into()),
+                    ("scope".into(), "read".into()),
+                    ("expires_on".into(), expires_on.into()),
+                    ("request_key".into(), "expiry-check".into()),
+                ],
+            )
+            .await
+            .expect(StatusCode::UNPROCESSABLE_ENTITY)
+            .json();
+        assert_eq!(reply["errors"], json!([{"field": "expires_at", "code": "invalid"}]));
+    }
 }
 
 #[tokio::test]

@@ -347,6 +347,149 @@ async fn recurrence_handles_clock_changes() {
 }
 
 #[tokio::test]
+async fn southern_recurrence_skips_the_gap_and_uses_the_first_fold_instant() {
+    let fixture = Fixture::new("2026-04-04T00:00:00Z").await;
+    fixture.timezone("Australia/Sydney").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "weekdays", "days": [7], "time": "02:30", "duration_minutes": 15}),
+        )
+        .await;
+    assert!(fixture.covered(3, "2026-04-04T15:30:00Z").await);
+    assert!(!fixture.covered(3, "2026-04-04T16:30:00Z").await);
+    assert!(!fixture.covered(3, "2026-10-03T15:30:00Z").await);
+    assert!(!fixture.covered(3, "2026-10-03T16:30:00Z").await);
+    assert!(fixture.covered(3, "2026-10-10T15:30:00Z").await);
+}
+
+#[tokio::test]
+async fn calendar_midnight_gap_starts_the_cell_at_the_transition() {
+    let fixture = Fixture::new("2026-09-04T00:00:00Z").await;
+    fixture.timezone("America/Santiago").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "single", "starts": "2026-09-05T23:30", "duration_minutes": 30}),
+        )
+        .await;
+    // Sunday starts at 01:00 local (04:00 UTC). Saturday's window ends there.
+    let calendar = format!("{API}/calendar?week=2026-09-06");
+    let (status, before) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        before["days"][5],
+        json!({"date": "2026-09-05", "active": false, "scheduled": true})
+    );
+    assert_eq!(
+        before["days"][6],
+        json!({"date": "2026-09-06", "active": false, "scheduled": false})
+    );
+    fixture
+        .create(
+            4,
+            json!({"kind": "single", "starts": "2026-09-06T01:00", "duration_minutes": 1}),
+        )
+        .await;
+    let (status, after) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        after["days"][6],
+        json!({"date": "2026-09-06", "active": false, "scheduled": true})
+    );
+    assert_eq!(
+        after["items"][0]["scheduled"]["starts_at"],
+        stamp("2026-09-06T04:00:00Z")
+    );
+}
+
+#[tokio::test]
+async fn calendar_handles_month_end_leap_day_and_an_iso_week_across_years() {
+    let fixture = Fixture::new("2026-12-27T00:00:00Z").await;
+    fixture.timezone("Europe/Paris").await;
+    fixture
+        .create(
+            3,
+            json!({"kind": "monthdays", "days": [29, 31], "time": "09:00", "duration_minutes": 15}),
+        )
+        .await;
+    assert!(fixture.covered(3, "2027-01-31T08:00:00Z").await);
+    assert!(!fixture.covered(3, "2027-02-28T08:00:00Z").await);
+    assert!(fixture.covered(3, "2028-02-29T08:00:00Z").await);
+    assert!(!fixture.covered(3, "2028-03-01T08:00:00Z").await);
+    let (status, body) = fixture
+        .api(
+            Some(1),
+            Method::GET,
+            &format!("{API}/calendar?week=2027-01-01"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["week"], "2026-12-28");
+    assert_eq!(
+        body["days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|day| day["date"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "2026-12-28",
+            "2026-12-29",
+            "2026-12-30",
+            "2026-12-31",
+            "2027-01-01",
+            "2027-01-02",
+            "2027-01-03"
+        ]
+    );
+    assert_eq!(body["days"][3]["scheduled"], true);
+    assert_eq!(body["days"][4]["scheduled"], false);
+}
+
+#[tokio::test]
+async fn malformed_civil_inputs_keep_the_same_validation_codes() {
+    let fixture = Fixture::new("2026-07-06T09:00:00Z").await;
+    for (schedule, code) in [
+        (
+            json!({"kind": "single", "starts": "2027-02-29T12:00", "duration_minutes": 15}),
+            "invalid_start",
+        ),
+        (
+            json!({"kind": "single", "starts": "2028-02-29T12", "duration_minutes": 15}),
+            "invalid_start",
+        ),
+        (
+            json!({"kind": "single", "starts": "2028-02-29T24:00", "duration_minutes": 15}),
+            "invalid_start",
+        ),
+        (
+            json!({"kind": "weekdays", "days": [7], "time": "24:00", "duration_minutes": 15}),
+            "invalid_time",
+        ),
+        (
+            json!({"kind": "weekdays", "days": [7], "time": "12", "duration_minutes": 15}),
+            "invalid_time",
+        ),
+    ] {
+        let (status, body) = fixture
+            .api(Some(1), Method::POST, API, Some(draft(3, schedule)), None)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], code);
+    }
+    for date in ["2027-02-29", "2028-02", "2028-2-29", "2028-02-29T24:00"] {
+        let (status, body) = fixture
+            .api(Some(1), Method::GET, &format!("{API}/calendar?week={date}"), None, None)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "invalid_week");
+    }
+}
+
+#[tokio::test]
 async fn overlapping_windows_survive_restart() {
     let fixture = Fixture::new("2026-07-06T14:00:00Z").await;
     let first = fixture

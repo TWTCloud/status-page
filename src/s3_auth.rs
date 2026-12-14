@@ -81,3 +81,26 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     }
     value
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock;
+
+    #[test]
+    fn sigv4_uses_the_compact_utc_timestamp_in_both_headers() {
+        let credentials = Credentials::new("example-key", "example-secret");
+        let signer = Signer {
+            region: "us-east-1",
+            credentials: &credentials,
+        };
+        let url = Url::parse("https://example.org/object").unwrap();
+        let before = clock::now();
+        let headers = signer.headers(&Method::GET, &url, &[], "UNSIGNED-PAYLOAD").unwrap();
+        let after = clock::now();
+        let date = headers["x-amz-date"].to_str().unwrap();
+        assert!((before..=after).any(|time| date == clock::stamp(time).replace(['-', ':'], "")));
+        let scope = format!("Credential=example-key/{}/us-east-1/s3/aws4_request,", &date[..8]);
+        assert!(headers[header::AUTHORIZATION].to_str().unwrap().contains(&scope));
+    }
+}

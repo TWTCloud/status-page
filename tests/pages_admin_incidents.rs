@@ -607,6 +607,7 @@ async fn actions_are_separate_forward_only_and_replay_once() {
     assert!(after_publish[6] > counts[6]);
     let active = html(f.get(3, &published).await).await;
     assert!(active.contains("Publish resolution"));
+    assert!(active.contains(r#"datetime="2027-01-15T08:00:00+00:00""#));
     assert!(!active.contains("Confirm publication"));
     assert!(f.public(status_path).await.contains("Responses are delayed"));
     assert!(!f.public(status_path).await.contains("private-path"));
