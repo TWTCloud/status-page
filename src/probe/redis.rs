@@ -77,11 +77,7 @@ mod enabled {
             },
         };
         let addresses = deadline.resolve(&host, spec.port).await?;
-        let target = addresses.into_iter().next().ok_or(Failure::ResolutionFailed)?;
-        let socket = deadline
-            .run(TcpStream::connect(target))
-            .await?
-            .map_err(|error| Failure::from_io(&error))?;
+        let socket = dial(&addresses, deadline).await?;
         let (ping_ms, tls) = if verified {
             let name = ServerName::try_from(host).map_err(|_| Failure::Tls)?;
             let config = tls::verified_client_config(spec.tls.ca_pem()).map_err(|_| Failure::Tls)?;
@@ -109,6 +105,13 @@ mod enabled {
             ping_ms: Some(ping_ms),
             tls,
         })
+    }
+
+    async fn dial(addresses: &[std::net::SocketAddr], deadline: Deadline) -> Result<TcpStream, Failure> {
+        deadline
+            .run(TcpStream::connect(addresses))
+            .await?
+            .map_err(|error| Failure::from_io(&error))
     }
 
     async fn dialogue(
@@ -194,6 +197,33 @@ mod enabled {
                 Failure::AuthenticationFailed
             }
             _ => Failure::UnexpectedReply,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::net::Ipv4Addr;
+        use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+        #[tokio::test]
+        async fn dials_the_next_address_in_the_same_attempt() {
+            let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let open = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let addresses = [closed.local_addr().unwrap(), open.local_addr().unwrap()];
+            drop(closed);
+            let peer = tokio::spawn(async move {
+                let (mut stream, _) = open.accept().await.unwrap();
+                let mut request = [0; 14];
+                stream.read_exact(&mut request).await.unwrap();
+                assert_eq!(&request, b"*1\r\n$4\r\nPING\r\n");
+                stream.write_all(b"+PONG\r\n").await.unwrap();
+            });
+            let deadline = Deadline::new(Duration::from_secs(3));
+            let stream = dial(&addresses, deadline).await.unwrap();
+            let info = RedisConnectionInfo::default();
+            assert!(dialogue(stream, &info, None, deadline).await.is_ok());
+            peer.await.unwrap();
         }
     }
 }
