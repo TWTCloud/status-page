@@ -600,7 +600,7 @@ services only for interoperability and backend access-control assertions.
   exclude the SQL Server Developer fixture, and either can include Kafka
   only after its shutdown-by-deadline test passes. Document capabilities
   by build, flags, TLS caveats and supported migration fields.
-- [ ] **Step 4:** rerun each selected release build and the sparse agent build.
+- [x] **Step 4:** rerun each selected release build and the sparse agent build.
   Confirm each kind can be authored, assigned and exercised from its normal
   entry point, with public results constrained by the existing allow-list.
 - [ ] **Step 5:** commit and open pull request G3.
@@ -629,6 +629,19 @@ The compressed image and peak RSS are below 40 MB and 100 MB respectively
 on both qualification architectures. Keep the sparse image available
 through the Dockerfile feature argument. The Kafka worker deadline and the
 non-root server and agent checks are part of the image job.
+
+The image run on commit `741314b` measured these bytes with 20 active
+monitors against synthetic peers.
+
+| Build | Architecture | Compressed OCI bytes | Peak server RSS in bytes |
+|---|---|---:|---:|
+| Standard | amd64 | 15459862 | 44298240 |
+| Standard | arm64 | 14719811 | 34082816 |
+| Sparse | amd64 | 10704252 | 26599424 |
+| Sparse | arm64 | 10125705 | 22122496 |
+
+Both architectures exercised the private agent, including Kafka worker
+reaping and MongoDB's Unix relay with a read-only root filesystem.
 
 The chrono and chrono-tz maintenance notices (RUSTSEC-2026-0543 and
 RUSTSEC-2026-0555) are tracked for a separate migration.
