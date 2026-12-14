@@ -457,9 +457,10 @@ def exercise(stack, work, server_image, agent_image, cases, tls, cert, external,
     remote_ids = {server.monitor(case, location)["id"]: (case[0], case[3]) for case in remote}
     stall_location = None if full_server else location
     role = "server" if full_server else "agent"
-    stall_id = server.monitor(stalled(role), stall_location)["id"]
+    stalled_case = stalled(role)
+    stall_id = server.monitor(stalled_case, stall_location)["id"]
     check_workers(stalled_role, external, role)
-    assert_results(server, {stall_id: (stalled[0], False)}, stall_location)
+    assert_results(server, {stall_id: (stalled_case[0], stalled_case[3])}, stall_location)
     assert_results(server, remote_ids, location)
     return rss
 
