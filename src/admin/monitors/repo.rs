@@ -248,7 +248,7 @@ fn check_placement(
                 .ok_or_else(ApiProblem::unauthorized)?;
         }
     }
-    if let Some(code) = choice.save_blocker(monitor.kind.name(), monitor.kind.transport())? {
+    if let Some(code) = choice.check(monitor.kind.name(), monitor.kind.transport())? {
         return Err(Error::Validation(vec![FieldError {
             field: "location_id",
             code,
