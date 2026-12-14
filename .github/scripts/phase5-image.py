@@ -4,7 +4,7 @@ import base64
 import contextlib
 import hashlib
 import hmac
-from http.client import HTTPConnection
+from http.client import HTTPConnection, RemoteDisconnected
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -31,6 +31,10 @@ COLLECTORS = "/api/v1/collectors"
 COMPONENT_KEYS = {
     "id", "name", "description", "status", "group", "group_id",
     "position", "updated_at", "data_delayed",
+}
+
+EMBED_KEYS = {
+    "id", "name", "status", "label", "color", "uptime_percent", "response_time_ms", "data_delayed",
 }
 
 
@@ -74,17 +78,21 @@ class Edge(QuietHTTP):
     def forward(self):
         size = int(self.headers.get("Content-Length", 0))
         data = self.rfile.read(size)
-        with contextlib.closing(HTTPConnection(LOOPBACK, self.server.upstream, timeout=35)) as upstream:
-            upstream.request(self.command, self.path, data, dict(self.headers))
-            response = upstream.getresponse()
-            body = response.read()
-            self.send_response(response.status)
-            for name, value in response.getheaders():
-                if name.lower() not in ("connection", "transfer-encoding", "content-length"):
-                    self.send_header(name, value)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        try:
+            with contextlib.closing(HTTPConnection(LOOPBACK, self.server.upstream, timeout=35)) as upstream:
+                upstream.request(self.command, self.path, data, dict(self.headers))
+                response = upstream.getresponse()
+                body = response.read()
+                self.send_response(response.status)
+                for name, value in response.getheaders():
+                    if name.lower() not in ("connection", "transfer-encoding", "content-length"):
+                        self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        except (RemoteDisconnected, ConnectionResetError, BrokenPipeError):
+            # A long poll can be in flight when either role is stopped.
+            self.close_connection = True
 
     do_GET = forward
     do_POST = forward
@@ -352,9 +360,15 @@ def publish_samples(server, ids):
         info = server.request(components, {"monitor_id": identifier, "name": f"Check {index}", "published": True}, status=201)
         public.append(info["public_id"])
     server.request(f"/api/v1/pages/{page['id']}/publish", {})
+    summary = server.request("/p/fixture/summary.json", public=True)
+    by_id = {entry["id"]: entry for entry in summary["components"]}
+    assert set(by_id) == set(public)
     for identifier in public:
+        component = by_id[identifier]
         result = server.request(f"/p/fixture/components/{identifier}.json", public=True)
-        assert set(result) == COMPONENT_KEYS
+        assert set(component) == COMPONENT_KEYS
+        assert set(result) == EMBED_KEYS
+        assert result["status"] == component["status"]
         assert result["status"] in ("operational", "major_outage"), result["status"]
 
 
@@ -402,6 +416,8 @@ def exercise(stack, work, server_image, agent_image, cases, tls, cert, external,
         active.append((f"extra-{index}", kind, spec, up))
     local_ids = {server.monitor(case)["id"]: (case[0], case[3]) for case in active}
     rss = measure_rss(server_name, 21)
+    build = "candidate" if full_server else "minimal"
+    print(f"{build}: server RSS with 20 active monitors: {rss} bytes", flush=True)
     assert_results(server, local_ids)
     publish_samples(server, local_ids)
 
@@ -444,7 +460,7 @@ def main():
         ):
             with contextlib.ExitStack() as deployment:
                 measurements[role] = exercise(deployment, work, server_image, agent_image, cases, tls, ca, external, full)
-                print(f"{role}: both image roles exercised, server RSS {measurements[role]} bytes", flush=True)
+                print(f"{role}: both image roles exercised", flush=True)
         Path(output).write_text(json.dumps(measurements))
 
 

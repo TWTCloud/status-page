@@ -118,6 +118,7 @@ jobs:
           kill -0 "$kafka_pid" "$mongo_pid"
       - name: Report compressed image bytes and peak RSS
         if: always()
+        shell: bash
         env:
           ARCH: ${{ matrix.arch }}
         run: |
