@@ -136,6 +136,21 @@ fn window_label(locale: Locale, zone: Tz, start: i64, end: Option<i64>) -> Optio
     Some(format!("{start_label} – {end_label}"))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn announcement_offsets_round_historical_seconds_to_the_nearest_minute() {
+        let zone = "America/Chicago".parse().unwrap();
+        let start = -2_838_888_000; // 1880-01-15 12:00 UTC, Chicago local mean time.
+        assert_eq!(
+            window_label(Locale::En, zone, start, Some(start + 50 * 60)).as_deref(),
+            Some("Jan 15, 1880, 06:09 -05:51 – 06:59 -05:51")
+        );
+    }
+}
+
 fn html(status: StatusCode, template: impl Template) -> Result<Response> {
     let html = template.render().map_err(|_| ApiProblem::internal())?;
     Ok((status, Html(html)).into_response())

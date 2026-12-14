@@ -307,18 +307,18 @@ async fn maintenance_follows_the_organisation_zone() {
 
 #[tokio::test]
 async fn recurrence_handles_clock_changes() {
-    let fixture = Fixture::new("2026-03-28T00:00:00Z").await;
+    let fixture = Fixture::new("2025-03-29T00:00:00Z").await;
     fixture.timezone("Europe/Paris").await;
     for schedule in [
         json!({"kind": "weekdays", "days": [7], "time": "02:30", "duration_minutes": 15}),
-        json!({"kind": "monthdays", "days": [25, 29], "time": "02:30", "duration_minutes": 15}),
+        json!({"kind": "monthdays", "days": [26, 30], "time": "02:30", "duration_minutes": 15}),
         json!({"kind": "cron", "expression": "30 2 * * 7", "duration_minutes": 15}),
     ] {
         let id = fixture.create(3, schedule).await;
-        assert!(!fixture.covered(3, "2026-03-29T00:30:00Z").await);
-        assert!(!fixture.covered(3, "2026-03-29T01:30:00Z").await);
-        assert!(fixture.covered(3, "2026-10-25T00:30:00Z").await);
-        assert!(!fixture.covered(3, "2026-10-25T01:30:00Z").await);
+        assert!(!fixture.covered(3, "2025-03-30T00:30:00Z").await);
+        assert!(!fixture.covered(3, "2025-03-30T01:30:00Z").await);
+        assert!(fixture.covered(3, "2025-10-26T00:30:00Z").await);
+        assert!(!fixture.covered(3, "2025-10-26T01:30:00Z").await);
         assert_eq!(
             fixture
                 .api(Some(1), Method::DELETE, &format!("{API}/{id}"), None, None)
@@ -330,25 +330,25 @@ async fn recurrence_handles_clock_changes() {
     fixture
         .create(
             4,
-            json!({"kind": "single", "starts": "2026-03-29T02:30", "duration_minutes": 15}),
+            json!({"kind": "single", "starts": "2025-03-30T02:30", "duration_minutes": 15}),
         )
         .await;
-    assert!(!fixture.covered(4, "2026-03-29T01:30:00Z").await);
+    assert!(!fixture.covered(4, "2025-03-30T01:30:00Z").await);
 
     fixture
         .create(
             3,
-            json!({"kind": "interval", "starts": "2026-03-28T08:00", "every_days": 1, "duration_minutes": 5}),
+            json!({"kind": "interval", "starts": "2025-03-29T08:00", "every_days": 1, "duration_minutes": 5}),
         )
         .await;
-    assert!(!fixture.covered(3, "2026-03-27T07:00:00Z").await);
-    assert!(fixture.covered(3, "2026-03-29T07:00:00Z").await);
-    assert!(!fixture.covered(3, "2026-03-29T06:00:00Z").await);
+    assert!(!fixture.covered(3, "2025-03-28T07:00:00Z").await);
+    assert!(fixture.covered(3, "2025-03-30T07:00:00Z").await);
+    assert!(!fixture.covered(3, "2025-03-30T06:00:00Z").await);
 }
 
 #[tokio::test]
 async fn southern_recurrence_skips_the_gap_and_uses_the_first_fold_instant() {
-    let fixture = Fixture::new("2026-04-04T00:00:00Z").await;
+    let fixture = Fixture::new("2025-04-05T00:00:00Z").await;
     fixture.timezone("Australia/Sydney").await;
     fixture
         .create(
@@ -356,56 +356,56 @@ async fn southern_recurrence_skips_the_gap_and_uses_the_first_fold_instant() {
             json!({"kind": "weekdays", "days": [7], "time": "02:30", "duration_minutes": 15}),
         )
         .await;
-    assert!(fixture.covered(3, "2026-04-04T15:30:00Z").await);
-    assert!(!fixture.covered(3, "2026-04-04T16:30:00Z").await);
-    assert!(!fixture.covered(3, "2026-10-03T15:30:00Z").await);
-    assert!(!fixture.covered(3, "2026-10-03T16:30:00Z").await);
-    assert!(fixture.covered(3, "2026-10-10T15:30:00Z").await);
+    assert!(fixture.covered(3, "2025-04-05T15:30:00Z").await);
+    assert!(!fixture.covered(3, "2025-04-05T16:30:00Z").await);
+    assert!(!fixture.covered(3, "2025-10-04T15:30:00Z").await);
+    assert!(!fixture.covered(3, "2025-10-04T16:30:00Z").await);
+    assert!(fixture.covered(3, "2025-10-11T15:30:00Z").await);
 }
 
 #[tokio::test]
 async fn calendar_midnight_gap_starts_the_cell_at_the_transition() {
-    let fixture = Fixture::new("2026-09-04T00:00:00Z").await;
+    let fixture = Fixture::new("2025-09-05T00:00:00Z").await;
     fixture.timezone("America/Santiago").await;
     fixture
         .create(
             3,
-            json!({"kind": "single", "starts": "2026-09-05T23:30", "duration_minutes": 30}),
+            json!({"kind": "single", "starts": "2025-09-06T23:30", "duration_minutes": 30}),
         )
         .await;
     // Sunday starts at 01:00 local (04:00 UTC). Saturday's window ends there.
-    let calendar = format!("{API}/calendar?week=2026-09-06");
+    let calendar = format!("{API}/calendar?week=2025-09-07");
     let (status, before) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         before["days"][5],
-        json!({"date": "2026-09-05", "active": false, "scheduled": true})
+        json!({"date": "2025-09-06", "active": false, "scheduled": true})
     );
     assert_eq!(
         before["days"][6],
-        json!({"date": "2026-09-06", "active": false, "scheduled": false})
+        json!({"date": "2025-09-07", "active": false, "scheduled": false})
     );
     fixture
         .create(
             4,
-            json!({"kind": "single", "starts": "2026-09-06T01:00", "duration_minutes": 1}),
+            json!({"kind": "single", "starts": "2025-09-07T01:00", "duration_minutes": 1}),
         )
         .await;
     let (status, after) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         after["days"][6],
-        json!({"date": "2026-09-06", "active": false, "scheduled": true})
+        json!({"date": "2025-09-07", "active": false, "scheduled": true})
     );
     assert_eq!(
         after["items"][0]["scheduled"]["starts_at"],
-        stamp("2026-09-06T04:00:00Z")
+        stamp("2025-09-07T04:00:00Z")
     );
 }
 
 #[tokio::test]
 async fn calendar_handles_month_end_leap_day_and_an_iso_week_across_years() {
-    let fixture = Fixture::new("2026-12-27T00:00:00Z").await;
+    let fixture = Fixture::new("2024-12-29T00:00:00Z").await;
     fixture.timezone("Europe/Paris").await;
     fixture
         .create(
@@ -413,21 +413,21 @@ async fn calendar_handles_month_end_leap_day_and_an_iso_week_across_years() {
             json!({"kind": "monthdays", "days": [29, 31], "time": "09:00", "duration_minutes": 15}),
         )
         .await;
-    assert!(fixture.covered(3, "2027-01-31T08:00:00Z").await);
-    assert!(!fixture.covered(3, "2027-02-28T08:00:00Z").await);
-    assert!(fixture.covered(3, "2028-02-29T08:00:00Z").await);
-    assert!(!fixture.covered(3, "2028-03-01T08:00:00Z").await);
+    assert!(fixture.covered(3, "2024-01-31T08:00:00Z").await);
+    assert!(!fixture.covered(3, "2023-02-28T08:00:00Z").await);
+    assert!(fixture.covered(3, "2024-02-29T08:00:00Z").await);
+    assert!(!fixture.covered(3, "2024-03-01T08:00:00Z").await);
     let (status, body) = fixture
         .api(
             Some(1),
             Method::GET,
-            &format!("{API}/calendar?week=2027-01-01"),
+            &format!("{API}/calendar?week=2025-01-03"),
             None,
             None,
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["week"], "2026-12-28");
+    assert_eq!(body["week"], "2024-12-30");
     assert_eq!(
         body["days"]
             .as_array()
@@ -436,17 +436,17 @@ async fn calendar_handles_month_end_leap_day_and_an_iso_week_across_years() {
             .map(|day| day["date"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [
-            "2026-12-28",
-            "2026-12-29",
-            "2026-12-30",
-            "2026-12-31",
-            "2027-01-01",
-            "2027-01-02",
-            "2027-01-03"
+            "2024-12-30",
+            "2024-12-31",
+            "2025-01-01",
+            "2025-01-02",
+            "2025-01-03",
+            "2025-01-04",
+            "2025-01-05"
         ]
     );
-    assert_eq!(body["days"][3]["scheduled"], true);
-    assert_eq!(body["days"][4]["scheduled"], false);
+    assert_eq!(body["days"][1]["scheduled"], true);
+    assert_eq!(body["days"][2]["scheduled"], false);
 }
 
 #[tokio::test]
