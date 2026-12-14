@@ -2,7 +2,6 @@ use super::{credential_request, repo, Caller, Resource, StateCode, PLATFORM_WEB}
 use crate::collector_contract::{CollectorChange, CollectorCommand, CollectorSummary, LocationKind};
 use crate::crypto::Secret;
 use crate::engine::Status;
-use crate::error::invalid;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{
     embedded_asset, expiry_midnight, time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink,
@@ -452,15 +451,6 @@ struct Form {
     request_key: String,
 }
 
-impl Form {
-    fn expiry(&self) -> Result<Option<i64>, ApiProblem> {
-        if self.expires_on.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(expiry_midnight(&self.expires_on).ok_or_else(|| invalid("expires_at"))?))
-    }
-}
-
 struct FormPost(Page, Form);
 
 impl FromRequest<AdminState> for FormPost {
@@ -539,7 +529,7 @@ async fn create(
         let command = CollectorCommand::CreateAndPair {
             name: form.name.clone(),
             region: (!form.region.is_empty()).then(|| form.region.clone()),
-            expires_at: form.expiry()?,
+            expires_at: expiry_midnight(&form.expires_on)?,
         };
         let key = credential_request(uri.path(), &form.request_key, &command)?;
         match page.caller.apply(&state, command, Some(key)).await? {
@@ -571,11 +561,11 @@ async fn change(
         let command = match resource.action.as_deref() {
             Some("pair") => CollectorCommand::Pair {
                 id,
-                expires_at: form.expiry()?,
+                expires_at: expiry_midnight(&form.expires_on)?,
             },
             Some("rotate") => CollectorCommand::IssueCredential {
                 id,
-                expires_at: form.expiry()?,
+                expires_at: expiry_midnight(&form.expires_on)?,
             },
             Some("revoke") => {
                 page.caller

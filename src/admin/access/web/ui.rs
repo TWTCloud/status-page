@@ -769,11 +769,7 @@ async fn issue(
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &guard)?;
     let now = state.now();
-    let expires_at = if form.expires_on.is_empty() {
-        None
-    } else {
-        Some(expiry_midnight(&form.expires_on).ok_or_else(|| invalid("expires_at"))?)
-    };
+    let expires_at = expiry_midnight(&form.expires_on)?;
     let monitor_id = if form.monitor_id.is_empty() {
         None
     } else {

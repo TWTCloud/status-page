@@ -1,9 +1,8 @@
 use super::repo::{self, Maintenance};
-use super::schedule::{day_start, monday, Window};
+use super::schedule::{day_start, monday, resolve, Window};
 use super::{ApiResult, Pagination};
-use crate::clock::DAY;
 use crate::error::{Error, Result};
-use crate::http::admin::{AdminState, ApiProblem, CivilTime, Zone};
+use crate::http::admin::{parse_civil_date, AdminState, ApiProblem, Zone, LAST_CIVIL_SECOND};
 use crate::store::OrgScope;
 use jiff::civil::Date;
 use jiff::ToSpan;
@@ -31,18 +30,14 @@ pub(super) struct Calendar {
 
 #[derive(Serialize)]
 pub(super) struct Day {
-    #[serde(serialize_with = "serialize_day")]
-    pub date: CivilTime,
+    #[serde(serialize_with = "serialize_date")]
+    pub date: Date,
     pub active: bool,
     pub scheduled: bool,
 }
 
 fn serialize_date<S: serde::Serializer>(date: &Date, serializer: S) -> std::result::Result<S::Ok, S::Error> {
     serializer.collect_str(date)
-}
-
-fn serialize_day<S: serde::Serializer>(day: &CivilTime, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-    serializer.serialize_str(&day.iso_date())
 }
 
 #[derive(Serialize)]
@@ -89,13 +84,11 @@ fn in_snapshot(
     now: i64,
 ) -> ApiResult<Calendar> {
     let zone = repo::zone(conn, scope)?;
-    let (today, _) = zone.local_at(now).ok_or_else(ApiProblem::internal)?;
     let selected = match query.week {
-        Some(week) => Date::strptime("%Y-%m-%d", &week)
-            .ok()
-            .filter(|date| date.to_string() == week && supported(*date))
+        Some(week) => parse_civil_date(&week)
+            .filter(|date| date.to_string() == week)
             .ok_or_else(|| ApiProblem::bad_request("invalid_week"))?,
-        None => today.datetime.date(),
+        None => zone.local_at(now).map_or(Date::MAX, |(today, _)| today.date()),
     };
     let week = monday(selected).ok_or_else(|| ApiProblem::bad_request("invalid_week"))?;
     let bytes = week.to_string();
@@ -110,18 +103,19 @@ fn in_snapshot(
     Ok(projection)
 }
 
-fn supported(date: Date) -> bool {
-    (1..=9999).contains(&date.year())
-}
-
 fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<Calendar> {
-    let first = CivilTime::from(week.at(0, 0, 0, 0)).seconds();
-    let dates: Vec<_> = (0..8).map(|day| CivilTime::from_seconds(first + day * DAY)).collect();
-    let times = dates
+    let dates: Vec<_> = week.series(1.days()).take(8).collect();
+    let time_zone = zone.bundled();
+    let mut times = dates
         .iter()
-        .map(|&date| day_start(zone, date))
+        .map(|&date| day_start(&time_zone, date))
         .collect::<Option<Vec<_>>>()
         .ok_or(Error::Code("unsupported maintenance calendar week"))?;
+    if dates.len() < 8 {
+        // The last civil day has no following midnight in Jiff.
+        let end = resolve(&time_zone, Date::MAX.at(23, 59, 59, 0)).map_or(LAST_CIVIL_SECOND, |end| end.min(LAST_CIVIL_SECOND));
+        times.push(end + 1);
+    }
     let mut days: Vec<_> = dates
         .into_iter()
         .take(7)
@@ -138,7 +132,7 @@ fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<
         if maintenance.enabled {
             let timing = maintenance.timing(zone)?;
             let from = times[0];
-            let to = times[7];
+            let to = times[days.len()];
             active = timing
                 .intersect(from.max(now), to, i64::MIN, future)
                 .map(Occurrence::from);
@@ -166,9 +160,10 @@ fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<
 }
 
 pub(super) fn adjacent(week: Date) -> (Option<Date>, Option<Date>) {
+    let supported = |date: &Date| date.year() > 0;
     (
-        week.checked_sub(7.days()).ok().filter(|&date| supported(date)),
-        week.checked_add(7.days()).ok().filter(|&date| supported(date)),
+        week.checked_sub(7.days()).ok().filter(supported),
+        week.checked_add(7.days()).ok().filter(supported),
     )
 }
 

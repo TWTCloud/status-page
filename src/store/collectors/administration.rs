@@ -7,7 +7,8 @@ use crate::error::{invalid, Error, Result};
 use crate::http::admin::access::{random_secret, require_current};
 use crate::http::admin::identity::session_in;
 use crate::http::admin::{
-    append_audit, credential_digest, fingerprint, Actor, ApiProblem, AuditAction, AuditResource, Permission,
+    append_audit, credential_digest, fingerprint, valid_timestamp, Actor, ApiProblem, AuditAction, AuditResource,
+    Permission,
 };
 use crate::store::OrgScope;
 use async_trait::async_trait;
@@ -441,7 +442,7 @@ fn issue(
     expires_at: Option<i64>,
     now: i64,
 ) -> Result<(i64, crate::crypto::Secret)> {
-    if expires_at.is_some_and(|at| at <= now) {
+    if expires_at.is_some_and(|at| at <= now || !valid_timestamp(at)) {
         return Err(invalid("expires_at"));
     }
     let secret = random_secret("sp_")?;

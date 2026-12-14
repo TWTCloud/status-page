@@ -126,8 +126,8 @@ fn window_label(locale: Locale, zone: Zone, start: i64, end: Option<i64>) -> Opt
     let Some(end) = end else { return Some(start_label) };
     let (start, _) = zone.local_at(start)?;
     let (end_local, offset) = zone.local_at(end)?;
-    let end_label = if start.year == end_local.year && start.datetime.date() == end_local.datetime.date() {
-        format!("{} {}", end_local.datetime.strftime("%H:%M"), minute_offset(offset))
+    let end_label = if start.date() == end_local.date() {
+        format!("{} {}", end_local.strftime("%H:%M"), minute_offset(offset))
     } else {
         locale.format_datetime(end, zone)?
     };
@@ -201,11 +201,9 @@ pub(super) fn editor(
     }
     let occurrences = windows
         .into_iter()
-        .filter_map(|window| {
-            Some(Occurrence {
-                key: window.starts_at.to_string(),
-                label: window_label(ws.locale, zone, window.starts_at, window.ends_at)?,
-            })
+        .map(|window| Occurrence {
+            key: window.starts_at.to_string(),
+            label: window_label(ws.locale, zone, window.starts_at, window.ends_at).unwrap_or_else(|| "—".into()),
         })
         .collect();
     let history_href = format!("{}/history", ws.base);

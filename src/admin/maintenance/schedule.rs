@@ -1,6 +1,6 @@
 use super::cron::Cron;
-use crate::clock::{self, DAY};
-use crate::http::admin::{civil_pair, parse_civil_date, valid_timestamp, CivilTime, Zone};
+use crate::clock::DAY;
+use crate::http::admin::{civil_pair, civil_seconds, parse_civil_date, utc_datetime, Zone, LAST_CIVIL_SECOND};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::ToSpan;
@@ -77,7 +77,7 @@ impl Schedule {
             } => {
                 let local = local_datetime(starts).ok_or("invalid_start")?;
                 (
-                    Starts::Single(started_at.or_else(|| resolve(&zone.for_year(local.year), local))),
+                    Starts::Single(started_at.or_else(|| resolve(&zone.bundled(), local))),
                     *duration_minutes,
                 )
             }
@@ -91,7 +91,7 @@ impl Schedule {
                     return Err("invalid_interval");
                 }
                 (
-                    Starts::Interval(resolve(&zone.for_year(local.year), local), i64::from(*every_days) * DAY),
+                    Starts::Interval(resolve(&zone.bundled(), local), i64::from(*every_days) * DAY),
                     *duration_minutes,
                 )
             }
@@ -130,13 +130,9 @@ impl Schedule {
     }
 }
 
-fn local_datetime(value: &str) -> Option<CivilTime> {
+fn local_datetime(value: &str) -> Option<DateTime> {
     let (date, time) = value.split_once('T')?;
-    let date = parse_civil_date(date)?;
-    if !(1..=9999).contains(&date.year) {
-        return None;
-    }
-    Some(DateTime::from_parts(date.datetime.date(), local_time(time)?).into())
+    Some(parse_civil_date(date)?.to_datetime(local_time(time)?))
 }
 
 fn local_time(value: &str) -> Option<Time> {
@@ -157,14 +153,14 @@ fn day_mask(days: &[u8], max: u8) -> Result<u32, &'static str> {
     Ok(mask)
 }
 
-fn resolve(zone: &TimeZone, local: CivilTime) -> Option<i64> {
+pub(super) fn resolve(zone: &TimeZone, local: DateTime) -> Option<i64> {
     // Rules skip nonexistent civil times and use the earlier instant in a fold.
-    let offset = match zone.to_ambiguous_timestamp(local.datetime).offset() {
+    let offset = match zone.to_ambiguous_timestamp(local).offset() {
         AmbiguousOffset::Gap { .. } => return None,
         AmbiguousOffset::Fold { before, .. } => before,
         AmbiguousOffset::Unambiguous { offset } => offset,
     };
-    Some(local.seconds() - i64::from(offset.seconds()))
+    Some(civil_seconds(local) - i64::from(offset.seconds()))
 }
 
 enum Starts {
@@ -253,35 +249,23 @@ where
 {
     // All IANA UTC offsets are shorter than a day in either direction.
     // Include the adjacent civil dates even across date-line transitions.
-    let earliest = from.checked_sub(DAY)?;
-    let latest = to.checked_add(DAY - 1)?;
-    if !valid_timestamp(earliest) || !valid_timestamp(latest) {
-        return None;
-    }
+    let earliest = utc_datetime(from.checked_sub(DAY)?)?.date();
+    let latest = utc_datetime(to.saturating_add(DAY - 1).min(LAST_CIVIL_SECOND))?.date();
     let range = from..to;
-    for day in (clock::day_start(earliest)..=clock::day_start(latest)).step_by(DAY as usize) {
-        let day = CivilTime::from_seconds(day);
-        let date = day.datetime.date();
-        let zone = zone.for_year(day.year);
-        if let Some(start) = times(date)
-            .into_iter()
-            .filter_map(|time| resolve(&zone, CivilTime {
-                datetime: DateTime::from_parts(date, time),
-                year: day.year,
-            }))
-            .find(|start| range.contains(start))
-        {
-            return Some(start);
-        }
-    }
-    None
+    let zone = zone.bundled();
+    earliest
+        .series(1.days())
+        .take_while(|date| *date <= latest)
+        .flat_map(|date| times(date).into_iter().map(move |time| date.to_datetime(time)))
+        .filter_map(|local| resolve(&zone, local))
+        .find(|start| range.contains(start))
 }
 
-pub(super) fn day_start(zone: Zone, midnight: CivilTime) -> Option<i64> {
-    let zone = zone.for_year(midnight.year);
+pub(super) fn day_start(zone: &TimeZone, date: Date) -> Option<i64> {
+    let midnight = date.to_datetime(Time::MIN);
     // A calendar cell starts at the first valid instant of the date even if
     // midnight falls inside a gap. The next transition gives the gap's end.
-    let ambiguous = zone.to_ambiguous_timestamp(midnight.datetime);
+    let ambiguous = zone.to_ambiguous_timestamp(midnight);
     if let AmbiguousOffset::Gap { after, .. } = ambiguous.offset() {
         let before_gap = ambiguous.earlier().ok()?;
         return zone
@@ -289,7 +273,7 @@ pub(super) fn day_start(zone: Zone, midnight: CivilTime) -> Option<i64> {
             .find(|transition| transition.offset() == after)
             .map(|transition| transition.timestamp().as_second());
     }
-    resolve(&zone, midnight)
+    resolve(zone, midnight)
 }
 
 pub(super) fn monday(date: Date) -> Option<Date> {

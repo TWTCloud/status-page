@@ -43,6 +43,7 @@ through the bundled database, independently of the host's zoneinfo tree and
 `cargo update -p jiff-tzdb` and rebuild both modes from the new lockfile.
 Review changes to the form catalogue and the UTC start times of scheduled
 maintenance before rolling out the rebuilt binary.
+Administration accepts civil dates from 0001-01-01 through 9999-12-31 in UTC.
 
 ## Certificate expiry
 

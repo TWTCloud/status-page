@@ -383,7 +383,7 @@ impl Command {
                 }
                 let org_zone = zone(tx, scope)?;
                 let (local, _) = org_zone.local_at(now).ok_or_else(ApiProblem::internal)?;
-                let starts = local.iso_local();
+                let starts = local.strftime("%Y-%m-%dT%H:%M:%S").to_string();
                 let draft = Draft {
                     name: super::IMMEDIATE_NAME.into(),
                     description: None,
