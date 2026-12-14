@@ -252,7 +252,9 @@ impl ProbeResult {
         }
         if self.verdict == Verdict::Up {
             self.msg = "ok".into();
-        } else if !Failure::ALL.iter().any(|failure| self.msg == failure.message()) {
+        } else if !Failure::ALL.iter().any(|failure| self.msg == failure.message())
+            && !http::is_status_message(&self.msg)
+        {
             self.msg = Failure::UnexpectedReply.message().into();
         }
         Some(self)

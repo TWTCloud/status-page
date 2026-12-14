@@ -239,10 +239,34 @@ async fn http_keyword_and_json_use_forward_proxy() {
     let result = probe(&http, &spec(ProxyScheme::Http, forward.addr), HttpCheck::Json(&json)).await;
     assert_down(&result, Failure::ConditionMismatch);
     let forward = http_peer(V4, "201 Created", "").await;
-    assert_down(
-        &probe(&http, &spec(ProxyScheme::Http, forward.addr), HttpCheck::Status).await,
-        Failure::UnexpectedReply,
+    let result = probe(&http, &spec(ProxyScheme::Http, forward.addr), HttpCheck::Status).await;
+    assert_eq!(result.verdict, Verdict::Down);
+    assert_eq!(result.msg, "HTTP 201");
+}
+
+#[tokio::test]
+async fn rejected_http_status_matches_direct_and_survives_sanitization() {
+    let origin = http_peer(V4, "503 fixture reply", "").await;
+    let forward = http_peer(V4, "503 fixture reply", "").await;
+    let direct = status_page::probe::http(&http(origin.addr), HttpCheck::Status, BUDGET, &context(1)).await;
+    let proxied = probe(
+        &target("http://origin.example.com/"),
+        &spec(ProxyScheme::Http, forward.addr),
+        HttpCheck::Status,
+    )
+    .await;
+    assert_eq!(direct.msg, "HTTP 503");
+    assert_eq!(proxied.verdict, direct.verdict);
+    assert_eq!(proxied.msg, direct.msg);
+    assert_eq!(proxied.clone().phase5_safe().unwrap().msg, direct.msg);
+    let mut unclassified = proxied;
+    unclassified.msg.push_str(" peer text");
+    assert_eq!(
+        unclassified.phase5_safe().unwrap().msg,
+        Failure::UnexpectedReply.message()
     );
+    origin.finish().await;
+    forward.finish().await;
 }
 
 #[tokio::test]
