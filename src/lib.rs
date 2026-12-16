@@ -11,6 +11,7 @@ pub mod http;
 pub mod import;
 pub mod monitor;
 pub mod notify;
+pub mod page_files;
 pub mod phase3;
 pub mod probe;
 pub mod public_extras;

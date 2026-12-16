@@ -21,7 +21,7 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::watch;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]\n       status-page agent --server-url URL --token-file PATH --data-dir DIR";
+const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]\n       status-page agent --server-url URL --token-file PATH --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR";
 
 enum Command {
     Server,
@@ -49,6 +49,11 @@ enum Args {
         command: Command,
         settings: PathBuf,
     },
+    ExportShell {
+        api: String,
+        page: Option<String>,
+        out: PathBuf,
+    },
 }
 
 fn parse_agent(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
@@ -70,9 +75,29 @@ fn parse_agent(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     })
 }
 
+fn parse_export_shell(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
+    let mut api = None;
+    let mut page = None;
+    let mut out = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str()? {
+            "--api" if api.is_none() => api = Some(args.next()?.into_string().ok()?),
+            "--page" if page.is_none() => page = Some(args.next()?.into_string().ok()?),
+            "--out" if out.is_none() => out = Some(args.next()?.into()),
+            _ => return None,
+        }
+    }
+    Some(Args::ExportShell {
+        api: api?,
+        page,
+        out: out?,
+    })
+}
+
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     let mut command = match args.next()?.to_str()? {
         "agent" => return parse_agent(args),
+        "export-shell" => return parse_export_shell(args),
         "server" => Command::Server,
         "snapshot-gateway" => Command::SnapshotGateway,
         "healthcheck" => Command::Healthcheck,
@@ -163,6 +188,10 @@ async fn run(args: Args) -> Result<()> {
         } => {
             init_tracing("info");
             agent::run(&server_url, &token_file, &data_dir, shutdown_signal()?).await
+        }
+        Args::ExportShell { api, page, out } => {
+            init_tracing("info");
+            status_page::page_files::export(&api, page.as_deref(), &out)
         }
         Args::Server { command, settings } => {
             let settings = load_settings(&settings).inspect_err(|_| init_tracing("info"))?;

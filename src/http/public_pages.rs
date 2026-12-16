@@ -1,5 +1,6 @@
 use crate::clock;
 use crate::error::{Error, Result};
+use crate::page_files::{ASSETS, CSP, INDEX};
 use crate::public_extras::{self, port};
 use crate::public_json::{self, error_response, representation, CachePolicy, PublicIngress, PublicProjection};
 use crate::public_snapshot::{SnapshotReader, TrustedHost};
@@ -16,9 +17,6 @@ use axum::Router;
 use std::collections::HashMap;
 use std::sync::Arc;
 use url::Url;
-
-const HTML: &[u8] = include_bytes!("../../web/public-status/index.html");
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 pub(crate) fn router(repo: PublicStatusRepo, ingress: PublicIngress, snapshot: Option<Arc<SnapshotReader>>) -> Router {
     let state = Arc::new(repo.clone());
@@ -98,7 +96,7 @@ fn html_response(page: &PublishedPage, headers: &header::HeaderMap, uri: &Uri) -
         headers,
         CachePolicy::Standard,
         "text/html; charset=utf-8",
-        HTML.to_vec(),
+        INDEX.as_bytes().to_vec(),
     );
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
@@ -120,28 +118,8 @@ async fn asset(path: std::result::Result<Path<String>, PathRejection>) -> Respon
     let Ok(Path(file)) = path else {
         return error_response(Error::NotFound);
     };
-    let (content_type, bytes): (&str, &[u8]) = match file.as_str() {
-        "status.css" => (
-            "text/css; charset=utf-8",
-            include_bytes!("../../web/public-status/status.css"),
-        ),
-        "status.js" => (
-            "application/javascript",
-            include_bytes!("../../web/public-status/status.js"),
-        ),
-        "i18n.js" => (
-            "application/javascript",
-            include_bytes!("../../web/public-status/i18n.js"),
-        ),
-        "source.js" => (
-            "application/javascript",
-            include_bytes!("../../web/public-status/source.js"),
-        ),
-        "widget.js" => (
-            "application/javascript",
-            include_bytes!("../../web/public-status/widget.js"),
-        ),
-        _ => return error_response(Error::NotFound),
+    let Some(&(_, content_type, bytes)) = ASSETS.iter().find(|(name, ..)| *name == file) else {
+        return error_response(Error::NotFound);
     };
     let mut response = Response::new(Body::from(bytes));
     let headers = response.headers_mut();
