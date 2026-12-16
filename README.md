@@ -162,6 +162,41 @@ the server answers its own page addresses with a permanent redirect there.
 Public JSON responses allow reads from any origin and expose `X-Robots-Tag`,
 so the page can keep unlisted pages out of search indexes.
 
+`status-page export-shell` writes the page files for that static host. It
+needs no settings, database or network access, so a CI job can run it from
+the same image as the server and deploy pages that always match the server's
+version. `--api` is the data origin, and the optional `--page` names the page
+shown at `/`, `/history` and `/incidents/{id}`; paths under `/p/{slug}/` keep
+naming their own page. The output directory must be missing or empty.
+
+```bash
+mkdir -p dist
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$PWD/dist,target=/out" \
+  "$image" export-shell --api https://api.status.example.com --page example --out /out
+```
+
+The directory holds `index.html`, the files under `public-status/`, and a
+`_headers` file with the page's security headers, whose CSP allows reads from
+`--api` only. To publish it with Cloudflare Workers static assets, serve
+`index.html` for every path that matches no file:
+
+```jsonc
+{
+  "name": "status-page",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
+```
+
+Cloudflare applies `_headers` to the files it serves and does not publish it.
+When the server's machine is down, the page still loads and says that the
+data is unavailable.
+
 ## Remote collectors
 
 Create a private collector in the organisation's **Collectors** screen, or a
