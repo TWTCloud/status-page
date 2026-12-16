@@ -1,8 +1,8 @@
 # Status page hosted elsewhere: design and implementation plan
 
-> **For agentic workers.** This short design awaits William's answers
-> (section 6). Once they are recorded on the design pull request, open one
-> pull request per task in section 5, tests first.
+> **For agentic workers.** William accepted the recommended answers in
+> section 6 on 2026-12-16. Open one pull request per task in section 5,
+> tests first.
 
 **Goal.** Offer a second delivery mode next to the existing one.
 **Mode 1** (default, unchanged): the server serves the complete page.
@@ -145,18 +145,18 @@ page host, a proxied API host for the server with the README's cache rule,
 `public_origin` set to the API host and `shell_origin` to the page host,
 and a CI job that runs `export-shell` and deploys on each release.
 
-## 6. Open questions
+## 6. Decisions
 
 1. **Two host names rather than one host split at the edge?**
-   Recommended: two. Nothing runs at the edge, and static asset requests
+   Decided: two. Nothing runs at the edge, and static asset requests
    are free on Cloudflare.
 2. **Redirect the HTML on the API host to the static page?**
-   Recommended: yes, with `308`.
+   Decided: yes, with `308`.
 3. **Unlisted pages: let the page insert `noindex` from the JSON header?**
-   Recommended: yes. Crawlers that do not run JavaScript only see the
+   Decided: yes. Crawlers that do not run JavaScript only see the
    generic empty page.
 4. **Whole machine down: accept a page without data and with a clear
-   message?** Recommended: yes for now. Showing the last data needs a copy
+   message?** Decided: yes for now. Showing the last data needs a copy
    readable without the server (a public bucket or edge code), which
    brings back the revocation and expiry problems.
 
