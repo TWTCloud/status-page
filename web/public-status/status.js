@@ -1,19 +1,24 @@
 import { strings } from "./i18n.js";
+import { dataSource, publicId } from "./source.js";
 
 const view = document.querySelector("#view");
 const loading = document.querySelector("#loading");
 const screenTitle = document.querySelector("#screen-title");
 const headingRow = document.querySelector("#heading-row");
 const historyControls = document.querySelector("#history-controls");
-const publicId = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const snapshotLifetime = 24 * 60 * 60 * 1000;
 // Matches the CDN cache of the public JSON: reading sooner returns the same copy.
 const refreshInterval = 60_000;
 
 const route = pageRoute(location.pathname);
 const path = (endpoint = "") => route.scope + "/" + endpoint;
+const source = dataSource(
+  document.querySelector('meta[name="status-api"]')?.content,
+  document.querySelector('meta[name="status-page"]')?.content,
+);
+const dataPath = (endpoint = "") => source.origin + (route.scope || source.scope) + "/" + endpoint;
 const archiveFilter = readArchiveFilter(new URLSearchParams(location.search));
-const endpoint = pageEndpoint(route);
+const endpoint = source ? pageEndpoint(route) : null;
 const announcement = node("p", "sr-only");
 // Outlives views without these elements, such as the unavailable message.
 const openDetails = new Map();
@@ -134,7 +139,7 @@ function useLanguage(locale) {
   back.href = path("history");
   back.replaceChildren(icon("back"), copy.archiveTitle);
   for (const feed of document.querySelectorAll("[data-feed]")) {
-    feed.href = path(feed.dataset.feed + ".xml");
+    if (source) feed.href = dataPath(feed.dataset.feed + ".xml");
     if (feed.localName === "link") feed.title = copy[feed.dataset.feed];
   }
 }
@@ -664,18 +669,30 @@ function archiveView(list) {
 }
 
 class OriginUnavailable extends Error {}
+class Missing extends Error {}
+
+// A static host serves this document for every path and sends no X-Robots-Tag.
+function hideFromSearch() {
+  if (document.querySelector('meta[name="robots"]')) return;
+  const meta = node("meta");
+  meta.name = "robots";
+  meta.content = "noindex, nofollow";
+  document.head.append(meta);
+}
 
 async function readJson(url, cache = "default") {
   const signal = AbortSignal.timeout(8000);
   let response;
   try {
     response = await fetch(url, {
-      cache, credentials: "omit", mode: "same-origin", redirect: "manual", signal,
+      cache, credentials: "omit", mode: source.mode, redirect: "manual", signal,
     });
   } catch {
     throw new OriginUnavailable();
   }
+  if (/\bnoindex\b/i.test(response.headers.get("x-robots-tag") ?? "")) hideFromSearch();
   if (response.status >= 500) throw new OriginUnavailable();
+  if (response.status === 404) throw new Missing();
   if (!response.ok) throw new Error("Public data request failed");
   try {
     return await response.json();
@@ -696,8 +713,11 @@ function usableHistory(history, pageId) {
 }
 
 async function livePage(endpoint) {
-  const history = route.screen === "summary" ? readJson(path("history.json")).catch(() => null) : null;
-  const data = await readJson(path(endpoint));
+  const history = route.screen === "summary" ? readJson(dataPath("history.json")).catch(() => null) : null;
+  const data = await readJson(dataPath(endpoint)).catch((error) => {
+    if (error instanceof Missing) hideFromSearch();
+    throw error;
+  });
   return { data, history: await history };
 }
 
@@ -709,14 +729,14 @@ async function loadPage(endpoint) {
   }
 
   // The gateway serves immutable documents behind a revocable manifest.
-  const manifest = await readJson(path("snapshot/manifest.json"), "no-store");
+  const manifest = await readJson(dataPath("snapshot/manifest.json"), "no-store");
   const captured = Date.parse(manifest.generated_at);
   const deadline = Math.min(captured + snapshotLifetime, Date.parse(manifest.expires_at));
   if (typeof manifest.generation !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(manifest.generation) ||
       !Number.isFinite(deadline) || Date.now() < captured || Date.now() >= deadline) {
     throw new Error("Frozen public data is unavailable");
   }
-  const base = path("snapshot/" + manifest.generation + "/");
+  const base = dataPath("snapshot/" + manifest.generation + "/");
   const [data, history] = await Promise.all([
     readJson(base + endpoint, "no-store"),
     route.screen === "summary" ? readJson(base + "history.json", "no-store") : null,
@@ -882,6 +902,7 @@ async function start() {
 document.querySelector("#home-link").href = path();
 document.querySelector("#subscribe-link").href = path() + "#subscriptions";
 document.querySelector("#subscriptions").hidden = route.screen !== "summary";
+if (route.screen === "missing") hideFromSearch();
 announcement.id = "status-announcement";
 announcement.setAttribute("aria-live", "polite");
 document.querySelector("#main").append(announcement);

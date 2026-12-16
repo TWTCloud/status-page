@@ -362,6 +362,76 @@ async fn summary_survives_history_failure() {
 
 #[tokio::test]
 #[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn page_files_read_their_data_from_another_origin() {
+    const ROBOTS: &str = "return document.querySelector('meta[name=\"robots\"]')?.content ?? null;";
+    check(async |browser| {
+        let frozen_at = "2026-12-11T09:45:00Z";
+        let mut data = Fixture::with_snapshot(frozen_at);
+        data.cross_origin = true;
+        let data = Site::start(data).await;
+        let files = Site::start(Fixture::page_files_for(&data.origin, Some("exemple"))).await;
+        browser
+            .cdp(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": "Date.now = () => Date.parse('2026-12-12T08:45:00Z');" }),
+            )
+            .await;
+
+        browser.visit(&files.url("/")).await;
+        browser
+            .until("document.querySelectorAll('.day-bar').length === 360")
+            .await;
+        assert!(reads(&data, "/p/exemple/summary.json") > 0);
+        assert!(reads(&data, "/p/exemple/history.json") > 0);
+        assert!(!data.fixture.has_credentials("/p/exemple/summary.json"));
+        assert_eq!(browser.eval(ROBOTS).await, json!(null), "a listed page stays indexable");
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('a[data-feed=\"rss\"]').href;")
+                .await,
+            data.url("/p/exemple/rss.xml")
+        );
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('#screen-link').getAttribute('href');")
+                .await,
+            "/history"
+        );
+
+        browser.visit(&files.url("/p/missing/")).await;
+        browser.until("document.querySelector('.unavailable')").await;
+        assert_eq!(browser.eval(ROBOTS).await, "noindex, nofollow");
+
+        data.fixture.unlist();
+        browser.visit(&files.url("/p/exemple/history?month=2026-11")).await;
+        browser.until("document.querySelector('.archive-next')").await;
+        assert!(reads(&data, "/p/exemple/incidents.json?month=2026-11") > 0);
+        assert_eq!(browser.eval(ROBOTS).await, "noindex, nofollow");
+
+        data.fixture.summary_fails(503);
+        browser.visit(&files.url("/")).await;
+        browser
+            .until("document.querySelector('.frozen time') && document.querySelector('.status-banner')")
+            .await;
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('.frozen time').dateTime;")
+                .await,
+            frozen_at
+        );
+
+        browser.visit(&files.url("/p/exemple/nowhere/else")).await;
+        browser.until("document.querySelector('.unavailable')").await;
+        assert_eq!(browser.eval(ROBOTS).await, "noindex, nofollow");
+
+        let paths = files.fixture.paths();
+        assert!(paths.iter().all(|path| !path.contains(".json")), "{paths:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn loading_failure_and_frozen_copy_are_distinct() {
     check(async |browser| {
         let waiting = Site::start(Fixture::with_held_summary()).await;

@@ -1,11 +1,11 @@
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{routing::get, Json, Router};
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -25,6 +25,13 @@ pub struct Fixture {
     embed_id: &'static str,
     embed: Value,
     requests: Mutex<Vec<(String, bool)>>,
+    /// Serves page files that read their data from this origin.
+    data_origin: Option<String>,
+    /// The page shown at the root of page files hosted away from their data.
+    root_page: Option<&'static str>,
+    /// Lets pages on other origins read every response, as the server does.
+    pub cross_origin: bool,
+    unlisted: AtomicBool,
 }
 
 impl Default for Fixture {
@@ -40,6 +47,10 @@ impl Default for Fixture {
             embed_id: "produit",
             embed: serde_json::from_str(include_str!("../../docs/mockups/status/data/group.json")).unwrap(),
             requests: Mutex::default(),
+            data_origin: None,
+            root_page: None,
+            cross_origin: false,
+            unlisted: AtomicBool::new(false),
         }
     }
 }
@@ -62,6 +73,15 @@ impl Fixture {
     pub fn with_snapshot(at: &'static str) -> Self {
         Self {
             frozen_at: Some(at),
+            ..Self::default()
+        }
+    }
+
+    /// Page files as `export-shell` writes them, with their data on `data_origin`.
+    pub fn page_files_for(data_origin: &str, root_page: Option<&'static str>) -> Self {
+        Self {
+            data_origin: Some(data_origin.to_owned()),
+            root_page,
             ..Self::default()
         }
     }
@@ -91,6 +111,11 @@ impl Fixture {
             .any(|(uri, has)| uri == path && *has)
     }
 
+    /// Marks every later response as data of an unlisted page.
+    pub fn unlist(&self) {
+        self.unlisted.store(true, Ordering::Relaxed);
+    }
+
     pub fn summary_fails(&self, status: u16) {
         self.summary_status.store(status, Ordering::Relaxed);
     }
@@ -116,6 +141,26 @@ impl Fixture {
             }
         }
         StatusCode::NOT_FOUND.into_response()
+    }
+
+    async fn index(&self) -> Response {
+        let Some(api) = &self.data_origin else {
+            return asset("index.html").await;
+        };
+        let html = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/public-status/index.html"))
+            .unwrap();
+        let page = self
+            .root_page
+            .map(|page| format!(r#"<meta name="status-page" content="{page}">"#))
+            .unwrap_or_default();
+        let html = html
+            .replace("connect-src 'self'", &format!("connect-src {api}"))
+            .replacen(
+                r#"<meta name="viewport""#,
+                &format!(r#"<meta name="status-api" content="{api}">{page}<meta name="viewport""#),
+                1,
+            );
+        ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
     }
 
     fn archive(&self, uri: &Uri) -> Response {
@@ -177,6 +222,22 @@ async fn serve(State(fixture): State<Arc<Fixture>>, uri: Uri, headers: HeaderMap
         uri.to_string(),
         headers.contains_key(header::COOKIE) || headers.contains_key(header::AUTHORIZATION),
     ));
+    let mut response = respond(&fixture, &uri).await;
+    let headers = response.headers_mut();
+    if fixture.cross_origin {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        headers.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("x-robots-tag"),
+        );
+    }
+    if fixture.unlisted.load(Ordering::Relaxed) {
+        headers.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
+    }
+    response
+}
+
+async fn respond(fixture: &Fixture, uri: &Uri) -> Response {
     let path = uri.path();
     if let Some(name) = path.strip_prefix("/public-status/") {
         return asset(name).await;
@@ -194,7 +255,7 @@ async fn serve(State(fixture): State<Arc<Fixture>>, uri: Uri, headers: HeaderMap
             let status = StatusCode::from_u16(fixture.history_status).unwrap();
             (status, Json(fixture.data["history"].clone())).into_response()
         }
-        "/incidents.json" => fixture.archive(&uri),
+        "/incidents.json" => fixture.archive(uri),
         "/snapshot/manifest.json" => match fixture.frozen_at {
             Some(at) => {
                 let generated = at.parse::<jiff::Timestamp>().unwrap();
@@ -231,14 +292,16 @@ async fn serve(State(fixture): State<Arc<Fixture>>, uri: Uri, headers: HeaderMap
             fixture.embed_id
         ))
         .into_response(),
-        "" | "/" | "/history" | "/history/" => asset("index.html").await,
+        "" | "/" | "/history" | "/history/" => fixture.index().await,
         path if path.starts_with("/incidents/") => {
             if let Some(id) = path.trim_start_matches("/incidents/").strip_suffix(".json") {
                 fixture.detail(id)
             } else {
-                asset("index.html").await
+                fixture.index().await
             }
         }
+        // Static hosting answers every other path with the page files.
+        _ if fixture.data_origin.is_some() => fixture.index().await,
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -247,7 +310,7 @@ async fn asset(name: &str) -> Response {
     let content_type = match name {
         "index.html" => "text/html; charset=utf-8",
         "status.css" => "text/css; charset=utf-8",
-        "status.js" | "i18n.js" | "widget.js" => "text/javascript; charset=utf-8",
+        "status.js" | "i18n.js" | "source.js" | "widget.js" => "text/javascript; charset=utf-8",
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

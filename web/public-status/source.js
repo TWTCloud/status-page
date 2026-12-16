@@ -1,0 +1,23 @@
+export const publicId = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Where the page reads its public data. Without `api` it reads from the
+ * origin that served it. A page hosted away from the server names the data
+ * origin in `api` and, when it is served at the root, the page in `page`.
+ * Returns null for a configuration that must not be used.
+ */
+export function dataSource(api, page) {
+  if (api == null) return { origin: "", scope: "", mode: "same-origin" };
+  let url;
+  try {
+    url = new URL(api);
+  } catch {
+    return null;
+  }
+  const secure = url.protocol === "https:" || (url.protocol === "http:" && loopback.has(url.hostname));
+  if (!secure || url.href !== url.origin + "/") return null;
+  if (page != null && !publicId.test(page)) return null;
+  return { origin: url.origin, scope: page == null ? "" : "/p/" + page, mode: "cors" };
+}
