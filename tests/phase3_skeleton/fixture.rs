@@ -17,6 +17,7 @@ pub const COPY: &str = "<strong data-public-canary>Public copy & text</strong>";
 pub struct Fixture {
     pub data: Value,
     pub summary_status: AtomicU16,
+    published_summary: Mutex<Option<Value>>,
     pub history_status: u16,
     pub hold_summary: bool,
     pub summary_gate: Notify,
@@ -31,6 +32,7 @@ impl Default for Fixture {
         Self {
             data: serde_json::from_str(include_str!("../../docs/mockups/status/data/example.json")).unwrap(),
             summary_status: AtomicU16::new(200),
+            published_summary: Mutex::default(),
             history_status: 200,
             hold_summary: false,
             summary_gate: Notify::new(),
@@ -91,6 +93,16 @@ impl Fixture {
 
     pub fn summary_fails(&self, status: u16) {
         self.summary_status.store(status, Ordering::Relaxed);
+    }
+
+    /// Replaces the live overview while frozen copies keep serving `data`.
+    pub fn publish_summary(&self, summary: Value) {
+        *self.published_summary.lock().unwrap() = Some(summary);
+    }
+
+    fn live_summary(&self) -> Value {
+        let published = self.published_summary.lock().unwrap();
+        published.clone().unwrap_or_else(|| self.data["summary"].clone())
     }
 
     fn detail(&self, id: &str) -> Response {
@@ -176,7 +188,7 @@ async fn serve(State(fixture): State<Arc<Fixture>>, uri: Uri, headers: HeaderMap
                 fixture.summary_gate.notified().await;
             }
             let status = StatusCode::from_u16(fixture.summary_status.load(Ordering::Relaxed)).unwrap();
-            (status, Json(fixture.data["summary"].clone())).into_response()
+            (status, Json(fixture.live_summary())).into_response()
         }
         "/history.json" => {
             let status = StatusCode::from_u16(fixture.history_status).unwrap();

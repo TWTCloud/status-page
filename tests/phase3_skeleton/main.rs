@@ -4,6 +4,42 @@ mod fixture;
 use browser::{Browser, BROWSER_SLOT};
 use fixture::{Fixture, Site, COPY, SECOND_PAGE};
 use serde_json::json;
+use std::time::Duration;
+
+// Pages read the time and schedule work through `Date.now` and `setTimeout`,
+// so the tests move a manual clock instead of waiting for real minutes.
+// Visibility is driven the same way because headless tabs never hide.
+const MANUAL_CLOCK: &str = r#"(() => {
+    window.fixtureNow = Date.parse('2026-12-12T08:45:00Z');
+    Date.now = () => window.fixtureNow;
+    const nativeSetTimeout = window.setTimeout.bind(window);
+    const timers = new Map();
+    let nextTimer = 1;
+    window.setTimeout = (callback, delay = 0) => {
+        const id = nextTimer++;
+        timers.set(id, { due: window.fixtureNow + Math.max(0, delay), callback });
+        if (!(delay > 0)) nativeSetTimeout(() => window.fixtureAdvance(0));
+        return id;
+    };
+    window.clearTimeout = (id) => { timers.delete(id); };
+    window.fixtureAdvance = (milliseconds) => {
+        window.fixtureNow += milliseconds;
+        for (const [id, timer] of [...timers]) {
+            if (timer.due <= window.fixtureNow && timers.delete(id)) timer.callback();
+        }
+    };
+    window.fixtureHidden = false;
+    Object.defineProperty(document, 'hidden', { get: () => window.fixtureHidden });
+    Object.defineProperty(document, 'visibilityState', {
+        get: () => window.fixtureHidden ? 'hidden' : 'visible',
+    });
+    window.fixtureVisible = (visible) => {
+        window.fixtureHidden = !visible;
+        document.dispatchEvent(new Event('visibilitychange'));
+    };
+})();"#;
+
+const ANNOUNCEMENT: &str = "document.querySelector('#status-announcement')";
 
 async fn check(test: impl AsyncFnOnce(&Browser)) {
     let _slot = BROWSER_SLOT.lock().await;
@@ -11,6 +47,15 @@ async fn check(test: impl AsyncFnOnce(&Browser)) {
         test(&browser).await;
         browser.close().await;
     }
+}
+
+fn reads(site: &Site, path: &str) -> usize {
+    site.fixture.paths().iter().filter(|request| *request == path).count()
+}
+
+/// Gives a request the page did not send time to reach the fixture.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(200)).await;
 }
 
 #[tokio::test]
@@ -443,6 +488,243 @@ async fn frozen_copy_switches_to_unavailable_at_24_hours() {
         assert_eq!(
             browser.eval("return document.querySelector('.frozen') === null;").await,
             true
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn open_overview_follows_the_origin_without_reloading() {
+    check(async |browser| {
+        let frozen_at = "2026-12-11T09:45:00Z";
+        let site = Site::start(Fixture::with_snapshot(frozen_at)).await;
+        browser
+            .cdp(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": MANUAL_CLOCK }),
+            )
+            .await;
+        browser.visit(&site.url("/p/exemple/")).await;
+        browser
+            .until("document.querySelectorAll('.day-bar').length === 360")
+            .await;
+        let navigation = browser.eval("return performance.timeOrigin;").await;
+        assert_eq!(browser.eval(&format!("return {ANNOUNCEMENT}.textContent;")).await, "");
+
+        // The reader closed a group, opened a component note, moved the
+        // keyboard onto a chart and scrolled down to the components.
+        let anchor = browser
+            .eval(
+                "document.querySelectorAll('.component-group')[1].open = false;
+             document.querySelector('[data-component=api] .component-info').open = true;
+             const input = document.querySelector('[data-component=api] .day-input');
+             input.focus();
+             input.value = '42';
+             input.dispatchEvent(new Event('input'));
+             const row = document.querySelector('[data-component=application]');
+             row.scrollIntoView({block: 'start'});
+             scrollBy(0, -40);
+             return row.getBoundingClientRect().top;",
+            )
+            .await;
+        let anchor = anchor.as_f64().unwrap();
+
+        let live = "/p/exemple/summary.json";
+        let before = reads(&site, live);
+        browser.eval("window.fixtureAdvance(59_999);").await;
+        settle().await;
+        assert_eq!(reads(&site, live), before, "no read before the CDN interval");
+
+        let mut summary = site.fixture.data["summary"].clone();
+        summary["page"]["updated_at"] = json!("2026-12-12T08:45:30Z");
+        summary["status"] = json!({"indicator": "major", "description": "Panne partielle"});
+        summary["incidents"].as_array_mut().unwrap().insert(
+            0,
+            json!({
+                "id": "coupure-connexion",
+                "name": "Connexions impossibles",
+                "status": "investigating",
+                "impact": "major",
+                "created_at": "2026-12-12T08:44:00Z",
+                "updated_at": "2026-12-12T08:44:00Z",
+                "components": [{"id": "connexion", "name": "Connexion", "status": "major_outage"}],
+                "incident_updates": [{
+                    "id": "analyse-connexion",
+                    "body": "Les connexions échouent. Nous analysons la cause.",
+                    "status": "investigating",
+                    "display_at": "2026-12-12T08:44:00Z",
+                }],
+            }),
+        );
+        site.fixture.publish_summary(summary);
+        browser.eval("window.fixtureAdvance(1);").await;
+        let new_incident = "document.querySelector('.event-card a[href=\"/p/exemple/incidents/coupure-connexion\"]')";
+        browser.until(new_incident).await;
+        assert_eq!(reads(&site, live), before + 1);
+        assert_eq!(browser.eval("return performance.timeOrigin;").await, navigation);
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('.status-line').textContent;")
+                .await,
+            "Panne partielle"
+        );
+        assert_eq!(
+            browser
+                .eval("return [...document.querySelectorAll('.component-group')].map(group => group.open);")
+                .await,
+            json!([true, false])
+        );
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('[data-component=api] .component-info').open;")
+                .await,
+            true
+        );
+        assert_eq!(
+            browser
+                .eval(
+                    "const active = document.activeElement;
+                 return active.matches('[data-component=api] .day-input') && active.value;"
+                )
+                .await,
+            "42"
+        );
+        let moved = browser
+            .eval("return document.querySelector('[data-component=application]').getBoundingClientRect().top;")
+            .await;
+        assert!(
+            (moved.as_f64().unwrap() - anchor).abs() < 2.0,
+            "reading position moved from {anchor} to {moved}"
+        );
+        let announced = browser.eval(&format!("return {ANNOUNCEMENT}.textContent;")).await;
+        assert!(announced.as_str().unwrap().contains("Panne partielle"), "{announced}");
+
+        // An identical cycle neither rebuilds the view nor repeats the news.
+        browser
+            .eval(&format!(
+                "window.fixtureMutations = 0;
+             const observer = new MutationObserver((records) => {{ window.fixtureMutations += records.length; }});
+             observer.observe(document.querySelector('#view'), {{childList: true, subtree: true}});
+             observer.observe({ANNOUNCEMENT}, {{childList: true, characterData: true, subtree: true}});
+             window.fixtureAdvance(60_000);"
+            ))
+            .await;
+        browser
+            .until("performance.getEntriesByName(location.origin + '/p/exemple/summary.json').length === 3")
+            .await;
+        settle().await;
+        assert_eq!(browser.eval("return window.fixtureMutations;").await, 0);
+
+        // A failing origin falls back to the pinned frozen copy and says so.
+        site.fixture.summary_fails(503);
+        browser.eval("window.fixtureAdvance(60_000);").await;
+        browser
+            .until("document.querySelector('.frozen time') && document.querySelector('.status-banner')")
+            .await;
+        assert!(site
+            .fixture
+            .paths()
+            .contains(&"/p/exemple/snapshot/00000000-0000-4000-8000-000000000001/summary.json".to_owned()));
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('.frozen time').dateTime;")
+                .await,
+            frozen_at
+        );
+        assert_eq!(browser.eval(&format!("return Boolean({new_incident});")).await, false);
+        let announced = browser.eval(&format!("return {ANNOUNCEMENT}.textContent;")).await;
+        assert!(announced.as_str().unwrap().contains("Copie de secours"), "{announced}");
+
+        // The origin answers again: live data returns and the mention goes.
+        site.fixture.summary_fails(200);
+        browser.eval("window.fixtureAdvance(60_000);").await;
+        browser
+            .until(&format!("{new_incident} && !document.querySelector('.frozen')"))
+            .await;
+        let announced = browser.eval(&format!("return {ANNOUNCEMENT}.textContent;")).await;
+        let announced = announced.as_str().unwrap();
+        assert!(
+            announced.contains("Panne partielle") && !announced.contains("Copie de secours"),
+            "{announced}"
+        );
+
+        // Missing pages and rate limits pass through without the frozen copy.
+        for status in [404, 429] {
+            let snapshots = || {
+                site.fixture
+                    .paths()
+                    .iter()
+                    .filter(|path| path.contains("/snapshot/"))
+                    .count()
+            };
+            let before = snapshots();
+            site.fixture.summary_fails(status);
+            browser.eval("window.fixtureAdvance(60_000);").await;
+            browser.until("document.querySelector('.unavailable')").await;
+            assert_eq!(snapshots(), before, "HTTP {status} must not request the frozen copy");
+            assert_eq!(
+                browser
+                    .eval("return document.querySelectorAll('.frozen, .status-banner').length;")
+                    .await,
+                0
+            );
+            site.fixture.summary_fails(200);
+            browser.eval("window.fixtureAdvance(60_000);").await;
+            browser
+                .until(&format!("{new_incident} && !document.querySelector('.unavailable')"))
+                .await;
+        }
+        assert_eq!(browser.eval("return performance.timeOrigin;").await, navigation);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn hidden_tabs_do_not_refresh() {
+    check(async |browser| {
+        let site = Site::start(Fixture::default()).await;
+        browser
+            .cdp("Page.addScriptToEvaluateOnNewDocument", json!({ "source": MANUAL_CLOCK }))
+            .await;
+        browser.visit(&site.url("/p/exemple/")).await;
+        browser.until("document.querySelector('.status-banner')").await;
+        let live = "/p/exemple/summary.json";
+        let reads_of = |count: usize| {
+            format!("performance.getEntriesByName(location.origin + '{live}').length === {count}")
+        };
+        browser.until(&reads_of(1)).await;
+
+        browser.eval("window.fixtureVisible(false); window.fixtureAdvance(180_000);").await;
+        settle().await;
+        assert_eq!(reads(&site, live), 1, "a hidden tab must not refresh");
+
+        // Back in view after more than a minute: read at once.
+        browser.eval("window.fixtureVisible(true);").await;
+        browser.until(&reads_of(2)).await;
+
+        // Back in view sooner: wait for the rest of the minute.
+        browser
+            .eval("window.fixtureVisible(false); window.fixtureAdvance(30_000); window.fixtureVisible(true);")
+            .await;
+        settle().await;
+        assert_eq!(reads(&site, live), 2, "the last read is less than a minute old");
+        browser.eval("window.fixtureAdvance(30_000);").await;
+        browser.until(&reads_of(3)).await;
+
+        // An event timeline refreshes its own document only.
+        browser.visit(&site.url("/p/exemple/incidents/lenteurs-api")).await;
+        browser.until("document.querySelector('.timeline-step')").await;
+        browser.eval("window.fixtureAdvance(60_000);").await;
+        browser
+            .until("performance.getEntriesByName(location.origin + '/p/exemple/incidents/lenteurs-api.json').length === 2")
+            .await;
+        assert_eq!(
+            browser
+                .eval("return performance.getEntriesByType('resource').filter(entry => entry.name.endsWith('/summary.json')).length;")
+                .await,
+            0
         );
     })
     .await;

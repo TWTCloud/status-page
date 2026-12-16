@@ -47,6 +47,7 @@ export const strings = {
     unavailable: "Data unavailable",
     failure: "Could not retrieve service status.",
     retry: "Try again",
+    live: "Live data",
     frozen: "Fallback copy",
     frozenAt: "captured at",
     component: {
@@ -117,6 +118,7 @@ export const strings = {
     unavailable: "Données indisponibles",
     failure: "Impossible de récupérer l’état des services.",
     retry: "Réessayer",
+    live: "Données en direct",
     frozen: "Copie de secours",
     frozenAt: "figée le",
     component: {
