@@ -7,14 +7,25 @@ const headingRow = document.querySelector("#heading-row");
 const historyControls = document.querySelector("#history-controls");
 const publicId = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const snapshotLifetime = 24 * 60 * 60 * 1000;
+// Matches the CDN cache of the public JSON: reading sooner returns the same copy.
+const refreshInterval = 60_000;
 
 const route = pageRoute(location.pathname);
 const path = (endpoint = "") => route.scope + "/" + endpoint;
 const archiveFilter = readArchiveFilter(new URLSearchParams(location.search));
+const endpoint = pageEndpoint(route);
+const announcement = node("p", "sr-only");
+// Outlives views without these elements, such as the unavailable message.
+const openDetails = new Map();
 let copy, formats;
 let activeChart;
 let expiresAt = 0;
 let expiryTimer;
+let refreshTimer;
+let lastRead = 0;
+let readCount = 0;
+let shownResult;
+let shownState;
 
 const componentStates = {
   operational: ["ok", "check"],
@@ -66,6 +77,13 @@ function pageRoute(pathname) {
   const id = relative.match(/^\/incidents\/([^/]+)$/)?.[1];
   if (id && publicId.test(id)) return { scope, screen: "detail", id };
   return { scope, screen: "missing" };
+}
+
+function pageEndpoint({ screen, id }) {
+  if (screen === "summary") return "summary.json";
+  if (screen === "detail") return "incidents/" + id + ".json";
+  if (screen === "archive") return withQuery("incidents.json", { cursor: archiveFilter.cursor, month: archiveFilter.month });
+  return null;
 }
 
 function node(tag, className = "", content) {
@@ -288,6 +306,7 @@ function eventTimeline(event, isDetail) {
 function eventCard(event, mode) {
   const isDetail = mode === "detail";
   const card = node("article", mode === "summary" ? "card event-card" : "card event-card timeline-card");
+  card.dataset.key = "event:" + event.id;
   const heading = node("header", "event-heading");
   const headerText = node("div");
   const title = node(isDetail ? "h1" : "h3");
@@ -418,6 +437,7 @@ function componentRow(component, series) {
   const status = stateLabel(component);
   const row = node("article", "component-row");
   row.dataset.component = component.id;
+  row.dataset.key = "component:" + component.id;
   const heading = node("div", "component-heading");
   const name = node("div", "component-label");
   name.dataset.tone = tone;
@@ -481,6 +501,7 @@ function systemPanel(summary, history) {
     }
     const children = members.get(entry.id) ?? [];
     const group = node("details", "component-group");
+    group.dataset.key = "group:" + entry.id;
     group.open = true;
     const label = node("summary");
     const [tone, symbol] = componentStates[entry.status];
@@ -512,13 +533,14 @@ function systemPanel(summary, history) {
   return section;
 }
 
-function showSummary(summary, history, frozen) {
-  view.append(banner(summary.status, frozen ? null : summary.page.updated_at));
-  if (summary.incidents.length) view.append(activeSection(copy.activeIncidents, summary.incidents));
+function summaryView(summary, history, frozen) {
+  const parts = [banner(summary.status, frozen ? null : summary.page.updated_at)];
+  if (summary.incidents.length) parts.push(activeSection(copy.activeIncidents, summary.incidents));
   if (summary.scheduled_maintenances.length) {
-    view.append(activeSection(copy.upcomingMaintenance, summary.scheduled_maintenances));
+    parts.push(activeSection(copy.upcomingMaintenance, summary.scheduled_maintenances));
   }
-  view.append(systemPanel(summary, history));
+  parts.push(systemPanel(summary, history));
+  return parts;
 }
 
 function calendarDate(value) {
@@ -591,7 +613,8 @@ function eventDate(event) {
   return event.scheduled_for ?? event.created_at;
 }
 
-function archive(list) {
+function archiveView(list) {
+  const parts = [];
   const byDay = new Map();
   const events = [...list.incidents, ...list.scheduled_maintenances]
     .sort((a, b) => Date.parse(eventDate(b)) - Date.parse(eventDate(a)));
@@ -603,24 +626,27 @@ function archive(list) {
     byDay.get(day).push(event);
   }
 
-  buildDateFilter(archiveFilter);
+  // A refresh keeps the form the reader may be filling in.
+  if (historyControls.hidden) buildDateFilter(archiveFilter);
   for (const [day, entries] of byDay) {
     const section = node("section", "day-group");
+    section.dataset.key = "day:" + day;
     const heading = node("h2", "day-heading");
     heading.append(dateLabel(day));
     const cards = node("div", "events");
     for (const event of entries) cards.append(eventCard(event, "archive"));
     section.append(heading, cards);
-    view.append(section);
+    parts.push(section);
   }
   if (!byDay.size) {
     const message = from && to && from > to ? copy.invalidRange : list.next_cursor || cursor ? copy.emptyPage : copy.emptyPeriod;
     const feedback = node("p", "card message", message);
     feedback.setAttribute("role", "status");
-    view.append(feedback);
+    parts.push(feedback);
   }
   if (cursor || list.next_cursor) {
     const pager = node("nav", "archive-pager");
+    pager.dataset.key = "pager";
     pager.setAttribute("aria-label", copy.pagination);
     if (cursor) {
       const first = node("a", "button button-outline", copy.firstPage);
@@ -632,8 +658,9 @@ function archive(list) {
       next.href = archiveUrl({ ...archiveFilter, cursor: list.next_cursor });
       pager.append(next);
     }
-    view.append(pager);
+    parts.push(pager);
   }
+  return parts;
 }
 
 class OriginUnavailable extends Error {}
@@ -701,7 +728,6 @@ async function loadPage(endpoint) {
 }
 
 function unavailable() {
-  activeChart?.dismiss();
   applyPage(null);
   screenTitle.hidden = false;
   historyControls.hidden = true;
@@ -717,6 +743,7 @@ function unavailable() {
   });
   box.append(feedback, retry);
   view.replaceChildren(box);
+  return copy.unavailable;
 }
 
 function checkExpiry() {
@@ -724,8 +751,7 @@ function checkExpiry() {
   if (!expiresAt) return;
   const remaining = expiresAt - Date.now();
   if (remaining <= 0) {
-    expiresAt = 0;
-    unavailable();
+    show(null, true);
   } else {
     expiryTimer = setTimeout(checkExpiry, Math.min(remaining, 60_000));
   }
@@ -740,60 +766,134 @@ function frozenNotice(capturedAt) {
   return notice;
 }
 
-async function start() {
-  expiresAt = 0;
+function render({ data, history, frozen }) {
+  useLanguage(data.page.locale === "fr" ? "fr" : "en");
+  applyPage(data.page);
+  const historyForPage = usableHistory(history, data.page.id);
+  if (frozen && route.screen === "summary" && !historyForPage) throw new Error("Missing frozen history");
+  const parts = frozen ? [frozenNotice(frozen.capturedAt)] : [];
+  let state;
+  if (route.screen === "summary") {
+    parts.push(...summaryView(data, historyForPage, frozen));
+    state = data.status.description;
+  } else if (route.screen === "archive") {
+    parts.push(...archiveView(data));
+  } else {
+    screenTitle.hidden = true;
+    document.title = data.incident.name + " · " + data.page.name;
+    parts.push(eventCard(data.incident, "detail"));
+    state = copy.event[data.incident.status];
+  }
+  view.replaceChildren(...parts);
+  return [frozen ? copy.frozen : copy.live, state].filter(Boolean).join(" · ");
+}
+
+// Rebuilt elements are found again through their nearest keyed ancestor.
+function place(element) {
+  if (element.dataset.key) return element.dataset.key;
+  const owner = element.closest("[data-key]") ?? view;
+  const index = [...owner.querySelectorAll(element.localName)].indexOf(element);
+  return [owner.dataset.key, element.localName, index].join(" ");
+}
+
+function readerState() {
+  for (const details of view.querySelectorAll("details")) openDetails.set(place(details), details.open);
+  const focused = view.contains(document.activeElement) ? document.activeElement : null;
+  const anchor = scrollY > 0
+    ? [...view.querySelectorAll("[data-key]")].find((element) => element.getBoundingClientRect().top >= 0)
+    : null;
+  return {
+    focus: focused && {
+      place: place(focused),
+      tag: focused.localName,
+      value: focused.localName === "input" ? focused.value : null,
+    },
+    anchor: anchor && { key: anchor.dataset.key, top: anchor.getBoundingClientRect().top },
+  };
+}
+
+function restoreReader({ focus, anchor }) {
+  for (const details of view.querySelectorAll("details")) {
+    details.open = openDetails.get(place(details)) ?? details.open;
+  }
+  if (focus) {
+    const target = [...view.querySelectorAll(focus.tag)].find((element) => place(element) === focus.place);
+    if (target && focus.value !== null) target.value = focus.value;
+    (target ?? document.querySelector("#main")).focus({ preventScroll: true });
+  }
+  if (anchor) {
+    const target = [...view.querySelectorAll("[data-key]")].find((element) => element.dataset.key === anchor.key);
+    if (target) scrollBy({ top: target.getBoundingClientRect().top - anchor.top, behavior: "instant" });
+  }
+}
+
+function show(result, announce) {
+  const key = JSON.stringify(result);
+  if (key === shownResult) return;
+  shownResult = key;
+  activeChart?.dismiss();
+  const reader = readerState();
+  let state;
+  try {
+    state = result ? render(result) : unavailable();
+  } catch {
+    result = null;
+    state = unavailable();
+  }
+  restoreReader(reader);
+  if (announce && state !== shownState) announcement.textContent = state;
+  shownState = state;
+  expiresAt = result?.frozen?.deadline ?? 0;
   checkExpiry();
-  const { screen } = route;
+}
+
+async function read(announce) {
+  const current = ++readCount;
+  clearTimeout(refreshTimer);
+  lastRead = Date.now();
+  const result = endpoint ? await loadPage(endpoint).catch(() => null) : null;
+  if (current !== readCount) return;
+  show(result, announce);
+  scheduleRefresh();
+}
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  if (!endpoint || document.hidden) return;
+  refreshTimer = setTimeout(() => read(true), Math.max(0, lastRead + refreshInterval - Date.now()));
+}
+
+function resume() {
+  checkExpiry();
+  scheduleRefresh();
+}
+
+async function start() {
   loading.textContent = copy.loading;
   loading.hidden = false;
   view.replaceChildren();
   view.setAttribute("aria-busy", "true");
-  try {
-    let endpoint;
-    if (screen === "summary") endpoint = "summary.json";
-    else if (screen === "detail") endpoint = "incidents/" + route.id + ".json";
-    else if (screen === "archive") {
-      const { month, cursor } = archiveFilter;
-      endpoint = withQuery("incidents.json", { cursor, month });
-    } else throw new Error("Unknown public page path");
-
-    const { data, history, frozen } = await loadPage(endpoint);
-    useLanguage(data.page.locale === "fr" ? "fr" : "en");
-    applyPage(data.page);
-    const historyForPage = usableHistory(history, data.page.id);
-    if (frozen && screen === "summary" && !historyForPage) throw new Error("Missing frozen history");
-    if (frozen) view.append(frozenNotice(frozen.capturedAt));
-    if (screen === "summary") showSummary(data, historyForPage, frozen);
-    else if (screen === "archive") archive(data);
-    else {
-      screenTitle.hidden = true;
-      document.title = data.incident.name + " · " + data.page.name;
-      view.append(eventCard(data.incident, "detail"));
-    }
-    if (frozen) {
-      expiresAt = frozen.deadline;
-      checkExpiry();
-    }
-  } catch {
-    unavailable();
-  } finally {
-    loading.hidden = true;
-    view.setAttribute("aria-busy", "false");
-  }
+  shownResult = undefined;
+  await read(false);
+  loading.hidden = true;
+  view.setAttribute("aria-busy", "false");
 }
 
 document.querySelector("#home-link").href = path();
 document.querySelector("#subscribe-link").href = path() + "#subscriptions";
 document.querySelector("#subscriptions").hidden = route.screen !== "summary";
+announcement.id = "status-announcement";
+announcement.setAttribute("aria-live", "polite");
+document.querySelector("#main").append(announcement);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") activeChart?.dismiss();
 });
 document.addEventListener("pointerdown", (event) => {
   if (activeChart && !activeChart.element.contains(event.target)) activeChart.dismiss();
 });
-document.addEventListener("visibilitychange", checkExpiry);
-window.addEventListener("pageshow", checkExpiry);
-window.addEventListener("focus", checkExpiry);
+document.addEventListener("visibilitychange", resume);
+window.addEventListener("pageshow", resume);
+window.addEventListener("focus", resume);
 useLanguage(navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en");
 applyPage(null);
 start();

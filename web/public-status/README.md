@@ -23,6 +23,27 @@ on the gateway having exported the exact requested document. A bound host
 needs a trusted alias from its root snapshot paths to its bound page's
 gateway routes.
 
+## Open pages
+
+An open page reads its view's documents again every 60 seconds, the CDN
+cache lifetime of the public JSON. The overview reads `summary.json` and
+`history.json`; the archive and event timeline read their own document.
+A hidden tab sends no request. When the tab becomes visible, the page reads
+at once if the last read is more than 60 seconds old, or at the end of
+that minute otherwise.
+
+Each read follows the loading rules above. A transport error or a 5xx
+switches to the pinned frozen copy and its notice. The next live answer
+replaces the copy and removes the notice. A 404 or a 429 shows data
+unavailable without requesting the copy, and a later read can bring the
+page back. The frozen copy still stops at its expiry.
+
+The page rebuilds the view only when the data change. Open or closed
+groups and component notes, keyboard focus and the reading position
+survive the rebuild. A polite live region announces a change of the global
+state once: live, frozen or unavailable data, with the overview status or
+the event status.
+
 ## Footer widget
 
 Use the page URL as the fallback link and point the widget to the state
