@@ -323,7 +323,9 @@ scheduled or in progress.
 - **Fallback:** every minute, and at once when an incident changes, the
   server uploads the public JSON of each page to S3-compatible storage
   (`snapshot` setting, optional). When the server does not answer, the
-  skeleton reads the snapshot and shows "data delayed since …".
+  skeleton reads the snapshot and shows "data delayed since …". The
+  [host outage plan](../plans/2026-12-16-host-outage-fallback.md) extends
+  this fallback to the loss of the server's machine.
 
 ### 9.3 Custom domains (CNAME, the Shopify way)
 
