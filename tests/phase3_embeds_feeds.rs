@@ -695,6 +695,14 @@ async fn feeds_include_published_incidents_and_maintenance_only() {
     let invalid = get_path(&app, "/p/services/atom.xml").await;
     assert_eq!(invalid.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(invalid.headers[header::CACHE_CONTROL], "no-store");
+
+    {
+        let mut fixture = port.0.write().unwrap();
+        fixture.updates.clear();
+        fixture.page.data_url = Url::parse("data:text/plain,feed").unwrap();
+    }
+    let unusable = get_path(&app, "/p/services/atom.xml").await;
+    assert_eq!(unusable.status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]

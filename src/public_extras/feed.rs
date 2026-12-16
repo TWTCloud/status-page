@@ -28,13 +28,15 @@ impl Feed {
         page: FeedPage,
         updates: impl IntoIterator<Item = PublishedUpdate>,
     ) -> Result<Document, ProjectionError> {
-        if !matches!(page.url.scheme(), "http" | "https")
-            || !page.url.has_host()
-            || !page.url.username().is_empty()
-            || page.url.password().is_some()
-            || page.url.query().is_some()
-            || page.url.fragment().is_some()
-        {
+        let usable = |url: &Url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        };
+        if !usable(&page.url) || !usable(&page.data_url) {
             return Err(ProjectionError::Unavailable);
         }
         let mut seen = HashSet::new();
