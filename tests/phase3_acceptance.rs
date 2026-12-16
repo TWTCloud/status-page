@@ -540,6 +540,10 @@ async fn page_hosted_on_a_shell_origin_gets_links_and_redirects() {
         )
         .await;
     let event = incident["public_id"].as_str().unwrap();
+    // The administration API stamps the update with the real clock, which may
+    // be past the public clock the fixture froze; the feed only lists updates
+    // displayed at or before the public clock.
+    fixture.now.store(clock::now(), Ordering::Relaxed);
 
     let summary = fixture.get_json("/p/example/summary.json").await;
     assert_eq!(summary["page"]["url"], format!("{SHELL}/p/example/"));
