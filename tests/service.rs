@@ -45,6 +45,8 @@ fn shell_origin_must_be_another_origin() {
         ("https://page.example.org/status/", false),
         ("ftp://page.example.org", false),
         ("https://status.example.com", false),
+        ("http://status.example.com", false),
+        ("https://STATUS.example.com:8443", false),
     ] {
         document["shell_origin"] = json!(shell);
         std::fs::write(&path, document.to_string()).unwrap();
