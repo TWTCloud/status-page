@@ -27,8 +27,7 @@ code running at the edge.
   `web/public-status/index.html:5` sets `connect-src 'self'`, and
   `web/public-status/status.js:645-646` fetches with `mode: "same-origin"`.
 - `status.js:12` derives every JSON, feed and snapshot URL from the current
-  path. No setting gives the API origin. `status.js:124-126` accepts only
-  same-origin logo paths.
+  path. No setting gives the API origin.
 - Requests must arrive on `public_origin`, and the canonical page URL
   (`page.url` in the JSON, feed links, widget fallback) is built from that
   same origin (`src/store/public_status.rs:117-163`). In mode 2 those links
@@ -57,8 +56,10 @@ browser sends no preflight.
 - Optional `<meta name="status-page" content="example">` names the page
   shown at `/`, `/history` and `/incidents/{id}`. Paths under `/p/{slug}/`
   keep working, so one deployment can serve every page of an instance.
-- JSON, feed, logo and snapshot URLs become the API origin, then
-  `/p/{slug}/`, then the endpoint. Navigation links stay on the static host.
+- JSON, feed and snapshot URLs become the API origin, then `/p/{slug}/`,
+  then the endpoint. Navigation links stay on the static host. Logo and
+  favicon paths stay on the static host too: the server never serves them,
+  it only publishes the path entered in the administration.
 - With `status-api` set, fetch with `mode: "cors"`. Keep
   `credentials: "omit"`, `redirect: "manual"`, the 8 s timeout and the
   snapshot fallback.
@@ -84,7 +85,7 @@ status-page export-shell --api https://api.status.example.com [--page example] -
 
 - Needs no settings file, database or network access.
 - Writes `index.html` with the two `<meta>` tags and a CSP whose
-  `connect-src` and `img-src` name the API origin, the four files under
+  `connect-src` names the API origin, the files under
   `public-status/`, and a `_headers` file with the same CSP plus
   `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and
   `X-Content-Type-Options: nosniff`.

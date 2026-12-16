@@ -494,6 +494,10 @@ async fn server_and_static_assets_use_the_same_contract() {
             "/public-status/widget.js",
             include_bytes!("../web/public-status/widget.js").as_slice(),
         ),
+        (
+            "/public-status/source.js",
+            include_bytes!("../web/public-status/source.js").as_slice(),
+        ),
     ] {
         assert_eq!(fixture.get(served).await, source);
     }

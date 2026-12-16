@@ -9,7 +9,8 @@ host uses the corresponding paths without the `/p/example` prefix.
 | Archive | `/p/example/history` | `incidents.json` with optional `month` and `cursor` |
 | Event timeline | `/p/example/incidents/example-event` | `incidents/example-event.json` |
 
-Mount `status.css`, `status.js`, `i18n.js` and `widget.js` under `/public-status/`.
+Mount `status.css`, `status.js`, `i18n.js`, `source.js` and `widget.js` under
+`/public-status/`.
 Serve the JSON routes and RSS and Atom feeds under the same page prefix.
 The router supplies CSP headers and the indexing policy for the selected
 page. Serve HTML rewrites only after the public route recognizes the page.
@@ -22,6 +23,32 @@ and history from the same generation. Detail and archive fallback depend
 on the gateway having exported the exact requested document. A bound host
 needs a trusted alias from its root snapshot paths to its bound page's
 gateway routes.
+
+## Page files on another origin
+
+The page files can be hosted away from the server, for example on static
+hosting, while the server keeps serving the public data. Two `<meta>` tags in
+`index.html` configure the page:
+
+~~~html
+<meta name="status-api" content="https://api.status.example.com">
+<meta name="status-page" content="example">
+~~~
+
+- `status-api` is the origin of the public data: `https`, or `http` on a
+  loopback address, with no path, query or credentials. Without it the page
+  reads from its own origin, as above.
+- `status-page` names the page shown at `/`, `/history` and
+  `/incidents/{id}`. Paths under `/p/{slug}/` keep naming their own page, so
+  one deployment serves every page of an instance.
+
+The page then reads the JSON, feeds and frozen copies from that origin with
+CORS and no credentials. The page's CSP must allow it in `connect-src`.
+Logo and favicon paths stay on the page's own origin. Serve `index.html` for
+every path, since the static host cannot tell which pages exist. The page
+adds a `noindex` robots tag when its data carries `X-Robots-Tag: noindex`,
+when a document is missing, or when the path names no view. A configuration
+the page cannot use shows the unavailable state.
 
 ## Open pages
 

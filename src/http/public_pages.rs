@@ -133,6 +133,10 @@ async fn asset(path: std::result::Result<Path<String>, PathRejection>) -> Respon
             "application/javascript",
             include_bytes!("../../web/public-status/i18n.js"),
         ),
+        "source.js" => (
+            "application/javascript",
+            include_bytes!("../../web/public-status/source.js"),
+        ),
         "widget.js" => (
             "application/javascript",
             include_bytes!("../../web/public-status/widget.js"),
