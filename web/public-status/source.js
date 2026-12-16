@@ -1,6 +1,8 @@
 export const publicId = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// URL parsing keeps characters such as `"` and `,` in host names.
+const hostName = /^[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/;
 
 /**
  * Where the page reads its public data. Without `api` it reads from the
@@ -17,7 +19,7 @@ export function dataSource(api, page) {
     return null;
   }
   const secure = url.protocol === "https:" || (url.protocol === "http:" && loopback.has(url.hostname));
-  if (!secure || url.href !== url.origin + "/") return null;
+  if (!secure || !hostName.test(url.hostname) || url.href !== url.origin + "/") return null;
   if (page != null && !publicId.test(page)) return null;
   return { origin: url.origin, scope: page == null ? "" : "/p/" + page, mode: "cors" };
 }

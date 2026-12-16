@@ -5,7 +5,7 @@ use crate::error::{Context, Error, Result};
 use crate::store::public_status::public_id;
 use std::io::ErrorKind;
 use std::path::Path;
-use url::Url;
+use url::{Host, Url};
 
 pub(crate) const INDEX: &str = include_str!("../web/public-status/index.html");
 pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -85,15 +85,24 @@ fn reading_from(policy: &str, api: &str) -> String {
     policy.replacen(OWN_DATA, &format!("connect-src {api}"), 1)
 }
 
-/// The rule of `source.js`: `https`, or `http` on a loopback address, and
-/// nothing after the origin.
+/// The rule of `source.js`: `https`, or `http` on a loopback address, a
+/// host name or IP address, and nothing after the origin. URL parsing keeps
+/// characters such as `"` and `,` in host names, which would break the
+/// attribute and the CSP the origin is written into.
 fn data_origin(value: &str) -> Result<String> {
     let invalid = Error::Code("invalid data origin");
     let url = Url::parse(value).map_err(|_| invalid.clone())?;
+    let host = match url.host() {
+        Some(Host::Domain(name)) => name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'.' || byte == b'-'),
+        Some(Host::Ipv4(_) | Host::Ipv6(_)) => true,
+        None => false,
+    };
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     let origin = url.origin().ascii_serialization();
     let secure = url.scheme() == "https" || (url.scheme() == "http" && loopback);
-    if !secure || url.as_str() != format!("{origin}/") {
+    if !host || !secure || url.as_str() != format!("{origin}/") {
         return Err(invalid);
     }
     Ok(origin)

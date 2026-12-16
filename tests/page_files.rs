@@ -54,6 +54,9 @@ fn export_refuses_unsafe_input_and_used_directories() {
         "https://reader@api.status.example.com",
         "api.status.example.com",
         "javascript:alert(1)",
+        "https://a\"b.example",
+        "https://x.example,y.example",
+        "https://a&quot.example",
     ] {
         assert!(index_html(api, None).is_err(), "{api}");
     }
