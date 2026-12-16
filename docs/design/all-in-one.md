@@ -312,7 +312,9 @@ scheduled or in progress.
   for every page and every visitor. It finds its page from the host name (or
   a `/p/{slug}` path in self-hosted mode) and fetches public JSON. It can be
   deployed on Cloudflare Pages (one deployment for every page of an
-  instance) or served by the tool.
+  instance) or served by the tool. The
+  [external page plan](../plans/2026-12-16-external-status-shell.md)
+  specifies how to export it and host it on another origin.
 - **Public JSON** (read only, no token, no cookie), per page:
   `/p/{slug}/summary.json` (page, components, groups, active incidents and
   maintenances: the shape of Statuspage's `summary.json`), `history.json`
