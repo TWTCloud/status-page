@@ -52,6 +52,30 @@ pub struct PublishedPage {
     canonical_url: String,
     host: String,
     requested_slug: Option<String>,
+    on_shell: bool,
+    data_url: String,
+}
+
+impl PublishedPage {
+    /// The page's URL on the public origin, which serves its data and feeds.
+    pub(crate) fn data_url(&self) -> &str {
+        &self.data_url
+    }
+
+    /// Where the page's HTML lives when the status page is hosted on the
+    /// shell origin: the same relative path and query under its canonical URL.
+    pub(crate) fn shell_location(&self, uri: &http::Uri) -> Option<String> {
+        if !self.on_shell {
+            return None;
+        }
+        let relative = uri.path().strip_prefix(&format!("/p/{}", self.slug))?;
+        let mut location = format!("{}{}", self.canonical_url, relative.trim_start_matches('/'));
+        if let Some(query) = uri.query() {
+            location.push('?');
+            location.push_str(query);
+        }
+        Some(location)
+    }
 }
 
 impl PagePublication for PublishedPage {
@@ -81,6 +105,7 @@ pub struct PublicStatusRepo {
     store: Store,
     incidents: IncidentRepo,
     path_origin: Url,
+    shell_origin: Option<Url>,
     hosts: Option<Arc<dyn HostBindings>>,
 }
 
@@ -91,8 +116,18 @@ impl PublicStatusRepo {
             store,
             incidents,
             path_origin,
+            shell_origin: None,
             hosts: None,
         })
+    }
+
+    /// Publish path-based page links on `shell_origin`, which hosts the page
+    /// files, while requests keep arriving on the public origin.
+    pub fn with_shell_origin(mut self, shell_origin: Option<Url>) -> Result<Self> {
+        self.shell_origin = shell_origin
+            .map(|url| origin(url).ok_or(Error::Code("invalid shell origin")))
+            .transpose()?;
+        Ok(self)
     }
 
     pub fn with_host_bindings(mut self, hosts: Arc<dyn HostBindings>) -> Self {
@@ -100,8 +135,9 @@ impl PublicStatusRepo {
         self
     }
 
-    pub(crate) fn path_origin(&self) -> &Url {
-        &self.path_origin
+    /// The origin of path-based page links.
+    pub(crate) fn page_origin(&self) -> &Url {
+        self.shell_origin.as_ref().unwrap_or(&self.path_origin)
     }
 
     fn resolve_in(&self, tx: &Transaction<'_>, host: &str, slug: Option<&str>) -> Result<PublishedPage> {
@@ -149,6 +185,8 @@ impl PublicStatusRepo {
                     canonical_url: String::new(),
                     host: host.to_ascii_lowercase(),
                     requested_slug: slug.map(str::to_owned),
+                    on_shell: false,
+                    data_url: String::new(),
                 })
             })
             .optional()?
@@ -156,12 +194,16 @@ impl PublicStatusRepo {
         if slug.is_some_and(|slug| slug != page.slug) {
             return Err(Error::NotFound);
         }
-        let url = canonical_origin.unwrap_or_else(|| {
-            let mut url = self.path_origin.clone();
+        page.on_shell = canonical_origin.is_none() && self.shell_origin.is_some();
+        let path_url = |origin: &Url| {
+            let mut url = origin.clone();
             url.set_path(&format!("/p/{}/", page.slug));
-            url
-        });
-        page.canonical_url = url.into();
+            String::from(url)
+        };
+        (page.canonical_url, page.data_url) = match canonical_origin {
+            Some(url) => (url.to_string(), url.into()),
+            None => (path_url(self.page_origin()), path_url(&self.path_origin)),
+        };
         Ok(page)
     }
 

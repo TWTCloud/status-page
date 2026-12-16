@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 const HOST: &str = "status.example.com";
 const ORIGIN: &str = "https://status.example.com";
+const SHELL: &str = "https://page.example.org";
 const SESSION: &str = "phase3-test-session";
 const WRITER: &str = "phase3-test-writer";
 const READER: &str = "phase3-test-reader";
@@ -85,6 +86,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new(snapshots: Option<Arc<dyn SnapshotStorage>>) -> Self {
+        Self::build(snapshots, None).await
+    }
+
+    async fn build(snapshots: Option<Arc<dyn SnapshotStorage>>, shell_origin: Option<Url>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(&directory.path().join("data")).await.unwrap();
         let key = Key::from_bytes(&[7; 32]);
@@ -134,10 +139,11 @@ impl Fixture {
         }
         let url = Url::parse(ORIGIN).unwrap();
         let time = now.clone();
-        let phase3 = Phase3::new(
+        let phase3 = Phase3::with_shell_origin(
             store.clone(),
             &key,
             url.clone(),
+            shell_origin,
             vec![],
             snapshots,
             Arc::new(move || time.load(Ordering::Relaxed)),
@@ -506,6 +512,89 @@ async fn server_and_static_assets_use_the_same_contract() {
         let document = fixture.get_json(&path).await;
         assert!(validator.is_valid(&document), "{path}: {document}");
     }
+}
+
+#[tokio::test]
+async fn page_hosted_on_a_shell_origin_gets_links_and_redirects() {
+    let storage = Arc::new(MemorySnapshots::default());
+    let fixture = Fixture::build(Some(storage), Some(Url::parse(SHELL).unwrap())).await;
+    let (page, _) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let incident = fixture
+        .write(
+            Method::POST,
+            "/api/v1/incidents",
+            WRITER,
+            json!({"page_id":page,"name":"Notice","impact":"minor","body_markdown":"Public update","components":[]}),
+        )
+        .await;
+    fixture
+        .write(
+            Method::POST,
+            &format!("/api/v1/incidents/{}/publish", incident["id"]),
+            WRITER,
+            Value::Null,
+        )
+        .await;
+    let event = incident["public_id"].as_str().unwrap();
+
+    let summary = fixture.get_json("/p/example/summary.json").await;
+    assert_eq!(summary["page"]["url"], format!("{SHELL}/p/example/"));
+    let (_, headers, _) = fixture
+        .request(Method::GET, "/p/example/summary.json", None, Value::Null)
+        .await;
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    assert_eq!(headers[header::ACCESS_CONTROL_EXPOSE_HEADERS], "x-robots-tag");
+
+    let feed = String::from_utf8(fixture.get("/p/example/atom.xml").await.to_vec()).unwrap();
+    assert!(
+        feed.contains(&format!(r#"<link href="{SHELL}/p/example/"/>"#)),
+        "{feed}"
+    );
+    assert!(
+        feed.contains(&format!(r#"<link href="{ORIGIN}/p/example/atom.xml" rel="self"/>"#)),
+        "{feed}"
+    );
+    assert!(feed.contains(&format!("{SHELL}/p/example/incidents/{event}")), "{feed}");
+
+    for (path, location) in [
+        ("/p/example".to_owned(), format!("{SHELL}/p/example/")),
+        ("/p/example/".to_owned(), format!("{SHELL}/p/example/")),
+        (
+            "/p/example/history?month=2026-12".to_owned(),
+            format!("{SHELL}/p/example/history?month=2026-12"),
+        ),
+        (
+            format!("/p/example/incidents/{event}"),
+            format!("{SHELL}/p/example/incidents/{event}"),
+        ),
+    ] {
+        let (status, headers, _) = fixture.request(Method::GET, &path, None, Value::Null).await;
+        assert_eq!(status, StatusCode::PERMANENT_REDIRECT, "{path}");
+        assert_eq!(headers[header::LOCATION], location.as_str(), "{path}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{path}");
+    }
+    for path in ["/p/missing/", "/p/example/incidents/missing"] {
+        let (status, _, _) = fixture.request(Method::GET, path, None, Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    fixture.phase3.publish_snapshots_once().await.unwrap();
+    let (status, headers, body) = fixture
+        .request(Method::GET, "/p/example/snapshot/manifest.json", None, Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers[header::ACCESS_CONTROL_EXPOSE_HEADERS]
+        .to_str()
+        .unwrap()
+        .contains("x-robots-tag"));
+    let generation = serde_json::from_slice::<Value>(&body).unwrap()["generation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let frozen = fixture
+        .get_json(&format!("/p/example/snapshot/{generation}/summary.json"))
+        .await;
+    assert_eq!(frozen["page"]["url"], format!("{SHELL}/p/example/"));
 }
 
 #[tokio::test]

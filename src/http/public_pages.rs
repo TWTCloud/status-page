@@ -1,16 +1,14 @@
 use crate::clock;
 use crate::error::{Error, Result};
 use crate::public_extras::{self, port};
-use crate::public_json::{
-    self, error_response, representation, CachePolicy, PagePublication, PublicIngress, PublicProjection,
-};
+use crate::public_json::{self, error_response, representation, CachePolicy, PublicIngress, PublicProjection};
 use crate::public_snapshot::{SnapshotReader, TrustedHost};
 use crate::store::pages::{ComponentStatus, Locale};
 use crate::store::public_status::{PublicStatusRepo, PublishedPage};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::{rejection::PathRejection, Path, Request, State};
-use axum::http::{header, request::Parts, HeaderValue};
+use axum::http::{header, request::Parts, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -85,10 +83,16 @@ async fn page(
     if let Err(error) = repo.ensure_current(&page, input.now).await {
         return error_response(error);
     }
-    html_response(&page, request.headers())
+    html_response(&page, request.headers(), request.uri())
 }
 
-fn html_response(page: &impl PagePublication, headers: &header::HeaderMap) -> Response {
+fn html_response(page: &PublishedPage, headers: &header::HeaderMap, uri: &Uri) -> Response {
+    if let Some(location) = page
+        .shell_location(uri)
+        .and_then(|url| HeaderValue::from_str(&url).ok())
+    {
+        return shell_redirect(location);
+    }
     let mut response = representation(
         page,
         headers,
@@ -100,6 +104,15 @@ fn html_response(page: &impl PagePublication, headers: &header::HeaderMap) -> Re
     headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
+}
+
+fn shell_redirect(location: HeaderValue) -> Response {
+    let mut response = StatusCode::PERMANENT_REDIRECT.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::LOCATION, location);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert("cdn-cache-control", HeaderValue::from_static("no-store"));
     response
 }
 
@@ -226,6 +239,7 @@ impl port::Projection for PublicStatusRepo {
         Ok((
             port::FeedPage {
                 url: Url::parse(&metadata.url).map_err(|_| port::ProjectionError::Unavailable)?,
+                data_url: Url::parse(page.page.data_url()).map_err(|_| port::ProjectionError::Unavailable)?,
                 name: metadata.name,
                 description: metadata.description,
                 locale: page.page.locale(),

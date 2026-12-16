@@ -19,6 +19,10 @@ pub struct Settings {
     /// Ordinary public status origin. Older settings use public_url.
     #[serde(default)]
     pub public_origin: Option<Url>,
+    /// Origin that hosts the status page files when they are deployed away
+    /// from the public origin, which then serves only the public data.
+    #[serde(default)]
+    pub shell_origin: Option<Url>,
     /// Private, independently provisioned public snapshot storage.
     #[serde(default)]
     pub snapshot: Option<SnapshotSettings>,
@@ -119,6 +123,12 @@ pub fn load_settings(path: &Path) -> Result<Settings> {
     }
     if settings.public_origin.as_ref().is_some_and(|url| !is_http_origin(url)) {
         return Err(Error::Code("invalid public_origin"));
+    }
+    if let Some(shell) = &settings.shell_origin {
+        // An equal origin would redirect the page's HTML to itself forever.
+        if !is_http_origin(shell) || shell.origin() == settings.status_origin().origin() {
+            return Err(Error::Code("invalid shell_origin"));
+        }
     }
     if let Some(snapshot) = &settings.snapshot {
         if snapshot.s3.endpoint.scheme() != "https" || !is_http_origin(&snapshot.s3.endpoint) {

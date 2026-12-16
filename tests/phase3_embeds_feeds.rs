@@ -82,6 +82,7 @@ impl Fixture {
         Arc::new(FakeProjection(RwLock::new(Self {
             page: FeedPage {
                 url: Url::parse(PAGE_URL).unwrap(),
+                data_url: Url::parse(PAGE_URL).unwrap(),
                 name: "Exemple SAS".into(),
                 description: "Disponibilité des services".into(),
                 locale: Locale::Fr,
@@ -649,6 +650,7 @@ async fn feeds_include_published_incidents_and_maintenance_only() {
         let mut fixture = port.0.write().unwrap();
         fixture.updates.clear();
         fixture.page.url = Url::parse("https://status.example.org/").unwrap();
+        fixture.page.data_url = fixture.page.url.clone();
     }
     let empty = request(&app, Method::GET, BOUND_HOST, "/atom.xml", None)
         .await

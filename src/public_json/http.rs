@@ -5,7 +5,7 @@ use aws_lc_rs::digest::{Context, SHA256};
 use axum::body::Body;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -160,7 +160,7 @@ impl PublicIngress {
     }
 }
 
-type HtmlDetail<P> = fn(&P, &HeaderMap) -> Response;
+type HtmlDetail<P> = fn(&P, &HeaderMap, &Uri) -> Response;
 
 struct JsonRouter<P: PublicProjection> {
     projection: P,
@@ -248,7 +248,7 @@ async fn project<P: PublicProjection>(
                 return error_response(Error::NotFound);
             };
             return match state.projection.incident_detail(&page, now, event).await {
-                Ok(_) => html_detail(&page, headers),
+                Ok(_) => html_detail(&page, headers, request.uri()),
                 Err(error) => error_response(error),
             };
         };
@@ -349,6 +349,11 @@ pub fn representation(
     headers.insert(CDN_CACHE_CONTROL, HeaderValue::from_static(cdn));
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    // A page hosted on another origin reads the indexing policy from its data.
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("x-robots-tag"),
+    );
     headers.insert(header::ETAG, HeaderValue::from_str(&tag).expect("base64 entity tag"));
     if page.is_unlisted() {
         headers.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));

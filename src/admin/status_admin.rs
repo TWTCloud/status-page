@@ -30,7 +30,7 @@ impl StatusAdmin {
         Self {
             pages: phase3.pages.clone(),
             incidents: phase3.incidents.clone(),
-            path_origin: phase3.public.path_origin().clone(),
+            path_origin: phase3.public.page_origin().clone(),
         }
     }
 
