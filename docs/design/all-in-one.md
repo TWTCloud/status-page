@@ -111,9 +111,10 @@ roles; email subscriptions for page visitors (RSS and Atom are in).
     a Cargo feature; whether the published image enables it is decided on
     measured size in phase 5.
 - **Settings file** (read before the database opens): `listen`, `data_dir`,
-  `public_url`, `secret_key_file`, `trusted_proxies`, `mode`, `log_level`,
-  SMTP settings (password from a file). Everything else is stored in the
-  database and edited in the interface.
+  `public_url`, `public_origin`, `shell_origin`, `secret_key_file`,
+  `trusted_proxies`, `mode`, `log_level`, SMTP settings (password from a
+  file). Everything else is stored in the database and edited in the
+  interface.
 
 ## 6. Organisations, accounts and roles
 

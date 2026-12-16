@@ -35,6 +35,23 @@ fn settings_refuse_unknown_fields() {
     assert!(load_settings(&path).is_err());
 }
 
+#[test]
+fn shell_origin_must_be_another_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut document = settings(&dir.path().join("data"));
+    for (shell, accepted) in [
+        ("https://page.example.org", true),
+        ("https://page.example.org/status/", false),
+        ("ftp://page.example.org", false),
+        ("https://status.example.com", false),
+    ] {
+        document["shell_origin"] = json!(shell);
+        std::fs::write(&path, document.to_string()).unwrap();
+        assert_eq!(load_settings(&path).is_ok(), accepted, "{shell}");
+    }
+}
+
 #[tokio::test]
 async fn migrations_apply_on_empty_db_and_twice_is_a_no_op() {
     let dir = tempfile::tempdir().unwrap();

@@ -334,10 +334,11 @@ fn configure_phase3(store: Store, key: &Key, settings: &Settings) -> Result<Phas
                 .map(|storage| Arc::new(storage) as Arc<dyn SnapshotStorage>)
         })
         .transpose()?;
-    Phase3::new(
+    Phase3::with_shell_origin(
         store,
         key,
         settings.status_origin().clone(),
+        settings.shell_origin.clone(),
         settings.trusted_proxies.clone(),
         storage,
         Arc::new(status_page::clock::now),

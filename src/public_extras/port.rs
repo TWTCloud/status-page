@@ -31,6 +31,9 @@ pub struct EmbedState {
 pub struct FeedPage {
     /// Canonical public page URL from the binding configuration, shared across aliases.
     pub url: Url,
+    /// The page's URL on the origin that serves its feeds. It differs from
+    /// `url` when the page files are hosted on another origin.
+    pub data_url: Url,
     pub name: String,
     pub description: String,
     pub locale: Locale,

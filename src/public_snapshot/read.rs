@@ -204,7 +204,7 @@ impl IntoResponse for SnapshotResponse {
         headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
         headers.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            HeaderValue::from_static("x-snapshot-generated-at, x-snapshot-expires-at"),
+            HeaderValue::from_static("x-snapshot-generated-at, x-snapshot-expires-at, x-robots-tag"),
         );
         headers.insert(GENERATED_AT, utc_header(&self.metadata.generated_at));
         headers.insert(EXPIRES_AT, utc_header(&self.metadata.expires_at));

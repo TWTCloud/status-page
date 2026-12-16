@@ -35,6 +35,20 @@ impl Phase3 {
         snapshot_storage: Option<Arc<dyn SnapshotStorage>>,
         clock: Clock,
     ) -> Result<Self> {
+        Self::with_shell_origin(store, key, origin, None, trusted_proxies, snapshot_storage, clock)
+    }
+
+    /// Like `new`, with page links published on `shell_origin` when the page
+    /// files are hosted there and `origin` serves only the public data.
+    pub fn with_shell_origin(
+        store: Store,
+        key: &Key,
+        origin: Url,
+        shell_origin: Option<Url>,
+        trusted_proxies: Vec<IpNet>,
+        snapshot_storage: Option<Arc<dyn SnapshotStorage>>,
+        clock: Clock,
+    ) -> Result<Self> {
         let adapter = Arc::new(Phase3Store::default());
         let pages = PageRepo::new(store.clone(), key.clone(), adapter.clone());
         let incidents = IncidentRepo::new(
@@ -46,7 +60,8 @@ impl Phase3 {
                 maintenance: adapter.clone(),
             },
         );
-        let public = PublicStatusRepo::new(store.clone(), incidents.clone(), origin)?;
+        let public =
+            PublicStatusRepo::new(store.clone(), incidents.clone(), origin)?.with_shell_origin(shell_origin)?;
         let snapshots = snapshot_storage.map(|storage| {
             let job = Arc::new(SnapshotJob::new(Arc::new(public.clone()), storage, clock.clone()));
             let _ = adapter.snapshot_job.set(Arc::downgrade(&job));

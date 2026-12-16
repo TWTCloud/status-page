@@ -151,6 +151,17 @@ Frozen snapshot responses send `no-store` and are never cached. To keep a
 page readable while the server is down, configure the optional `snapshot`
 publisher described in [frozen public snapshots](src/public_snapshot/README.md).
 
+### Hosting the page on another origin
+
+The server can serve only the public data while static hosting serves the
+page files. Set `public_origin` to the origin that serves the data, for
+example `https://api.status.example.com`, and `shell_origin` to the origin
+that hosts the page, for example `https://status.example.com`. Page links in
+the public JSON, the snapshots and the feeds then point to `shell_origin`, and
+the server answers its own page addresses with a permanent redirect there.
+Public JSON responses allow reads from any origin and expose `X-Robots-Tag`,
+so the page can keep unlisted pages out of search indexes.
+
 ## Remote collectors
 
 Create a private collector in the organisation's **Collectors** screen, or a

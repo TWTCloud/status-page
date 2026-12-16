@@ -127,7 +127,7 @@ fn rss(page: &FeedPage, entries: &[Entry]) -> String {
 fn atom(page: &FeedPage, entries: &[Entry]) -> Result<String, ProjectionError> {
     let title = escape(&page.name);
     let page_link = escape(page.url.as_str());
-    let feed_link = escape(child_url(&page.url, &["atom.xml"]).as_str());
+    let feed_link = escape(child_url(&page.data_url, &["atom.xml"]).as_str());
     let subtitle = escape(&page.description);
     let language = language(page.locale);
     let updated = match entries.first() {
