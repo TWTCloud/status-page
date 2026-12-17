@@ -607,7 +607,7 @@ async fn open_overview_follows_the_origin_without_reloading() {
         assert_eq!(reads(&site, live), before, "no read before the CDN interval");
 
         let mut summary = site.fixture.data["summary"].clone();
-        summary["page"]["updated_at"] = json!("2026-12-12T08:45:30Z");
+        summary["components"][0]["updated_at"] = json!("2026-12-12T08:45:30Z");
         summary["status"] = json!({"indicator": "major", "description": "Panne partielle"});
         summary["incidents"].as_array_mut().unwrap().insert(
             0,
@@ -638,6 +638,12 @@ async fn open_overview_follows_the_origin_without_reloading() {
                 .eval("return document.querySelector('.status-line').textContent;")
                 .await,
             "Panne partielle"
+        );
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('.status-banner time').dateTime;")
+                .await,
+            "2026-12-12T08:45:30Z"
         );
         assert_eq!(
             browser

@@ -539,7 +539,9 @@ function systemPanel(summary, history) {
 }
 
 function summaryView(summary, history, frozen) {
-  const parts = [banner(summary.status, frozen ? null : summary.page.updated_at)];
+  // `page.updated_at` is the last edit of the page. The components hold the time of the checks.
+  const checkedAt = summary.components.map((component) => component.updated_at).sort().at(-1);
+  const parts = [banner(summary.status, frozen ? null : checkedAt)];
   if (summary.incidents.length) parts.push(activeSection(copy.activeIncidents, summary.incidents));
   if (summary.scheduled_maintenances.length) {
     parts.push(activeSection(copy.upcomingMaintenance, summary.scheduled_maintenances));
