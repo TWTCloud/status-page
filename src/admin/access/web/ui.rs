@@ -16,6 +16,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde::Deserialize;
+use std::collections::HashSet;
 
 const CHOOSER: &str = "/app/organisations";
 const REAUTH: &str = "/app/account/reauthenticate";
@@ -802,6 +803,7 @@ struct Audit<'a> {
 
 struct AuditRow {
     date: String,
+    author: String,
     resource: String,
     action: String,
 }
@@ -813,6 +815,15 @@ async fn audit(
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
     let result = audit_page(&state, &context.actor, p).await?;
+    let actors: HashSet<_> = result
+        .items
+        .iter()
+        .map(|entry| (entry.actor_kind.clone(), entry.actor_id))
+        .collect();
+    let authors = scoped_read(&state, &context.actor, move |conn, scope| {
+        members::authors(conn, scope, actors)
+    })
+    .await?;
     let locale = context.locale();
     let label = |field: &str, code: &str| {
         locale
@@ -824,10 +835,22 @@ async fn audit(
     let events = result
         .items
         .into_iter()
-        .map(|entry| AuditRow {
-            date: context.locale_time(entry.occurred_at),
-            resource: label("resource", &entry.resource),
-            action: label("action", &entry.action),
+        .map(|entry| {
+            // A dotted code names its own family: an announcement is stored as an incident.
+            let (resource, _) = entry.action.split_once('.').unwrap_or((&entry.resource, ""));
+            let token = entry.actor_kind == "token";
+            let author = match authors.get(&(entry.actor_kind, entry.actor_id)) {
+                Some(name) if token => format!("{} · {name}", locale.text("access.audit.resource.token")),
+                Some(email) => email.clone(),
+                None if token => locale.text("access.audit.author.deleted_token").into(),
+                None => locale.text("access.audit.author.deleted_account").into(),
+            };
+            AuditRow {
+                date: context.locale_time(entry.occurred_at),
+                author,
+                resource: label("resource", resource),
+                action: label("action", &entry.action),
+            }
         })
         .collect::<Vec<_>>();
     context.render(Section::Audit, |shell, _| {

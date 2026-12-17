@@ -9,6 +9,7 @@ use crate::store::OrgScope;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 const INVITATION_LIFETIME: i64 = 7 * 86_400;
 
@@ -238,6 +239,28 @@ pub(super) fn invite(
         now,
     )?;
     Ok(invite)
+}
+
+/// The address or token name behind each audit actor that still exists.
+pub(super) fn authors(
+    conn: &Connection,
+    scope: OrgScope,
+    actors: HashSet<(String, i64)>,
+) -> Result<HashMap<(String, i64), String>> {
+    let mut accounts = conn.prepare("SELECT email FROM account WHERE id = ?1")?;
+    let mut tokens = conn.prepare("SELECT name FROM api_token WHERE org_id = ?1 AND id = ?2")?;
+    let mut authors = HashMap::new();
+    for actor in actors {
+        let name = if actor.0 == "token" {
+            tokens.query_row([scope.org_id, actor.1], |row| row.get(0))
+        } else {
+            accounts.query_row([actor.1], |row| row.get(0))
+        };
+        if let Some(name) = name.optional()? {
+            authors.insert(actor, name);
+        }
+    }
+    Ok(authors)
 }
 
 fn eligible_recipient(
