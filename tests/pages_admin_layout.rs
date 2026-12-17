@@ -342,7 +342,6 @@ async fn scoped_source_crud_publication_confirmation_and_reader() {
     let initial = f.get(3, &base).await;
     assert_eq!(initial.headers()[header::CACHE_CONTROL], "no-store");
     let html = body(initial).await;
-    assert!(html.contains("<meta name=\"referrer\" content=\"same-origin\">"));
     for text in [
         "lang=\"fr\"",
         "Public website · Push",

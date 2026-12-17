@@ -805,10 +805,10 @@ async fn browser_forms_use_locale_origin_and_cookie_bound_csrf() {
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
     assert!(page.headers().contains_key(header::CONTENT_SECURITY_POLICY));
+    assert_eq!(page.headers()[header::REFERRER_POLICY], "same-origin");
     let pre = Cookie::from_response(page.headers(), PRE_SESSION_COOKIE);
     let html = String::from_utf8(to_bytes(page.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(html.contains("lang=\"fr\"") && html.contains("Se connecter"));
-    assert!(html.contains("name=\"referrer\" content=\"same-origin\""));
     assert!(html.contains(&format!("name=\"csrf_token\" value=\"{}\"", pre.csrf().expose())));
 
     let form = |path: &str, cookie: &Cookie, origin: &str, values: &[(&str, &str)]| {
@@ -864,7 +864,6 @@ async fn browser_forms_use_locale_origin_and_cookie_bound_csrf() {
     assert_eq!(response.status(), StatusCode::OK);
     let html = String::from_utf8(to_bytes(response.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(html.contains("lang=\"fr\"") && html.contains("Préférences enregistrées."));
-    assert!(html.contains("name=\"referrer\" content=\"same-origin\""));
     let account = body_json(f.account(&session).await).await;
     assert_eq!(account["time_zone"], "Europe/Paris");
     let query = f
