@@ -25,7 +25,6 @@
 .layout-controls a { white-space: nowrap; }
 .page-layout details > summary { font-weight: 600; color: var(--ink); }
 .page-layout details[open] > summary { margin-block-end: 12px; }
-.page-layout .field select { appearance: auto; background-image: none; padding-inline-end: 8px; }
 .page-layout .inline-rule { border-block-start: 1px solid var(--line); margin-block-start: 12px; padding-block-start: 12px; }
 .layout-error { color: var(--outage-ink); background: var(--outage-wash); border-color: var(--outage-bar); }
 .layout-delete { color: var(--outage-ink); }
