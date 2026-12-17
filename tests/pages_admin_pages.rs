@@ -266,7 +266,6 @@ fn valid(slug: &str) -> [(&str, &str); 4] {
 async fn list_empty_populated_and_read_only() {
     let f = Fixture::new().await;
     let empty = expect_html(f.get(1, ROOT).await, StatusCode::OK).await;
-    assert!(empty.contains(r#"<meta name="referrer" content="same-origin">"#));
     assert!(empty.contains("No status pages") && empty.contains("Create the first page"));
     let read_only = expect_html(f.get(4, ROOT).await, StatusCode::OK).await;
     assert!(read_only.contains("Viewer role") && !read_only.contains(NEW));

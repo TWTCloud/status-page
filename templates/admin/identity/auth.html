@@ -1,11 +1,6 @@
 {% extends "admin/auth_base.html" %}
 {% import "admin/identity/fields.html" as fields %}
 
-{% block head %}
-  {# Keep the real Origin on native same-origin form posts. #}
-  <meta name="referrer" content="same-origin">
-{% endblock %}
-
 {% block content %}
 <section class="panel auth-form stack">
   <header class="stack"><h1>{{ shell.title }}</h1><p class="muted">{{ detail }}</p></header>

@@ -1,10 +1,6 @@
 {% extends "admin/base.html" %}
 
 {% block head %}
-{% if editable || withdraw_key.is_some() %}
-{# Native form POSTs need their same-origin Origin header for BrowserForm. #}
-<meta name="referrer" content="same-origin">
-{% endif %}
 <link rel="stylesheet" href="/assets/admin/maintenance_announcements.css">
 {% endblock %}
 

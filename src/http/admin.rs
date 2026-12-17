@@ -863,7 +863,8 @@ pub async fn admin_headers(mut request: Request, next: Next) -> Response {
             "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
         ),
     );
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // Browsers send `Origin: null` with native forms under `no-referrer`, which the CSRF check refuses.
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
     let limit = *slot.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

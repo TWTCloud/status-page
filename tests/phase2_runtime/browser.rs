@@ -163,6 +163,11 @@ async fn browser_acceptance_en_fr() {
     browser.visit(&format!("{origin}/app/account")).await;
     browser.eval("document.querySelector('#language').value = 'fr'; document.querySelector('#language').form.requestSubmit();").await;
     browser.until("document.documentElement.lang === 'fr'").await;
+    browser.visit(&format!("{origin}/app/o/default/settings")).await;
+    browser.eval("const name = document.querySelector('#content [name=name]'); name.value = 'Atelier'; name.form.requestSubmit();").await;
+    browser
+        .until("document.querySelector('.org-link strong')?.textContent === 'Atelier'")
+        .await;
 
     browser
         .cdp(
