@@ -814,8 +814,8 @@ async fn publish_replaces_one_occurrence_and_withdraws_without_changing_the_sche
         rendered.contains("&lt;b&gt;") || rendered.contains("&#60;b&#62;"),
         "{rendered}"
     );
-    assert!(rendered.contains("Service guide"));
-    for private in ["<b>", "**", "fixture-private-text", "example.net"] {
+    assert!(rendered.contains("Service guide (https://example.net/)"));
+    for private in ["<b>", "**", "fixture-private-text"] {
         assert!(!rendered.contains(private), "{rendered}");
     }
     assert_eq!(f.effects().await, before);

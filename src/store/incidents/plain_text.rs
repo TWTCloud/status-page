@@ -187,6 +187,14 @@ fn matching_end(input: &str, open: char, close: char) -> Option<(&str, &str)> {
     None
 }
 
+fn web_address(destination: &str) -> Option<&str> {
+    let address = match destination.strip_prefix('<') {
+        Some(bracketed) => bracketed.split_once('>')?.0,
+        None => destination.split_whitespace().next()?,
+    };
+    (address.starts_with("https://") || address.starts_with("http://")).then_some(address)
+}
+
 fn inline(mut rest: &str, depth: u8) -> String {
     // Limit stack use for adversarial nesting.
     if depth >= 16 {
@@ -211,10 +219,21 @@ fn inline(mut rest: &str, depth: u8) -> String {
             let Some((label, following)) = matching_end(label_start, '[', ']') else {
                 break;
             };
-            text.push_str(&inline(label, depth + 1));
+            let label = inline(label, depth + 1);
+            text.push_str(&label);
             let metadata = following.trim_start();
             rest = if let Some(link) = metadata.strip_prefix('(') {
-                matching_end(link.trim_start(), '(', ')').map_or("", |(_, after)| after)
+                let Some((destination, after)) = matching_end(link.trim_start(), '(', ')') else {
+                    break;
+                };
+                // Plain text cannot carry a link, so a reader would otherwise never see where it leads.
+                if let Some(address) = web_address(destination).filter(|address| ch == '[' && *address != label.trim())
+                {
+                    text.push_str(" (");
+                    text.push_str(address);
+                    text.push(')');
+                }
+                after
             } else if let Some(reference) = metadata.strip_prefix('[') {
                 matching_end(reference, '[', ']').map_or("", |(_, after)| after)
             } else {

@@ -724,7 +724,7 @@ async fn incident_publication_has_no_private_markdown() {
     let db = Fixture::new().await;
     let revision = db.page_revision(101).await;
     let md = concat!(
-        "We **identified** a [network issue]( <https://example.net/private-target)> \"private-title\").\n\n",
+        "We **identified** a [network issue]( <https://example.net/target)> \"private-title\").\n\n",
         "<!-- private comment -->\n\n",
         "1. [reference]: https://example.net/private-reference\n    \"private reference title\"\n\n",
         "<script>\n\n</scripture>\n\nprivate script body\n</script>"
@@ -750,7 +750,10 @@ async fn incident_publication_has_no_private_markdown() {
         .await;
     assert_eq!(admin["items"][0]["body_markdown"], md);
     let visible = db.public_incidents(101).await;
-    assert_eq!(visible[0].updates[0].body, "We identified a network issue.");
+    assert_eq!(
+        visible[0].updates[0].body,
+        "We identified a network issue (https://example.net/target))."
+    );
     let public_id = visible[0].public_id.clone();
 
     let update = json!({"status": "identified", "body_markdown": "The fix **is ready**."});
