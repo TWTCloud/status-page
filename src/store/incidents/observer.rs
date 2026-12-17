@@ -75,6 +75,22 @@ impl DraftObserver {
                     return Ok(0);
                 }
                 let monitor = component.monitor_id;
+                let french = tx
+                    .query_row(
+                        "SELECT locale = 'fr' FROM status_page WHERE org_id = ?1 AND id = ?2",
+                        params![scope.org_id, page_id],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                let (name, markdown) = if french {
+                    (
+                        "Perturbation du service",
+                        "Nous enquêtons sur une perturbation du service.",
+                    )
+                } else {
+                    ("Service disruption", "We are investigating a service disruption.")
+                };
                 let (mut position, mut episode) = tx
                     .query_row(
                         "SELECT position, episode FROM incident_observer
@@ -117,9 +133,9 @@ impl DraftObserver {
                                 tx,
                                 Draft {
                                     page_id,
-                                    name: "Service disruption",
+                                    name,
                                     impact: Impact::Major,
-                                    markdown: "We are investigating a service disruption.",
+                                    markdown,
                                     components: &[AffectedComponent {
                                         id: component_id,
                                         override_state: None,
