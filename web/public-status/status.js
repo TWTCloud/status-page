@@ -383,10 +383,13 @@ function chart(service, series) {
     const tone = componentStates[day.status][0];
     const state = copy.component[day.status];
     const uptime = day.uptime_percent == null ? copy.unknownAvailability : copy.measuredAvailability(percent(day.uptime_percent));
-    const downtime = copy.downtime + " · " + (day.downtime_minutes == null ? copy.unknownDuration : day.downtime_minutes + " min");
+    // Old days keep their availability but not the duration of their outages.
+    const failed = day.downtime_minutes == null ? (day.uptime_percent ?? 100) < 100 : day.downtime_minutes > 0;
+    const duration = day.downtime_minutes == null ? copy.unknownDuration : day.downtime_minutes + " min";
+    const measures = failed ? [uptime, copy.downtime + " · " + duration] : [uptime];
     const incidents = day.incidents.map((incident) => incident.name).join(", ") || copy.noEvents;
     control.value = String(index);
-    control.setAttribute("aria-valuetext", [date, state, uptime, downtime, incidents].join(". "));
+    control.setAttribute("aria-valuetext", [date, state, ...measures, incidents].join(". "));
     if (!show) return;
 
     activeChart?.dismiss();
@@ -399,7 +402,7 @@ function chart(service, series) {
     tooltip.replaceChildren(
       node("strong", "", date),
       node("span", "day-state", state),
-      node("span", "", uptime + " · " + downtime),
+      node("span", "", measures.join(" · ")),
       node("span", "", incidents),
     );
   }
