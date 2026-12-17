@@ -313,6 +313,50 @@ With Compose, use `docker compose -f examples/compose.yaml exec -T status-page`
 in place of `docker exec status-page`, and `docker compose -f examples/compose.yaml cp`
 in place of `docker cp`.
 
+### Scheduled backups and restore
+
+The server can also upload a verified, compressed copy of the database to a
+private S3-compatible bucket on a schedule. Set the `backup` block in
+`settings.json`. The bucket permissions, retention, verification and rollback
+are described in
+[scheduled database backups and offline restore](docs/operations/phase3-backups.md).
+
+`restore` replaces the database while the service is stopped. It takes an
+exclusive lock on the data directory and fails if the server is running. It
+checks the checksum, the SQLite integrity and the instance key, keeps the
+replaced database as `before-restore-*.sqlite3` in the data directory and
+prints that path. Restore with the instance key that was in use when the copy
+was taken.
+
+For a raw backup made with `backup`, record its SHA-256 digest when you copy it
+out, for example with `sha256sum status-page-backup.sqlite3`. The file given to
+`restore` must have mode `0600` and belong to UID `65532`.
+
+```bash
+chmod 0600 status-page-backup.sqlite3
+sudo chown 65532:65532 status-page-backup.sqlite3
+docker stop status-page
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --mount type=volume,source=status-page-data,target=/var/lib/status-page \
+  --mount "type=bind,source=$PWD/status-page-backup.sqlite3,target=/restore/backup.sqlite3,readonly" \
+  "$image" restore /restore/backup.sqlite3 --sha256 "$backup_sha256"
+docker start status-page
+```
+
+With Compose:
+
+```bash
+docker compose -f examples/compose.yaml stop status-page
+docker compose -f examples/compose.yaml run --rm --no-deps \
+  -v "$PWD/status-page-backup.sqlite3:/restore/backup.sqlite3:ro" \
+  status-page restore /restore/backup.sqlite3 --sha256 "$backup_sha256"
+docker compose -f examples/compose.yaml start status-page
+```
+
+To restore a copy from the bucket, mount the settings file that holds the
+`backup` block and its credentials file, and pass the object key instead of the
+file and digest: `restore database-backups/<instance>/<slot>.sqlite3.gz`.
+
 ## Monitor capabilities by build
 
 A build with no Cargo features includes the baseline probes, SMTP, RADIUS,
