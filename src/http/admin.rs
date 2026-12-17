@@ -66,6 +66,11 @@ impl ApiProblem {
         self.code
     }
 
+    /// The first submitted field that was refused.
+    pub(crate) fn field(&self) -> Option<&'static str> {
+        self.fields.first().map(|refused| refused.field)
+    }
+
     pub fn bad_request(code: &'static str) -> Self {
         Self::new(StatusCode::BAD_REQUEST, code)
     }

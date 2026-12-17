@@ -6,6 +6,7 @@
   <a class="btn primary" href="#invite-member">{{ shell.page.text("access.members.invite") }}</a>
 </header>
 <div class="stack-lg">
+  {% call fields::notice(notice) %}{% endcall %}
   <section class="panel">
     <header class="panel-head"><h2>{{ shell.page.text("access.members.access") }}</h2></header>
     <div class="table-scroll" role="region" aria-label="{{ shell.page.text("access.members.access") }}" tabindex="0">
@@ -74,9 +75,10 @@
           {% call fields::csrf(shell.page) %}{% endcall %}
           <div class="form-grid">
             <div class="field"><label for="invite-email">{{ shell.page.text("access.members.invite_email") }}</label>
-              <input id="invite-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com"></div>
+              <input id="invite-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com" value="{{ forms.email }}"{% call fields::refused(refusal, "email") %}{% endcall %}>
+              {% call fields::reason(refusal, "email") %}{% endcall %}</div>
             <div class="field"><label for="invite-role">{{ shell.page.text("access.role") }}</label>
-              <select id="invite-role" name="role">{% call fields::roles(options) %}{% endcall %}</select></div>
+              <select id="invite-role" name="role">{% call fields::roles(options, forms.invite_role) %}{% endcall %}</select></div>
           </div>
           <div><button class="btn primary">{{ shell.page.text("access.members.send") }}</button></div>
         </form>
@@ -88,13 +90,14 @@
           {% call fields::csrf(shell.page) %}{% endcall %}
           <div class="form-grid">
             <div class="field"><label for="member-account">{{ shell.page.text("access.members.member") }}</label>
-              <select id="member-account" name="account_id" required data-access-member-select>
+              <select id="member-account" name="account_id" required data-access-member-select{% call fields::refused(refusal, "account_id") %}{% endcall %}>
                 <option value="">{{ shell.page.text("access.members.choose_member") }}</option>
-                {% for row in members %}{% if row.editable %}<option value="{{ row.member.account_id }}">{{ row.member.email }}</option>{% endif %}{% endfor %}
+                {% for row in members %}{% if row.editable %}<option value="{{ row.member.account_id }}"{% if forms.account_id.as_ref() == Some(row.member.account_id) %} selected{% endif %}>{{ row.member.email }}</option>{% endif %}{% endfor %}
               </select>
+              {% call fields::reason(refusal, "account_id") %}{% endcall %}
             </div>
             <div class="field"><label for="member-role-value">{{ shell.page.text("access.members.new_role") }}</label>
-              <select id="member-role-value" name="role">{% call fields::roles(options) %}{% endcall %}</select></div>
+              <select id="member-role-value" name="role">{% call fields::roles(options, forms.role) %}{% endcall %}</select></div>
           </div>
           <div><button class="btn primary">{{ shell.page.text("access.save") }}</button></div>
         </form>

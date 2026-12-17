@@ -13,6 +13,15 @@
   </form>
 </details>
 {% endmacro %}
-{% macro roles(options) %}
-{% for (value, label) in options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+{% macro roles(options, chosen) %}
+{% for (value, label) in options %}<option value="{{ value }}"{% if *value == chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+{% endmacro %}
+{% macro notice(message) %}
+{% if let Some(message) = message %}<p class="callout" role="status">{{ message }}</p>{% endif %}
+{% endmacro %}
+{% macro refused(refusal, field) %}
+{% if let Some(refusal) = refusal %}{% if refusal.field == field %} aria-invalid="true" aria-describedby="{{ field }}-error" autofocus{% endif %}{% endif %}
+{% endmacro %}
+{% macro reason(refusal, field) %}
+{% if let Some(refusal) = refusal %}{% if refusal.field == field %}<small class="field-error" id="{{ field }}-error">{{ refusal.message }}</small>{% endif %}{% endif %}
 {% endmacro %}

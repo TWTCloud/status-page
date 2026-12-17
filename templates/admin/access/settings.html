@@ -3,28 +3,34 @@
 {% block content %}
 <header class="page-head"><div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.settings.intro") }}</p></div></header>
 <div class="stack-lg content-narrow">
+  {% call fields::notice(notice) %}{% endcall %}
   <section class="panel pad stack">
     <h2>{{ shell.page.text("access.settings.preferences") }}</h2>
     <form class="stack" action="{{ root }}/settings" method="post">
       {% call fields::csrf(shell.page) %}{% endcall %}
       <div class="form-grid">
         <div class="field"><label for="org-name">{{ shell.page.text("access.settings.name") }}</label>
-          <input id="org-name" name="name" value="{{ settings.name }}" maxlength="128" required></div>
+          <input id="org-name" name="name" value="{{ form.name }}" maxlength="128" required{% call fields::refused(refusal, "name") %}{% endcall %}>
+          {% call fields::reason(refusal, "name") %}{% endcall %}</div>
         <div class="field"><label for="org-slug">{{ shell.page.text("access.settings.slug") }}</label>
-          <input id="org-slug" name="slug" value="{{ settings.slug }}" maxlength="64" required></div>
+          <input id="org-slug" name="slug" value="{{ form.slug }}" maxlength="64" required{% call fields::refused(refusal, "slug") %}{% endcall %}>
+          {% call fields::reason(refusal, "slug") %}{% endcall %}</div>
         <div class="field"><label for="org-zone">{{ shell.page.text("access.settings.zone") }}</label>
-          <input id="org-zone" name="time_zone" value="{{ settings.time_zone }}" list="org-zones" required>
-          <datalist id="org-zones">{% for zone in zones %}<option value="{{ zone.name() }}"></option>{% endfor %}</datalist></div>
+          <input id="org-zone" name="time_zone" value="{{ form.time_zone }}" list="org-zones" required{% call fields::refused(refusal, "time_zone") %}{% endcall %}>
+          <datalist id="org-zones">{% for zone in zones %}<option value="{{ zone.name() }}"></option>{% endfor %}</datalist>
+          {% call fields::reason(refusal, "time_zone") %}{% endcall %}</div>
         <div class="field"><label for="org-channel">{{ shell.page.text("access.settings.channel") }}</label>
-          <select id="org-channel" name="default_channel_id">
-            {% if settings.default_channel_id.is_none() %}<option value="keep" selected>{{ shell.page.text("access.settings.keep_channels") }}</option>{% endif %}
-            <option value="">{{ shell.page.text("access.none") }}</option>
+          <select id="org-channel" name="default_channel_id"{% call fields::refused(refusal, "default_channel_id") %}{% endcall %}>
+            {% if settings.default_channel_id.is_none() %}<option value="keep"{% if form.default_channel_id == "keep" %} selected{% endif %}>{{ shell.page.text("access.settings.keep_channels") }}</option>{% endif %}
+            <option value=""{% if form.default_channel_id.is_empty() %} selected{% endif %}>{{ shell.page.text("access.none") }}</option>
             {% for (id, name) in channels %}
-            <option value="{{ id }}"{% if settings.default_channel_id.as_ref() == Some(id) %} selected{% endif %}>{{ name }}</option>
+            <option value="{{ id }}"{% if self.chosen(id) %} selected{% endif %}>{{ name }}</option>
             {% endfor %}
-          </select></div>
+          </select>
+          {% call fields::reason(refusal, "default_channel_id") %}{% endcall %}</div>
         <div class="field"><label for="org-audit">{{ shell.page.text("access.settings.audit_days") }}</label>
-          <input type="number" id="org-audit" name="audit_retention_days" min="1" value="{{ settings.audit_retention_days }}" required></div>
+          <input type="number" id="org-audit" name="audit_retention_days" min="1" value="{{ form.audit_retention_days }}" required{% call fields::refused(refusal, "audit_retention_days") %}{% endcall %}>
+          {% call fields::reason(refusal, "audit_retention_days") %}{% endcall %}</div>
       </div>
       <div><button class="btn primary">{{ shell.page.text("access.save") }}</button></div>
     </form>
@@ -32,13 +38,14 @@
   {% if owner %}
   <section class="panel pad stack">
     <h2>{{ shell.page.text("access.settings.delete") }}</h2>
-    <details>
+    <details{% if self.deleting() %} open{% endif %}>
       <summary>{{ shell.page.text("access.settings.confirm_show") }}</summary>
       <form class="stack" action="{{ root }}/settings/delete" method="post">
         {% call fields::csrf(shell.page) %}{% endcall %}
         <p class="muted">{{ shell.page.text("access.settings.delete_note") }}</p>
         <div class="field"><label for="org-confirm">{{ shell.page.text("access.settings.confirm") }} <strong>{{ settings.name }}</strong></label>
-          <input id="org-confirm" name="confirm" required autocomplete="off"></div>
+          <input id="org-confirm" name="confirm" value="{{ confirm }}" required autocomplete="off"{% call fields::refused(refusal, "confirm") %}{% endcall %}>
+          {% call fields::reason(refusal, "confirm") %}{% endcall %}</div>
         <fieldset class="inline-rule stack">
           <legend>{{ shell.page.text("access.reauthenticate") }}</legend>
           {% if fresh %}<p class="small muted">{{ shell.page.text("access.reauthenticated") }}</p>

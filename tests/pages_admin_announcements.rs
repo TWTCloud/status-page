@@ -697,9 +697,13 @@ async fn invalid_token_expiry_reports_the_same_field_error() {
                 ],
             )
             .await
-            .expect(StatusCode::UNPROCESSABLE_ENTITY)
-            .json();
-        assert_eq!(reply["errors"], json!([{"field": "expires_at", "code": "invalid"}]));
+            .expect(StatusCode::UNPROCESSABLE_ENTITY);
+        let (_, control) = reply.2.split_once("id=\"token-expiry\"").unwrap();
+        let (control, _) = control.split_once('>').unwrap();
+        assert!(
+            control.contains("aria-invalid=\"true\" aria-describedby=\"expires_at-error\""),
+            "{expires_on}: {control}"
+        );
     }
 }
 
