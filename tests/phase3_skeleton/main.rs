@@ -144,11 +144,11 @@ async fn daily_tooltip_is_available_by_pointer_and_keyboard() {
             "11 décembre 2026",
             "Performances dégradées",
             "Disponibilité",
-            "Panne",
             "Temps de réponse élevés sur l’API",
         ] {
             assert!(text.contains(expected), "{text}");
         }
+        assert!(!text.contains("Panne"), "no check failed that day: {text}");
         browser
             .eval("document.querySelector('[data-component=api] .day-input').focus();")
             .await;
@@ -164,6 +164,15 @@ async fn daily_tooltip_is_available_by_pointer_and_keyboard() {
             .eval("return document.activeElement.getAttribute('aria-valuetext');")
             .await;
         assert!(accessible.as_str().unwrap().contains("Opérationnel"));
+        let failed_day = browser
+            .eval(
+                "const days = document.activeElement;
+                 days.value = '75';
+                 days.dispatchEvent(new Event('input'));
+                 return days.getAttribute('aria-valuetext');",
+            )
+            .await;
+        assert!(failed_day.as_str().unwrap().contains("Panne · 8 min"), "{failed_day}");
         browser.key("Escape", 27).await;
         browser.until(&format!("!{tooltip}")).await;
 
