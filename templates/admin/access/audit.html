@@ -11,6 +11,7 @@
       <caption class="sr-only">{{ shell.page.title }}</caption>
       <thead role="rowgroup"><tr role="row">
         <th scope="col" role="columnheader">{{ shell.page.text("access.audit.date") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.audit.author") }}</th>
         <th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>
         <th scope="col" role="columnheader">{{ shell.page.text("access.audit.resource") }}</th>
         <th scope="col" role="columnheader">{{ shell.page.text("access.audit.outcome") }}</th>
@@ -18,6 +19,7 @@
       <tbody role="rowgroup">{% for event in events %}
         <tr role="row">
           <td role="cell">{{ event.date }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.author") }}</span>{{ event.author }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>{{ event.action }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.resource") }}</span>{{ event.resource }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.outcome") }}</span>{{ shell.page.text("access.audit.success") }}</td>

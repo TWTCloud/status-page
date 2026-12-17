@@ -656,6 +656,65 @@ async fn write_scope_matches_editor() {
 }
 
 #[tokio::test]
+async fn audit_screen_names_every_action_and_its_author() {
+    let f = Fixture::new().await;
+    // The stores write their own codes, so a new one is found here without a list to update.
+    let quoted = |source: &'static str, families: &'static [&'static str]| {
+        source.split('"').filter(move |text| {
+            families.iter().any(|family| text.starts_with(family))
+                && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'.')
+        })
+    };
+    let pages = quoted(include_str!("../src/store/pages/repo.rs"), &["page."]);
+    let incidents = quoted(
+        include_str!("../src/store/incidents/repo.rs"),
+        &["incident.", "maintenance."],
+    );
+    let codes: Vec<_> = pages.chain(incidents).collect();
+    assert!(codes.len() > 20, "{codes:?}");
+    let (token, _) = f.issue("read", json!({})).await;
+    let written = codes.clone();
+    f.store
+        .write(move |tx| {
+            for code in written {
+                tx.execute(
+                    "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at)
+                     VALUES (1, 'account', 2, 'incident', 1, ?1, ?2)",
+                    params![code, NOW],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at)
+                 VALUES (1, 'token', ?1, 'monitor', 1, 'paused', ?2), (1, 'account', 99, 'page', 1, 'page.delete', ?2),
+                        (1, 'token', 99, 'monitor', 1, 'resumed', ?2)",
+                params![token, NOW],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let page = body_text(f.browser(1, Method::GET, "/app/o/default/audit", &[], false).await).await;
+    assert!(!page.contains("Inconnu"), "a code has no label among {codes:?}");
+    assert_eq!(page.matches("member2@example.com").count(), codes.len());
+    for text in [
+        "member1@example.com",
+        "Jeton · Fixture key",
+        "Compte supprimé",
+        "Jeton supprimé",
+        "Publication d’une annonce",
+    ] {
+        assert!(page.contains(text), "{text}");
+    }
+    // An announcement is stored as an incident and shown as maintenance.
+    let (_, announcement) = page.split_once("Publication d’une annonce").unwrap();
+    let (announcement, _) = announcement.split_once("</tr>").unwrap();
+    assert!(
+        announcement.contains("Maintenance") && !announcement.contains("Incident"),
+        "{announcement}"
+    );
+}
+
+#[tokio::test]
 async fn audit_retention_is_configurable() {
     let f = Fixture::new().await;
     let path = "/api/v1/organisation";
