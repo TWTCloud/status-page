@@ -24,6 +24,7 @@
     <section class="panel" aria-labelledby="monitor-title">
       <header class="panel-head">
         <div class="cluster spread"><h2 id="monitor-title">{{ shell.page.text("monitors.list") }}</h2><span class="small muted">{{ matching }} / {{ total }}</span></div>
+        {% if !first_use %}
         <form method="get" action="{{ base }}" data-monitor-filters>
           <div class="filters">
             <div class="field search"><label for="monitor-search">{{ shell.page.text("monitors.search") }}</label>
@@ -50,6 +51,7 @@
             {% if can_reset %}<a href="{{ base }}">{{ shell.page.text("monitors.reset_filters") }}</a>{% endif %}
           </div>
         </form>
+        {% endif %}
         {% if can_operate && !rows.is_empty() %}
         <form class="cluster inline-rule" method="post" action="{{ base }}/bulk" id="monitor-bulk">
           {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
@@ -59,7 +61,15 @@
         </form>
         {% endif %}
       </header>
-      {% if rows.is_empty() %}
+      {% if first_use %}
+      <div class="pad stack">
+        <p>{{ shell.page.text("monitors.first_use") }}</p>
+        {% if can_manage %}
+        <p class="muted">{{ shell.page.text("monitors.first_use.help") }}</p>
+        <div><a class="btn primary" href="{{ base }}/new">{{ shell.page.text("monitors.first_use.create") }}</a></div>
+        {% endif %}
+      </div>
+      {% else if rows.is_empty() %}
       <p class="pad muted">{{ shell.page.text("monitors.empty") }}</p>
       {% else %}
       <ul class="monitor-list">

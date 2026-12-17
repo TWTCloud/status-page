@@ -402,6 +402,22 @@ async fn response_json(response: Response) -> Value {
 }
 
 #[tokio::test]
+async fn an_empty_organisation_is_told_how_to_start() {
+    let fixture = Fixture::new().await;
+    let create = format!("href=\"{WEB}/new\">Créer la première sonde");
+    let empty = "Aucune sonde ne correspond aux filtres.";
+
+    let first = body_text(fixture.page(WEB).await).await;
+    assert!(first.contains(&create) && !first.contains(empty) && !first.contains("data-monitor-filters"));
+    let filtered = body_text(fixture.page(&format!("{WEB}?search=absent")).await).await;
+    assert!(filtered.contains(empty) && !filtered.contains(&create));
+
+    *fixture.adapters.role.lock().unwrap() = Some(Role::Viewer);
+    let reader = body_text(fixture.page(WEB).await).await;
+    assert!(reader.contains("Aucune sonde pour le moment.") && !reader.contains(&create));
+}
+
+#[tokio::test]
 async fn all_eight_kinds_use_phase_one_validation() {
     let fixture = Fixture::new().await;
     for kind in [

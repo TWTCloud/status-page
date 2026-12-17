@@ -1,7 +1,7 @@
 use super::forms::{impact_key, status_key};
 use super::{page_title, paths, query_url, selected_id, Screen, Time};
 use crate::http::admin::status_admin::{resource_problem, StatusActor, StatusFeature};
-use crate::http::admin::{AdminState, ApiProblem, AppShell, PageSize};
+use crate::http::admin::{AdminState, ApiProblem, AppShell, PageSize, Permission};
 use crate::store::incidents::{AdminPagination, AnnouncementFilter, IncidentPhase};
 use crate::store::pages::Page;
 use askama::Template;
@@ -84,6 +84,7 @@ struct List<'a> {
     templates: &'a str,
     new: String,
     add: bool,
+    new_page: Option<String>,
     view: &'static str,
     heading: &'static str,
     empty: &'static str,
@@ -149,6 +150,7 @@ pub(super) async fn show(
     screen.render(screen.text("incidents.title"), true, StatusCode::OK, |shell| List {
         shell, base: &screen.list, templates: &screen.templates,
         new: query_url(&new, page.map(|id| ("page", id.to_string()))), add: screen.editable() && !pages.is_empty(),
+        new_page: actor.actor().allows(Permission::ManagePages).then(|| format!("{}/new", paths::pages(screen.slug))),
         view: code, heading, empty, tabs: View::ALL.into_iter().map(|tab| Tab {
             label: tab.labels().1, href: tab.href(&screen.list, page, None), selected: tab == view,
         }).collect(), pages: &pages, selected: page.unwrap_or_default(), rows,

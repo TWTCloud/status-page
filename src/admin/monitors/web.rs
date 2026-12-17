@@ -380,6 +380,7 @@ struct Dashboard<'a> {
     total: String,
     matching: String,
     rows: Vec<RowView>,
+    first_use: bool,
     can_manage: bool,
     can_operate: bool,
     filters: Filters,
@@ -445,7 +446,7 @@ async fn dashboard(
     } else {
         None
     };
-    let rows = page.items.into_iter().map(|item| RowView {
+    let rows: Vec<_> = page.items.into_iter().map(|item| RowView {
         id: item.id,
         name: item.name,
         label: ws.label("type", &item.kind),
@@ -486,6 +487,7 @@ async fn dashboard(
         counts,
         total: ws.locale.format_count(page.total as u64),
         matching: ws.locale.format_count(page.matching as u64),
+        first_use: rows.is_empty() && !can_reset,
         rows,
         can_manage: ws.can_manage,
         can_operate: ws.can_operate,
