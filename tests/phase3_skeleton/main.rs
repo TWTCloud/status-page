@@ -218,6 +218,13 @@ async fn timeline_deep_link_and_archive_paging() {
         browser
             .until("document.querySelectorAll('.day-heading').length === 3")
             .await;
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('#view > .page-section:first-child .event-card a').getAttribute('href');")
+                .await,
+            "/p/exemple/incidents/lenteurs-api",
+            "an ongoing incident stays reachable from the history"
+        );
         browser
             .eval(
                 "document.querySelector('[name=from]').value = '2026-11-18';
