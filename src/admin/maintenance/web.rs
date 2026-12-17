@@ -44,7 +44,6 @@ struct Workspace<'a> {
     can_announce: bool,
     base: String,
     locale: Locale,
-    zone: Zone,
     can_edit: bool,
 }
 
@@ -60,7 +59,6 @@ impl<'a> Workspace<'a> {
             can_announce: actor.allows(Permission::ManageIncidents),
             base: format!("/app/o/{}/maintenances", actor.organisation().slug),
             locale: session.locale,
-            zone: session.time_zone.parse().unwrap_or(Zone::UTC),
             can_edit: actor.allows(Permission::ManageMaintenance),
         })
     }
@@ -377,7 +375,7 @@ fn label_date(locale: Locale, first: Date, last: Date) -> String {
 }
 
 impl RuleView {
-    fn new(ws: &Workspace<'_>, entry: Entry, targets: &[Target]) -> Self {
+    fn new(ws: &Workspace<'_>, zone: Zone, entry: Entry, targets: &[Target]) -> Self {
         let rule = entry.maintenance;
         let manual = rule.schedule == Schedule::Manual;
         let running = rule.started_at.is_some() && rule.ended_at.is_none();
@@ -396,7 +394,7 @@ impl RuleView {
         let manual_start = rule.started_at.filter(|_| manual && running);
         let start = occurrence.as_ref().map(|value| value.window.starts_at).or(manual_start);
         let end = occurrence.and_then(|value| value.window.ends_at);
-        let format = |time| ws.locale.format_datetime(time, ws.zone);
+        let format = |time| ws.locale.format_datetime(time, zone);
         let action = if ws.can_edit && rule.enabled && manual {
             Some(if running {
                 ("end", "maintenance.end")
@@ -444,10 +442,11 @@ fn week_view(ws: &Workspace<'_>, calendar: Calendar, targets: &[Target], limit: 
         format!("{}?{}", ws.base, query.finish())
     };
     let title = label_date(ws.locale, calendar.week, calendar.week.saturating_add(6.days()));
+    let zone = calendar.zone;
     let mut rows: Vec<_> = calendar
         .items
         .into_iter()
-        .map(|entry| RuleView::new(ws, entry, targets))
+        .map(|entry| RuleView::new(ws, zone, entry, targets))
         .collect();
     rows.sort_by_key(|row| match row.status {
         "maintenance.active" => 0,

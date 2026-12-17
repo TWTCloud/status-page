@@ -303,6 +303,15 @@ async fn maintenance_follows_the_organisation_zone() {
     fixture.timezone("Europe/Paris").await;
     assert!(!fixture.covered(3, "2026-07-06T10:00:00Z").await);
     assert!(fixture.covered(3, "2026-07-06T08:00:00Z").await);
+
+    // The account reads America/Montreal, where this window starts at 04:00.
+    let calendar = Request::get(APP)
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={}", session(2)))
+        .body(Body::empty())
+        .unwrap();
+    let (_, html) = response_text(fixture.app.clone().oneshot(calendar).await.unwrap()).await;
+    assert!(html.contains("Europe/Paris") && html.contains("10:00"), "{html}");
+    assert!(!html.contains("04:00"), "{html}");
 }
 
 #[tokio::test]

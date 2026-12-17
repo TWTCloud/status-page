@@ -23,6 +23,8 @@ pub(super) struct Calendar {
     #[serde(serialize_with = "serialize_date")]
     pub week: Date,
     pub time_zone: &'static str,
+    #[serde(skip)]
+    pub zone: Zone,
     pub days: Vec<Day>,
     pub items: Vec<Entry>,
     pub next_cursor: Option<String>,
@@ -153,6 +155,7 @@ fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<
     Ok(Calendar {
         week,
         time_zone: zone.name(),
+        zone,
         days,
         items,
         next_cursor: None,
