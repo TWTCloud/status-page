@@ -3,7 +3,7 @@ use crate::crypto::Secret;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{time_zone_names, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Shell, ZoneName};
 use askama::Template;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 
 #[derive(Clone, Copy)]
@@ -144,22 +144,4 @@ pub(super) fn account(
 
 fn render(status: StatusCode, template: &impl Template) -> Reply {
     Ok((status, Html(template.render().map_err(|_| ApiProblem::internal())?)).into_response())
-}
-
-pub(super) fn browser_locale(headers: &HeaderMap) -> Locale {
-    let mut best = (0.0, Locale::En);
-    for (tag, quality) in headers.get_all(header::ACCEPT_LANGUAGE).iter()
-        .filter_map(|header| header.to_str().ok())
-        .flat_map(|header| header.split(','))
-        .map(|language| {
-            let (tag, quality) = language.trim().split_once(';').unwrap_or((language.trim(), "q=1"));
-            let quality = quality.trim().strip_prefix("q=").and_then(|q| q.parse::<f32>().ok()).unwrap_or_default();
-            (tag.split('-').next().unwrap_or_default(), quality)
-        })
-    {
-        if quality > best.0 && quality <= 1.0 && (tag.eq_ignore_ascii_case("fr") || tag.eq_ignore_ascii_case("en")) {
-            best = (quality, Locale::from_language_tag(tag));
-        }
-    }
-    best.1
 }

@@ -1,0 +1,8 @@
+{% extends "admin/auth_base.html" %}
+
+{% block content %}
+<section class="panel auth-form stack">
+  <header class="stack"><h1>{{ shell.title }}</h1><p class="muted">{{ help }}</p></header>
+  <div><a class="btn primary" href="{{ shell.home_href }}">{{ action }}</a></div>
+</section>
+{% endblock %}
