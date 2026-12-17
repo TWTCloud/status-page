@@ -159,6 +159,7 @@
     if (!refreshing || event.detail.xhr.status !== 404 || !event.detail.elt.matches("[data-monitor-dashboard]")) return;
     const url = new URL(location.href);
     if (!url.searchParams.has("preview")) return;
+    event.preventDefault();
     url.searchParams.delete("preview");
     history.replaceState(history.state, "", url);
     waiting = true;

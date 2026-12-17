@@ -27,4 +27,25 @@
       detail.headers['X-CSRF-Token'] = token;
     }
   });
+
+  const problem = document.querySelector('[data-request-problem]');
+  if (problem) {
+    // On window, so a screen that handles the failure on document can prevent the message.
+    window.addEventListener('htmx:responseError', event => {
+      if (event.defaultPrevented) return;
+      const expired = event.detail.xhr.status === 401;
+      problem.textContent = expired ? problem.dataset.expired : problem.dataset.failed;
+      if (!expired) return;
+      const link = document.createElement('a');
+      link.href = '/app/sign-in';
+      link.textContent = problem.dataset.signIn;
+      problem.append(' ', link);
+    });
+    window.addEventListener('htmx:sendError', () => {
+      problem.textContent = problem.dataset.offline;
+    });
+    window.addEventListener('htmx:afterRequest', ({ detail }) => {
+      if (detail.successful) problem.textContent = '';
+    });
+  }
 })();
