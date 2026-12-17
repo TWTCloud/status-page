@@ -924,4 +924,5 @@ window.addEventListener("pageshow", resume);
 window.addEventListener("focus", resume);
 useLanguage(navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en");
 applyPage(null);
-start();
+// The browser looks for the target of the address before the content pushes it down.
+start().then(() => document.querySelector(":target")?.scrollIntoView());

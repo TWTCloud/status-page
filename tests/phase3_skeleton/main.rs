@@ -218,6 +218,19 @@ async fn timeline_deep_link_and_archive_paging() {
         browser
             .until("document.querySelectorAll('.day-heading').length === 3")
             .await;
+        browser
+            .eval("document.querySelector('#subscribe-link').click();")
+            .await;
+        browser.until("document.querySelector('.status-banner')").await;
+        browser
+            .until(
+                "scrollY > 0 && document.querySelector('#subscriptions').getBoundingClientRect().bottom <= innerHeight",
+            )
+            .await;
+        browser.visit(&site.url("/p/exemple/history")).await;
+        browser
+            .until("document.querySelectorAll('.day-heading').length === 3")
+            .await;
         assert_eq!(
             browser
                 .eval("return document.querySelector('#view > .page-section:first-child .event-card a').getAttribute('href');")
