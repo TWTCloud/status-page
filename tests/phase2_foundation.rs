@@ -495,7 +495,10 @@ async fn partial_router_preserves_health_and_push() {
         include_str!("../assets/admin/pages.css"),
         include_str!("../assets/admin/page_layout.css"),
     ] {
-        assert!(!css.contains("data:"), "the content security policy blocks data: images");
+        assert!(
+            !css.contains("data:"),
+            "the content security policy blocks data: images"
+        );
     }
 
     // A3 may add GET at this path, but the POST belongs to the Phase 1 engine.
