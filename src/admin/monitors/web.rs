@@ -10,7 +10,7 @@ use super::{
 };
 use crate::collector_contract::{LocationKind, Transport};
 use crate::error::Error;
-use crate::http::admin::status_admin::StatusNavigation;
+use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{time_iso, Zone, Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
 use crate::store::monitor_administration::{self as repo, Command};
 use askama::Template;
@@ -57,7 +57,7 @@ impl<'a> Workspace<'a> {
             request,
             base: format!("/app/o/{}/monitors", actor.organisation().slug),
             collectors: format!("/app/o/{}/collectors", actor.organisation().slug),
-            status_navigation: StatusNavigation::for_actor(state, actor, identity.locale),
+            status_navigation: StatusNavigation::new(state, actor, identity.locale, Some(StatusSection::Monitors)),
             locale: identity.locale,
             zone: identity.time_zone.parse().unwrap_or(Zone::UTC),
             can_manage: actor.allows(Permission::ManageMonitors),
@@ -89,24 +89,19 @@ impl<'a> Workspace<'a> {
                 csrf_token: token,
             },
             organisation: Some(NavigationLink {
-                href: &self.base,
+                href: "/app/organisations",
                 label: &self.actor().organisation().name,
                 current: false,
             }),
             navigation,
             breadcrumbs,
-            account: None,
-            sign_out: None,
+            account: Some(NavigationLink {
+                href: "/app/account",
+                label: self.text("nav.account"),
+                current: false,
+            }),
+            sign_out: Some("/app/sign-out"),
         }
-    }
-
-    fn navigation(&self) -> Vec<NavigationLink<'_>> {
-        let mut links = vec![
-            NavigationLink { href: &self.base, label: self.text("nav.monitors"), current: true },
-            NavigationLink { href: &self.collectors, label: self.text("nav.collectors"), current: false },
-        ];
-        links.splice(1..1, self.status_navigation.links());
-        links
     }
 
     fn breadcrumbs<'b>(&'b self, title: &'b str) -> [NavigationLink<'b>; 2] {
@@ -480,7 +475,7 @@ async fn dashboard(
         Some(if action == "delete" { label.to_owned() } else { format!("{count} / {count} · {label}") })
     });
     let token = org.csrf_token();
-    let nav = ws.navigation();
+    let nav = ws.status_navigation.links();
     let title = ws.text("nav.monitors");
     let can_reset = list.cursor.is_some() || !filters.search.is_empty() || !filters.status.is_empty()
         || !filters.kind.is_empty() || !filters.tag.is_empty();
@@ -555,7 +550,7 @@ async fn render_detail(
     let ws = Workspace::new(state, org)?;
     let view = probe(state, &ws, id, DetailOptions { period, compact: false, table, now: state.now() }).await?;
     let title = view.name.clone();
-    let nav = ws.navigation();
+    let nav = ws.status_navigation.links();
     let breadcrumbs = ws.breadcrumbs(&title);
     let token = org.csrf_token();
     render(Detail {
@@ -744,7 +739,7 @@ fn render_form(
 ) -> Result<Response, ApiProblem> {
     let title = ws.text(mode.label());
     let breadcrumbs = ws.breadcrumbs(title);
-    let nav = ws.navigation();
+    let nav = ws.status_navigation.links();
     let token = ws.request.csrf_token();
     let variant = draft.kind.code();
     let http = matches!(draft.kind, MonitorType::Http | MonitorType::Keyword | MonitorType::JsonQuery);

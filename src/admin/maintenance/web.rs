@@ -2,7 +2,7 @@ use super::calendar::{self, Calendar, CalendarQuery, Entry};
 use super::repo::{self, validation, Command, Draft, Immediate, Maintenance, Target};
 use super::schedule::Schedule;
 use super::{execute, parse_query, rule_id, ApiResult, IMMEDIATE_NAME};
-use crate::http::admin::status_admin::{paths, StatusFeature, StatusNavigation};
+use crate::http::admin::status_admin::{paths, StatusFeature, StatusNavigation, StatusSection};
 use crate::http::admin::{
     AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
@@ -43,7 +43,6 @@ struct Workspace<'a> {
     announcements: bool,
     can_announce: bool,
     base: String,
-    org_path: String,
     locale: Locale,
     zone: Zone,
     can_edit: bool,
@@ -53,15 +52,13 @@ impl<'a> Workspace<'a> {
     fn new(state: &AdminState, guard: &'a OrgRequest) -> ApiResult<Self> {
         let actor = guard.actor();
         let session = actor.session().ok_or_else(ApiProblem::unauthorized)?;
-        let org_path = format!("/app/o/{}", actor.organisation().slug);
         Ok(Self {
             organisation: &actor.organisation().name,
             slug: &actor.organisation().slug,
-            status_navigation: StatusNavigation::for_actor(state, actor, session.locale),
+            status_navigation: StatusNavigation::new(state, actor, session.locale, Some(StatusSection::Maintenance)),
             announcements: actor.allows(Permission::Read) && StatusFeature::MaintenanceAnnouncements.is_available(state),
             can_announce: actor.allows(Permission::ManageIncidents),
-            base: format!("{org_path}/maintenances"),
-            org_path,
+            base: format!("/app/o/{}/maintenances", actor.organisation().slug),
             locale: session.locale,
             zone: session.time_zone.parse().unwrap_or(Zone::UTC),
             can_edit: actor.allows(Permission::ManageMaintenance),
@@ -498,24 +495,6 @@ fn render(
     let csrf = guard.csrf_token();
     let orgs = REGISTERED_FEATURES.contains(&"access");
     let identity = REGISTERED_FEATURES.contains(&"identity");
-    let mut nav = Vec::new();
-    let monitors = format!("{}/monitors", ws.org_path);
-    let channels = format!("{}/notifications", ws.org_path);
-    for (feature, href, key) in [
-        ("monitors", monitors.as_str(), "nav.monitors"),
-        ("channels", channels.as_str(), "nav.notifications"),
-        ("maintenance", ws.base.as_str(), "nav.maintenance"),
-    ] {
-        if REGISTERED_FEATURES.contains(&feature) {
-            nav.push(NavigationLink {
-                href,
-                label: ws.text(key),
-                current: feature == "maintenance",
-            });
-        }
-    }
-    let position = usize::from(REGISTERED_FEATURES.contains(&"monitors"));
-    nav.splice(position..position, ws.status_navigation.links());
     let mut crumbs = vec![NavigationLink {
         href: if orgs { "/app/organisations" } else { &ws.base },
         label: ws.organisation,
@@ -545,7 +524,7 @@ fn render(
             label: ws.organisation,
             current: false,
         }),
-        navigation: &nav,
+        navigation: &ws.status_navigation.links(),
         breadcrumbs: &crumbs,
         account: identity.then_some(NavigationLink {
             href: "/app/account",

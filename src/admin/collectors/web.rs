@@ -2,7 +2,7 @@ use super::{credential_request, repo, Caller, Resource, StateCode, PLATFORM_WEB}
 use crate::collector_contract::{CollectorChange, CollectorCommand, CollectorSummary, LocationKind};
 use crate::crypto::Secret;
 use crate::engine::Status;
-use crate::http::admin::status_admin::StatusNavigation;
+use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{
     embedded_asset, expiry_midnight, time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink,
     OrgRequest, Permission, SessionRequest, Shell, Zone, REGISTERED_FEATURES,
@@ -72,7 +72,7 @@ impl Page {
             .map_or_else(|| PLATFORM_WEB.into(), |org| format!("/app/o/{}/collectors", org.slug));
         let csrf = caller.csrf()?;
         let status_navigation = match &caller {
-            Caller::Organisation(org) => StatusNavigation::for_actor(state, org.actor(), locale),
+            Caller::Organisation(org) => StatusNavigation::new(state, org.actor(), locale, Some(StatusSection::Collectors)),
             Caller::Platform(session) => super::super::access::account_status_navigation(
                 state, identity.account_id, session.credential_digest(), locale,
             ).await?,
@@ -115,48 +115,15 @@ impl Page {
     ) -> Result<Response, ApiProblem> {
         let org = self.caller.organisation();
         let org_root = org.map(|org| format!("/app/o/{}", org.slug));
-        let navigation_config = [
-            ("monitors", "monitors", "nav.monitors", None),
-            ("collectors", "collectors", "nav.collectors", None),
-            ("maintenances", "maintenance", "nav.maintenance", None),
-            ("notifications", "channels", "nav.notifications", None),
-            ("members", "access", "nav.members", Some(Permission::ManageMembers)),
-            ("tokens", "access", "nav.tokens", Some(Permission::ReadTokens)),
-            ("audit", "access", "nav.audit", Some(Permission::ReadAudit)),
-            (
-                "settings",
-                "access",
-                "nav.settings",
-                Some(Permission::ManageOrganisation),
-            ),
-        ];
-        let paths: Vec<_> = navigation_config
-            .iter()
-            .filter_map(|(path, feature, label, permission)| {
-                let root = org_root.as_ref()?;
-                (REGISTERED_FEATURES.contains(feature)
-                    && permission.is_none_or(|permission| self.caller.allows(permission)))
-                .then(|| (format!("{root}/{path}"), self.text(label), *path == "collectors"))
-            })
-            .collect();
-        let mut links: Vec<_> = if org.is_some() {
-            paths
-                .iter()
-                .map(|(href, label, current)| NavigationLink {
-                    href,
-                    label,
-                    current: *current,
-                })
-                .collect()
-        } else {
-            vec![NavigationLink {
+        let mut links = self.status_navigation.links();
+        if org.is_none() {
+            let collectors = NavigationLink {
                 href: &self.base,
                 label: self.text("nav.collectors"),
                 current: true,
-            }]
-        };
-        let position = usize::from(org.is_none() || REGISTERED_FEATURES.contains(&"monitors"));
-        links.splice(position..position, self.status_navigation.links());
+            };
+            links.insert(0, collectors);
+        }
         let mut breadcrumbs = vec![NavigationLink {
             href: &self.base,
             label: self.text("nav.collectors"),

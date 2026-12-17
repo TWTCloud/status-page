@@ -252,6 +252,61 @@ fn sidebar(html: &str) -> &str {
 }
 
 #[tokio::test]
+async fn every_organisation_screen_shows_the_same_sidebar_for_a_role() {
+    let f = Fixture::new("https://example.com").await;
+    let screens = [
+        ("monitors", VIEWER),
+        ("pages", VIEWER),
+        ("incidents", VIEWER),
+        ("maintenances", VIEWER),
+        ("notifications", VIEWER),
+        ("collectors", VIEWER),
+        ("members", OWNER),
+        ("tokens", OWNER),
+        ("settings", OWNER),
+        ("audit", OWNER),
+    ];
+    for role in [VIEWER, OWNER] {
+        let mut expected: Option<Vec<String>> = None;
+        for (screen, required) in screens {
+            if role == VIEWER && required == OWNER {
+                continue;
+            }
+            let path = format!("{ADMIN}/{screen}");
+            let reply = send(&f.app, f.request(Method::GET, &path, Some(role)), Body::empty()).await;
+            assert_eq!(reply.status(), StatusCode::OK, "{path}");
+            let html = body(reply).await;
+            let nav = sidebar(&html)
+                .split_once("<nav")
+                .unwrap()
+                .1
+                .split_once("</nav>")
+                .unwrap()
+                .0;
+            let links: Vec<String> = nav
+                .split("<a href=\"")
+                .skip(1)
+                .map(|link| link.split_once('"').unwrap().0.to_owned())
+                .collect();
+            assert!(nav.contains(&format!(r#"href="{path}" aria-current="page""#)), "{path}");
+            assert_eq!(nav.matches("aria-current").count(), 1, "{path}");
+            assert_eq!(&links, expected.get_or_insert_with(|| links.clone()), "{path}");
+            assert_eq!(
+                links.contains(&format!("{ADMIN}/members")),
+                role == OWNER,
+                "{path} offers a screen this role cannot open"
+            );
+            assert!(html.contains(r#"class="account-link" href="/app/account""#), "{path}");
+            assert!(sidebar(&html).contains(r#"action="/app/sign-out""#), "{path}");
+            assert!(
+                sidebar(&html).contains(r#"class="org-link" href="/app/organisations""#),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn composed_and_partial_routers_keep_their_routes_and_scope_the_status_links() {
     let f = Fixture::new("https://example.com").await;
     let partial = f.runtime.router();
