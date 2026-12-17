@@ -2,7 +2,7 @@ use super::api::{self, ListQuery};
 use super::repo::{self, Changes};
 use super::{channel_id, ApiResult, ChannelPath};
 use crate::crypto::Secret;
-use crate::http::admin::status_admin::StatusNavigation;
+use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{
     time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
@@ -268,25 +268,9 @@ async fn render(
         None => (StatusCode::OK, None),
     };
     let base = base(guard);
-    let slug = &actor.organisation().slug;
     let org_name = &actor.organisation().name;
     let link = |href, label, current| NavigationLink { href, label: locale.text(label), current };
-    let neighbours = [
-        ("monitors", "monitors", "nav.monitors", true),
-        ("channels", "notifications", "nav.notifications", true),
-        ("maintenance", "maintenances", "nav.maintenance", true),
-        ("access", "members", "nav.members", true),
-        ("access", "tokens", "nav.tokens", actor.allows(Permission::ReadTokens)),
-        ("access", "settings", "nav.settings", true),
-        ("access", "audit", "nav.audit", actor.allows(Permission::ReadAudit)),
-    ];
-    let paths = neighbours.into_iter().filter(|(feature, _, _, allowed)| {
-        *allowed && REGISTERED_FEATURES.contains(feature)
-    }).map(|(_, path, label, _)| (format!("/app/o/{slug}/{path}"), label, path == "notifications")).collect::<Vec<_>>();
-    let status_navigation = StatusNavigation::for_actor(state, actor, locale);
-    let mut nav = paths.iter().map(|(href, label, current)| link(href, label, *current)).collect::<Vec<_>>();
-    let position = usize::from(REGISTERED_FEATURES.contains(&"monitors"));
-    nav.splice(position..position, status_navigation.links());
+    let navigation = StatusNavigation::new(state, actor, locale, Some(StatusSection::Notifications));
     let has_account = REGISTERED_FEATURES.contains(&"identity");
     let title = if id.is_some() { locale.text("channels.edit") } else { locale.text("nav.notifications") };
     let mut crumbs = vec![
@@ -299,7 +283,7 @@ async fn render(
     let csrf = guard.csrf_token().ok_or_else(ApiProblem::unauthorized)?;
     let shell = AppShell {
         page: Shell { title, locale, home_href: &base, csrf_token: Some(csrf.expose()) },
-        navigation: &nav,
+        navigation: &navigation.links(),
         breadcrumbs: &crumbs,
         organisation: has_account.then(|| NavigationLink { href: "/app/organisations", label: org_name, current: false }),
         account: has_account.then(|| link("/app/account", "nav.account", false)),

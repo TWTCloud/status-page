@@ -3,7 +3,7 @@ use super::super::{members, organisations, random_secret, tokens, CommandResult}
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
 use crate::error::invalid;
-use crate::http::admin::status_admin::StatusNavigation;
+use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{
     embedded_asset, expiry_midnight, time_zone_names, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm,
     IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest, Shell, Zone,
@@ -67,6 +67,16 @@ impl Section {
         }
     }
 
+    fn navigation(self) -> Option<StatusSection> {
+        match self {
+            Self::Home => None,
+            Self::Settings => Some(StatusSection::Settings),
+            Self::Members => Some(StatusSection::Members),
+            Self::Tokens => Some(StatusSection::Tokens),
+            Self::Audit => Some(StatusSection::Audit),
+        }
+    }
+
     fn path(self) -> &'static str {
         match self {
             Self::Home => "",
@@ -83,7 +93,7 @@ struct Context {
     actor: Actor,
     csrf: Secret,
     root: String,
-    status_navigation: StatusNavigation,
+    state: AdminState,
 }
 
 impl Context {
@@ -91,9 +101,13 @@ impl Context {
         let csrf = scoped.csrf_token().ok_or_else(ApiProblem::unauthorized)?;
         let actor = scoped.actor().clone();
         let root = format!("/app/o/{}", actor.organisation().slug);
-        let locale = actor.session().ok_or_else(ApiProblem::unauthorized)?.locale;
-        let status_navigation = StatusNavigation::for_actor(state, &actor, locale);
-        Ok(Self { actor, csrf, root, status_navigation })
+        actor.session().ok_or_else(ApiProblem::unauthorized)?;
+        Ok(Self {
+            actor,
+            csrf,
+            root,
+            state: state.clone(),
+        })
     }
 
     fn locale(&self) -> Locale {
@@ -133,67 +147,7 @@ impl Context {
         let locale = self.locale();
         let title = locale.text(section.title());
         let name = &self.actor.organisation().name;
-        let nav_config = [
-            ("/monitors", "nav.monitors", "monitors", None, None),
-            ("/collectors", "nav.collectors", "collectors", None, None),
-            ("/maintenances", "nav.maintenance", "maintenance", None, None),
-            ("/notifications", "nav.notifications", "channels", None, None),
-            (
-                "/members",
-                "nav.members",
-                "access",
-                Some(Section::Members),
-                Some(Permission::ManageMembers),
-            ),
-            (
-                "/tokens",
-                "nav.tokens",
-                "access",
-                Some(Section::Tokens),
-                Some(Permission::ReadTokens),
-            ),
-            (
-                "/audit",
-                "nav.audit",
-                "access",
-                Some(Section::Audit),
-                Some(Permission::ReadAudit),
-            ),
-            (
-                "/settings",
-                "nav.settings",
-                "access",
-                Some(Section::Settings),
-                Some(Permission::ManageOrganisation),
-            ),
-        ];
-        let nav: Vec<_> = nav_config
-            .iter()
-            .filter(|(_, _, feature, _, permission)| {
-                REGISTERED_FEATURES.contains(feature)
-                    && permission.is_none_or(|permission| self.actor.allows(permission))
-            })
-            .map(|(path, key, _, active, _)| (format!("{}{path}", self.root), locale.text(key), *active))
-            .collect();
-        let mut links: Vec<_> = nav
-            .iter()
-            .map(|(href, label, active)| NavigationLink {
-                href,
-                label,
-                current: *active == Some(section),
-            })
-            .collect();
-        let position = usize::from(REGISTERED_FEATURES.contains(&"monitors"));
-        links.splice(position..position, self.status_navigation.links());
-        if REGISTERED_FEATURES.contains(&"collectors")
-            && self.actor.session().is_some_and(|identity| identity.platform_admin)
-        {
-            links.push(NavigationLink {
-                href: "/platform/collectors",
-                label: locale.text("nav.platform_collectors"),
-                current: false,
-            });
-        }
+        let navigation = StatusNavigation::new(&self.state, &self.actor, locale, section.navigation());
         let breadcrumbs = [
             NavigationLink {
                 href: &self.root,
@@ -218,7 +172,7 @@ impl Context {
                 label: name,
                 current: false,
             }),
-            navigation: &links,
+            navigation: &navigation.links(),
             breadcrumbs: if section == Section::Home {
                 &breadcrumbs[..1]
             } else {

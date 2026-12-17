@@ -114,28 +114,35 @@ impl StatusFeature {
     }
 }
 
-fn communication_entries(state: &AdminState, slug: &str) -> [(String, &'static str, bool, Option<StatusSection>); 2] {
+fn communication_entries(state: &AdminState, slug: &str) -> [(String, &'static str, bool, StatusSection); 2] {
     [
         (
             paths::pages(slug),
             "nav.pages",
             StatusFeature::Pages.is_available(state),
-            Some(StatusSection::Pages),
+            StatusSection::Pages,
         ),
         (
             paths::incidents(slug),
             "nav.incidents",
             StatusFeature::Incidents.is_available(state),
-            Some(StatusSection::Incidents),
+            StatusSection::Incidents,
         ),
     ]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatusSection {
+    Monitors,
     Pages,
     Incidents,
     Maintenance,
+    Notifications,
+    Collectors,
+    Members,
+    Tokens,
+    Settings,
+    Audit,
 }
 
 /// Organisation sidebar for the shared AppShell. Page layout uses the Pages
@@ -151,62 +158,73 @@ impl StatusNavigation {
         let installed = |name| REGISTERED_FEATURES.contains(&name);
         let allows = |permission| actor.allows(permission);
         let scoped = |path| format!("/app/o/{slug}/{path}");
+        let collectors = installed("collectors") && state.collectors.is_available();
+        let platform = collectors && actor.session().is_some_and(|identity| identity.platform_admin);
         let [pages, incidents] = communication_entries(state, slug);
         let entries = [
-            (scoped("monitors"), "nav.monitors", installed("monitors"), None),
+            (
+                scoped("monitors"),
+                "nav.monitors",
+                installed("monitors"),
+                StatusSection::Monitors,
+            ),
             pages,
             incidents,
             (
                 scoped("maintenances"),
                 "nav.maintenance",
                 installed("maintenance"),
-                Some(StatusSection::Maintenance),
+                StatusSection::Maintenance,
             ),
             (
                 scoped("notifications"),
                 "nav.notifications",
                 installed("channels"),
-                None,
+                StatusSection::Notifications,
             ),
             (
                 scoped("collectors"),
                 "nav.collectors",
-                installed("collectors") && state.collectors.is_available(),
-                None,
+                collectors,
+                StatusSection::Collectors,
             ),
             (
                 scoped("members"),
                 "nav.members",
                 installed("access") && allows(Permission::ManageMembers),
-                None,
+                StatusSection::Members,
             ),
             (
                 scoped("tokens"),
                 "nav.tokens",
                 installed("access") && allows(Permission::ReadTokens),
-                None,
+                StatusSection::Tokens,
             ),
             (
                 scoped("settings"),
                 "nav.settings",
                 installed("access") && allows(Permission::ManageOrganisation),
-                None,
+                StatusSection::Settings,
             ),
             (
                 scoped("audit"),
                 "nav.audit",
                 installed("access") && allows(Permission::ReadAudit),
-                None,
+                StatusSection::Audit,
             ),
         ]
         .into_iter()
         .filter(|(_, _, available, _)| *available && allows(Permission::Read))
-        .map(|(href, label, _, section)| (href, locale.text(label), section.is_some() && section == current))
+        .map(|(href, label, _, section)| (href, locale.text(label), current == Some(section)))
+        .chain(platform.then(|| {
+            let label = locale.text("nav.platform_collectors");
+            ("/platform/collectors".to_owned(), label, false)
+        }))
         .collect();
         Self { entries }
     }
 
-    /// Add the status sections to an existing sidebar with its own active links.
+    /// Status sections only, for account screens outside an organisation.
     pub(crate) fn communications(state: &AdminState, slug: &str, can_read: bool, locale: Locale) -> Self {
         let entries = communication_entries(state, slug)
             .into_iter()
@@ -214,15 +232,6 @@ impl StatusNavigation {
             .map(|(href, label, _, _)| (href, locale.text(label), false))
             .collect();
         Self { entries }
-    }
-
-    pub(crate) fn for_actor(state: &AdminState, actor: &Actor, locale: Locale) -> Self {
-        Self::communications(
-            state,
-            &actor.organisation().slug,
-            actor.allows(Permission::Read),
-            locale,
-        )
     }
 
     pub fn links(&self) -> Vec<NavigationLink<'_>> {
