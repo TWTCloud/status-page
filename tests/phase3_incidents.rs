@@ -496,8 +496,41 @@ async fn automatic_draft_requires_confirmation() {
 
     db.beat("recovered", 301, 130, 1, true).await;
     db.beat("new-episode", 301, 140, 0, true).await;
+    db.store
+        .write(|tx| {
+            tx.execute("UPDATE status_page SET locale = 'fr' WHERE org_id = 1 AND id = 101", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     assert_eq!(restarted.reconcile(&db.org, 101, 201, 5).await.unwrap(), 1);
     assert_eq!(db.public_incidents(101).await.len(), 1);
+    let drafts = db
+        .store
+        .read(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT i.name, u.body_text FROM incident i JOIN incident_update u
+                 ON u.org_id = i.org_id AND u.incident_id = i.id
+                 WHERE i.org_id = 1 AND i.page_id = 101 AND i.automatic = 1 ORDER BY i.id",
+            )?;
+            let rows = statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        drafts,
+        [
+            (
+                "Service disruption".into(),
+                "We are investigating a service disruption.".into()
+            ),
+            (
+                "Perturbation du service".into(),
+                "Nous enquêtons sur une perturbation du service.".into()
+            ),
+        ]
+    );
 }
 
 #[tokio::test]
