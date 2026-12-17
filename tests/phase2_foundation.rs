@@ -490,6 +490,13 @@ async fn partial_router_preserves_health_and_push() {
         &to_bytes(css.into_body(), 64 * 1024).await.unwrap()[..],
         include_bytes!("../assets/admin/admin.css")
     );
+    for css in [
+        include_str!("../assets/admin/admin.css"),
+        include_str!("../assets/admin/pages.css"),
+        include_str!("../assets/admin/page_layout.css"),
+    ] {
+        assert!(!css.contains("data:"), "the content security policy blocks data: images");
+    }
 
     // A3 may add GET at this path, but the POST belongs to the Phase 1 engine.
     let push = request(Method::POST, "/api/v1/monitors/1/heartbeats").await.unwrap();

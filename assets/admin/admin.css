@@ -33,7 +33,6 @@
   --unknown-ink: #626963;
   --unknown-wash: #eef0ed;
   --unknown-bar: #858b85;
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.75 6 6.25l4.5-4.5' fill='none' stroke='%235d625e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
@@ -70,7 +69,6 @@
     --unknown-ink: #babfb9;
     --unknown-wash: #303330;
     --unknown-bar: #878e88;
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.75 6 6.25l4.5-4.5' fill='none' stroke='%23bcbcbc' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 
@@ -429,15 +427,6 @@ small, .small { font-size: .8125rem; }
   background-color: var(--surface);
   color: var(--ink);
 }
-.field select {
-  appearance: none;
-  padding-inline-end: 34px;
-  background-image: var(--chevron);
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 12px 8px;
-}
-.field select::-ms-expand { display: none; }
 .field input::placeholder, .field textarea::placeholder { color: var(--muted); opacity: 1; }
 .field textarea { resize: vertical; min-block-size: 64px; }
 .field small { color: var(--muted); }
@@ -556,7 +545,6 @@ details[open] > summary { margin-block-end: 10px; }
 @media (forced-colors: active) {
   .rail nav a[aria-current], .btn[aria-pressed="true"], .monitor-link[aria-current] { outline: 1px solid Highlight; }
   .dot, .status::before, .beat-strip span, .monitor-mini span { border: 1px solid CanvasText; }
-  .field select { appearance: auto; padding-inline-end: 8px; background-image: none; }
 }
 
 /* Collectors */
