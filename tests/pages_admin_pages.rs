@@ -569,7 +569,15 @@ async fn publish_unlisted_withdraw_and_delete_use_the_public_projection() {
     let page = f.page(&LOCAL, "sample", "Unlisted page", false).await;
     let missing = f.public("/p/missing/").await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(missing.headers()[header::CACHE_CONTROL], "no-store");
     let missing_html = body(missing).await;
+    assert!(missing_html.contains("Page not found") && missing_html.contains("Page introuvable"));
+    for path in ["/", "/history", "/p/missing/incidents/unknown"] {
+        let missing = f.public(path).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body(missing).await, missing_html, "{path}");
+    }
     let before = f.public("/p/sample/").await;
     assert_eq!(before.status(), StatusCode::NOT_FOUND);
     assert_eq!(body(before).await, missing_html);
@@ -584,6 +592,9 @@ async fn publish_unlisted_withdraw_and_delete_use_the_public_projection() {
     let public = f.public("/p/sample/").await;
     assert_eq!(public.status(), StatusCode::OK);
     assert_eq!(public.headers()["x-robots-tag"], "noindex, nofollow");
+    let unknown_incident = f.public("/p/sample/incidents/unknown").await;
+    assert_eq!(unknown_incident.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body(unknown_incident).await, missing_html);
     let public_html = body(public).await;
     assert!(!public_html.contains("csrf-token") && !public_html.contains(ROOT));
     let summary = f.public("/p/sample/summary.json").await;
@@ -593,6 +604,7 @@ async fn publish_unlisted_withdraw_and_delete_use_the_public_projection() {
     assert_eq!(summary["page"]["id"], page.public_id);
     let missing_summary = f.public("/p/missing/summary.json").await;
     assert_eq!(missing_summary.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing_summary.headers()[header::CONTENT_TYPE], "application/json");
     let missing_json = body(missing_summary).await;
 
     f.incident(page.id, "Cascading incident", true).await;

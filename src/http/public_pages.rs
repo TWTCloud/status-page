@@ -1,8 +1,10 @@
 use crate::clock;
 use crate::error::{Error, Result};
-use crate::page_files::{ASSETS, CSP, INDEX};
+use crate::page_files::{ASSETS, INDEX};
 use crate::public_extras::{self, port};
-use crate::public_json::{self, error_response, representation, CachePolicy, PublicIngress, PublicProjection};
+use crate::public_json::{
+    self, error_response, page_error, representation, secure_page, CachePolicy, PublicIngress, PublicProjection,
+};
 use crate::public_snapshot::{SnapshotReader, TrustedHost};
 use crate::store::pages::{ComponentStatus, Locale};
 use crate::store::public_status::{PublicStatusRepo, PublishedPage};
@@ -66,20 +68,20 @@ async fn page(
     request: Request,
 ) -> Response {
     let Ok(Path(params)) = params else {
-        return error_response(Error::NotFound);
+        return page_error(Error::NotFound);
     };
     let Some(input) = request.extensions().get::<Admitted>() else {
-        return error_response(Error::NotFound);
+        return page_error(Error::NotFound);
     };
     let page = match repo
         .resolve_page(&input.host, params.get("slug").map(String::as_str))
         .await
     {
         Ok(page) => page,
-        Err(error) => return error_response(error),
+        Err(error) => return page_error(error),
     };
     if let Err(error) = repo.ensure_current(&page, input.now).await {
-        return error_response(error);
+        return page_error(error);
     }
     html_response(&page, request.headers(), request.uri())
 }
@@ -98,10 +100,7 @@ fn html_response(page: &PublishedPage, headers: &header::HeaderMap, uri: &Uri) -
         "text/html; charset=utf-8",
         INDEX.as_bytes().to_vec(),
     );
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    secure_page(response.headers_mut());
     response
 }
 

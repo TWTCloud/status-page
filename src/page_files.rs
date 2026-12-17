@@ -8,6 +8,7 @@ use std::path::Path;
 use url::{Host, Url};
 
 pub(crate) const INDEX: &str = include_str!("../web/public-status/index.html");
+pub(crate) const NOT_FOUND: &str = include_str!("../web/public-status/not-found.html");
 pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Files served under `/public-status/`: name, media type, content.
