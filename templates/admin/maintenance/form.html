@@ -101,9 +101,13 @@
   </form>
   {% endif %}
   {% if let Some(id) = editor.id %}
-  <form class="form-actions" action="{{ base }}/{{ id }}/delete" method="post">
-    <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <button class="btn" type="submit">{{ shell.page.text("maintenance.delete") }}</button>
-  </form>
+  <details class="inline-rule">
+    <summary>{{ shell.page.text("maintenance.delete") }}</summary>
+    <form class="stack" action="{{ base }}/{{ id }}/delete" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <p class="muted small">{{ shell.page.text("maintenance.delete_help") }}</p>
+      <div><button class="btn" type="submit">{{ shell.page.text("maintenance.delete_confirm") }}</button></div>
+    </form>
+  </details>
   {% endif %}
 </section>

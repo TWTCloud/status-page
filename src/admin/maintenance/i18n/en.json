@@ -8,6 +8,8 @@
   "maintenance.days_input": "Days of the month, separated by commas",
   "maintenance.dec": "December",
   "maintenance.delete": "Delete maintenance",
+  "maintenance.delete_confirm": "Delete permanently",
+  "maintenance.delete_help": "Monitors will no longer enter maintenance during the planned windows. This cannot be undone.",
   "maintenance.description": "Description",
   "maintenance.disabled": "Disabled",
   "maintenance.duration": "Duration",

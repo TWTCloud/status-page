@@ -457,6 +457,8 @@ input[type="checkbox"], input[type="radio"] {
 summary { color: var(--ink); font-size: .875rem; font-weight: 600; }
 summary:hover { text-decoration: underline; text-underline-offset: .2em; }
 details[open] > summary { margin-block-end: 10px; }
+.row-confirm[open] { max-inline-size: 34ch; }
+.cluster:has(> .row-confirm) { align-items: flex-start; }
 .table-scroll { overflow-x: auto; }
 .data-table { inline-size: 100%; border-collapse: collapse; text-align: start; font-size: .875rem; }
 .data-table th { text-align: start; }

@@ -3,6 +3,16 @@
 <input type="hidden" name="csrf_token" value="{{ value }}">
 {% endif %}
 {% endmacro %}
+{% macro confirm(page, action, name, open, help, label) %}
+<details class="row-confirm">
+  <summary class="btn compact" aria-label="{{ open }} · {{ name }}">{{ open }}</summary>
+  <form class="stack" method="post" action="{{ action }}">
+    {% call csrf(page) %}{% endcall %}
+    <p><strong>{{ name }}</strong><br>{{ help }}</p>
+    <div><button class="btn compact">{{ label }}</button></div>
+  </form>
+</details>
+{% endmacro %}
 {% macro roles(options) %}
 {% for (value, label) in options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
 {% endmacro %}
