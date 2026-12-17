@@ -125,8 +125,9 @@ pub fn load_settings(path: &Path) -> Result<Settings> {
         return Err(Error::Code("invalid public_origin"));
     }
     if let Some(shell) = &settings.shell_origin {
-        // An equal origin would redirect the page's HTML to itself forever.
-        if !is_http_origin(shell) || shell.origin() == settings.status_origin().origin() {
+        // On the same host, an HTTPS upgrade or a proxy that forwards both
+        // schemes would send the page's HTML back to its own redirect.
+        if !is_http_origin(shell) || shell.host() == settings.status_origin().host() {
             return Err(Error::Code("invalid shell_origin"));
         }
     }
