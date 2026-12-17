@@ -77,7 +77,7 @@ impl Fixture {
         }
     }
 
-    /// Page files as `export-shell` writes them, with their data on `data_origin`.
+    /// The `index.html` that `export-shell` writes, with its data on `data_origin`.
     pub fn page_files_for(data_origin: &str, root_page: Option<&'static str>) -> Self {
         Self {
             data_origin: Some(data_origin.to_owned()),
@@ -144,23 +144,13 @@ impl Fixture {
     }
 
     async fn index(&self) -> Response {
-        let Some(api) = &self.data_origin else {
-            return asset("index.html").await;
-        };
-        let html = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/public-status/index.html"))
-            .unwrap();
-        let page = self
-            .root_page
-            .map(|page| format!(r#"<meta name="status-page" content="{page}">"#))
-            .unwrap_or_default();
-        let html = html
-            .replace("connect-src 'self'", &format!("connect-src {api}"))
-            .replacen(
-                r#"<meta name="viewport""#,
-                &format!(r#"<meta name="status-api" content="{api}">{page}<meta name="viewport""#),
-                1,
-            );
-        ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+        match &self.data_origin {
+            Some(api) => {
+                let html = status_page::page_files::index_html(api, self.root_page).unwrap();
+                ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+            }
+            None => asset("index.html").await,
+        }
     }
 
     fn archive(&self, uri: &Uri) -> Response {

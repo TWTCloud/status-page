@@ -325,7 +325,7 @@ fn matches_authority(origin: &Url, authority: &Authority) -> bool {
         }
 }
 
-fn public_id(value: &str) -> bool {
+pub(crate) fn public_id(value: &str) -> bool {
     let alphanumeric = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     value.len() <= 63
         && value.bytes().next().is_some_and(alphanumeric)
