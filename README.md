@@ -79,15 +79,24 @@ proxy, copy [settings.example.json](examples/settings.example.json) to
 `0.0.0.0:8787` when publishing that port from the container.
 
 Behind a reverse proxy, a tunnel or a CDN, also set `trusted_proxies` to the
-address ranges of the proxies that connect to the server, for example
-`["127.0.0.1/32"]`. For a connection from a listed proxy, the server takes the
-client address from the rightmost `X-Forwarded-For` entry that is not itself a
-listed proxy, so the proxy must append the address it received the request
-from. Any other connection is identified by its own address. That address keys
-two limits: 180 public status requests per minute and 30 sign-in requests per
-15 minutes. With the default empty list, every visitor behind the proxy shares
-the proxy's address and these quotas, and a traffic peak that reaches the server
-is answered with `429`.
+address ranges of the proxies that connect to the server. Use
+`["127.0.0.1/32"]` when the proxy and the server binary run on the same host.
+In a container, a proxy on the Docker host usually connects from the gateway
+address of the container's network, which `docker network inspect` shows.
+
+For a connection from a listed proxy, the server takes the client address from
+the rightmost `X-Forwarded-For` entry that is not itself a listed proxy, so the
+proxy must append the address it received the request from. Any other connection
+is identified by its own address. That address keys these limits:
+
+- 180 public status requests per minute.
+- 30 new sign-in sessions per 15 minutes. Opening a sign-in page without a
+  valid sign-in cookie starts one.
+- 30 submitted sign-in, recovery, invitation and account security forms per
+  15 minutes.
+
+With the default empty list, all visitors behind the proxy share its address
+and these limits. Requests over a limit are answered with `429`.
 
 The ping group range in the examples lets the container group open datagram
 ICMP sockets on Linux while all capabilities remain dropped.
