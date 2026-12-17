@@ -2,7 +2,7 @@ use super::super::super::contract::{Role, TokenScope};
 use super::super::{members, organisations, random_secret, tokens, CommandResult};
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
-use crate::error::invalid;
+use crate::error::{invalid, Result};
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{
     embedded_asset, expiry_midnight, time_zone_names, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm,
@@ -11,7 +11,7 @@ use crate::http::admin::{
 };
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, OriginalUri, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -88,6 +88,44 @@ impl Section {
     }
 }
 
+/// Confirms the change on the page that follows it.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Notice {
+    RoleChanged,
+    MemberRemoved,
+    Invited,
+    Resent,
+    InvitationRevoked,
+    Saved,
+    TokenRevoked,
+}
+
+impl Notice {
+    fn code(self) -> &'static str {
+        match self {
+            Self::RoleChanged => "role_changed",
+            Self::MemberRemoved => "member_removed",
+            Self::Invited => "invited",
+            Self::Resent => "resent",
+            Self::InvitationRevoked => "invitation_revoked",
+            Self::Saved => "saved",
+            Self::TokenRevoked => "token_revoked",
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct Confirmation {
+    notice: Option<Notice>,
+}
+
+/// Why a form is shown again with the values that were sent.
+struct Refusal {
+    field: &'static str,
+    message: &'static str,
+}
+
 #[derive(Clone)]
 struct Context {
     actor: Actor,
@@ -135,8 +173,32 @@ impl Context {
         REGISTERED_FEATURES.contains(&"identity")
     }
 
-    fn redirect(&self, section: Section) -> Response {
-        Redirect::to(&format!("{}{}", self.root, section.path())).into_response()
+    fn confirm(&self, section: Section, notice: Notice) -> Response {
+        Redirect::to(&format!("{}{}?notice={}", self.root, section.path(), notice.code())).into_response()
+    }
+
+    fn notice(&self, notice: Option<Notice>) -> Option<&'static str> {
+        notice.and_then(|notice| self.message(&format!("access.notice.{}", notice.code())))
+    }
+
+    fn message(&self, key: &str) -> Option<&'static str> {
+        self.locale().messages().get(key).map(String::as_str)
+    }
+
+    /// `None` when the problem does not come from a value the reader can correct.
+    fn refusal(&self, problem: &ApiProblem) -> Option<Refusal> {
+        let (field, key) = match problem.code() {
+            code @ ("already_a_member" | "invitation_pending") => ("email", code),
+            code @ "last_owner" => ("account_id", code),
+            code @ "slug_in_use" => ("slug", code),
+            code @ "push_token_exists" => ("monitor_id", code),
+            _ => match problem.field()? {
+                "mail.recipient" => ("email", "email"),
+                field => (field, field),
+            },
+        };
+        let message = self.message(&format!("access.error.{key}"))?;
+        Some(Refusal { field, message })
     }
 
     fn render(
@@ -188,39 +250,29 @@ impl Context {
         html(render(shell, &self.root))
     }
 
-    fn feedback(&self, section: Section, result: CommandResult<()>) -> CommandResult<Response> {
-        match result {
-            Ok(()) => Ok(self.redirect(section)),
-            Err(problem)
-                if matches!(
-                    problem.status(),
-                    StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY
-                ) || problem.code() == "reauthentication_required" =>
-            {
-                let key = format!("access.error.{}", problem.code());
-                let message = self
-                    .locale()
-                    .messages()
-                    .get(&key)
-                    .map(String::as_str)
-                    .unwrap_or_else(|| self.locale().text("access.error.invalid"));
-                let mut response = self.render(section, |shell, root| {
-                    Failure {
-                        shell,
-                        back: &format!("{root}{}", section.path()),
-                        message,
-                        reauth: self
-                            .identity_routes()
-                            .then_some(REAUTH)
-                            .filter(|_| problem.code() == "reauthentication_required"),
-                    }
-                    .render()
-                })?;
-                *response.status_mut() = problem.status();
-                Ok(response)
-            }
-            Err(problem) => Err(problem),
+    fn failure(&self, section: Section, problem: ApiProblem) -> CommandResult<Response> {
+        let reauthenticate = problem.code() == "reauthentication_required";
+        if !reauthenticate
+            && !matches!(
+                problem.status(),
+                StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY
+            )
+        {
+            return Err(problem);
         }
+        let message = self
+            .message(&format!("access.error.{}", problem.code()))
+            .unwrap_or_else(|| self.locale().text("access.error.invalid"));
+        let response = self.render(section, |shell, root| {
+            Failure {
+                shell,
+                back: &format!("{root}{}", section.path()),
+                message,
+                reauth: self.identity_routes().then_some(REAUTH).filter(|_| reauthenticate),
+            }
+            .render()
+        })?;
+        Ok((problem.status(), response).into_response())
     }
 }
 
@@ -335,6 +387,18 @@ struct Members<'a> {
     next_members: Option<String>,
     next_invitations: Option<String>,
     identity: bool,
+    notice: Option<&'a str>,
+    forms: &'a MemberForms,
+    refusal: Option<&'a Refusal>,
+}
+
+/// The values shown in the invitation and role forms.
+#[derive(Default)]
+struct MemberForms {
+    email: String,
+    invite_role: &'static str,
+    account_id: Option<i64>,
+    role: &'static str,
 }
 
 struct MemberRow {
@@ -360,10 +424,22 @@ async fn members(
     State(state): State<AdminState>,
     request: OrgRequest,
     Parameters(p): Parameters<MemberPagination>,
+    Parameters(confirmation): Parameters<Confirmation>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
+    members_page(&context, p, confirmation.notice, &MemberForms::default(), None).await
+}
+
+async fn members_page(
+    context: &Context,
+    p: MemberPagination,
+    notice: Option<Notice>,
+    forms: &MemberForms,
+    refusal: Option<&Refusal>,
+) -> CommandResult<Response> {
+    let state = &context.state;
     let member_page = page(
-        &state,
+        state,
         &context.actor,
         "members",
         Permission::ManageMembers,
@@ -376,7 +452,7 @@ async fn members(
     )
     .await?;
     let invites_page = page(
-        &state,
+        state,
         &context.actor,
         "invitations",
         Permission::ManageMembers,
@@ -416,9 +492,12 @@ async fn members(
             invite,
         })
         .collect::<Vec<_>>();
+    // A refused form answers from its own address, which lists nothing.
     let link = |member, invitation| {
         format!(
-            "?{}",
+            "{}{}?{}",
+            context.root,
+            Section::Members.path(),
             serde_urlencoded::to_string(
                 [("member_cursor", member), ("invitation_cursor", invitation),]
                     .into_iter()
@@ -446,6 +525,9 @@ async fn members(
             next_members,
             next_invitations,
             identity: context.identity_routes(),
+            notice: context.notice(notice),
+            forms,
+            refusal,
         }
         .render()
     })
@@ -461,9 +543,18 @@ async fn change_role(
     State(state): State<AdminState>,
     BrowserForm { guard, form }: BrowserForm<OrgRequest, ChangeRole>,
 ) -> CommandResult<Response> {
-    members_command(state, guard, move |tx, actor, now| {
-        members::change_role(tx, actor, form.account_id, form.role, now).map(|_| ())
-    })
+    let forms = MemberForms {
+        account_id: Some(form.account_id),
+        role: form.role.as_str(),
+        ..MemberForms::default()
+    };
+    members_command(
+        state,
+        guard,
+        Notice::RoleChanged,
+        Some(forms),
+        move |tx, actor, now| members::change_role(tx, actor, form.account_id, form.role, now).map(|_| ()),
+    )
     .await
 }
 
@@ -472,7 +563,7 @@ async fn remove_member(
     Id(id): Id,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Empty>,
 ) -> CommandResult<Response> {
-    members_command(state, guard, move |tx, actor, now| {
+    members_command(state, guard, Notice::MemberRemoved, None, move |tx, actor, now| {
         members::remove_member(tx, actor, id, now)
     })
     .await
@@ -483,7 +574,12 @@ async fn invite(
     BrowserForm { guard, form }: BrowserForm<OrgRequest, members::Invite>,
 ) -> CommandResult<Response> {
     let mail = state.mail_queue.clone();
-    members_command(state, guard, move |tx, actor, now| {
+    let forms = MemberForms {
+        email: form.email.clone(),
+        invite_role: form.role.as_str(),
+        ..MemberForms::default()
+    };
+    members_command(state, guard, Notice::Invited, Some(forms), move |tx, actor, now| {
         members::invite(tx, actor, form, mail.as_ref(), now).map(|_| ())
     })
     .await
@@ -495,7 +591,7 @@ async fn resend(
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Empty>,
 ) -> CommandResult<Response> {
     let mail = state.mail_queue.clone();
-    members_command(state, guard, move |tx, actor, now| {
+    members_command(state, guard, Notice::Resent, None, move |tx, actor, now| {
         members::resend_invitation(tx, actor, id, mail.as_ref(), now).map(|_| ())
     })
     .await
@@ -506,7 +602,7 @@ async fn revoke_invite(
     Id(id): Id,
     BrowserForm { guard, .. }: BrowserForm<OrgRequest, Empty>,
 ) -> CommandResult<Response> {
-    members_command(state, guard, move |tx, actor, now| {
+    members_command(state, guard, Notice::InvitationRevoked, None, move |tx, actor, now| {
         members::revoke_invitation(tx, actor, id, now)
     })
     .await
@@ -518,13 +614,23 @@ struct Empty {}
 async fn members_command(
     state: AdminState,
     request: OrgRequest,
+    notice: Notice,
+    forms: Option<MemberForms>,
     command: impl FnOnce(&rusqlite::Transaction<'_>, &Actor, i64) -> CommandResult<()> + Send + 'static,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
     let actor = context.actor.clone();
     let now = state.now();
-    let result = state.store.write_with(move |tx| command(tx, &actor, now)).await;
-    context.feedback(Section::Members, result)
+    let Err(problem) = state.store.write_with(move |tx| command(tx, &actor, now)).await else {
+        return Ok(context.confirm(Section::Members, notice));
+    };
+    match (forms, context.refusal(&problem)) {
+        (Some(forms), Some(refusal)) => {
+            let page = members_page(&context, MemberPagination::default(), None, &forms, Some(&refusal)).await?;
+            Ok((problem.status(), page).into_response())
+        }
+        _ => context.failure(Section::Members, problem),
+    }
 }
 
 #[derive(Template)]
@@ -533,6 +639,10 @@ struct Settings<'a> {
     shell: AppShell<'a>,
     root: &'a str,
     settings: &'a organisations::Settings,
+    form: &'a SettingsForm,
+    confirm: &'a str,
+    notice: Option<&'a str>,
+    refusal: Option<&'a Refusal>,
     channels: &'a [(i64, String)],
     zones: &'a [ZoneName],
     owner: bool,
@@ -540,17 +650,47 @@ struct Settings<'a> {
     reauth: Option<&'a str>,
 }
 
-async fn settings(State(state): State<AdminState>, request: OrgRequest) -> CommandResult<Response> {
+impl Settings<'_> {
+    fn chosen(&self, channel: &i64) -> bool {
+        self.form.default_channel_id == channel.to_string()
+    }
+
+    fn deleting(&self) -> bool {
+        self.refusal.is_some_and(|refusal| refusal.field == "confirm")
+    }
+}
+
+async fn settings(
+    State(state): State<AdminState>,
+    request: OrgRequest,
+    Parameters(confirmation): Parameters<Confirmation>,
+) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
+    settings_page(&context, confirmation.notice, None, "", None).await
+}
+
+async fn settings_page(
+    context: &Context,
+    notice: Option<Notice>,
+    form: Option<SettingsForm>,
+    confirm: &str,
+    refusal: Option<&Refusal>,
+) -> CommandResult<Response> {
+    let state = &context.state;
     let actor = &context.actor;
     actor.require(Permission::ManageOrganisation)?;
-    let settings = scoped_read(&state, actor, organisations::settings).await?;
+    let settings = scoped_read(state, actor, organisations::settings).await?;
     let channels = organisations::channels(&state.store, actor.scope()).await?;
+    let form = form.unwrap_or_else(|| SettingsForm::from(&settings));
     context.render(Section::Settings, |shell, root| {
         Settings {
             shell,
             root,
             settings: &settings,
+            form: &form,
+            confirm,
+            notice: context.notice(notice),
+            refusal,
             channels: &channels,
             zones: time_zone_names(),
             owner: actor.allows(Permission::DeleteOrganisation),
@@ -566,8 +706,42 @@ struct SettingsForm {
     slug: String,
     name: String,
     time_zone: String,
-    audit_retention_days: i64,
+    audit_retention_days: String,
     default_channel_id: String,
+}
+
+impl From<&organisations::Settings> for SettingsForm {
+    fn from(settings: &organisations::Settings) -> Self {
+        Self {
+            slug: settings.slug.clone(),
+            name: settings.name.clone(),
+            time_zone: settings.time_zone.clone(),
+            audit_retention_days: settings.audit_retention_days.to_string(),
+            default_channel_id: settings
+                .default_channel_id
+                .map_or_else(|| "keep".into(), |id| id.to_string()),
+        }
+    }
+}
+
+impl SettingsForm {
+    fn patch(&self) -> Result<organisations::UpdateSettings> {
+        Ok(organisations::UpdateSettings {
+            slug: Some(self.slug.clone()),
+            name: Some(self.name.clone()),
+            time_zone: Some(self.time_zone.clone()),
+            audit_retention_days: Some(
+                self.audit_retention_days
+                    .parse()
+                    .map_err(|_| invalid("audit_retention_days"))?,
+            ),
+            default_channel_id: match self.default_channel_id.as_str() {
+                "keep" => None,
+                "" => Some(None),
+                id => Some(Some(id.parse().map_err(|_| invalid("default_channel_id"))?)),
+            },
+        })
+    }
 }
 
 async fn save_settings(
@@ -575,28 +749,40 @@ async fn save_settings(
     BrowserForm { guard, form }: BrowserForm<OrgRequest, SettingsForm>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &guard)?;
-    let default_channel_id = match form.default_channel_id.as_str() {
-        "keep" => None,
-        "" => Some(None),
-        id => Some(Some(id.parse().map_err(|_| invalid("default_channel_id"))?)),
-    };
-    let patch = organisations::UpdateSettings {
-        slug: Some(form.slug),
-        name: Some(form.name),
-        time_zone: Some(form.time_zone),
-        audit_retention_days: Some(form.audit_retention_days),
-        default_channel_id,
-    };
     let now = state.now();
     let actor = context.actor.clone();
-    match state
-        .store
-        .write_with(move |tx| organisations::update(tx, &actor, patch, now))
-        .await
-    {
-        Ok(settings) => Ok(Redirect::to(&format!("/app/o/{}/settings", settings.slug)).into_response()),
-        Err(problem) => context.feedback(Section::Settings, Err(problem)),
+    let result = match form.patch() {
+        Ok(patch) => {
+            state
+                .store
+                .write_with(move |tx| organisations::update(tx, &actor, patch, now))
+                .await
+        }
+        Err(error) => Err(error.into()),
+    };
+    match result {
+        // The address holds the identifier, which may just have changed.
+        Ok(settings) => Ok(Redirect::to(&format!(
+            "/app/o/{}/settings?notice={}",
+            settings.slug,
+            Notice::Saved.code()
+        ))
+        .into_response()),
+        Err(problem) => settings_refused(&context, Some(form), "", problem).await,
     }
+}
+
+async fn settings_refused(
+    context: &Context,
+    form: Option<SettingsForm>,
+    confirm: &str,
+    problem: ApiProblem,
+) -> CommandResult<Response> {
+    let Some(refusal) = context.refusal(&problem) else {
+        return context.failure(Section::Settings, problem);
+    };
+    let page = settings_page(context, None, form, confirm, Some(&refusal)).await?;
+    Ok((problem.status(), page).into_response())
 }
 
 async fn remove_organisation(
@@ -604,9 +790,9 @@ async fn remove_organisation(
     BrowserForm { guard, form }: BrowserForm<OrgRequest, super::api::ConfirmDelete>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &guard)?;
-    match delete_organisation(&state, context.actor.clone(), form.confirm).await {
+    match delete_organisation(&state, context.actor.clone(), form.confirm.clone()).await {
         Ok(()) => Ok(Redirect::to(CHOOSER).into_response()),
-        Err(problem) => context.feedback(Section::Settings, Err(problem)),
+        Err(problem) => settings_refused(&context, None, &form.confirm, problem).await,
     }
 }
 
@@ -622,6 +808,24 @@ struct Tokens<'a> {
     fresh: bool,
     reauth: Option<&'a str>,
     request_key: &'a str,
+    form: &'a TokenForm,
+    notice: Option<&'a str>,
+    refusal: Option<&'a Refusal>,
+}
+
+impl Tokens<'_> {
+    fn bound(&self, monitor: &i64) -> bool {
+        self.form.monitor_id == monitor.to_string()
+    }
+}
+
+/// The values shown in the token form.
+#[derive(Default)]
+struct TokenForm {
+    name: String,
+    scope: &'static str,
+    expires_on: String,
+    monitor_id: String,
 }
 
 struct TokenRow {
@@ -646,11 +850,23 @@ async fn tokens(
     State(state): State<AdminState>,
     request: OrgRequest,
     Parameters(p): Parameters<Pagination>,
+    Parameters(confirmation): Parameters<Confirmation>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
+    tokens_page(&context, p, confirmation.notice, &TokenForm::default(), None).await
+}
+
+async fn tokens_page(
+    context: &Context,
+    p: Pagination,
+    notice: Option<Notice>,
+    form: &TokenForm,
+    refusal: Option<&Refusal>,
+) -> CommandResult<Response> {
+    let state = &context.state;
     let now = state.now();
     let result = page(
-        &state,
+        state,
         &context.actor,
         "tokens",
         Permission::ReadTokens,
@@ -693,6 +909,9 @@ async fn tokens(
             fresh: context.actor.require_recent_reauthentication(now).is_ok(),
             reauth: context.identity_routes().then_some(REAUTH),
             request_key: request_key.expose(),
+            form,
+            notice: context.notice(notice),
+            refusal,
         }
         .render()
     })
@@ -722,6 +941,25 @@ async fn issue(
     BrowserForm { guard, form }: BrowserForm<OrgRequest, IssueForm>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &guard)?;
+    let sent = TokenForm {
+        name: form.name.clone(),
+        scope: form.scope.as_str(),
+        expires_on: form.expires_on.clone(),
+        monitor_id: form.monitor_id.clone(),
+    };
+    let problem = match issue_once(&context, &uri, form).await {
+        Ok(response) => return Ok(response),
+        Err(problem) => problem,
+    };
+    let Some(refusal) = context.refusal(&problem) else {
+        return context.failure(Section::Tokens, problem);
+    };
+    let page = tokens_page(&context, Pagination::default(), None, &sent, Some(&refusal)).await?;
+    Ok((problem.status(), page).into_response())
+}
+
+async fn issue_once(context: &Context, uri: &Uri, form: IssueForm) -> CommandResult<Response> {
+    let state = &context.state;
     let now = state.now();
     let expires_at = expiry_midnight(&form.expires_on)?;
     let monitor_id = if form.monitor_id.is_empty() {
@@ -730,15 +968,13 @@ async fn issue(
         Some(form.monitor_id.parse().map_err(|_| invalid("monitor_id"))?)
     };
     if let Some(id) = monitor_id {
-        scoped_read(&state, &context.actor, move |conn, scope| {
+        scoped_read(state, &context.actor, move |conn, scope| {
             tokens::monitor_kind(conn, scope, id)
         })
         .await?;
     }
     context.actor.require(Permission::IssueTokens)?;
-    if let Err(problem) = context.actor.require_recent_reauthentication(now) {
-        return context.feedback(Section::Tokens, Err(problem));
-    }
+    context.actor.require_recent_reauthentication(now)?;
     let command = tokens::IssueToken {
         name: form.name,
         scope: form.scope,
@@ -753,7 +989,7 @@ async fn issue(
             .map_err(|_| ApiProblem::bad_request("invalid_idempotency_key"))?,
     );
     let canonical = serde_json::to_vec(&command).map_err(|_| ApiProblem::internal())?;
-    let key = IdempotencyRequest::from_request(&context.actor, &Method::POST, &uri, &headers, &canonical)?;
+    let key = IdempotencyRequest::from_request(&context.actor, &Method::POST, uri, &headers, &canonical)?;
     let outcome = write_once(&state.store, key, now, {
         let context = context.clone();
         move |tx| {
@@ -770,11 +1006,8 @@ async fn issue(
             Ok(MutationResponse::OneTime(response))
         }
     })
-    .await;
-    match outcome {
-        Ok(outcome) => Ok(outcome.response),
-        Err(problem) => context.feedback(Section::Tokens, Err(problem)),
-    }
+    .await?;
+    Ok(outcome.response)
 }
 
 async fn revoke_token(
@@ -785,11 +1018,14 @@ async fn revoke_token(
     let context = Context::new(&state, &guard)?;
     let actor = context.actor.clone();
     let now = state.now();
-    let result = state
+    match state
         .store
         .write_with(move |tx| tokens::revoke(tx, &actor, id, now))
-        .await;
-    context.feedback(Section::Tokens, result)
+        .await
+    {
+        Ok(()) => Ok(context.confirm(Section::Tokens, Notice::TokenRevoked)),
+        Err(problem) => context.failure(Section::Tokens, problem),
+    }
 }
 
 #[derive(Template)]

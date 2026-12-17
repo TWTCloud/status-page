@@ -828,6 +828,193 @@ async fn removals_ask_for_confirmation() {
     }
 }
 
+/// The control carries the error and points to its message.
+fn assert_marked(page: &str, control: &str, field: &str, message: &str) {
+    let (_, tag) = page.split_once(&format!("id=\"{control}\"")).expect(control);
+    let (tag, _) = tag.split_once('>').unwrap();
+    assert!(
+        tag.contains(&format!("aria-invalid=\"true\" aria-describedby=\"{field}-error\"")),
+        "{control}: {tag}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<small class=\"field-error\" id=\"{field}-error\">{message}</small>"
+        )),
+        "{message}"
+    );
+    assert_eq!(page.matches("aria-invalid").count(), 1, "only {control} is at fault");
+}
+
+#[tokio::test]
+async fn refused_access_forms_keep_their_values_and_mark_the_field() {
+    let f = Fixture::new().await;
+    f.invite(6).await;
+    let owner = email(1);
+    let pending = email(6);
+    let settings = |changed: (&'static str, &'static str)| {
+        [
+            ("name", "Renamed"),
+            ("slug", "renamed"),
+            ("time_zone", "Europe/Paris"),
+            ("audit_retention_days", "45"),
+            ("default_channel_id", ""),
+        ]
+        .map(|field| if field.0 == changed.0 { changed } else { field })
+        .to_vec()
+    };
+    for (path, fields, status, control, field, message, kept) in [
+        (
+            "/invitations",
+            vec![("email", "not-an-address"), ("role", "editor")],
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invite-email",
+            "email",
+            "Saisissez une adresse e-mail valide.",
+            vec!["value=\"not-an-address\"", "<option value=\"editor\" selected>"],
+        ),
+        (
+            "/invitations",
+            vec![("email", owner.as_str()), ("role", "admin")],
+            StatusCode::CONFLICT,
+            "invite-email",
+            "email",
+            "Cette adresse appartient déjà à un membre.",
+            vec!["<option value=\"admin\" selected>"],
+        ),
+        (
+            "/invitations",
+            vec![("email", pending.as_str()), ("role", "viewer")],
+            StatusCode::CONFLICT,
+            "invite-email",
+            "email",
+            "Une invitation est déjà en attente pour cette adresse.",
+            vec!["value=\"member6@example.com\""],
+        ),
+        (
+            "/members/role",
+            vec![("account_id", "1"), ("role", "viewer")],
+            StatusCode::CONFLICT,
+            "member-account",
+            "account_id",
+            "Attribuez le rôle de propriétaire à un autre membre avant de retirer celui-ci.",
+            vec!["<option value=\"1\" selected>", "<option value=\"viewer\" selected>"],
+        ),
+        (
+            "/settings",
+            settings(("time_zone", "Mars/Olympus")),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "org-zone",
+            "time_zone",
+            "Choisissez un fuseau horaire dans la liste, par exemple Europe/Paris.",
+            vec!["value=\"Mars/Olympus\"", "value=\"Renamed\"", "value=\"45\""],
+        ),
+        (
+            "/settings",
+            settings(("audit_retention_days", "many")),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "org-audit",
+            "audit_retention_days",
+            "Saisissez un nombre entier de jours, 1 au minimum.",
+            vec!["value=\"many\"", "value=\"renamed\"", "<option value=\"\" selected>"],
+        ),
+        (
+            "/settings",
+            settings(("slug", "other")),
+            StatusCode::CONFLICT,
+            "org-slug",
+            "slug",
+            "Cet identifiant d’URL est déjà utilisé.",
+            vec!["value=\"other\"", "value=\"Renamed\""],
+        ),
+        (
+            "/settings/delete",
+            vec![("confirm", "Wrong name")],
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "org-confirm",
+            "confirm",
+            "Saisissez le nom exact de l’organisation.",
+            vec!["value=\"Wrong name\"", "<details open>"],
+        ),
+    ] {
+        let response = f
+            .browser(1, Method::POST, &format!("/app/o/default{path}"), &fields, true)
+            .await;
+        assert_eq!(response.status(), status, "{path} {fields:?}");
+        let page = body_text(response).await;
+        assert_marked(&page, control, field, message);
+        for value in kept {
+            assert!(page.contains(value), "{path} loses {value}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn access_changes_are_confirmed() {
+    let f = Fixture::new().await;
+    let (token, _) = f.issue("read", json!({})).await;
+    for (path, fields, next, message) in [
+        (
+            "/invitations".to_owned(),
+            vec![("email", "new@example.com"), ("role", "viewer")],
+            "/app/o/default/members?notice=invited",
+            "L’invitation a été créée.",
+        ),
+        (
+            "/invitations/1/resend".to_owned(),
+            vec![],
+            "/app/o/default/members?notice=resent",
+            "L’e-mail d’invitation est de nouveau en cours d’envoi.",
+        ),
+        (
+            "/invitations/1/revoke".to_owned(),
+            vec![],
+            "/app/o/default/members?notice=invitation_revoked",
+            "L’invitation a été révoquée.",
+        ),
+        (
+            "/members/role".to_owned(),
+            vec![("account_id", "3"), ("role", "viewer")],
+            "/app/o/default/members?notice=role_changed",
+            "Le rôle a été modifié.",
+        ),
+        (
+            "/members/3/remove".to_owned(),
+            vec![],
+            "/app/o/default/members?notice=member_removed",
+            "Le membre a été retiré.",
+        ),
+        (
+            format!("/tokens/{token}/revoke"),
+            vec![],
+            "/app/o/default/tokens?notice=token_revoked",
+            "Le jeton a été révoqué.",
+        ),
+        (
+            "/settings".to_owned(),
+            vec![
+                ("name", "Renamed"),
+                ("slug", "renamed"),
+                ("time_zone", "Europe/Paris"),
+                ("audit_retention_days", "45"),
+                ("default_channel_id", ""),
+            ],
+            "/app/o/renamed/settings?notice=saved",
+            "Les paramètres ont été enregistrés.",
+        ),
+    ] {
+        let done = f
+            .browser(1, Method::POST, &format!("/app/o/default{path}"), &fields, true)
+            .await;
+        assert_eq!(done.status(), StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(done.headers()[header::LOCATION], next, "{path}");
+        let page = body_text(f.browser(1, Method::GET, next, &[], false).await).await;
+        assert!(
+            page.contains(&format!("<p class=\"callout\" role=\"status\">{message}")),
+            "{path} is not confirmed"
+        );
+    }
+}
+
 #[tokio::test]
 async fn browsers_read_errors_as_pages_and_api_clients_as_problems() {
     let f = Fixture::new().await;
@@ -924,10 +1111,9 @@ async fn token_form_limits_expiry_to_four_digit_civil_years() {
             )
             .await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{date}");
-        assert_eq!(
-            json_body(response).await["errors"],
-            json!([{"field": "expires_at", "code": "invalid"}])
-        );
+        let page = body_text(response).await;
+        assert_marked(&page, "token-expiry", "expires_at", "Choisissez une date future.");
+        assert!(page.contains(&format!("value=\"{key}\"")), "the name is kept");
     }
 
     let response = f

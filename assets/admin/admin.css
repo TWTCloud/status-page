@@ -430,6 +430,9 @@ small, .small { font-size: .8125rem; }
 .field input::placeholder, .field textarea::placeholder { color: var(--muted); opacity: 1; }
 .field textarea { resize: vertical; min-block-size: 64px; }
 .field small { color: var(--muted); }
+.field .field-error { color: var(--outage-ink); }
+/* Focus scrolls to the control. Keep its message in view too. */
+.field [aria-invalid="true"] { border-color: var(--outage-bar); scroll-margin-block: 80px; }
 fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 legend { padding: 0; margin-block-end: 8px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }

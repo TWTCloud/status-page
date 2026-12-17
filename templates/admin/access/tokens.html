@@ -7,6 +7,7 @@
   <a class="btn primary" href="#token-new">{{ shell.page.text("access.tokens.new") }}</a>
 </header>
 <div class="stack-lg">
+  {% call fields::notice(notice) %}{% endcall %}
   <section class="panel">
     <header class="panel-head"><h2>{{ shell.page.text("access.tokens.active") }}</h2></header>
     {% if tokens.is_empty() %}
@@ -47,21 +48,24 @@
       <input type="hidden" name="request_key" value="{{ request_key }}">
       <div class="form-grid">
         <div class="field"><label for="token-name">{{ shell.page.text("access.tokens.name") }}</label>
-          <input id="token-name" name="name" type="text" required maxlength="128" placeholder="{{ shell.page.text("access.tokens.suggestion") }}"></div>
+          <input id="token-name" name="name" type="text" required maxlength="128" placeholder="{{ shell.page.text("access.tokens.suggestion") }}" value="{{ form.name }}"{% call fields::refused(refusal, "name") %}{% endcall %}>
+          {% call fields::reason(refusal, "name") %}{% endcall %}</div>
         <div class="field"><label for="token-scope">{{ shell.page.text("access.tokens.scope") }}</label>
           <select id="token-scope" name="scope" data-access-scope>
-            {% for (scope, label) in scopes %}<option value="{{ scope.as_str() }}">{{ label }}</option>{% endfor %}
+            {% for (scope, label) in scopes %}<option value="{{ scope.as_str() }}"{% if scope.as_str() == form.scope %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></div>
         <div class="field"><label for="token-expiry">{{ shell.page.text("access.tokens.expiry_form") }}</label>
-          <input id="token-expiry" name="expires_on" type="date"></div>
+          <input id="token-expiry" name="expires_on" type="date" value="{{ form.expires_on }}"{% call fields::refused(refusal, "expires_at") %}{% endcall %}>
+          {% call fields::reason(refusal, "expires_at") %}{% endcall %}</div>
         {% if !push_monitors.is_empty() %}
         <fieldset class="stack" data-access-binding>
           <legend>{{ shell.page.text("access.tokens.push") }}</legend>
           <div class="field"><label for="token-monitor">{{ shell.page.text("access.tokens.monitor") }}</label>
-            <select id="token-monitor" name="monitor_id">
+            <select id="token-monitor" name="monitor_id"{% call fields::refused(refusal, "monitor_id") %}{% endcall %}>
               <option value="">{{ shell.page.text("access.none") }}</option>
-              {% for (id, name) in push_monitors %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
-            </select></div>
+              {% for (id, name) in push_monitors %}<option value="{{ id }}"{% if self.bound(id) %} selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select>
+            {% call fields::reason(refusal, "monitor_id") %}{% endcall %}</div>
         </fieldset>
         {% endif %}
       </div>
