@@ -30,7 +30,7 @@ const TEMPLATES: &str = "/app/o/default/incident-templates";
 const TEMPLATE_PREVIEW: &str = "/app/o/default/incident-templates/preview";
 const ROLES: [(i64, &str); 4] = [(1, "owner"), (2, "admin"), (3, "editor"), (4, "viewer")];
 const LOCAL: OrgScope = OrgScope { org_id: 1 };
-const MARKDOWN: &str = "**Fixture** `<mark>` [guide](https://example.net/private-path)\n\n<script>hidden</script>";
+const MARKDOWN: &str = "**Fixture** `<mark>` [guide](https://example.net/guide)\n\n<script>hidden</script>";
 
 fn session(account: i64) -> String {
     format!("incident-fixture-session-{account}")
@@ -540,12 +540,12 @@ async fn templates_are_scoped_and_preview_is_escaped_in_both_languages() {
             .unwrap()
             .0;
         assert!(text.contains("Fixture"));
-        assert!(text.contains("guide"));
+        assert!(text.contains("guide (https://example.net/guide)"));
         assert!(
             text.contains("&lt;mark&gt;") || text.contains("&#60;mark&#62;"),
             "{text}"
         );
-        for forbidden in ["<mark>", "<strong>", "private-path", "hidden"] {
+        for forbidden in ["<mark>", "<strong>", "hidden"] {
             assert!(!text.contains(forbidden), "{text}");
         }
     }
@@ -610,7 +610,10 @@ async fn actions_are_separate_forward_only_and_replay_once() {
     assert!(active.contains(r#"datetime="2027-01-15T08:00:00+00:00""#));
     assert!(!active.contains("Confirm publication"));
     assert!(f.public(status_path).await.contains("Responses are delayed"));
-    assert!(!f.public(status_path).await.contains("private-path"));
+    assert!(f
+        .public(status_path)
+        .await
+        .contains("guide (https://example.net/guide)"));
     let summary = "/p/services/summary.json";
     assert!(f.public(summary).await.contains("degraded_performance"));
     let identified = update("identify-key", "identified");

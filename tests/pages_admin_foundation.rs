@@ -405,8 +405,22 @@ fn shared_paths_catalogues_and_public_text_have_stable_contracts() {
     }
     assert_eq!(
         preview_text("**Update** for [readers](https://example.net).").unwrap(),
-        "Update for readers."
+        "Update for readers (https://example.net)."
     );
+    for (markdown, text) in [
+        (
+            "[Guide](<https://example.net/a b> \"Title\") end",
+            "Guide (https://example.net/a b) end",
+        ),
+        ("[https://example.net](https://example.net)", "https://example.net"),
+        (
+            "![Chart](https://example.net/chart.png) [mail](mailto:team@example.net)",
+            "Chart mail",
+        ),
+        ("[page](/internal) [note][ref]", "page note"),
+    ] {
+        assert_eq!(preview_text(markdown).unwrap(), text);
+    }
     assert_eq!(preview_text("<!-- private -->\n\nPublic").unwrap(), "Public");
     assert!(preview_text("<script>hidden</script>").is_err());
 }
