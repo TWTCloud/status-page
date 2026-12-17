@@ -238,6 +238,7 @@ main:focus { outline: none; }
 .message h2 { color: var(--ink); font-size: 1rem; }
 .message p { margin-block-start: 2px; }
 .message .button { margin-block-start: 10px; }
+.message + .heading-row { margin-block-start: 28px; }
 
 .frozen {
   display: grid;

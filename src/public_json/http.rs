@@ -1,6 +1,7 @@
 use super::{PagePublication, PublicProjection};
 use crate::clock;
 use crate::error::{Error, Result};
+use crate::page_files::{CSP, NOT_FOUND};
 use aws_lc_rs::digest::{Context, SHA256};
 use axum::body::Body;
 use axum::extract::rejection::PathRejection;
@@ -221,13 +222,15 @@ async fn project<P: PublicProjection>(
     let Ok(Path(params)) = path else {
         return error_response(Error::NotFound);
     };
+    let shows_page = state.html_detail.is_some() && params.get("event").is_some_and(|event| !event.ends_with(".json"));
+    let failure = if shows_page { page_error } else { error_response };
     let page = match state
         .projection
         .resolve_page(input.host, params.get("slug").map(String::as_str))
         .await
     {
         Ok(page) => page,
-        Err(error) => return error_response(error),
+        Err(error) => return failure(error),
     };
     let headers = request.headers();
     let now = input.now;
@@ -249,7 +252,7 @@ async fn project<P: PublicProjection>(
             };
             return match state.projection.incident_detail(&page, now, event).await {
                 Ok(_) => html_detail(&page, headers, request.uri()),
-                Err(error) => error_response(error),
+                Err(error) => failure(error),
             };
         };
         return json(
@@ -367,6 +370,29 @@ pub fn error_response(error: Error) -> Response {
         Error::Validation(_) => problem(StatusCode::BAD_REQUEST, "invalid query"),
         Error::Code(_) => problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
+}
+
+/// Page routes give people the same page for a missing and an unpublished
+/// address. Other failures keep the JSON response.
+pub(crate) fn page_error(error: Error) -> Response {
+    let mut response = error_response(error);
+    if response.status() == StatusCode::NOT_FOUND {
+        *response.body_mut() = Body::from(NOT_FOUND);
+        let headers = response.headers_mut();
+        headers.remove(header::CONTENT_LENGTH);
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        secure_page(headers);
+    }
+    response
+}
+
+pub(crate) fn secure_page(headers: &mut HeaderMap) {
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 }
 
 pub(crate) fn method_not_allowed() -> Response {

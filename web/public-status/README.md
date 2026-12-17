@@ -14,6 +14,8 @@ Mount `status.css`, `status.js`, `i18n.js`, `source.js` and `widget.js` under
 Serve the JSON routes and RSS and Atom feeds under the same page prefix.
 The router supplies CSP headers and the indexing policy for the selected
 page. Serve HTML rewrites only after the public route recognizes the page.
+The same routes answer `not-found.html` with status 404 for a missing and an
+unpublished address, so that the two cannot be told apart.
 
 On a transport error or a 5xx from the primary document, the shell reads
 `snapshot/manifest.json` under that same page prefix. The manifest contains
