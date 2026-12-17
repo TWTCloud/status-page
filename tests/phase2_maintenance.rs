@@ -969,6 +969,14 @@ async fn browser_forms_use_the_same_scoped_commands_without_javascript() {
     let (_, html) = response_text(fixture.app.clone().oneshot(get(2)).await.unwrap()).await;
     assert!(html.contains("<h1>Maintenance</h1>"));
     assert!(!html.contains("data-maintenance-form"));
+    let rule = fixture.create(3, json!({"kind": "manual"})).await;
+    let edit = Request::get(format!("{APP}/{rule}/edit"))
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={}", session(1)))
+        .body(Body::empty())
+        .unwrap();
+    let (_, html) = response_text(fixture.app.clone().oneshot(edit).await.unwrap()).await;
+    let (before, _) = html.split_once(&format!("{APP}/{rule}/delete")).unwrap();
+    assert!(before.rfind("<details") > before.rfind("</details>"));
 
     let submit = |csrf: &str| {
         Request::post(APP)

@@ -30,10 +30,7 @@
               {% if row.editable %}
               <div class="cluster">
                 <a class="btn compact" href="#member-role" data-access-member="{{ row.member.account_id }}">{{ shell.page.text("access.members.change_role") }}</a>
-                <form method="post" action="{{ root }}/members/{{ row.member.account_id }}/remove">
-                  {% call fields::csrf(shell.page) %}{% endcall %}
-                  <button class="btn compact danger">{{ shell.page.text("access.members.remove") }}</button>
-                </form>
+                {% call fields::confirm(shell.page, (root ~ "/members/" ~ row.member.account_id ~ "/remove"), row.member.email, shell.page.text("access.members.remove"), shell.page.text("access.members.remove_help"), shell.page.text("access.members.remove_confirm")) %}{% endcall %}
               </div>
               {% else %}—{% endif %}
             </td>
@@ -53,10 +50,7 @@
                   {% call fields::csrf(shell.page) %}{% endcall %}
                   <button class="btn compact">{{ shell.page.text("access.members.resend") }}</button>
                 </form>
-                <form method="post" action="{{ root }}/invitations/{{ row.invite.id }}/revoke">
-                  {% call fields::csrf(shell.page) %}{% endcall %}
-                  <button class="btn compact danger">{{ shell.page.text("access.revoke") }}</button>
-                </form>
+                {% call fields::confirm(shell.page, (root ~ "/invitations/" ~ row.invite.id ~ "/revoke"), row.invite.email, shell.page.text("access.revoke"), shell.page.text("access.members.revoke_help"), shell.page.text("access.members.revoke_confirm")) %}{% endcall %}
               </div>
               {% else %}—{% endif %}
             </td>

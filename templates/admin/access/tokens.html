@@ -30,10 +30,7 @@
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.expiry") }}</span>{{ row.expiry }}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.used") }}</span>{{ row.last_used }}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
-              <form method="post" action="{{ root }}/tokens/{{ row.token.id }}/revoke">
-                {% call fields::csrf(shell.page) %}{% endcall %}
-                <button class="btn compact danger">{{ shell.page.text("access.revoke") }}</button>
-              </form>
+              {% call fields::confirm(shell.page, (root ~ "/tokens/" ~ row.token.id ~ "/revoke"), row.token.name, shell.page.text("access.revoke"), shell.page.text("access.tokens.revoke_help"), shell.page.text("access.tokens.revoke_confirm")) %}{% endcall %}
             </td>
           </tr>
           {% endfor %}

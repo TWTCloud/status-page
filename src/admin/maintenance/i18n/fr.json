@@ -8,6 +8,8 @@
   "maintenance.days_input": "Jours du mois, séparés par des virgules",
   "maintenance.dec": "décembre",
   "maintenance.delete": "Supprimer la maintenance",
+  "maintenance.delete_confirm": "Supprimer définitivement",
+  "maintenance.delete_help": "Les sondes ne passeront plus en maintenance pendant les fenêtres prévues. Cette action est définitive.",
   "maintenance.description": "Description",
   "maintenance.disabled": "Désactivée",
   "maintenance.duration": "Durée",

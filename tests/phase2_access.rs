@@ -804,6 +804,31 @@ async fn issued_secret_is_only_returned_once() {
 }
 
 #[tokio::test]
+async fn removals_ask_for_confirmation() {
+    let f = Fixture::new().await;
+    f.invite(6).await;
+    let (token, _) = f.issue("read", json!({})).await;
+    for (path, forms) in [
+        (
+            "/app/o/default/members",
+            vec!["/members/2/remove".to_owned(), "/invitations/1/revoke".to_owned()],
+        ),
+        ("/app/o/default/tokens", vec![format!("/tokens/{token}/revoke")]),
+    ] {
+        let html = body_text(f.browser(1, Method::GET, path, &[], false).await).await;
+        for form in forms {
+            let (before, _) = html
+                .split_once(&format!("action=\"/app/o/default{form}\""))
+                .expect(&form);
+            assert!(
+                before.rfind("<details") > before.rfind("</details>"),
+                "{form} runs on one click"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn token_form_limits_expiry_to_four_digit_civil_years() {
     let f = Fixture::new().await;
     let path = "/app/o/default/tokens";
