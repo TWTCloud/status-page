@@ -855,6 +855,11 @@ async fn monitor_forms_work_with_and_without_javascript() {
     let page = body_text(invalid).await;
     assert!(page.contains("aria-invalid=\"true\""));
     assert!(page.contains("Vérifiez les champs signalés"));
+    // The shared red error style keys on these hooks.
+    assert!(page.contains("<div class=\"callout\" role=\"alert\">"));
+    assert!(page.contains("<small class=\"field-error\" id=\"port-error\">"));
+    let styles = include_str!("../assets/admin/admin.css");
+    assert!(styles.contains(".callout[role=\"alert\"]") && styles.contains(".field .field-error"));
 
     let valid = fixture
         .browser_request(
