@@ -308,6 +308,19 @@ small, .small { font-size: .8125rem; }
   font-size: .875rem;
   overflow-wrap: anywhere;
 }
+.request-problem:not(:empty) {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline: 16px;
+  z-index: 5;
+  max-inline-size: 460px;
+  margin-inline: auto;
+  border: 1px solid var(--outage-bar);
+  border-radius: 6px;
+  background: var(--outage-wash);
+  color: var(--outage-ink);
+  box-shadow: var(--shadow);
+}
 .table-feedback:not(:empty) { margin: 8px var(--pad) 14px; }
 
 .overview {

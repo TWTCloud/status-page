@@ -65,5 +65,6 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+  <p class="callout request-problem" role="alert" data-request-problem data-failed="{{ shell.page.text("shell.request_failed") }}" data-offline="{{ shell.page.text("shell.request_offline") }}" data-expired="{{ shell.page.text("shell.request_expired") }}" data-sign-in="{{ shell.page.text("identity.sign_in") }}"></p>
 </body>
 </html>

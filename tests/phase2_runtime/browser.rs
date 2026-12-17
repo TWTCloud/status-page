@@ -168,6 +168,12 @@ async fn browser_acceptance_en_fr() {
     browser
         .until("document.querySelector('.org-link strong')?.textContent === 'Atelier'")
         .await;
+    browser
+        .eval("htmx.ajax('GET', '/app/o/default/monitors/999999', {swap: 'none'});")
+        .await;
+    browser
+        .until("document.querySelector('[data-request-problem]')?.textContent.startsWith('La demande a échoué')")
+        .await;
 
     browser
         .cdp(
