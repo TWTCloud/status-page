@@ -858,6 +858,8 @@ async fn issued_secret_is_only_returned_once() {
     assert!(!body_text(replay).await.contains(secret));
     let listing = f.browser(1, Method::GET, path, &[], false).await;
     let listing = body_text(listing).await;
+    let stale = body_text(f.browser(5, Method::GET, path, &[], false).await).await;
+    assert!(stale.contains("href=\"/app/account/reauthenticate?return_to=/app/o/default/tokens\""));
     assert!(listing.contains("Jetons d’API") && listing.contains("Browser fixture"));
     assert!(!listing.contains(secret));
 }

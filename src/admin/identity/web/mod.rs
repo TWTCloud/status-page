@@ -15,7 +15,7 @@ use crate::http::admin::{
 };
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, MethodRouter};
@@ -93,7 +93,12 @@ pub fn routes() -> Router<AdminState> {
 }
 
 async fn fixed_paths(request: Request, next: Next) -> Response {
-    if request.uri().query().is_some() {
+    // The reauthentication page may name the screen to return to, and nothing else.
+    let return_only = request.uri().path() == REAUTH.web
+        && request.uri().query().is_some_and(|query| {
+            url::form_urlencoded::parse(query.as_bytes()).all(|(key, _)| key == "return_to")
+        });
+    if request.uri().query().is_some() && !return_only {
         return ApiProblem::bad_request("identity_query_not_supported").into_response();
     }
     next.run(request).await
@@ -581,31 +586,48 @@ async fn verify_email(ctx: Context, State(state): State<AdminState>, Input(guard
     }
 }
 
-async fn reauthentication_page(ctx: Context, State(state): State<AdminState>, guard: SessionRequest) -> Reply {
-    account_panel(&ctx, &state, &guard, AccountPanel::Reauthenticate(Notice::None), StatusCode::OK).await
+/// The screen that asked for reauthentication. Only a path under `/app/` made
+/// of URL-safe characters is kept, so the form cannot redirect elsewhere.
+fn return_path(uri: &Uri) -> Option<String> {
+    let (_, path) = url::form_urlencoded::parse(uri.query()?.as_bytes()).find(|(key, _)| key == "return_to")?;
+    let safe = path.starts_with("/app/")
+        && !path.contains("//")
+        && !path.contains("..")
+        && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'));
+    safe.then(|| path.into_owned())
+}
+
+async fn reauthentication_page(ctx: Context, State(state): State<AdminState>, uri: Uri, guard: SessionRequest) -> Reply {
+    let destination = return_path(&uri);
+    let panel = AccountPanel::Reauthenticate(Notice::None, destination.as_deref());
+    account_panel(&ctx, &state, &guard, panel, StatusCode::OK).await
 }
 
 async fn reauthenticate(
-    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, SecurityForm>,
+    ctx: Context, State(state): State<AdminState>, uri: Uri, Input(guard, form): Input<SessionRequest, SecurityForm>,
 ) -> Reply {
-    security(ctx, state, guard, form, SecurityAction::Reauthenticate).await
+    let destination = return_path(&uri);
+    security(ctx, state, guard, form, SecurityAction::Reauthenticate, destination.as_deref()).await
 }
 
 async fn start_totp(
     ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, SecurityForm>,
 ) -> Reply {
-    security(ctx, state, guard, form, SecurityAction::StartEnrolment).await
+    security(ctx, state, guard, form, SecurityAction::StartEnrolment, None).await
 }
 
 async fn disable_totp(
     ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<SessionRequest, SecurityForm>,
 ) -> Reply {
-    security(ctx, state, guard, form, SecurityAction::Disable).await
+    security(ctx, state, guard, form, SecurityAction::Disable, None).await
 }
 
-async fn security(ctx: Context, state: AdminState, guard: SessionRequest, form: SecurityForm, action: SecurityAction) -> Reply {
+async fn security(
+    ctx: Context, state: AdminState, guard: SessionRequest, form: SecurityForm, action: SecurityAction,
+    destination: Option<&str>,
+) -> Reply {
     let denied_panel = if matches!(action, SecurityAction::Reauthenticate) {
-        AccountPanel::Reauthenticate(Notice::Failure)
+        AccountPanel::Reauthenticate(Notice::Failure, destination)
     } else {
         AccountPanel::Settings(Notice::Failure)
     };
@@ -618,7 +640,7 @@ async fn security(ctx: Context, state: AdminState, guard: SessionRequest, form: 
         Ok(SecurityUpdate::Enrolment(seed)) => account_panel(&ctx, &state, &guard,
             AccountPanel::Enrolment { setup: Some(&seed), notice: Notice::None }, StatusCode::OK).await,
         Ok(SecurityUpdate::Rotated(grant)) => {
-            let mut response = ctx.status(StatusCode::NO_CONTENT, ACCOUNT.web);
+            let mut response = ctx.status(StatusCode::NO_CONTENT, destination.unwrap_or(ACCOUNT.web));
             session_cookie(&mut response, grant);
             Ok(response)
         }

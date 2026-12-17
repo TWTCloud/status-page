@@ -589,7 +589,7 @@ struct Feedback<'a> {
     shell: AppShell<'a>,
     back: &'a str,
     message: &'a str,
-    reauth: Option<&'static str>,
+    reauth: Option<String>,
 }
 
 fn feedback(page: &Page, back: &str, problem: ApiProblem) -> Result<Response, ApiProblem> {
@@ -606,7 +606,7 @@ fn feedback(page: &Page, back: &str, problem: ApiProblem) -> Result<Response, Ap
             shell,
             back,
             message: page.text(message),
-            reauth: (problem.code() == "reauthentication_required").then_some(REAUTH),
+            reauth: (problem.code() == "reauthentication_required").then(|| format!("{REAUTH}?return_to={back}")),
         }
         .render()
     })

@@ -174,6 +174,11 @@ impl Context {
         REGISTERED_FEATURES.contains(&"identity")
     }
 
+    fn reauthentication(&self, section: Section) -> Option<String> {
+        self.identity_routes()
+            .then(|| format!("{REAUTH}?return_to={}{}", self.root, section.path()))
+    }
+
     fn confirm(&self, section: Section, notice: Notice) -> Response {
         Redirect::to(&format!("{}{}?notice={}", self.root, section.path(), notice.code())).into_response()
     }
@@ -264,12 +269,13 @@ impl Context {
         let message = self
             .message(&format!("access.error.{}", problem.code()))
             .unwrap_or_else(|| self.locale().text("access.error.invalid"));
+        let link = self.reauthentication(section).filter(|_| reauthenticate);
         let response = self.render(section, |shell, root| {
             Failure {
                 shell,
                 back: &format!("{root}{}", section.path()),
                 message,
-                reauth: self.identity_routes().then_some(REAUTH).filter(|_| reauthenticate),
+                reauth: link.as_deref(),
             }
             .render()
         })?;
@@ -683,6 +689,7 @@ async fn settings_page(
     let settings = scoped_read(state, actor, organisations::settings).await?;
     let channels = organisations::channels(&state.store, actor.scope()).await?;
     let form = form.unwrap_or_else(|| SettingsForm::from(&settings));
+    let reauth = context.reauthentication(Section::Settings);
     context.render(Section::Settings, |shell, root| {
         Settings {
             shell,
@@ -696,7 +703,7 @@ async fn settings_page(
             zones: time_zone_names(),
             owner: actor.allows(Permission::DeleteOrganisation),
             fresh: actor.require_recent_reauthentication(state.now()).is_ok(),
-            reauth: context.identity_routes().then_some(REAUTH),
+            reauth: reauth.as_deref(),
         }
         .render()
     })
@@ -899,6 +906,7 @@ async fn tokens_page(
         .map(|scope| (scope, context.locale().text(scope_key(scope))))
         .collect::<Vec<_>>();
     let request_key = random_secret("")?;
+    let reauth = context.reauthentication(Section::Tokens);
     context.render(Section::Tokens, |shell, root| {
         Tokens {
             shell,
@@ -908,7 +916,7 @@ async fn tokens_page(
             scopes: &scopes,
             push_monitors: &monitors,
             fresh: context.actor.require_recent_reauthentication(now).is_ok(),
-            reauth: context.identity_routes().then_some(REAUTH),
+            reauth: reauth.as_deref(),
             request_key: request_key.expose(),
             form,
             notice: context.notice(notice),

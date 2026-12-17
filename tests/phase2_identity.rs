@@ -792,6 +792,72 @@ async fn reauthentication_and_factor_changes_require_both_proofs() {
 }
 
 #[tokio::test]
+async fn reauthentication_returns_only_to_a_safe_admin_path() {
+    let f = Fixture::new().await;
+    let (mut session, seed, _) = f.enrol(&f.login(PASSWORD).await).await;
+    let page = |cookie: &Cookie, query: &str| {
+        request("GET", &format!("/app/account/reauthenticate?return_to={query}"))
+            .header(header::COOKIE, cookie.header())
+            .body(Body::empty())
+            .unwrap()
+    };
+    let html = |response: Response| async {
+        String::from_utf8(to_bytes(response.into_body(), 256 * 1024).await.unwrap().to_vec()).unwrap()
+    };
+    let tokens = "/app/o/default/tokens";
+    let shown = html(f.send(page(&session, tokens)).await).await;
+    assert!(
+        shown.contains("action=\"/app/account/reauthenticate?return_to=/app/o/default/tokens\""),
+        "{shown}"
+    );
+    for unsafe_path in [
+        "https://example.net/",
+        "//example.net/app/",
+        "/app/../sign-out",
+        "/app/o/x?y=1",
+        "/elsewhere",
+    ] {
+        let encoded = serde_urlencoded::to_string([("return_to", unsafe_path)]).unwrap();
+        let shown = html(f.send(page(&session, &encoded["return_to=".len()..])).await).await;
+        assert!(
+            shown.contains("action=\"/app/account/reauthenticate\""),
+            "{unsafe_path}"
+        );
+    }
+
+    let other = request("GET", "/app/account?return_to=/app/o/default/tokens")
+        .header(header::COOKIE, session.header())
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(f.send(other).await.status(), StatusCode::BAD_REQUEST);
+
+    for (step, query, expected) in [
+        (30, tokens, tokens),
+        (60, "https%3A%2F%2Fexample.net%2F", "/app/account"),
+    ] {
+        f.at(START + step);
+        let values = [
+            ("password", PASSWORD.to_owned()),
+            ("totp", totp(&seed, f.clock())),
+            ("csrf_token", session.csrf().expose().to_owned()),
+        ];
+        let response = f
+            .send(
+                request("POST", &format!("/app/account/reauthenticate?return_to={query}"))
+                    .header(header::ORIGIN, ORIGIN)
+                    .header(header::COOKIE, session.header())
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(serde_urlencoded::to_string(values).unwrap()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], expected);
+        session = Cookie::from_response(response.headers(), SESSION_COOKIE);
+    }
+}
+
+#[tokio::test]
 async fn browser_forms_use_locale_origin_and_cookie_bound_csrf() {
     let f = Fixture::new().await;
     let page = f

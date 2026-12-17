@@ -113,11 +113,11 @@
   <ul>{% for code in codes %}<li><code>{{ code.expose() }}</code></li>{% endfor %}</ul>
   <a href="/app/account" class="btn primary">{{ shell.page.text("identity.back_to_account") }}</a>
 </section>
-{% when AccountPanel::Reauthenticate with (_) %}
+{% when AccountPanel::Reauthenticate with (_, return_to) %}
 <section class="panel pad stack content-narrow">
   <h2>{{ shell.page.text("identity.reauthenticate") }}</h2>
   {% if enabled %}
-  <form class="stack" method="post" action="/app/account/reauthenticate">
+  <form class="stack" method="post" action="/app/account/reauthenticate{% if let Some(path) = return_to %}?return_to={{ path }}{% endif %}">
     {% call fields::csrf(shell.page) %}{% endcall %}
     {% call fields::password(shell.page, "reauth-password", false) %}{% endcall %}
     {% call fields::existing_factor(shell.page, "reauth-totp", "reauth-recovery") %}{% endcall %}
