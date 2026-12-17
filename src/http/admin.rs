@@ -10,6 +10,7 @@ pub use foundation::*;
 use crate::crypto::Secret;
 use crate::error::Error;
 use crate::store::OrgScope;
+use askama::Template;
 use aws_lc_rs::digest::{digest, SHA256};
 use aws_lc_rs::hmac;
 use axum::body::Body;
@@ -17,8 +18,8 @@ use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, RawForm, R
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{any, get};
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use contract::{Organisation, Role, SessionIdentity, TokenIdentity, TokenScope};
@@ -27,7 +28,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const SESSION_COOKIE: &str = "__Host-sp_session";
 pub const PRE_SESSION_COOKIE: &str = "__Host-sp_pre_session";
@@ -127,6 +128,7 @@ impl IntoResponse for ApiProblem {
             errors: Vec<ProblemField>,
         }
 
+        let code = ProblemCode(self.code);
         let body = ProblemBody {
             kind: "about:blank",
             title: self.status.canonical_reason().unwrap_or("Request failed"),
@@ -144,7 +146,71 @@ impl IntoResponse for ApiProblem {
         if self.status == StatusCode::UNAUTHORIZED {
             headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
+        response.extensions_mut().insert(code);
         response
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProblemCode(&'static str);
+
+#[derive(Template)]
+#[template(path = "admin/error.html")]
+struct ErrorPage<'a> {
+    shell: Shell<'a>,
+    help: &'a str,
+    action: &'a str,
+}
+
+/// Navigation and native forms accept HTML. API clients and htmx keep the problem response.
+fn wants_page(request: &Request) -> bool {
+    let headers = request.headers();
+    !request.uri().path().starts_with("/api/")
+        && !headers.contains_key("hx-request")
+        && headers
+            .get_all(header::ACCEPT)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .any(|value| value.contains("text/html"))
+}
+
+fn show_problem(response: &mut Response, code: &str, locale: Locale) {
+    const ORGANISATIONS: (&str, &str) = ("/app/organisations", "error.organisations");
+    let (title, help, (href, action)) = match (response.status(), code) {
+        (StatusCode::UNAUTHORIZED, _) => (
+            "error.unauthorized",
+            "error.unauthorized.help",
+            ("/app/sign-in", "error.sign_in"),
+        ),
+        (_, "reauthentication_required") => (
+            "error.reauthenticate",
+            "error.reauthenticate.help",
+            ("/app/account/reauthenticate", "error.reauthenticate"),
+        ),
+        (_, "invalid_csrf") => ("error.invalid_csrf", "error.invalid_csrf.help", ORGANISATIONS),
+        (StatusCode::FORBIDDEN, _) => ("error.forbidden", "error.forbidden.help", ORGANISATIONS),
+        (StatusCode::NOT_FOUND, _) => ("error.not_found", "error.not_found.help", ORGANISATIONS),
+        (StatusCode::BAD_REQUEST, _) => ("error.invalid", "error.invalid.help", ORGANISATIONS),
+        _ => ("error.failed", "error.failed.help", ORGANISATIONS),
+    };
+    let page = ErrorPage {
+        shell: Shell {
+            locale,
+            title: locale.text(title),
+            home_href: href,
+            csrf_token: None,
+        },
+        help: locale.text(help),
+        action: locale.text(action),
+    };
+    if let Ok(html) = page.render() {
+        *response.body_mut() = Body::from(html);
+        let headers = response.headers_mut();
+        headers.remove(header::CONTENT_LENGTH);
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
     }
 }
 
@@ -459,8 +525,12 @@ impl Guard for OrgRequest {
                 let slug = selected
                     .as_deref()
                     .ok_or_else(|| ApiProblem::bad_request("organisation_required"))?;
+                let actor = session_actor(state, digest, slug).await?;
+                if let Some(identity) = actor.session() {
+                    keep_locale(parts, identity.locale);
+                }
                 Ok(Self {
-                    actor: session_actor(state, digest, slug).await?,
+                    actor,
                     csrf: Some(csrf),
                 })
             }
@@ -490,6 +560,7 @@ impl Guard for SessionRequest {
             .session(digest, state.now())
             .await?
             .ok_or_else(ApiProblem::unauthorized)?;
+        keep_locale(parts, identity.locale);
         Ok(Self { identity, csrf, digest })
     }
 
@@ -773,6 +844,8 @@ pub(super) fn router_with_operations(state: AdminState, additional: Vec<OpenApiO
             get(move || async move { Json((*document).clone()) }),
         )
         .route("/assets/admin/{*asset}", get(asset_handler))
+        .route("/app", get(|| async { Redirect::to("/app/organisations") }))
+        .route("/app/{*path}", any(|| async { ApiProblem::not_found() }))
         .route_layer(middleware::from_fn(admin_headers))
         .with_state(state)
 }
@@ -850,11 +923,27 @@ async fn asset_handler(Path(asset): Path<String>) -> Result<Response, ApiProblem
 #[derive(Clone, Default)]
 struct RateLimitSlot(Arc<Mutex<Option<RateLimit>>>);
 
+/// Language of the signed-in account, for an error page rendered after the handler.
+#[derive(Clone, Default)]
+struct LocaleSlot(Arc<OnceLock<Locale>>);
+
+fn keep_locale(parts: &Parts, locale: Locale) {
+    if let Some(slot) = parts.extensions.get::<LocaleSlot>() {
+        let _ = slot.0.set(locale);
+    }
+}
+
 /// Apply the shared security and quota headers to authenticated route sets.
 pub async fn admin_headers(mut request: Request, next: Next) -> Response {
     let slot = RateLimitSlot::default();
     request.extensions_mut().insert(slot.clone());
+    let browser = wants_page(&request).then(|| Locale::from_accept_language(request.headers()));
+    let account = LocaleSlot::default();
+    request.extensions_mut().insert(account.clone());
     let mut response = next.run(request).await;
+    if let (Some(browser), Some(&ProblemCode(code))) = (browser, response.extensions().get()) {
+        show_problem(&mut response, code, account.0.get().copied().unwrap_or(browser));
+    }
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(

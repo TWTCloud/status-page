@@ -12,6 +12,7 @@ use crate::http::admin::ApiProblem;
 use crate::phase3::Phase3;
 use crate::store::{OrgScope, Store};
 use aws_lc_rs::digest::{self, SHA256};
+use axum::http::{header, HeaderMap};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use contract::{
     AccessLookup, AccountMail, AdapterFuture, ChannelDelivery, CollectorAdministration, IdentityLookup, MailQueue,
@@ -390,6 +391,32 @@ impl Locale {
         } else {
             Self::En
         }
+    }
+
+    /// Preferred supported language of a browser without a session.
+    pub fn from_accept_language(headers: &HeaderMap) -> Self {
+        let mut best = (0.0, Self::En);
+        for (tag, quality) in headers
+            .get_all(header::ACCEPT_LANGUAGE)
+            .iter()
+            .filter_map(|header| header.to_str().ok())
+            .flat_map(|header| header.split(','))
+            .map(|language| {
+                let (tag, quality) = language.trim().split_once(';').unwrap_or((language.trim(), "q=1"));
+                let quality = quality
+                    .trim()
+                    .strip_prefix("q=")
+                    .and_then(|q| q.parse::<f32>().ok())
+                    .unwrap_or_default();
+                (tag.split('-').next().unwrap_or_default(), quality)
+            })
+        {
+            if quality > best.0 && quality <= 1.0 && (tag.eq_ignore_ascii_case("fr") || tag.eq_ignore_ascii_case("en"))
+            {
+                best = (quality, Self::from_language_tag(tag));
+            }
+        }
+        best.1
     }
 
     pub const fn code(self) -> &'static str {

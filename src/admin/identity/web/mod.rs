@@ -129,7 +129,7 @@ impl FromRequestParts<AdminState> for Context {
         };
         Ok(Self {
             client: rate::address(peer.ip(), &identity.trusted_proxies, &parts.headers),
-            locale: ui::browser_locale(&parts.headers),
+            locale: Locale::from_accept_language(&parts.headers),
             identity,
             api: parts.uri.path().starts_with("/api/v1/"),
             session: cookie(SESSION_COOKIE)?,

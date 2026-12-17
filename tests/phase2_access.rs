@@ -829,6 +829,79 @@ async fn removals_ask_for_confirmation() {
 }
 
 #[tokio::test]
+async fn browsers_read_errors_as_pages_and_api_clients_as_problems() {
+    let f = Fixture::new().await;
+    let open = |account: Option<i64>, path: &str, accept: &str| {
+        let mut request = Request::get(path)
+            .header(header::ACCEPT, accept)
+            .header(header::ACCEPT_LANGUAGE, "en");
+        if let Some(account) = account {
+            request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", session_cookie(account)));
+        }
+        f.request(request.body(Body::empty()).unwrap())
+    };
+    let html = "text/html,application/xhtml+xml,*/*;q=0.8";
+    // Account 1 reads French while its browser asks for English.
+    for (account, path, status, title, link) in [
+        (
+            None,
+            "/app/o/default/members",
+            StatusCode::UNAUTHORIZED,
+            "Sign in to continue",
+            "/app/sign-in",
+        ),
+        (
+            Some(4),
+            "/app/o/default/members",
+            StatusCode::FORBIDDEN,
+            "Action not allowed",
+            "/app/organisations",
+        ),
+        (
+            Some(1),
+            "/app/o/default/unknown",
+            StatusCode::NOT_FOUND,
+            "Page not found",
+            "/app/organisations",
+        ),
+        (
+            Some(1),
+            "/app/o/default/monitors/999",
+            StatusCode::NOT_FOUND,
+            "Page introuvable",
+            "/app/organisations",
+        ),
+        (
+            Some(1),
+            "/app/o/default/members?access_token=fixture",
+            StatusCode::BAD_REQUEST,
+            "Invalid request",
+            "/app/organisations",
+        ),
+    ] {
+        let page = open(account, path, html).await;
+        assert_eq!(page.status(), status, "{path}");
+        assert_eq!(page.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+        let body = body_text(page).await;
+        assert!(body.contains(&format!("<h1>{title}</h1>")), "{path}: {body}");
+        assert!(
+            body.contains(&format!("class=\"btn primary\" href=\"{link}\"")),
+            "{path}"
+        );
+
+        let problem = open(account, path, "*/*").await;
+        assert_eq!(problem.status(), status, "{path}");
+        assert_eq!(problem.headers()[header::CONTENT_TYPE], "application/problem+json");
+    }
+    let api = open(None, "/api/v1/tokens", html).await;
+    assert_eq!(api.headers()[header::CONTENT_TYPE], "application/problem+json");
+    let home = open(None, "/app", html).await;
+    assert_eq!(home.status(), StatusCode::SEE_OTHER);
+    assert_eq!(home.headers()[header::LOCATION], "/app/organisations");
+}
+
+#[tokio::test]
 async fn token_form_limits_expiry_to_four_digit_civil_years() {
     let f = Fixture::new().await;
     let path = "/app/o/default/tokens";
