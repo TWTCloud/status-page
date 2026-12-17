@@ -6,7 +6,7 @@ host uses the corresponding paths without the `/p/example` prefix.
 | View | HTML | Public data |
 | --- | --- | --- |
 | Overview | `/p/example/` | `summary.json` and `history.json` in parallel |
-| Archive | `/p/example/history` | `incidents.json` with optional `month` and `cursor` |
+| Archive | `/p/example/history` | `incidents.json` with optional `month` and `cursor`, and `summary.json` for ongoing incidents |
 | Event timeline | `/p/example/incidents/example-event` | `incidents/example-event.json` |
 
 Mount `status.css`, `status.js`, `i18n.js`, `source.js` and `widget.js` under

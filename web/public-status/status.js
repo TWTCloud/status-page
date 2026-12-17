@@ -618,8 +618,9 @@ function eventDate(event) {
   return event.scheduled_for ?? event.created_at;
 }
 
-function archiveView(list) {
-  const parts = [];
+function archiveView(list, summary) {
+  const ongoing = summary?.page?.id === list.page.id ? summary.incidents : [];
+  const parts = ongoing.length ? [activeSection(copy.activeIncidents, ongoing)] : [];
   const byDay = new Map();
   const events = [...list.incidents, ...list.scheduled_maintenances]
     .sort((a, b) => Date.parse(eventDate(b)) - Date.parse(eventDate(a)));
@@ -712,13 +713,17 @@ function usableHistory(history, pageId) {
   return { components };
 }
 
+// The overview draws the daily history. The archive holds closed events only, so
+// it takes the ongoing incidents from the summary.
+const companionEndpoint = { summary: "history.json", archive: "summary.json" }[route.screen];
+
 async function livePage(endpoint) {
-  const history = route.screen === "summary" ? readJson(dataPath("history.json")).catch(() => null) : null;
+  const companion = companionEndpoint ? readJson(dataPath(companionEndpoint)).catch(() => null) : null;
   const data = await readJson(dataPath(endpoint)).catch((error) => {
     if (error instanceof Missing) hideFromSearch();
     throw error;
   });
-  return { data, history: await history };
+  return { data, companion: await companion };
 }
 
 async function loadPage(endpoint) {
@@ -737,14 +742,14 @@ async function loadPage(endpoint) {
     throw new Error("Frozen public data is unavailable");
   }
   const base = dataPath("snapshot/" + manifest.generation + "/");
-  const [data, history] = await Promise.all([
+  const [data, companion] = await Promise.all([
     readJson(base + endpoint, "no-store"),
-    route.screen === "summary" ? readJson(base + "history.json", "no-store") : null,
+    companionEndpoint ? readJson(base + companionEndpoint, "no-store") : null,
   ]);
-  if (Date.now() >= deadline || (history && history.page.id !== data.page.id)) {
+  if (Date.now() >= deadline || (companion && companion.page.id !== data.page.id)) {
     throw new Error("Frozen public data is unavailable");
   }
-  return { data, history, frozen: { capturedAt: manifest.generated_at, deadline } };
+  return { data, companion, frozen: { capturedAt: manifest.generated_at, deadline } };
 }
 
 function unavailable() {
@@ -786,18 +791,18 @@ function frozenNotice(capturedAt) {
   return notice;
 }
 
-function render({ data, history, frozen }) {
+function render({ data, companion, frozen }) {
   useLanguage(data.page.locale === "fr" ? "fr" : "en");
   applyPage(data.page);
-  const historyForPage = usableHistory(history, data.page.id);
-  if (frozen && route.screen === "summary" && !historyForPage) throw new Error("Missing frozen history");
   const parts = frozen ? [frozenNotice(frozen.capturedAt)] : [];
   let state;
   if (route.screen === "summary") {
-    parts.push(...summaryView(data, historyForPage, frozen));
+    const history = usableHistory(companion, data.page.id);
+    if (frozen && !history) throw new Error("Missing frozen history");
+    parts.push(...summaryView(data, history, frozen));
     state = data.status.description;
   } else if (route.screen === "archive") {
-    parts.push(...archiveView(data));
+    parts.push(...archiveView(data, companion));
   } else {
     screenTitle.hidden = true;
     document.title = data.incident.name + " · " + data.page.name;
