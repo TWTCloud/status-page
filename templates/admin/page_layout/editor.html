@@ -7,7 +7,7 @@
   <p class="small muted">{{ shell.page.text("page_layout.no_sources") }}</p>
   {% else %}
   {% let form = component_editor.form %}
-  <form class="stack" method="post" action="{{ component_editor.action }}">
+  <form class="stack" id="component-form" method="post" action="{{ component_editor.action }}">
     {% call forms::csrf() %}{% endcall %}
     <div class="field">
       <label for="component-monitor">{{ shell.page.text("page_layout.source") }}</label>
