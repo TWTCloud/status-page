@@ -446,7 +446,7 @@ main:focus { outline: none; }
   background: var(--surface);
 }
 .archive-pager { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 20px; }
-.day-group + .day-group { margin-block-start: 24px; }
+:is(.page-section, .day-group) + :is(.day-group, .message) { margin-block-start: 24px; }
 .day-heading {
   margin-block-end: 12px;
   padding-block-end: 7px;
