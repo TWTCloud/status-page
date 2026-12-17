@@ -662,6 +662,26 @@ async fn actions_are_separate_forward_only_and_replay_once() {
 }
 
 #[tokio::test]
+async fn incidents_without_a_status_page_point_to_the_first_one() {
+    let f = Fixture::new().await;
+    let create = "href=\"/app/o/default/pages/new\">Create the first page";
+    let before = html(f.get(1, LIST).await).await;
+    assert!(before.contains("Create an incident") && !before.contains(create));
+
+    f.store
+        .write(|tx| {
+            tx.execute("DELETE FROM status_page WHERE org_id = 1", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let editor = html(f.get(3, LIST).await).await;
+    assert!(editor.contains("Create a page first.") && editor.contains(create));
+    let viewer = html(f.get(4, LIST).await).await;
+    assert!(viewer.contains("this organisation has none yet") && !viewer.contains(create));
+}
+
+#[tokio::test]
 async fn each_role_uses_the_same_session_routes_and_viewers_cannot_submit() {
     let f = Fixture::new().await;
     for (account, _) in ROLES {

@@ -46,6 +46,8 @@
   "incidents.edit.title": "Edit incident details",
   "incidents.empty.active": "No active incidents for this selection.",
   "incidents.empty.drafts": "No drafts for this selection.",
+  "incidents.empty.no_page": "An incident is published on a status page. Create a page first.",
+  "incidents.empty.no_page_reader": "An incident is published on a status page, and this organisation has none yet.",
   "incidents.empty.resolved": "No resolved incidents for this selection.",
   "incidents.empty.scheduled": "No upcoming maintenance announcements in these results.",
   "incidents.error.components": "Review the selected components.",

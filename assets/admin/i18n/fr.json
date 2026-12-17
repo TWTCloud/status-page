@@ -46,6 +46,8 @@
   "incidents.edit.title": "Modifier les détails de l’incident",
   "incidents.empty.active": "Aucun incident en cours pour cette sélection.",
   "incidents.empty.drafts": "Aucun brouillon pour cette sélection.",
+  "incidents.empty.no_page": "Un incident se publie sur une page de statut. Créez d’abord une page.",
+  "incidents.empty.no_page_reader": "Un incident se publie sur une page de statut, et cette organisation n’en a pas encore.",
   "incidents.empty.resolved": "Aucun incident résolu pour cette sélection.",
   "incidents.empty.scheduled": "Aucune annonce de maintenance à venir dans ces résultats.",
   "incidents.error.components": "Vérifiez les composants sélectionnés.",

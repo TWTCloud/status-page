@@ -8,6 +8,17 @@
       {% if add %}<a class="btn primary" href="{{ new }}">{{ shell.page.text("incidents.create.title") }}</a>{% endif %}
     </div>
   </header>
+  {% if pages.is_empty() %}
+  <section class="panel pad stack status-empty">
+    <h2>{{ shell.page.text("pages.empty.title") }}</h2>
+    {% if let Some(href) = new_page %}
+    <p>{{ shell.page.text("incidents.empty.no_page") }}</p>
+    <div><a class="btn primary" href="{{ href }}">{{ shell.page.text("pages.empty.create") }}</a></div>
+    {% else %}
+    <p>{{ shell.page.text("incidents.empty.no_page_reader") }}</p>
+    {% endif %}
+  </section>
+  {% else %}
   <nav class="status-nav" aria-label="{{ shell.page.text("incidents.list.views") }}">
     {% for tab in tabs %}<a href="{{ tab.href }}"{% if tab.selected %} aria-current="page"{% endif %}>{{ shell.page.text(tab.label) }}</a>{% endfor %}
   </nav>
@@ -52,5 +63,6 @@
     </nav>
     {% endif %}
   </div>
+  {% endif %}
 </div>
 {% endblock %}
