@@ -6,7 +6,7 @@
 {% if self.invalid(field) %} aria-invalid="true" aria-describedby="{{ field }}-error"{% if self.focus(field) %} autofocus{% endif %}{% endif %}
 {% endmacro %}
 {% macro error(field) %}
-{% if self.invalid(field) %}<small id="{{ field }}-error">{{ shell.page.text("monitors.invalid_field") }}</small>{% endif %}
+{% if self.invalid(field) %}<small class="field-error" id="{{ field }}-error">{{ shell.page.text("monitors.invalid_field") }}</small>{% endif %}
 {% endmacro %}
 {% macro entry(id, field, type, placeholder) %}
 <div class="field">

@@ -308,6 +308,11 @@ small, .small { font-size: .8125rem; }
   font-size: .875rem;
   overflow-wrap: anywhere;
 }
+.callout[role="alert"] {
+  border-inline-start-color: var(--outage-bar);
+  background: var(--outage-wash);
+  color: var(--outage-ink);
+}
 .request-problem:not(:empty) {
   position: fixed;
   inset-block-end: 16px;
