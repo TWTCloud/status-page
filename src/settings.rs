@@ -4,6 +4,7 @@ use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
 use crate::monitor::valid_web_url;
 use crate::public_snapshot::S3SnapshotStorage;
 use ipnet::IpNet;
+use one_auth::AuthSettings;
 use rusty_s3::{Bucket, UrlStyle};
 use serde::Deserialize;
 use std::net::SocketAddr;
@@ -39,6 +40,10 @@ pub struct Settings {
     pub smtp: Option<SmtpSettings>,
     #[serde(default)]
     pub telegram_api: Option<Url>,
+    /// Sign-in through identity providers and trusted proxies, under one-auth's names. Without
+    /// this block, the `AUTH_*` environment variables give the same settings.
+    #[serde(default)]
+    pub auth: Option<AuthSettings>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -52,6 +57,37 @@ pub enum Mode {
 impl Settings {
     pub fn smtp_transport(&self) -> Result<Option<SmtpTransport>> {
         self.smtp.as_ref().map(SmtpSettings::validate).transpose()
+    }
+
+    /// The `auth` block of the settings file, or else the `AUTH_*` environment variables. Both at
+    /// once are refused: one of them would be silently ignored.
+    pub fn auth_settings(&self) -> Result<AuthSettings> {
+        self.auth_settings_with(|name| std::env::var(name).ok(), std::env::vars().map(|(name, _)| name))
+    }
+
+    fn auth_settings_with(
+        &self,
+        var: impl Fn(&str) -> Option<String>,
+        names: impl IntoIterator<Item = String>,
+    ) -> Result<AuthSettings> {
+        // Only the variables one-auth reads: another program's AUTH_TOKEN is no conflict.
+        let one_auth = |name: &str| {
+            ["AUTH_OIDC_", "AUTH_PROXY_", "AUTH_LOCAL_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        };
+        let from_environment = names.into_iter().any(|name| one_auth(&name));
+        match &self.auth {
+            Some(_) if from_environment => Err(Error::Code(
+                "authentication settings are both in the settings file and in AUTH_* variables",
+            )),
+            Some(settings) => Ok(settings.clone()),
+            None => AuthSettings::from_vars(var).map_err(|error| {
+                // one-auth names the variable at fault and never prints a secret.
+                tracing::error!(event = "auth_settings", error = %error);
+                Error::Code("invalid AUTH_* settings")
+            }),
+        }
     }
 }
 
@@ -166,4 +202,59 @@ pub fn load_settings(path: &Path) -> Result<Settings> {
         return Err(Error::Code("invalid log_level"));
     }
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn settings(auth: Option<serde_json::Value>) -> Settings {
+        let mut document = json!({
+            "listen": "127.0.0.1:8787", "data_dir": "/tmp/data", "public_url": "https://status.example.com",
+            "secret_key_file": "/tmp/key",
+        });
+        if let Some(auth) = auth {
+            document["auth"] = auth;
+        }
+        serde_json::from_value(document).unwrap()
+    }
+
+    fn variables(pairs: &'static [(&'static str, &'static str)]) -> (impl Fn(&str) -> Option<String>, Vec<String>) {
+        let var = |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        };
+        (var, pairs.iter().map(|(name, _)| (*name).to_owned()).collect())
+    }
+
+    #[test]
+    fn auth_comes_from_the_file_or_the_variables_never_both() {
+        let file = settings(Some(json!({"local": {"enabled": false}})));
+        let (var, names) = variables(&[]);
+        assert!(!file.auth_settings_with(var, names).unwrap().local.enabled);
+
+        let (var, names) = variables(&[("AUTH_LOCAL_ENABLED", "false")]);
+        assert!(!settings(None).auth_settings_with(var, names).unwrap().local.enabled);
+
+        let (var, names) = variables(&[("AUTH_LOCAL_ENABLED", "true")]);
+        assert!(file.auth_settings_with(var, names).is_err());
+
+        let (var, names) = variables(&[("AUTH_TOKEN", "unrelated")]);
+        assert!(file.auth_settings_with(var, names).is_ok());
+
+        let (var, names) = variables(&[]);
+        assert_eq!(
+            settings(None).auth_settings_with(var, names).unwrap(),
+            AuthSettings::default()
+        );
+
+        let (var, names) = variables(&[("AUTH_OIDC_PROVIDERS", "keycloak")]);
+        assert!(
+            settings(None).auth_settings_with(var, names).is_err(),
+            "a provider needs its client ID"
+        );
+    }
 }

@@ -1092,7 +1092,10 @@ async fn audit(
             AuditRow {
                 date: context.locale_time(entry.occurred_at),
                 author,
-                resource: label("resource", resource),
+                resource: match &entry.provider {
+                    Some(provider) => format!("{} · {provider}", label("resource", resource)),
+                    None => label("resource", resource),
+                },
                 action: label("action", &entry.action),
             }
         })

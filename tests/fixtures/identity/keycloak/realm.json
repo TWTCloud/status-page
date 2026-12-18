@@ -1,0 +1,40 @@
+{
+  "realm": "status-page",
+  "enabled": true,
+  "sslRequired": "none",
+  "users": [
+    {
+      "username": "invitee",
+      "enabled": true,
+      "email": "invitee@example.test",
+      "emailVerified": true,
+      "firstName": "Invited",
+      "lastName": "Person",
+      "credentials": [{ "type": "password", "value": "__USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "username": "stranger",
+      "enabled": true,
+      "email": "stranger@example.test",
+      "emailVerified": true,
+      "firstName": "Uninvited",
+      "lastName": "Person",
+      "credentials": [{ "type": "password", "value": "__USER_PASSWORD__", "temporary": false }]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "status-page",
+      "name": "status-page end-to-end test",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__CLIENT_SECRET__",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://example.com/app/sign-in/oidc/keycloak/callback"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    }
+  ]
+}

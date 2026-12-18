@@ -22,11 +22,15 @@ pub(super) enum SecurityAction {
     StartEnrolment,
     Disable,
     Reauthenticate,
+    /// Proves the account's credentials before linking an identity provider, without the
+    /// reauthentication that sensitive actions need: an account without a second factor may link.
+    ConfirmLink,
 }
 
 pub(super) enum SecurityUpdate {
     Enrolment(Secret),
     Rotated(SessionGrant),
+    Confirmed,
 }
 
 impl Identity {
@@ -91,7 +95,9 @@ impl Identity {
             }
             let factor_ok = match factor {
                 Some(factor) => accept_factor(tx, &key, account, factor, now)?,
-                None => account.seed.is_none() && matches!(action, SecurityAction::StartEnrolment),
+                None => {
+                    account.seed.is_none() && matches!(action, SecurityAction::StartEnrolment | SecurityAction::ConfirmLink)
+                }
             };
             if !factor_ok {
                 return record_failure(tx, &failures, now);
@@ -107,6 +113,10 @@ impl Identity {
                         sealed: Some(sealed), now, expires: now + ENROLMENT_LIFETIME,
                     })?;
                     Ok(Ok(SecurityUpdate::Enrolment(setup)))
+                }
+                SecurityAction::ConfirmLink => {
+                    failures.clear(tx)?;
+                    Ok(Ok(SecurityUpdate::Confirmed))
                 }
                 SecurityAction::Disable | SecurityAction::Reauthenticate => {
                     let reauthenticated_at = if matches!(action, SecurityAction::Disable) {

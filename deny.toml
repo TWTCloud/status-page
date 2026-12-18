@@ -26,3 +26,12 @@ allow = ["CC0-1.0"]
 [advisories]
 unmaintained = "all"
 unsound = "all"
+ignore = [
+    # Marvin attack on `rsa` 0.9, fixed in 0.10: timing leaks in operations that use the private
+    # key. one-auth only verifies ID token signatures, with public keys, which the attack does not
+    # reach. openidconnect 4.1 still depends on `rsa` 0.9: remove this entry once it moves to 0.10.
+    { id = "RUSTSEC-2023-0071", reason = "only public-key verification is used; waiting for openidconnect to move to rsa 0.10" },
+    # chrono is declared unmaintained, with no vulnerability. openidconnect 4.1 and oauth2 5 use it
+    # in their API, so one-auth cannot drop it before they move on. Remove this entry once they do.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; required by the openidconnect and oauth2 APIs that one-auth uses" },
+]

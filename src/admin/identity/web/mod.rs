@@ -1,3 +1,4 @@
+mod providers;
 mod spec;
 mod ui;
 
@@ -25,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use ui::{AccountPanel, AuthPage, Notice};
+use ui::{AccountPanel, AccountScreen, AuthPage, Notice};
 
 pub use spec::openapi;
 
@@ -89,6 +90,7 @@ pub fn routes() -> Router<AdminState> {
         router.route(paths.web, handler.clone()).route(paths.api, handler)
     })
     .route_layer(middleware::from_fn(fixed_paths))
+    .merge(providers::routes())
     .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
 
@@ -110,9 +112,13 @@ struct Context {
     identity: Arc<Identity>,
     api: bool,
     client: IpAddr,
+    /// The TCP peer, which one-auth checks against the trusted proxy networks.
+    peer: IpAddr,
     locale: Locale,
     session: Option<Secret>,
     pre: Option<Secret>,
+    /// The browser's round trip to an identity provider.
+    pending: Option<Secret>,
 }
 
 impl FromRequestParts<AdminState> for Context {
@@ -134,11 +140,13 @@ impl FromRequestParts<AdminState> for Context {
         };
         Ok(Self {
             client: rate::address(peer.ip(), &identity.trusted_proxies, &parts.headers),
+            peer: peer.ip(),
             locale: Locale::from_accept_language(&parts.headers),
             identity,
             api: parts.uri.path().starts_with("/api/v1/"),
             session: cookie(SESSION_COOKIE)?,
             pre: cookie(PRE_SESSION_COOKIE)?,
+            pending: cookie(providers::PENDING_COOKIE)?,
         })
     }
 }
@@ -344,13 +352,15 @@ async fn open_pre_session(ctx: Context, state: &AdminState, page: AuthPage) -> R
                 issued = Some(token);
                 csrf
             }
-            Err(denied) => return ctx.deny(denied, |status| ui::auth(page, ctx.locale, None, Notice::Failure, status)),
+            Err(denied) => return ctx.deny(denied, |status| {
+                ui::auth(&ctx.identity.providers, page, ctx.locale, None, Notice::Failure, status)
+            }),
         },
     };
     let mut response = if ctx.api {
         Json(json!({"csrf_token": csrf.expose()})).into_response()
     } else {
-        ui::auth(page, ctx.locale, Some(&csrf), Notice::None, StatusCode::OK)?
+        ui::auth(&ctx.identity.providers, page, ctx.locale, Some(&csrf), Notice::None, StatusCode::OK)?
     };
     if let Some(token) = issued {
         set_cookie(&mut response, PRE_SESSION_COOKIE, token.expose(), PRE_SESSION_LIFETIME);
@@ -377,8 +387,8 @@ async fn email_sign_in_page(ctx: Context, State(state): State<AdminState>) -> Re
 async fn invitation_page(ctx: Context, State(state): State<AdminState>) -> Reply {
     if let Some(session) = &ctx.session {
         if let Some(identity) = state.identity.session(super::secret_digest(session), state.now()).await? {
-            return ui::auth(AuthPage::InviteExisting, identity.locale, Some(&csrf_token(session.expose())),
-                Notice::None, StatusCode::OK);
+            return ui::auth(&ctx.identity.providers, AuthPage::InviteExisting, identity.locale,
+                Some(&csrf_token(session.expose())), Notice::None, StatusCode::OK);
         }
     }
     open_pre_session(ctx, &state, AuthPage::Invite).await
@@ -387,15 +397,15 @@ async fn invitation_page(ctx: Context, State(state): State<AdminState>) -> Reply
 async fn second_factor_page(ctx: Context, State(state): State<AdminState>) -> Reply {
     if let Some(cookie) = &ctx.pre {
         if ctx.identity.has_pending_mfa(super::secret_digest(cookie), state.now()).await? {
-            return ui::auth(AuthPage::SecondFactor, ctx.locale, Some(&csrf_token(cookie.expose())),
-                Notice::None, StatusCode::OK);
+            return ui::auth(&ctx.identity.providers, AuthPage::SecondFactor, ctx.locale,
+                Some(&csrf_token(cookie.expose())), Notice::None, StatusCode::OK);
         }
     }
     Ok(ctx.status(StatusCode::UNAUTHORIZED, SIGN_IN.web))
 }
 
 fn pre_denied(ctx: &Context, csrf: &Secret, page: AuthPage, denied: Denied) -> Reply {
-    ctx.deny(denied, |status| ui::auth(page, ctx.locale, Some(csrf), Notice::Failure, status))
+    ctx.deny(denied, |status| ui::auth(&ctx.identity.providers, page, ctx.locale, Some(csrf), Notice::Failure, status))
 }
 
 async fn sign_in(ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, PasswordForm>) -> Reply {
@@ -441,7 +451,8 @@ async fn send_code(
     if ctx.api {
         Ok((StatusCode::ACCEPTED, Json(json!({"result": "accepted"}))).into_response())
     } else {
-        ui::auth(page, ctx.locale, Some(&guard.csrf_token()), Notice::CodeRequested, StatusCode::ACCEPTED)
+        let csrf = guard.csrf_token();
+        ui::auth(&ctx.identity.providers, page, ctx.locale, Some(&csrf), Notice::CodeRequested, StatusCode::ACCEPTED)
     }
 }
 
@@ -456,7 +467,7 @@ async fn reset(ctx: Context, State(state): State<AdminState>, Input(guard, form)
     let mut response = if ctx.api {
         StatusCode::NO_CONTENT.into_response()
     } else {
-        ui::auth(AuthPage::ResetDone, ctx.locale, None, Notice::None, StatusCode::OK)?
+        ui::auth(&ctx.identity.providers, AuthPage::ResetDone, ctx.locale, None, Notice::None, StatusCode::OK)?
     };
     clear_cookie(&mut response, SESSION_COOKIE);
     clear_cookie(&mut response, PRE_SESSION_COOKIE);
@@ -514,7 +525,8 @@ async fn accept_existing(
             Ok(response)
         }
         Err(denied) => ctx.deny(denied, |status| ui::auth(
-            AuthPage::InviteExisting, guard.identity.locale, Some(&guard.csrf_token()), Notice::Failure, status,
+            &ctx.identity.providers, AuthPage::InviteExisting, guard.identity.locale, Some(&guard.csrf_token()),
+            Notice::Failure, status,
         )),
     }
 }
@@ -542,8 +554,8 @@ async fn account(ctx: Context, State(state): State<AdminState>, guard: SessionRe
             "csrf_token": csrf.expose(),
         })).into_response())
     } else {
-        let navigation = ui::account_navigation(&state, &account, guard.credential_digest()).await?;
-        ui::account(&account, &csrf, AccountPanel::Settings(Notice::None), StatusCode::OK, &navigation)
+        let screen = AccountScreen::load(&ctx.identity, &state, account, guard.credential_digest()).await?;
+        screen.render(&ctx.identity.providers, &csrf, AccountPanel::Settings(Notice::None), StatusCode::OK)
     }
 }
 
@@ -590,11 +602,14 @@ async fn verify_email(ctx: Context, State(state): State<AdminState>, Input(guard
 /// of URL-safe characters is kept, so the form cannot redirect elsewhere.
 fn return_path(uri: &Uri) -> Option<String> {
     let (_, path) = url::form_urlencoded::parse(uri.query()?.as_bytes()).find(|(key, _)| key == "return_to")?;
-    let safe = path.starts_with("/app/")
+    safe_return(&path).then(|| path.into_owned())
+}
+
+fn safe_return(path: &str) -> bool {
+    path.starts_with("/app/")
         && !path.contains("//")
         && !path.contains("..")
-        && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'));
-    safe.then(|| path.into_owned())
+        && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'))
 }
 
 async fn reauthentication_page(ctx: Context, State(state): State<AdminState>, uri: Uri, guard: SessionRequest) -> Reply {
@@ -644,6 +659,7 @@ async fn security(
             session_cookie(&mut response, grant);
             Ok(response)
         }
+        Ok(SecurityUpdate::Confirmed) => Ok(ctx.status(StatusCode::NO_CONTENT, destination.unwrap_or(ACCOUNT.web))),
         Err(denied) => account_denied(&ctx, &state, &guard, denied_panel, denied).await,
     }
 }
@@ -663,9 +679,8 @@ async fn confirm_totp(ctx: Context, State(state): State<AdminState>, Input(guard
         Json(json!({"recovery_codes": codes})).into_response()
     } else {
         let digest = credential_digest(grant.token.expose());
-        let account = ctx.identity.account(digest, state.now()).await?.ok_or_else(ApiProblem::unauthorized)?;
-        let navigation = ui::account_navigation(&state, &account, digest).await?;
-        ui::account(&account, &csrf_token(grant.token.expose()), AccountPanel::RecoveryCodes(&codes), StatusCode::OK, &navigation)?
+        let csrf = csrf_token(grant.token.expose());
+        account_view(&ctx, &state, digest, &csrf, AccountPanel::RecoveryCodes(&codes), StatusCode::OK).await?
     };
     session_cookie(&mut response, grant);
     Ok(response)
@@ -674,9 +689,16 @@ async fn confirm_totp(ctx: Context, State(state): State<AdminState>, Input(guard
 async fn account_panel(
     ctx: &Context, state: &AdminState, guard: &SessionRequest, panel: AccountPanel<'_>, status: StatusCode,
 ) -> Reply {
-    let account = load_account(ctx, state).await?;
-    let navigation = ui::account_navigation(state, &account, guard.credential_digest()).await?;
-    ui::account(&account, &guard.csrf_token(), panel, status, &navigation)
+    account_view(ctx, state, guard.credential_digest(), &guard.csrf_token(), panel, status).await
+}
+
+/// The account page of the session `digest`, whose CSRF token is `csrf`.
+async fn account_view(
+    ctx: &Context, state: &AdminState, digest: Digest, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode,
+) -> Reply {
+    let account = ctx.identity.account(digest, state.now()).await?.ok_or_else(ApiProblem::unauthorized)?;
+    let screen = AccountScreen::load(&ctx.identity, state, account, digest).await?;
+    screen.render(&ctx.identity.providers, csrf, panel, status)
 }
 
 async fn account_denied(
@@ -686,6 +708,6 @@ async fn account_denied(
         return ctx.deny(denied, |_| unreachable!("HTML is rendered only for browser routes"));
     }
     let account = load_account(ctx, state).await?;
-    let navigation = ui::account_navigation(state, &account, guard.credential_digest()).await?;
-    ctx.deny(denied, |status| ui::account(&account, &guard.csrf_token(), panel, status, &navigation))
+    let screen = AccountScreen::load(&ctx.identity, state, account, guard.credential_digest()).await?;
+    ctx.deny(denied, |status| screen.render(&ctx.identity.providers, &guard.csrf_token(), panel, status))
 }

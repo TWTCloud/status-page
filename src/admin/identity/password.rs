@@ -76,6 +76,11 @@ pub(super) async fn verify(password: Secret, stored: Option<Secret>) -> Result<b
     .or_code("password worker failed")
 }
 
+/// Whether the stored hash can ever verify. Accounts created through a provider have none.
+pub(super) fn usable(stored: &Secret) -> bool {
+    supported(stored.expose()).is_some()
+}
+
 fn supported(encoded: &str) -> Option<PasswordHash> {
     let hash = PasswordHash::new(encoded).ok()?;
     let params = Params::try_from(&hash).ok()?;

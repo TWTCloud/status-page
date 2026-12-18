@@ -4,7 +4,7 @@ use status_page::backup::{self, BackupJob, RestoreSource, S3Storage};
 use status_page::clock;
 use status_page::crypto::Key;
 use status_page::error::{Error, Result};
-use status_page::http::admin::runtime::{instance_identity, Runtime};
+use status_page::http::admin::runtime::{identity_providers, instance_identity, Runtime};
 use status_page::http::{healthcheck, snapshot_gateway, ProjectionHealth};
 use status_page::import;
 use status_page::phase3::Phase3;
@@ -225,6 +225,7 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
     match command {
         Command::CheckSettings => {
             settings.smtp_transport()?;
+            identity_providers(&settings)?;
             println!(r#"{{"valid":true}}"#);
             return Ok(());
         }

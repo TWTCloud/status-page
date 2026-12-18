@@ -1,5 +1,5 @@
 use super::{
-    complete_primary, normalize_email, password, random_secret, rate, repository, secret_digest, valid_email,
+    complete_primary, local_allowed, normalize_email, password, random_secret, rate, repository, secret_digest, valid_email,
     Decision, Denied, Digest, Identity, InvitationClaim, LoginFailures, PreAuthentication, SessionGrant, SignIn,
     CODE_LIFETIME,
 };
@@ -24,6 +24,7 @@ impl Identity {
         kind: MailKind,
         now: i64,
     ) -> Result<()> {
+        let local = self.providers.local_enabled();
         let result = self.store.write(move |tx| {
             let account = match subject {
                 EmailSubject::Browser { pre, email } => {
@@ -33,7 +34,7 @@ impl Identity {
                     {
                         return Ok(());
                     }
-                    repository::account(tx, AccountBy::Email(&email))?
+                    repository::account(tx, AccountBy::Email(&email))?.filter(|account| local_allowed(local, account))
                 }
                 EmailSubject::Session(session) => repository::active_session(tx, session, now)?
                     .map(|session| session.account)
@@ -87,6 +88,7 @@ impl Identity {
             return Ok(Err(Denied::Invalid));
         }
         let hash = password::hash(password).await?;
+        let local = self.providers.local_enabled();
         self.store.write(move |tx| {
             let Some(pre_id) = repository::pre_session(tx, pre, now)? else {
                 return Ok(Err(Denied::Invalid));
@@ -94,7 +96,9 @@ impl Identity {
             let Some(challenge) = repository::find_challenge(tx, kind, digest, None, now)? else {
                 return Ok(Err(Denied::Invalid));
             };
-            let Some(account) = repository::account(tx, AccountBy::Id(challenge.account_id))? else {
+            let Some(account) = repository::account(tx, AccountBy::Id(challenge.account_id))?
+                .filter(|account| local_allowed(local, account))
+            else {
                 return Ok(Err(Denied::Invalid));
             };
             repository::update_password(tx, account.id, &hash, now)?;
@@ -107,6 +111,7 @@ impl Identity {
     pub(super) async fn email_sign_in(
         &self, browser: PreAuthentication, code: Secret, now: i64,
     ) -> Result<Decision<SignIn>> {
+        let local = self.providers.local_enabled();
         self.store.write(move |tx| {
             let Some(pre_id) = repository::pre_session(tx, browser.digest, now)? else {
                 return Ok(Err(Denied::Invalid));
@@ -116,7 +121,9 @@ impl Identity {
             )? else {
                 return Ok(Err(Denied::Invalid));
             };
-            let Some(account) = repository::account(tx, AccountBy::Id(challenge.account_id))?.filter(|a| a.verified) else {
+            let Some(account) = repository::account(tx, AccountBy::Id(challenge.account_id))?
+                .filter(|a| a.verified && local_allowed(local, a))
+            else {
                 return Ok(Err(Denied::Invalid));
             };
             let failures = LoginFailures::for_email(&normalize_email(account.email.expose()));
@@ -137,6 +144,8 @@ impl Identity {
         let email = Secret::new(valid_email(&input.email).ok_or_else(|| invalid("email"))?);
         let code_digest = secret_digest(&input.code);
         let target = match input.account {
+            // A new account with a password could not sign in: it must use a provider.
+            InvitationAccount::New { .. } if !self.providers.local_enabled() => return Ok(Err(Denied::Invalid)),
             InvitationAccount::New { password, pre, locale } => {
                 let hash = password::hash(password).await?;
                 InvitationTarget::New { hash, pre, locale }

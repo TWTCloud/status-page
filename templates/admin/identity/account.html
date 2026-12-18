@@ -21,8 +21,12 @@
       {% if enabled %}<span class="status up">{{ shell.page.text("identity.enabled") }}</span>
       {% else %}<span class="status paused">{{ shell.page.text("identity.disabled") }}</span>{% endif %}
     </div>
-    {% if enabled %}
+    {% if enabled || !sources.reauthenticate.is_empty() %}
     <a href="/app/account/reauthenticate">{{ shell.page.text("identity.reauthenticate") }}</a>
+    {% endif %}
+    {% if !sources.password %}
+    <p class="muted">{{ shell.page.text("identity.no_password") }}</p>
+    {% else if enabled %}
     <details class="inline-rule">
       <summary>{{ shell.page.text("identity.replace_totp") }}</summary>
       <form class="stack" method="post" action="/app/account/totp/start">
@@ -72,6 +76,49 @@
       {% call fields::button(shell.page, "identity.save_preferences") %}{% endcall %}
     </form>
   </section>
+  {% if sources.shown() %}
+  <section class="panel pad stack">
+    <h2>{{ shell.page.text("identity.identity_providers") }}</h2>
+    {% if sources.linked.is_empty() %}
+    <p class="muted">{{ shell.page.text("identity.no_linked") }}</p>
+    {% else %}
+    <ul class="stack">
+      {% for linked in sources.linked %}
+      <li class="cluster spread">
+        <span>{{ linked.label }}</span>
+        <form method="post" action="/app/account/identities/unlink">
+          {% call fields::csrf(shell.page) %}{% endcall %}
+          <input type="hidden" name="identity" value="{{ linked.id }}">
+          <button type="submit" class="btn">{{ shell.page.text("identity.unlink") }}</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if !sources.available.is_empty() || sources.proxy %}
+    <form class="stack" method="post">
+      {% call fields::csrf(shell.page) %}{% endcall %}
+      {% if sources.password %}
+      <p class="muted">{{ shell.page.text("identity.link_help") }}</p>
+      {% call fields::password(shell.page, "link-password", false) %}{% endcall %}
+      {% if enabled %}
+      {% call fields::existing_factor(shell.page, "link-totp", "link-recovery") %}{% endcall %}
+      {% endif %}
+      {% else %}
+      <p class="muted">{{ shell.page.text("identity.link_help_confirm") }}</p>
+      {% endif %}
+      <div class="cluster">
+        {% for provider in sources.available %}
+        <button type="submit" class="btn" formaction="/app/account/identities/oidc/{{ provider.name }}">{{ shell.page.text("identity.link_with") }} {{ provider.label }}</button>
+        {% endfor %}
+        {% if sources.proxy %}
+        <button type="submit" class="btn" formaction="/app/account/identities/proxy">{{ shell.page.text("identity.link_proxy") }}</button>
+        {% endif %}
+      </div>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
   {% if !account.verified %}
   <section class="panel pad stack">
     <h2>{{ shell.page.text("identity.verify_email") }}</h2>
@@ -116,6 +163,13 @@
 {% when AccountPanel::Reauthenticate with (_, return_to) %}
 <section class="panel pad stack content-narrow">
   <h2>{{ shell.page.text("identity.reauthenticate") }}</h2>
+  {% for provider in sources.reauthenticate %}
+  <form method="post" action="/app/account/reauthenticate/oidc/{{ provider.name }}">
+    {% call fields::csrf(shell.page) %}{% endcall %}
+    {% if let Some(path) = return_to %}<input type="hidden" name="return_to" value="{{ path }}">{% endif %}
+    <button type="submit" class="btn primary">{{ shell.page.text("identity.confirm_with") }} {{ provider.label }}</button>
+  </form>
+  {% endfor %}
   {% if enabled %}
   <form class="stack" method="post" action="/app/account/reauthenticate{% if let Some(path) = return_to %}?return_to={{ path }}{% endif %}">
     {% call fields::csrf(shell.page) %}{% endcall %}
@@ -123,7 +177,7 @@
     {% call fields::existing_factor(shell.page, "reauth-totp", "reauth-recovery") %}{% endcall %}
     {% call fields::button(shell.page, "identity.confirm_identity") %}{% endcall %}
   </form>
-  {% else %}
+  {% else if sources.reauthenticate.is_empty() %}
   <p>{{ shell.page.text("identity.reauth_requires_totp") }}</p>
   {% endif %}
   <a href="/app/account">{{ shell.page.text("identity.back_to_account") }}</a>
