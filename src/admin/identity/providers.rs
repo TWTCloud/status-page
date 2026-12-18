@@ -88,6 +88,11 @@ impl Default for Providers {
 impl Providers {
     /// Reads the client secret files and checks every setting; no network access.
     pub fn new(settings: &AuthSettings) -> Result<Self> {
+        if let Some(provider) = settings.oidc.providers.iter().find(|provider| is_proxy(&provider.name)) {
+            // Links and audit events give this name to proxy identities.
+            tracing::error!(event = "auth_settings", provider = %provider.name, error = "name kept for the proxy");
+            return Err(Error::Code("invalid authentication settings"));
+        }
         let needs_http = !settings.oidc.providers.is_empty() || settings.proxy.cloudflare_access.is_some();
         let client = needs_http.then(provider_client).transpose()?;
         Self::build(settings, client).map_err(|error| {
@@ -546,4 +551,24 @@ fn open_session(tx: &Transaction<'_>, account_id: i64, previous: Option<Digest>,
     let grant = SessionGrant::new(now, now)?;
     repository::new_session(tx, account_id, super::secret_digest(&grant.token), now)?;
     Ok(grant)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_provider_takes_a_name_kept_for_the_proxy() {
+        let settings = |name: &str| -> AuthSettings {
+            serde_json::from_value(serde_json::json!({"oidc": {"providers": [{
+                "name": name, "issuer": "https://sso.example.com", "client_id": "status-page",
+                "client_secret": "unit-test-secret",
+            }]}}))
+            .unwrap()
+        };
+        assert!(Providers::new(&settings("keycloak")).is_ok());
+        for name in [PROXY, CLOUDFLARE_ACCESS] {
+            assert!(Providers::new(&settings(name)).is_err(), "{name}");
+        }
+    }
 }
