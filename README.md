@@ -122,6 +122,120 @@ STARTTLS on port 587. Use `tls: "implicit"` for implicit TLS on port 465.
 Set `telegram_api` to the instance's Bot API base URL to enable Telegram
 delivery.
 
+### Sign-in through an identity provider
+
+People can also sign in through an OpenID Connect provider, GitHub, a trusted
+reverse proxy or Cloudflare Access. [one-auth](https://github.com/TWTCloud/one-auth)
+does the protocol work and gives its settings their names: put them in an
+`auth` block of the settings file, or in `AUTH_*` environment variables, but
+not both, which `check-settings` and the server refuse. Providers apply to the
+whole instance, in hosted mode too.
+
+Register `<public_url origin>/app/sign-in/oidc/<name>/callback` as the
+redirect URI, such as `https://status.example.com/app/sign-in/oidc/keycloak/callback`.
+Give each provider a confidential client with the authorization code flow and
+PKCE S256. A client secret is better kept in a file named by
+`client_secret_file` (`AUTH_OIDC_<NAME>_CLIENT_SECRET_FILE`). Requests to
+providers trust the public certificate authorities only: a provider behind a
+private CA cannot be reached yet.
+
+Who may sign in:
+
+- A provider identity opens a session only for the account it is linked to.
+  There is no automatic linking by email address, and an unknown person is
+  refused.
+- An invitation can be accepted through a provider: the provider must report
+  the invited address as verified. This creates the account, without a
+  password, and links it.
+- An existing account links a provider from its account page, within 10
+  minutes of signing in or after confirming its identity. A linked provider
+  can be unlinked there, unless it is the only way left to sign in.
+- Password sign-in stays on by default. With `local.enabled: false`
+  (`AUTH_LOCAL_ENABLED=false`), passwords and emailed codes keep working only
+  for platform administrators, such as the one `create-admin` makes, as a
+  break-glass account. `create-admin` itself never depends on these settings.
+
+Sensitive actions ask for a recent confirmation. A linked OpenID Connect
+provider can give it: the server asks it for a fresh sign-in (`prompt=login`,
+`max_age=60`) and accepts the answer only for the same person with a recent
+`auth_time`. A provider that cannot prove one, such as GitHub, a trusted proxy
+or Cloudflare Access, cannot confirm; a password with a second factor still
+can. Signing out closes the status page session only, not the provider's.
+Roles stay managed in organisations: provider groups are not read.
+
+Keycloak, in a settings file:
+
+```json
+"auth": {
+  "oidc": {
+    "providers": [{
+      "name": "keycloak",
+      "issuer": "https://sso.example.com/realms/main",
+      "client_id": "status-page",
+      "client_secret_file": "/run/secrets/keycloak-client-secret",
+      "label": "Keycloak"
+    }]
+  }
+}
+```
+
+The same with environment variables:
+
+```bash
+AUTH_OIDC_PROVIDERS=keycloak
+AUTH_OIDC_KEYCLOAK_ISSUER=https://sso.example.com/realms/main
+AUTH_OIDC_KEYCLOAK_CLIENT_ID=status-page
+AUTH_OIDC_KEYCLOAK_CLIENT_SECRET_FILE=/run/secrets/keycloak-client-secret
+AUTH_OIDC_KEYCLOAK_LABEL=Keycloak
+```
+
+Authentik, whose provider needs an RSA or EC signing key, and a mapping that
+sends `email_verified` only for addresses it really verified (since 2025.10,
+its default mapping sends `false`, which stops every invitation):
+
+```bash
+AUTH_OIDC_PROVIDERS=authentik
+AUTH_OIDC_AUTHENTIK_ISSUER=https://auth.example.com/application/o/status-page/
+AUTH_OIDC_AUTHENTIK_CLIENT_ID=status-page
+AUTH_OIDC_AUTHENTIK_CLIENT_SECRET_FILE=/run/secrets/authentik-client-secret
+AUTH_OIDC_AUTHENTIK_LABEL=Authentik
+```
+
+Authelia, with a client that requires PKCE S256 and uses
+`client_secret_basic`; Authelia reports every address as verified, so an
+invitation relies on the address entered when inviting:
+
+```bash
+AUTH_OIDC_PROVIDERS=authelia
+AUTH_OIDC_AUTHELIA_ISSUER=https://auth.example.com
+AUTH_OIDC_AUTHELIA_CLIENT_ID=status-page
+AUTH_OIDC_AUTHELIA_CLIENT_SECRET_FILE=/run/secrets/authelia-client-secret
+AUTH_OIDC_AUTHELIA_LABEL=Authelia
+```
+
+Cloudflare Access in front of the administration, which verifies the
+`Cf-Access-Jwt-Assertion` token of each request against the team's keys. Keep
+the origin reachable only through Cloudflare, with a tunnel for instance:
+
+```bash
+AUTH_PROXY_CLOUDFLARE_ACCESS_TEAM_DOMAIN=https://example.cloudflareaccess.com
+AUTH_PROXY_CLOUDFLARE_ACCESS_AUDIENCE=<Application Audience (AUD) Tag>
+# Only when every login method of the Access application proves the address:
+AUTH_PROXY_ASSUME_EMAIL_VERIFIED=true
+```
+
+Another reverse proxy that authenticates people sets their name in a header:
+list the proxy's addresses in `AUTH_PROXY_TRUSTED_NETWORKS` and name the header
+in `AUTH_PROXY_USER_HEADER` (and optionally `AUTH_PROXY_EMAIL_HEADER`). The
+header is read only from those addresses, and a duplicated header is refused.
+Behind a proxy, the sign-in page shows a "Continue with my proxy identity"
+button rather than signing in on its own, so that signing out stays effective.
+
+Only Keycloak is tested by CI, against a real server. one-auth's
+[provider guides](https://github.com/TWTCloud/one-auth/blob/main/docs/providers.md)
+cover these providers and others (Google, Microsoft Entra ID, GitLab, GitHub)
+in more detail; a first sign-in in a test environment confirms the settings.
+
 ## Status pages
 
 Pages, components and incidents are managed through the HTTP API. Create an
