@@ -2,7 +2,7 @@
 //! one-auth. The library verifies identities; links to accounts, sessions and the audit stay here.
 
 use super::repository::{self, Linking};
-use super::{password, Decision, Denied, Digest, Identity, InvitationClaim, SessionGrant};
+use super::{local_allowed, password, Decision, Denied, Digest, Identity, InvitationClaim, SessionGrant};
 use crate::crypto::Secret;
 use crate::error::{Error, Result};
 use crate::http::admin::{append_identity_audit, AuditAction, Locale};
@@ -361,7 +361,8 @@ pub(super) enum Linked {
 
 pub(super) enum Unlinked {
     Done,
-    /// The account has no password and no other identity: it could no longer sign in.
+    /// The account has no other identity, and no password it may sign in with: it could no
+    /// longer sign in.
     LastWay,
 }
 
@@ -514,6 +515,7 @@ impl Identity {
     }
 
     pub(super) async fn unlink_external(&self, session: Digest, identity_id: i64, now: i64) -> Result<Decision<Unlinked>> {
+        let local_enabled = self.providers.local_enabled();
         self.store
             .write(move |tx| {
                 let Some(current) = repository::active_session(tx, session, now)? else {
@@ -524,7 +526,8 @@ impl Identity {
                     .iter()
                     .filter(|linked| linked.id != identity_id)
                     .count();
-                if others == 0 && !password::usable(&account.password) {
+                let signs_in_with_password = password::usable(&account.password) && local_allowed(local_enabled, account);
+                if others == 0 && !signs_in_with_password {
                     return Ok(Ok(Unlinked::LastWay));
                 }
                 if let Some(provider) = repository::unlink_identity(tx, account.id, identity_id)? {

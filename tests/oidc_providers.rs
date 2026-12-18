@@ -409,6 +409,63 @@ async fn password_sign_in_closes_to_all_but_administrators() {
 }
 
 #[tokio::test]
+async fn a_member_keeps_its_last_provider_while_passwords_are_closed() {
+    let (f, _provider) = fixture(false).await;
+    f.store
+        .write(|tx| {
+            let hash: String = tx.query_row("SELECT password_hash FROM account WHERE email = ?1", [ADMIN], |row| {
+                row.get(0)
+            })?;
+            tx.execute(
+                "INSERT INTO account (email, password_hash, created_at, email_verified_at)
+                 VALUES ('bob@example.com', ?1, 0, 0)",
+                [hash],
+            )?;
+            tx.execute(
+                "INSERT INTO account_identity (account_id, provider, issuer, subject, created_at)
+                 VALUES (?1, 'proxy', 'proxy', 'bob', 0)",
+                [tx.last_insert_rowid()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut bob = Browser::default();
+    f.pre_session(&mut bob).await;
+    let sign_in = request("POST", "/app/sign-in/proxy", PROXY_PEER).header("remote-user", "bob");
+    let response = f.form_from(&mut bob, sign_in, PRE_SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let id: i64 = f
+        .store
+        .read(|db| {
+            Ok(
+                db.query_row("SELECT id FROM account_identity WHERE subject = 'bob'", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    let response = f
+        .form(
+            &mut bob,
+            "/app/account/identities/unlink",
+            SESSION_COOKIE,
+            &[("identity", &id.to_string())],
+        )
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CONFLICT,
+        "a password closed to the account is no way to sign in"
+    );
+    assert_eq!(
+        f.identities().await,
+        [("bob@example.com".into(), "proxy".into(), "bob".into())]
+    );
+}
+
+#[tokio::test]
 async fn proxy_identity_needs_a_trusted_peer_and_a_single_header() {
     let (f, _provider) = fixture(true).await;
     let mut browser = f.password_session().await;
