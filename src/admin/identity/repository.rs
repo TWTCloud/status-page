@@ -374,3 +374,83 @@ pub(super) fn accept_recovery_code(tx: &Transaction<'_>, account_id: i64, digest
         params![account_id, digest, now],
     )? == 1)
 }
+
+/// A link to an active account.
+pub(super) struct LinkedAccount {
+    pub id: i64,
+    pub account_id: i64,
+}
+
+/// The active account linked to (`issuer`, `subject`).
+pub(super) fn identity_account(db: &Connection, issuer: &str, subject: &str) -> Result<Option<LinkedAccount>> {
+    Ok(db.query_row(
+        "SELECT i.id, i.account_id FROM account_identity i JOIN account a ON a.id = i.account_id
+         WHERE i.issuer = ?1 AND i.subject = ?2 AND a.disabled_at IS NULL",
+        params![issuer, subject],
+        |row| Ok(LinkedAccount { id: row.get(0)?, account_id: row.get(1)? }),
+    ).optional()?)
+}
+
+pub(super) struct LinkedIdentity {
+    pub id: i64,
+    pub provider: String,
+    pub created_at: i64,
+}
+
+pub(super) fn identities(db: &Connection, account_id: i64) -> Result<Vec<LinkedIdentity>> {
+    let mut query = db.prepare(
+        "SELECT id, provider, created_at FROM account_identity WHERE account_id = ?1 ORDER BY provider, id",
+    )?;
+    let rows = query.query_map([account_id], |row| {
+        Ok(LinkedIdentity { id: row.get(0)?, provider: row.get(1)?, created_at: row.get(2)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The subject the account is known by at `provider`.
+pub(super) fn identity_subject(db: &Connection, account_id: i64, provider: &str) -> Result<Option<String>> {
+    Ok(db.query_row(
+        "SELECT subject FROM account_identity WHERE account_id = ?1 AND provider = ?2 ORDER BY id LIMIT 1",
+        params![account_id, provider],
+        |row| row.get(0),
+    ).optional()?)
+}
+
+pub(super) enum Linking {
+    Linked(i64),
+    Already,
+    /// The identity belongs to another account, or this account has one at the same issuer.
+    Taken,
+}
+
+pub(super) fn link_identity(
+    tx: &Transaction<'_>,
+    account_id: i64,
+    provider: &str,
+    identity: &one_auth::Identity,
+    now: i64,
+) -> Result<Linking> {
+    let written = tx.execute(
+        "INSERT INTO account_identity (account_id, provider, issuer, subject, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+        params![account_id, provider, identity.issuer, identity.subject, now],
+    )?;
+    if written == 1 {
+        return Ok(Linking::Linked(tx.last_insert_rowid()));
+    }
+    let owner = tx.query_row(
+        "SELECT account_id FROM account_identity WHERE issuer = ?1 AND subject = ?2",
+        params![identity.issuer, identity.subject],
+        |row| row.get::<_, i64>(0),
+    ).optional()?;
+    Ok(if owner == Some(account_id) { Linking::Already } else { Linking::Taken })
+}
+
+/// Removes a link of the account, and gives the provider it was linked through.
+pub(super) fn unlink_identity(tx: &Transaction<'_>, account_id: i64, identity_id: i64) -> Result<Option<String>> {
+    Ok(tx.query_row(
+        "DELETE FROM account_identity WHERE id = ?1 AND account_id = ?2 RETURNING provider",
+        params![identity_id, account_id],
+        |row| row.get(0),
+    ).optional()?)
+}

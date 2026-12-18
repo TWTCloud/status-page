@@ -4,6 +4,7 @@ use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
 use crate::monitor::valid_web_url;
 use crate::public_snapshot::S3SnapshotStorage;
 use ipnet::IpNet;
+use one_auth::AuthSettings;
 use rusty_s3::{Bucket, UrlStyle};
 use serde::Deserialize;
 use std::net::SocketAddr;
@@ -39,6 +40,10 @@ pub struct Settings {
     pub smtp: Option<SmtpSettings>,
     #[serde(default)]
     pub telegram_api: Option<Url>,
+    /// Sign-in through identity providers and trusted proxies, under one-auth's names. Without
+    /// this block, the `AUTH_*` environment variables give the same settings.
+    #[serde(default)]
+    pub auth: Option<AuthSettings>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -52,6 +57,31 @@ pub enum Mode {
 impl Settings {
     pub fn smtp_transport(&self) -> Result<Option<SmtpTransport>> {
         self.smtp.as_ref().map(SmtpSettings::validate).transpose()
+    }
+
+    /// The `auth` block of the settings file, or else the `AUTH_*` environment variables. Both at
+    /// once are refused: one of them would be silently ignored.
+    pub fn auth_settings(&self) -> Result<AuthSettings> {
+        self.auth_settings_with(|name| std::env::var(name).ok(), std::env::vars().map(|(name, _)| name))
+    }
+
+    fn auth_settings_with(
+        &self,
+        var: impl Fn(&str) -> Option<String>,
+        names: impl IntoIterator<Item = String>,
+    ) -> Result<AuthSettings> {
+        let from_environment = names.into_iter().any(|name| name.starts_with("AUTH_"));
+        match &self.auth {
+            Some(_) if from_environment => Err(Error::Code(
+                "authentication settings are both in the settings file and in AUTH_* variables",
+            )),
+            Some(settings) => Ok(settings.clone()),
+            None => AuthSettings::from_vars(var).map_err(|error| {
+                // one-auth names the variable at fault and never prints a secret.
+                tracing::error!(event = "auth_settings", error = %error);
+                Error::Code("invalid AUTH_* settings")
+            }),
+        }
     }
 }
 

@@ -4,10 +4,12 @@
 mod challenges;
 mod factors;
 mod password;
+mod providers;
 mod rate;
 mod repository;
 mod web;
 
+pub use providers::Providers;
 pub use web::{openapi, routes};
 
 use super::contract::{AdapterFuture, IdentityLookup, SessionIdentity};
@@ -42,6 +44,7 @@ pub struct Identity {
     key: Key,
     trusted_proxies: Vec<IpNet>,
     invitations: Option<Arc<dyn InvitationAcceptance>>,
+    providers: Providers,
 }
 
 /// One acceptance, with the verified address and a digest of the submitted
@@ -62,7 +65,7 @@ pub trait InvitationAcceptance: Send + Sync {
 
 impl Identity {
     pub fn new(store: Store, key: Key, trusted_proxies: Vec<IpNet>) -> Self {
-        Self { store, key, trusted_proxies, invitations: None }
+        Self { store, key, trusted_proxies, invitations: None, providers: Providers::default() }
     }
 
     pub fn with_invitations(mut self, invitations: Arc<dyn InvitationAcceptance>) -> Self {
@@ -129,6 +132,7 @@ impl Identity {
             return Ok(Err(denied));
         }
         let accepted = password::verify(password, stored.as_ref().map(|account| account.password.clone())).await?;
+        let local = self.providers.local_enabled();
         self.store.write(move |tx| {
             let Some(pre_id) = repository::pre_session(tx, browser.digest, now)? else {
                 return Ok(Err(Denied::Invalid));
@@ -137,7 +141,7 @@ impl Identity {
                 return Ok(Err(denied));
             }
             let account = repository::account(tx, AccountBy::Email(&email))?.filter(|account| {
-                accepted && stored.as_ref().is_some_and(|prior| same_password(account, prior))
+                accepted && stored.as_ref().is_some_and(|prior| same_password(account, prior)) && local_allowed(local, account)
             });
             match account {
                 Some(account) => complete_primary(tx, browser, pre_id, account, now).map(Ok),
@@ -271,6 +275,12 @@ fn complete_sign_in(tx: &Transaction<'_>, pre_id: i64, account: &Account, now: i
     repository::delete_pre_session(tx, pre_id)?;
     LoginFailures::for_email(&normalize_email(account.email.expose())).clear(tx)?;
     Ok(grant)
+}
+
+/// With `auth.local.enabled` off, passwords and emailed codes stay open to the break-glass
+/// accounts only: platform administrators, such as the one `create-admin` makes.
+fn local_allowed(local_enabled: bool, account: &Account) -> bool {
+    local_enabled || account.platform_admin
 }
 
 fn record_failure<T>(tx: &Transaction<'_>, failures: &LoginFailures, now: i64) -> Result<Decision<T>> {

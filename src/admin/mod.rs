@@ -603,7 +603,7 @@ impl Default for PageSize {
 }
 
 pub use mutations::{
-    append_audit, list_audit, prune_audit, write_once, AuditAction, AuditEntry, AuditFilter, AuditPage, AuditResource,
+    append_audit, append_identity_audit, list_audit, prune_audit, write_once, AuditAction, AuditEntry, AuditFilter, AuditPage, AuditResource,
     IdempotencyRequest, MutationOutcome, MutationResponse,
 };
 
@@ -634,6 +634,7 @@ mod mutations {
         Component,
         Incident,
         Collector,
+        Identity,
     }
 
     impl AuditResource {
@@ -652,6 +653,7 @@ mod mutations {
                 Self::Component => "component",
                 Self::Incident => "incident",
                 Self::Collector => "collector",
+                Self::Identity => "identity",
             }
         }
     }
@@ -668,6 +670,9 @@ mod mutations {
         Started,
         Ended,
         Tested,
+        Linked,
+        Unlinked,
+        SignedIn,
     }
 
     impl AuditAction {
@@ -683,6 +688,9 @@ mod mutations {
                 Self::Started => "started",
                 Self::Ended => "ended",
                 Self::Tested => "tested",
+                Self::Linked => "linked",
+                Self::Unlinked => "unlinked",
+                Self::SignedIn => "signed_in",
             }
         }
     }
@@ -714,6 +722,31 @@ mod mutations {
         Ok(())
     }
 
+    /// Records an identity event in the audit of every organisation the account belongs to: a
+    /// sign-in or a link concerns them all, and none of them alone.
+    pub fn append_identity_audit(
+        tx: &Transaction<'_>,
+        account_id: i64,
+        identity_id: i64,
+        action: AuditAction,
+        provider: &str,
+        occurred_at: i64,
+    ) -> Result<()> {
+        tx.execute(
+            "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at, provider)
+             SELECT org_id, 'account', ?1, ?2, ?3, ?4, ?5, ?6 FROM membership WHERE account_id = ?1",
+            params![
+                account_id,
+                AuditResource::Identity.code(),
+                identity_id,
+                action.code(),
+                occurred_at,
+                provider
+            ],
+        )?;
+        Ok(())
+    }
+
     #[derive(Debug, Clone, Copy, Default)]
     pub struct AuditFilter {
         pub resource: Option<AuditResource>,
@@ -740,6 +773,9 @@ mod mutations {
         pub resource_id: Option<i64>,
         pub action: String,
         pub occurred_at: i64,
+        /// The identity provider of an identity event.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub provider: Option<String>,
     }
 
     pub struct AuditPage {
@@ -759,7 +795,7 @@ mod mutations {
                 let resource = filter.resource.map(AuditResource::code);
                 let action = filter.action.map(AuditAction::code);
                 let mut query = conn.prepare(
-                    "SELECT id, actor_kind, actor_id, resource, resource_id, action, occurred_at
+                    "SELECT id, actor_kind, actor_id, resource, resource_id, action, occurred_at, provider
                  FROM audit_event WHERE org_id = ?1 AND (?2 IS NULL OR id < ?2)
                    AND (?3 IS NULL OR resource = ?3) AND (?4 IS NULL OR action = ?4)
                  ORDER BY id DESC LIMIT ?5",
@@ -775,6 +811,7 @@ mod mutations {
                             resource_id: row.get(4)?,
                             action: row.get(5)?,
                             occurred_at: row.get(6)?,
+                            provider: row.get(7)?,
                         })
                     },
                 )?;
