@@ -30,7 +30,16 @@
 
   {% if let Some((key, field, status)) = problem %}
   {% if component_editor.confirm %}
-  <p class="panel pad callout" id="layout-problem" tabindex="-1" data-layout-focus>{{ shell.page.text(key) }}</p>
+  <div class="panel pad callout stack" id="layout-problem" tabindex="-1" data-layout-focus>
+    <p>{{ shell.page.text(key) }}</p>
+    <div class="cluster">
+      <button type="submit" class="btn primary" form="component-form" name="confirm_publication" value="1">
+        {% if *key == "page_layout.confirm.publish" %}{{ shell.page.text("page_layout.confirm_publish_button") }}
+        {% else %}{{ shell.page.text("page_layout.confirm_hide_button") }}{% endif %}
+      </button>
+      <a href="{{ base }}">{{ shell.page.text("page_layout.cancel") }}</a>
+    </div>
+  </div>
   {% else %}
   <div class="panel pad layout-error" id="layout-problem" tabindex="-1" autofocus role="alert" data-layout-focus>
     {% if field.is_empty() %}{{ shell.page.text(key) }}

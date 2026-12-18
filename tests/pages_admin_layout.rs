@@ -376,7 +376,13 @@ async fn scoped_source_crud_publication_confirmation_and_reader() {
     fields.push(("published", "1"));
     let confirm = f.post(3, &base, &fields).await;
     assert_eq!(confirm.status(), StatusCode::OK);
-    assert!(body(confirm).await.contains("Confirmer la publication"));
+    let html = body(confirm).await;
+    // The question and its answer sit together at the top, where the page lands.
+    let (_, question) = html.split_once("id=\"layout-problem\"").unwrap();
+    let (question, _) = question.split_once("</div>\n  </div>").unwrap();
+    assert!(question.contains("form=\"component-form\" name=\"confirm_publication\" value=\"1\""));
+    assert!(question.contains("Confirmer la publication"));
+    assert!(html.contains("<form class=\"stack\" id=\"component-form\""));
     assert_eq!(f.digest().await, before);
     fields.push(("confirm_publication", "1"));
     assert!(location(&f.post(3, &base, &fields).await).contains("component_saved"));
