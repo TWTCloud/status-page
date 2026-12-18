@@ -394,16 +394,13 @@ pub(super) fn identity_account(db: &Connection, issuer: &str, subject: &str) -> 
 pub(super) struct LinkedIdentity {
     pub id: i64,
     pub provider: String,
-    pub created_at: i64,
 }
 
 pub(super) fn identities(db: &Connection, account_id: i64) -> Result<Vec<LinkedIdentity>> {
     let mut query = db.prepare(
-        "SELECT id, provider, created_at FROM account_identity WHERE account_id = ?1 ORDER BY provider, id",
+        "SELECT id, provider FROM account_identity WHERE account_id = ?1 ORDER BY provider, id",
     )?;
-    let rows = query.query_map([account_id], |row| {
-        Ok(LinkedIdentity { id: row.get(0)?, provider: row.get(1)?, created_at: row.get(2)? })
-    })?;
+    let rows = query.query_map([account_id], |row| Ok(LinkedIdentity { id: row.get(0)?, provider: row.get(1)? }))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

@@ -603,8 +603,8 @@ impl Default for PageSize {
 }
 
 pub use mutations::{
-    append_audit, append_identity_audit, list_audit, prune_audit, write_once, AuditAction, AuditEntry, AuditFilter, AuditPage, AuditResource,
-    IdempotencyRequest, MutationOutcome, MutationResponse,
+    append_audit, append_identity_audit, list_audit, prune_audit, write_once, AuditAction, AuditEntry, AuditFilter,
+    AuditPage, AuditResource, IdempotencyRequest, MutationOutcome, MutationResponse,
 };
 
 mod mutations {

@@ -175,26 +175,26 @@ impl Providers {
     }
 
     /// Finishes the round trip this browser started. The pending login is found through the
-    /// browser's cookie, never through `state`, and used once whatever the outcome.
+    /// browser's cookie, never through `state`, and used once whatever the outcome. A failure
+    /// still gives the purpose when there was a pending login, to answer where it started.
     pub(super) async fn finish(
         &self,
         provider: &str,
         cookie: Option<&Secret>,
         query: &str,
-    ) -> std::result::Result<(Login, Purpose), RoundTrip> {
+    ) -> std::result::Result<(Login, Purpose), (RoundTrip, Option<Purpose>)> {
         let Some(client) = &self.client else {
-            return Err(RoundTrip::Unknown);
+            return Err((RoundTrip::Unknown, None));
         };
-        let pending = cookie
-            .and_then(|cookie| self.take(&super::secret_digest(cookie)))
-            .ok_or(RoundTrip::Expired)?;
+        let Some(pending) = cookie.and_then(|cookie| self.take(&super::secret_digest(cookie))) else {
+            tracing::warn!(event = "external_sign_in", provider, step = "finish", error = "no pending login");
+            return Err((RoundTrip::Expired, None));
+        };
         let http = |request| fetch(client.clone(), request);
-        let login = self
-            .oidc
-            .finish(&http, provider, pending.login, query)
-            .await
-            .map_err(|error| refused(provider, "finish", &error))?;
-        Ok((login, pending.purpose))
+        match self.oidc.finish(&http, provider, pending.login, query).await {
+            Ok(login) => Ok((login, pending.purpose)),
+            Err(error) => Err((refused(provider, "finish", &error), Some(pending.purpose))),
+        }
     }
 
     /// The identity a trusted proxy asserts for this request. `peer` is the TCP peer address.
@@ -233,6 +233,20 @@ impl Providers {
             .remove(key)
             .filter(|entry| entry.created.elapsed() < PENDING_LIFETIME)
     }
+}
+
+/// The text that names a linked provider: its configured label, or a fixed name for the proxy.
+pub(super) fn label<'a>(providers: &'a Providers, name: &'a str) -> &'a str {
+    match name {
+        PROXY => "Proxy",
+        CLOUDFLARE_ACCESS => "Cloudflare Access",
+        _ => providers.entry(name).map_or(name, |provider| provider.label.as_str()),
+    }
+}
+
+/// Whether a linked provider name is one the proxy gives.
+pub(super) fn is_proxy(name: &str) -> bool {
+    matches!(name, PROXY | CLOUDFLARE_ACCESS)
 }
 
 /// The name a link and the audit give to an identity from the proxy.
@@ -450,8 +464,7 @@ impl Identity {
                 let Some(current) = repository::active_session(tx, session, now)? else {
                     return Ok(Err(Denied::Invalid));
                 };
-                let reauthenticated = current.reauthenticated_at.is_some_and(|at| (now - 300..=now).contains(&at));
-                if current.authenticated_at < now - LINK_WINDOW && !reauthenticated {
+                if !fresh(&current, now) {
                     return Ok(Ok(Linked::NotFresh));
                 }
                 let account_id = current.account.id;
@@ -463,6 +476,17 @@ impl Identity {
                     Linking::Already => Linked::Already,
                     Linking::Taken => Linked::Taken,
                 }))
+            })
+            .await
+    }
+
+    /// Whether the session may link a provider now: shortly after signing in, or after a recent
+    /// reauthentication.
+    pub(super) async fn can_link(&self, session: Digest, now: i64) -> Result<bool> {
+        self.store
+            .read(move |db| {
+                let current = repository::active_session(db, session, now)?;
+                Ok(current.is_some_and(|current| fresh(&current, now)))
             })
             .await
     }
@@ -527,6 +551,11 @@ impl Identity {
             })
             .await
     }
+}
+
+fn fresh(session: &repository::ActiveSession, now: i64) -> bool {
+    let reauthenticated = session.reauthenticated_at.is_some_and(|at| (now - 300..=now).contains(&at));
+    session.authenticated_at >= now - LINK_WINDOW || reauthenticated
 }
 
 fn open_session(tx: &Transaction<'_>, account_id: i64, previous: Option<Digest>, now: i64) -> Result<SessionGrant> {

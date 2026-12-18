@@ -1,3 +1,6 @@
+use super::super::providers::{is_proxy, label, Provider, Providers};
+use super::super::repository::LinkedIdentity;
+use super::super::{password, Digest, Identity};
 use super::{Account, Reply, ACCOUNT, SIGN_IN, SIGN_OUT};
 use crate::crypto::Secret;
 use crate::http::admin::status_admin::StatusNavigation;
@@ -15,6 +18,10 @@ pub(super) enum AuthPage {
     Invite,
     InviteExisting,
     ResetDone,
+    /// Moves on to an identity provider after a form.
+    Continue,
+    /// A sign-in through a provider or the proxy that did not open a session.
+    Refused,
 }
 
 impl AuthPage {
@@ -30,6 +37,8 @@ impl AuthPage {
             Self::EmailSignIn => "identity.email_sign_in",
             Self::Invite | Self::InviteExisting => "identity.invitation",
             Self::ResetDone => "identity.password_reset",
+            Self::Continue => "identity.continue_title",
+            Self::Refused => "identity.sign_in",
         }
     }
 
@@ -41,6 +50,8 @@ impl AuthPage {
             Self::EmailSignIn => "identity.email_sign_in_description",
             Self::Invite | Self::InviteExisting => "identity.invite_description",
             Self::ResetDone => "identity.password_reset_description",
+            Self::Continue => "identity.continue_description",
+            Self::Refused => "identity.refused_description",
         }
     }
 }
@@ -51,6 +62,20 @@ pub(super) enum Notice {
     Failure,
     CodeRequested,
     PreferencesSaved,
+    ProviderUnknown,
+    ExternalExpired,
+    ExternalUnreachable,
+    ExternalDenied,
+    ExternalInvalid,
+    ExternalUnknown,
+    ExternalInvitation,
+    ExternalExisting,
+    ProxyMissing,
+    NotReauthenticated,
+    LinkAlready,
+    LinkTaken,
+    LinkNotFresh,
+    UnlinkLast,
 }
 
 impl Notice {
@@ -60,12 +85,32 @@ impl Notice {
             Self::Failure => Some("identity.invalid_credentials"),
             Self::CodeRequested => Some("identity.code_requested"),
             Self::PreferencesSaved => Some("identity.preferences_saved"),
+            Self::ProviderUnknown => Some("identity.provider_unknown"),
+            Self::ExternalExpired => Some("identity.external_expired"),
+            Self::ExternalUnreachable => Some("identity.external_unreachable"),
+            Self::ExternalDenied => Some("identity.external_denied"),
+            Self::ExternalInvalid => Some("identity.external_invalid"),
+            Self::ExternalUnknown => Some("identity.external_unknown"),
+            Self::ExternalInvitation => Some("identity.external_invitation"),
+            Self::ExternalExisting => Some("identity.external_existing"),
+            Self::ProxyMissing => Some("identity.proxy_missing"),
+            Self::NotReauthenticated => Some("identity.not_reauthenticated"),
+            Self::LinkAlready => Some("identity.link_already"),
+            Self::LinkTaken => Some("identity.link_taken"),
+            Self::LinkNotFresh => Some("identity.link_not_fresh"),
+            Self::UnlinkLast => Some("identity.unlink_last"),
         }
     }
 
     fn error(self) -> bool {
-        matches!(self, Self::Failure)
+        !matches!(self, Self::None | Self::CodeRequested | Self::PreferencesSaved | Self::LinkAlready)
     }
+}
+
+/// Where the continue page sends the browser.
+pub(super) struct Destination<'a> {
+    pub label: &'a str,
+    pub url: &'a str,
 }
 
 #[derive(Template)]
@@ -75,14 +120,36 @@ struct AuthView<'a> {
     detail: &'a str,
     page: AuthPage,
     notice: Notice,
+    providers: &'a [Provider],
+    proxy: bool,
+    local: bool,
+    destination: Option<Destination<'a>>,
 }
 
-pub(super) fn auth(page: AuthPage, locale: Locale, csrf: Option<&Secret>, notice: Notice, status: StatusCode) -> Reply {
+pub(super) fn auth(
+    providers: &Providers, page: AuthPage, locale: Locale, csrf: Option<&Secret>, notice: Notice, status: StatusCode,
+) -> Reply {
+    auth_view(providers, page, locale, csrf, notice, status, None)
+}
+
+pub(super) fn auth_continue(providers: &Providers, locale: Locale, destination: Destination<'_>) -> Reply {
+    auth_view(providers, AuthPage::Continue, locale, None, Notice::None, StatusCode::OK, Some(destination))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn auth_view(
+    providers: &Providers, page: AuthPage, locale: Locale, csrf: Option<&Secret>, notice: Notice, status: StatusCode,
+    destination: Option<Destination<'_>>,
+) -> Reply {
     render(status, &AuthView {
         shell: Shell { locale, title: locale.text(page.title()), home_href: SIGN_IN.web, csrf_token: csrf.map(Secret::expose) },
         detail: locale.text(page.detail()),
         page,
         notice,
+        providers: providers.entries(),
+        proxy: providers.proxy_enabled(),
+        local: providers.local_enabled(),
+        destination,
     })
 }
 
@@ -110,16 +177,84 @@ struct AccountView<'a> {
     enabled: bool,
     panel: AccountPanel<'a>,
     zones: &'static [ZoneName],
+    sources: Sources<'a>,
 }
 
-pub(super) async fn account_navigation(
+/// The identity providers on the account page.
+struct Sources<'a> {
+    linked: Vec<LinkedSource<'a>>,
+    /// The providers the account may still link.
+    available: Vec<&'a Provider>,
+    /// Whether the account may link the identity the proxy asserts.
+    proxy: bool,
+    /// The linked providers that can confirm a recent sign-in.
+    reauthenticate: Vec<&'a Provider>,
+    /// Whether the account has a password, needed to set up or change two-factor authentication.
+    password: bool,
+}
+
+impl<'a> Sources<'a> {
+    fn new(providers: &'a Providers, linked: &'a [LinkedIdentity], password: bool) -> Self {
+        let is_linked = |name: &str| linked.iter().any(|identity| identity.provider == name);
+        Self {
+            linked: linked
+                .iter()
+                .map(|identity| LinkedSource { id: identity.id, label: label(providers, &identity.provider) })
+                .collect(),
+            available: providers.entries().iter().filter(|provider| !is_linked(&provider.name)).collect(),
+            proxy: providers.proxy_enabled() && !linked.iter().any(|identity| is_proxy(&identity.provider)),
+            reauthenticate: providers
+                .entries()
+                .iter()
+                .filter(|provider| provider.reauthenticates && is_linked(&provider.name))
+                .collect(),
+            password,
+        }
+    }
+
+    fn shown(&self) -> bool {
+        !self.linked.is_empty() || !self.available.is_empty() || self.proxy
+    }
+}
+
+struct LinkedSource<'a> {
+    id: i64,
+    label: &'a str,
+}
+
+/// What the account page shows besides its panel.
+pub(super) struct AccountScreen {
+    account: Account,
+    navigation: StatusNavigation,
+    linked: Vec<LinkedIdentity>,
+}
+
+impl AccountScreen {
+    pub(super) async fn load(
+        identity: &Identity, state: &AdminState, account: Account, digest: Digest,
+    ) -> Result<Self, ApiProblem> {
+        let navigation = account_navigation(state, &account, digest).await?;
+        let linked = identity.linked_identities(account.id).await?;
+        Ok(Self { account, navigation, linked })
+    }
+
+    pub(super) fn render(
+        &self, providers: &Providers, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode,
+    ) -> Reply {
+        let sources = Sources::new(providers, &self.linked, password::usable(&self.account.password));
+        account(&self.account, csrf, panel, status, &self.navigation, sources)
+    }
+}
+
+async fn account_navigation(
     state: &AdminState, account: &Account, digest: [u8; 32],
 ) -> Result<StatusNavigation, ApiProblem> {
     Ok(super::super::super::access::account_status_navigation(state, account.id, digest, account.locale).await?)
 }
 
-pub(super) fn account(
+fn account(
     account: &Account, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode, status_navigation: &StatusNavigation,
+    sources: Sources<'_>,
 ) -> Reply {
     let locale = account.locale;
     let title = locale.text("identity.account");
@@ -139,6 +274,7 @@ pub(super) fn account(
         enabled: account.seed.is_some(),
         panel,
         zones: time_zone_names(),
+        sources,
     })
 }
 

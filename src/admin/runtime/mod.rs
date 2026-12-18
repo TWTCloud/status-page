@@ -4,7 +4,7 @@ mod monitors;
 
 use super::access::{self, Access};
 use super::channels::OutboxDelivery;
-use super::identity::{Identity, InvitationAcceptance, InvitationClaim};
+use super::identity::{Identity, InvitationAcceptance, InvitationClaim, Providers};
 use super::mail::{AccountMailQueue, MailWorker, SmtpTransport};
 use super::maintenance::Resolver;
 use super::AdminState;
@@ -100,7 +100,9 @@ impl Runtime {
                 .with_server_placement_source(placements.clone()),
         );
         let access = Arc::new(Access::new(store.clone()));
-        let identity = Arc::new(instance_identity(store.clone(), key.clone(), settings));
+        let identity = Arc::new(
+            instance_identity(store.clone(), key.clone(), settings).with_providers(identity_providers(settings)?),
+        );
         let monitors = Arc::new(Monitors::new(
             store.clone(),
             key.clone(),
@@ -402,8 +404,14 @@ impl ServerPlacementSource for Placements {
     }
 }
 
+/// Password sign-in and invitations only: `create-admin` keeps working whatever the `auth` settings.
 pub fn instance_identity(store: Store, key: Key, settings: &Settings) -> Identity {
     Identity::new(store, key, settings.trusted_proxies.clone()).with_invitations(Arc::new(Invitations))
+}
+
+/// The identity providers and trusted proxy of the settings, checked without network access.
+pub fn identity_providers(settings: &Settings) -> Result<Providers> {
+    Providers::new(&settings.auth_settings()?)
 }
 
 struct Invitations;

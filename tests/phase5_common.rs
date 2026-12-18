@@ -286,7 +286,7 @@ async fn migrates_all_v1_1_0_monitor_kinds() {
     assert_eq!(before, after);
     store
         .read(|db| {
-            assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?, 11);
+            assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?, 12);
             assert_eq!(
                 db.query_row("SELECT count(*) FROM monitor_tag", [], |r| r.get::<_, i64>(0))?,
                 1

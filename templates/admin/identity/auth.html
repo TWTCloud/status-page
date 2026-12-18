@@ -10,6 +10,20 @@
   {% if shell.csrf_token.is_some() %}
   {% match page %}
   {% when AuthPage::SignIn %}
+    {% if !providers.is_empty() || proxy %}
+    <div class="stack">
+      {% for provider in providers %}
+      <a class="btn primary" href="/app/sign-in/oidc/{{ provider.name }}">{{ shell.text("identity.sign_in_with") }} {{ provider.label }}</a>
+      {% endfor %}
+      {% if proxy %}
+      <form method="post" action="/app/sign-in/proxy">
+        {% call fields::csrf(shell) %}{% endcall %}
+        {% call fields::button(shell, "identity.sign_in_proxy") %}{% endcall %}
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if !local %}<details class="inline-rule"><summary>{{ shell.text("identity.administrator_sign_in") }}</summary>{% endif %}
     <form class="stack" method="post" action="/app/sign-in">
       {% call fields::csrf(shell) %}{% endcall %}
       <div class="field">
@@ -24,6 +38,7 @@
       <a href="/app/invitations/accept">{{ shell.text("identity.invitation") }}</a>
       <a href="/app/email-sign-in">{{ shell.text("identity.email_sign_in") }}</a>
     </div>
+    {% if !local %}</details>{% endif %}
   {% when AuthPage::SecondFactor %}
     <form class="stack" method="post" action="/app/sign-in/second-factor">
       {% call fields::csrf(shell) %}{% endcall %}
@@ -64,13 +79,28 @@
       {% call fields::csrf(shell) %}{% endcall %}
       {% call fields::email(shell, "invite-email", "identity.invited_email") %}{% endcall %}
       {% call fields::code(shell, "invitation-code", "identity.invitation_code") %}{% endcall %}
-      {% if !existing %}
+      {% if !existing && local %}
         {% call fields::password(shell, "invite-password", true) %}{% endcall %}
+      {% endif %}
+      {% if !existing %}
         <p class="muted">{{ shell.text("identity.invite_existing_help") }}</p>
       {% endif %}
-      {% call fields::button(shell, "identity.invitation") %}{% endcall %}
+      {% if existing || local %}
+        {% call fields::button(shell, "identity.invitation") %}{% endcall %}
+      {% endif %}
+      {% if !existing %}
+        {% for provider in providers %}
+        <button type="submit" class="btn" formaction="/app/invitations/accept/oidc/{{ provider.name }}" formnovalidate>{{ shell.text("identity.invite_with") }} {{ provider.label }}</button>
+        {% endfor %}
+        {% if proxy %}
+        <button type="submit" class="btn" formaction="/app/invitations/accept/proxy" formnovalidate>{{ shell.text("identity.invite_with_proxy") }}</button>
+        {% endif %}
+      {% endif %}
     </form>
-  {% when AuthPage::ResetDone %}{% endmatch %}
+  {% when AuthPage::ResetDone or AuthPage::Continue or AuthPage::Refused %}{% endmatch %}
+  {% endif %}
+  {% if let Some(destination) = destination %}
+    <a class="btn primary" href="{{ destination.url }}">{{ shell.text("identity.continue_to") }} {{ destination.label }}</a>
   {% endif %}
   {% if !page.is_sign_in() %}
     <a href="/app/sign-in">{{ shell.text("identity.back_to_sign_in") }}</a>
