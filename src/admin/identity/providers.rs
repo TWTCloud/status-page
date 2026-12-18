@@ -23,8 +23,6 @@ pub(super) const PENDING_LIFETIME: Duration = Duration::from_secs(600);
 const MAX_PENDING: usize = 1024;
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PROVIDER_RESPONSE: usize = 1 << 20;
-/// How long after a sign-in an account may link a provider, unless it reauthenticated since.
-pub(super) const LINK_WINDOW: i64 = 10 * 60;
 /// The name links and audit events give to identities asserted by a trusted proxy.
 pub(super) const PROXY: &str = "proxy";
 const CLOUDFLARE_ACCESS: &str = "cloudflare-access";
@@ -359,8 +357,6 @@ pub(super) enum Linked {
     Already,
     /// The identity belongs to another account, or this account has one at the same issuer.
     Taken,
-    /// The session is older than `LINK_WINDOW` and did not reauthenticate since.
-    NotFresh,
 }
 
 pub(super) enum Unlinked {
@@ -451,7 +447,8 @@ impl Identity {
         }
     }
 
-    /// Links `identity` to the account of the session, from the account page.
+    /// Links `identity` to the account of the session, from the account page, once the web layer
+    /// checked the account's credentials or a recent reauthentication.
     pub(super) async fn link_external(
         &self,
         session: Digest,
@@ -464,9 +461,6 @@ impl Identity {
                 let Some(current) = repository::active_session(tx, session, now)? else {
                     return Ok(Err(Denied::Invalid));
                 };
-                if !fresh(&current, now) {
-                    return Ok(Ok(Linked::NotFresh));
-                }
                 let account_id = current.account.id;
                 Ok(Ok(match repository::link_identity(tx, account_id, &provider, &identity, now)? {
                     Linking::Linked(id) => {
@@ -476,17 +470,6 @@ impl Identity {
                     Linking::Already => Linked::Already,
                     Linking::Taken => Linked::Taken,
                 }))
-            })
-            .await
-    }
-
-    /// Whether the session may link a provider now: shortly after signing in, or after a recent
-    /// reauthentication.
-    pub(super) async fn can_link(&self, session: Digest, now: i64) -> Result<bool> {
-        self.store
-            .read(move |db| {
-                let current = repository::active_session(db, session, now)?;
-                Ok(current.is_some_and(|current| fresh(&current, now)))
             })
             .await
     }
@@ -551,11 +534,6 @@ impl Identity {
             })
             .await
     }
-}
-
-fn fresh(session: &repository::ActiveSession, now: i64) -> bool {
-    let reauthenticated = session.reauthenticated_at.is_some_and(|at| (now - 300..=now).contains(&at));
-    session.authenticated_at >= now - LINK_WINDOW || reauthenticated
 }
 
 fn open_session(tx: &Transaction<'_>, account_id: i64, previous: Option<Digest>, now: i64) -> Result<SessionGrant> {

@@ -659,6 +659,7 @@ async fn security(
             session_cookie(&mut response, grant);
             Ok(response)
         }
+        Ok(SecurityUpdate::Confirmed) => Ok(ctx.status(StatusCode::NO_CONTENT, destination.unwrap_or(ACCOUNT.web))),
         Err(denied) => account_denied(&ctx, &state, &guard, denied_panel, denied).await,
     }
 }

@@ -96,19 +96,26 @@
     </ul>
     {% endif %}
     {% if !sources.available.is_empty() || sources.proxy %}
-    <p class="muted">{{ shell.page.text("identity.link_help") }}</p>
-    {% for provider in sources.available %}
-    <form method="post" action="/app/account/identities/oidc/{{ provider.name }}">
+    <form class="stack" method="post">
       {% call fields::csrf(shell.page) %}{% endcall %}
-      <button type="submit" class="btn">{{ shell.page.text("identity.link_with") }} {{ provider.label }}</button>
+      {% if sources.password %}
+      <p class="muted">{{ shell.page.text("identity.link_help") }}</p>
+      {% call fields::password(shell.page, "link-password", false) %}{% endcall %}
+      {% if enabled %}
+      {% call fields::existing_factor(shell.page, "link-totp", "link-recovery") %}{% endcall %}
+      {% endif %}
+      {% else %}
+      <p class="muted">{{ shell.page.text("identity.link_help_confirm") }}</p>
+      {% endif %}
+      <div class="cluster">
+        {% for provider in sources.available %}
+        <button type="submit" class="btn" formaction="/app/account/identities/oidc/{{ provider.name }}">{{ shell.page.text("identity.link_with") }} {{ provider.label }}</button>
+        {% endfor %}
+        {% if sources.proxy %}
+        <button type="submit" class="btn" formaction="/app/account/identities/proxy">{{ shell.page.text("identity.link_proxy") }}</button>
+        {% endif %}
+      </div>
     </form>
-    {% endfor %}
-    {% if sources.proxy %}
-    <form method="post" action="/app/account/identities/proxy">
-      {% call fields::csrf(shell.page) %}{% endcall %}
-      <button type="submit" class="btn">{{ shell.page.text("identity.link_proxy") }}</button>
-    </form>
-    {% endif %}
     {% endif %}
   </section>
   {% endif %}

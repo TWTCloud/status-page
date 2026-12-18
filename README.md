@@ -147,9 +147,10 @@ Who may sign in:
 - An invitation can be accepted through a provider: the provider must report
   the invited address as verified. This creates the account, without a
   password, and links it.
-- An existing account links a provider from its account page, within 10
-  minutes of signing in or after confirming its identity. A linked provider
-  can be unlinked there, unless it is the only way left to sign in.
+- An existing account links a provider from its account page, with its
+  password and second factor, or within 5 minutes of confirming its identity.
+  A session alone never adds a way to sign in. A linked provider can be
+  unlinked there, unless it is the only way left to sign in.
 - Password sign-in stays on by default. With `local.enabled: false`
   (`AUTH_LOCAL_ENABLED=false`), passwords and emailed codes keep working only
   for platform administrators, such as the one `create-admin` makes, as a

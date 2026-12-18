@@ -5,9 +5,13 @@
 use super::super::providers::{
     proxy_name, Invitation, Linked, Purpose, Refusal, RoundTrip, Unlinked, PENDING_LIFETIME,
 };
+use super::super::factors::SecurityAction;
 use super::super::{secret_digest, valid_email, Denied, Digest};
 use super::ui::{self, AccountPanel, AuthPage, Destination, Notice};
-use super::{account_view, safe_return, session_cookie, set_cookie, Context, Empty, Reply, ACCOUNT, ORGANISATIONS};
+use super::{
+    account_denied, account_view, safe_return, session_cookie, set_cookie, Context, Empty, FactorForm, Reply, ACCOUNT,
+    ORGANISATIONS,
+};
 use crate::crypto::Secret;
 use crate::http::admin::{
     csrf_token, AdminState, ApiProblem, BrowserForm, PreSessionRequest, SessionRequest, PRE_SESSION_COOKIE,
@@ -74,6 +78,14 @@ struct UnlinkForm {
     identity: i64,
 }
 
+/// The account's credentials, which a link needs unless the session reauthenticated recently.
+#[derive(Deserialize)]
+struct LinkForm {
+    password: Option<Secret>,
+    #[serde(flatten)]
+    factor: FactorForm,
+}
+
 #[derive(Deserialize)]
 struct ReauthenticationForm {
     return_to: Option<String>,
@@ -95,7 +107,6 @@ fn linked_notice(linked: Linked) -> Option<(Notice, StatusCode)> {
         Linked::Done => None,
         Linked::Already => Some((Notice::LinkAlready, StatusCode::OK)),
         Linked::Taken => Some((Notice::LinkTaken, StatusCode::CONFLICT)),
-        Linked::NotFresh => Some((Notice::LinkNotFresh, StatusCode::FORBIDDEN)),
     }
 }
 
@@ -365,17 +376,53 @@ async fn in_account(
     }
 }
 
+/// A session alone never adds a way to sign in, or a stolen one could plant its own: linking takes
+/// the account's password and second factor, or a reauthentication in the last five minutes.
+/// Gives the page that refuses, or nothing once confirmed.
+async fn unconfirmed(
+    ctx: &Context,
+    state: &AdminState,
+    guard: &SessionRequest,
+    form: LinkForm,
+) -> Result<Option<Response>, ApiProblem> {
+    if guard.identity.require_recent_reauthentication(state.now()).is_ok() {
+        return Ok(None);
+    }
+    let session = guard.credential_digest();
+    let Some(password) = form.password.filter(|password| !password.expose().is_empty()) else {
+        let panel = AccountPanel::Settings(Notice::LinkNotFresh);
+        return account_view(ctx, state, session, &guard.csrf_token(), panel, StatusCode::FORBIDDEN)
+            .await
+            .map(Some);
+    };
+    let factor = form.factor.factor()?;
+    let decision = match ctx.admit(state).await? {
+        Some(denied) => Err(denied),
+        None => {
+            ctx.identity
+                .manage_security(session, password, factor, SecurityAction::ConfirmLink, state.now())
+                .await?
+        }
+    };
+    match decision {
+        Ok(_) => Ok(None),
+        Err(denied) => account_denied(ctx, state, guard, AccountPanel::Settings(Notice::Failure), denied)
+            .await
+            .map(Some),
+    }
+}
+
 async fn start_link(
     ctx: Context,
     State(state): State<AdminState>,
     Path(provider): Path<String>,
-    BrowserForm { guard, form: Empty {} }: BrowserForm<SessionRequest, Empty>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, LinkForm>,
 ) -> Reply {
     let session = guard.credential_digest();
     let (notice, status) = if !valid_name(&provider) || ctx.identity.providers.entry(&provider).is_none() {
         (Notice::ProviderUnknown, StatusCode::NOT_FOUND)
-    } else if !ctx.identity.can_link(session, state.now()).await? {
-        (Notice::LinkNotFresh, StatusCode::FORBIDDEN)
+    } else if let Some(refusal) = unconfirmed(&ctx, &state, &guard, form).await? {
+        return Ok(refusal);
     } else {
         let callback = callback_url(&state, &provider)?;
         match ctx
@@ -403,8 +450,11 @@ async fn proxy_link(
     ctx: Context,
     State(state): State<AdminState>,
     headers: HeaderMap,
-    BrowserForm { guard, form: Empty {} }: BrowserForm<SessionRequest, Empty>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, LinkForm>,
 ) -> Reply {
+    if let Some(refusal) = unconfirmed(&ctx, &state, &guard, form).await? {
+        return Ok(refusal);
+    }
     let session = guard.credential_digest();
     let (notice, status) = match ctx.identity.providers.proxy_identity(ctx.peer, &headers).await {
         Ok(Some(identity)) => {

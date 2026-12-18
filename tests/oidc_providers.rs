@@ -286,7 +286,12 @@ async fn account_links_a_provider_then_reauthenticates_with_it() {
     let (f, provider) = fixture(true).await;
     let mut browser = f.password_session().await;
     let response = f
-        .form(&mut browser, "/app/account/identities/oidc/fake", SESSION_COOKIE, &[])
+        .form(
+            &mut browser,
+            "/app/account/identities/oidc/fake",
+            SESSION_COOKIE,
+            &[("password", PASSWORD)],
+        )
         .await;
     let authorization = continue_url(response).await;
     let callback = provider.authorize(&authorization, person("admin-1", "elsewhere@example.com", false));
@@ -342,6 +347,34 @@ async fn account_links_a_provider_then_reauthenticates_with_it() {
 }
 
 #[tokio::test]
+async fn linking_takes_the_password_not_just_a_fresh_session() {
+    let (f, provider) = fixture(true).await;
+    let mut stolen = f.password_session().await;
+    let link = "/app/account/identities/oidc/fake";
+    for (fields, status) in [
+        (&[][..], StatusCode::FORBIDDEN),
+        (&[("password", "not the password")][..], StatusCode::UNAUTHORIZED),
+    ] {
+        let response = f.form(&mut stolen, link, SESSION_COOKIE, fields).await;
+        assert_eq!(response.status(), status);
+        assert!(!stolen.has(PENDING_COOKIE), "no round trip starts");
+    }
+    let proxy = request("POST", "/app/account/identities/proxy", PROXY_PEER).header("remote-user", "mallory");
+    let response = f.form_from(&mut stolen, proxy, SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(f.identities().await.is_empty(), "a session alone links nothing");
+
+    let response = f
+        .form(&mut stolen, link, SESSION_COOKIE, &[("password", PASSWORD)])
+        .await;
+    let authorization = continue_url(response).await;
+    let callback = provider.authorize(&authorization, person("admin-1", ADMIN, true));
+    let response = f.get(&mut stolen, &callback).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{}", text(response).await);
+    assert_eq!(f.identities().await, [(ADMIN.into(), "fake".into(), "admin-1".into())]);
+}
+
+#[tokio::test]
 async fn password_sign_in_closes_to_all_but_administrators() {
     let (f, _provider) = fixture(false).await;
     let mut browser = Browser::default();
@@ -363,7 +396,9 @@ async fn proxy_identity_needs_a_trusted_peer_and_a_single_header() {
     let (f, _provider) = fixture(true).await;
     let mut browser = f.password_session().await;
     let link = request("POST", "/app/account/identities/proxy", PROXY_PEER).header("remote-user", "jane");
-    let linked = f.form_from(&mut browser, link, SESSION_COOKIE, &[]).await;
+    let linked = f
+        .form_from(&mut browser, link, SESSION_COOKIE, &[("password", PASSWORD)])
+        .await;
     assert_eq!(linked.status(), StatusCode::SEE_OTHER);
     assert_eq!(f.identities().await, [(ADMIN.into(), "proxy".into(), "jane".into())]);
 
