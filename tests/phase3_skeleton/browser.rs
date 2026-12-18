@@ -81,7 +81,17 @@ impl Browser {
                 ] }
             } }
         });
-        let value = request(&client, Method::POST, &format!("{base}/session"), Some(capabilities)).await;
+        // Opening a session waits for Chrome to start, which on a busy CI runner
+        // can take longer than the 20 s allowed to later commands.
+        let session = format!("{base}/session");
+        let value = request(
+            &client,
+            Method::POST,
+            &session,
+            Some(capabilities),
+            Some(Duration::from_secs(60)),
+        )
+        .await;
         let session = value["sessionId"].as_str().expect("WebDriver session id").to_owned();
         Some(Self {
             client,
@@ -93,7 +103,7 @@ impl Browser {
 
     async fn command(&self, method: Method, route: &str, body: Option<Value>) -> Value {
         let url = format!("{}/session/{}{}", self.base, self.session, route);
-        request(&self.client, method, &url, body).await
+        request(&self.client, method, &url, body, None).await
     }
 
     pub async fn visit(&self, url: &str) {
@@ -164,8 +174,11 @@ impl Browser {
     }
 }
 
-async fn request(client: &Client, method: Method, url: &str, body: Option<Value>) -> Value {
+async fn request(client: &Client, method: Method, url: &str, body: Option<Value>, timeout: Option<Duration>) -> Value {
     let mut request = client.request(method.clone(), url);
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
     if let Some(body) = body {
         request = request
             .header("content-type", "application/json")
