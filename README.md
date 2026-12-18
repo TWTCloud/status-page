@@ -164,6 +164,11 @@ or Cloudflare Access, cannot confirm; a password with a second factor still
 can. Signing out closes the status page session only, not the provider's.
 Roles stay managed in organisations: provider groups are not read.
 
+A provider sign-in does not ask for the account's own second factor: require
+one at the provider. Removing someone at the provider or the proxy stops their
+next sign-in only. A session already open stays valid for up to 12 hours of
+inactivity and 7 days in all: also remove the person from its organisations.
+
 Keycloak, in a settings file:
 
 ```json
@@ -229,6 +234,9 @@ Another reverse proxy that authenticates people sets their name in a header:
 list the proxy's addresses in `AUTH_PROXY_TRUSTED_NETWORKS` and name the header
 in `AUTH_PROXY_USER_HEADER` (and optionally `AUTH_PROXY_EMAIL_HEADER`). The
 header is read only from those addresses, and a duplicated header is refused.
+The proxy must set or remove these headers on every request it forwards, paths
+it does not protect included: a header sent by the client and passed on as it
+is would sign anyone in.
 Behind a proxy, the sign-in page shows a "Continue with my proxy identity"
 button rather than signing in on its own, so that signing out stays effective.
 
