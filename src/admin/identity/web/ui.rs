@@ -88,7 +88,7 @@ pub(super) fn auth(page: AuthPage, locale: Locale, csrf: Option<&Secret>, notice
 
 pub(super) enum AccountPanel<'a> {
     Settings(Notice),
-    Reauthenticate(Notice),
+    Reauthenticate(Notice, Option<&'a str>),
     Enrolment { setup: Option<&'a Secret>, notice: Notice },
     RecoveryCodes(&'a [Secret]),
 }
@@ -96,7 +96,7 @@ pub(super) enum AccountPanel<'a> {
 impl AccountPanel<'_> {
     fn notice(&self) -> Notice {
         match self {
-            Self::Settings(notice) | Self::Reauthenticate(notice) | Self::Enrolment { notice, .. } => *notice,
+            Self::Settings(notice) | Self::Reauthenticate(notice, _) | Self::Enrolment { notice, .. } => *notice,
             Self::RecoveryCodes(_) => Notice::None,
         }
     }

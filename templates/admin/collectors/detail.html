@@ -63,7 +63,7 @@
   <section class="panel pad stack" aria-labelledby="collector-credentials">
     <h2 id="collector-credentials">{{ shell.page.text("collectors.credential") }}</h2>
     {% if !fresh %}
-    <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate">{{ shell.page.text("access.reauthenticate") }}</a></p>
+    <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate?return_to={{ href }}">{{ shell.page.text("access.reauthenticate") }}</a></p>
     {% else %}
     <form class="stack" action="{{ href }}/{% if paired %}rotate{% else %}pair{% endif %}" method="post" autocomplete="off">
       {% if let Some(csrf) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endif %}
