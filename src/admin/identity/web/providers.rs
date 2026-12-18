@@ -10,7 +10,7 @@ use super::super::{secret_digest, valid_email, Denied, Digest};
 use super::ui::{self, AccountPanel, AuthPage, Destination, Notice};
 use super::{
     account_denied, account_view, safe_return, session_cookie, set_cookie, Context, Empty, FactorForm, Reply, ACCOUNT,
-    ORGANISATIONS,
+    ORGANISATIONS, SIGN_IN,
 };
 use crate::crypto::Secret;
 use crate::http::admin::{
@@ -143,11 +143,29 @@ fn pending_cookie(response: &mut Response, token: &Secret) {
     );
 }
 
-async fn start_sign_in(ctx: Context, State(state): State<AdminState>, Path(provider): Path<String>) -> Reply {
+/// Any site can make a browser load the sign-in link, from an image for instance, and spend the
+/// quota of its address: only a navigation from this site, or one the person started, begins a
+/// round trip. Browsers that do not send `Sec-Fetch-Site` are let through.
+fn from_this_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .is_none_or(|site| site == "same-origin" || site == "none")
+}
+
+async fn start_sign_in(
+    ctx: Context,
+    State(state): State<AdminState>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+) -> Reply {
+    if !from_this_site(&headers) {
+        return Ok(Redirect::to(SIGN_IN.web).into_response());
+    }
     if !valid_name(&provider) {
         return refused(&ctx, Notice::ProviderUnknown, StatusCode::NOT_FOUND);
     }
-    if let Some(denied) = ctx.admit(&state).await? {
+    let admitted = ctx.identity.admit_round_trip(ctx.client, state.now()).await?;
+    if let Some(denied) = admitted {
         return ctx.deny(denied, |status| refused(&ctx, Notice::Failure, status));
     }
     let callback = callback_url(&state, &provider)?;

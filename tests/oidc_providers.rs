@@ -5,7 +5,7 @@ mod identity_fixture;
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -344,6 +344,23 @@ async fn account_links_a_provider_then_reauthenticates_with_it() {
     assert_eq!(signed_out.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&signed_out), "/app/sign-in");
     assert!(!browser.has(SESSION_COOKIE));
+}
+
+#[tokio::test]
+async fn other_sites_and_provider_links_do_not_spend_the_password_sign_in_quota() {
+    let (f, _provider) = fixture(true).await;
+    for _ in 0..31 {
+        let mut visitor = Browser::default();
+        let image = request("GET", "/app/sign-in/oidc/fake", OUTSIDE).header("sec-fetch-site", "cross-site");
+        let response = f.send(&mut visitor, image, Body::empty()).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(location(&response), "/app/sign-in", "another site starts no round trip");
+        assert!(!visitor.has(PENDING_COOKIE));
+    }
+    for _ in 0..30 {
+        f.start(&mut Browser::default(), "fake").await;
+    }
+    f.password_session().await;
 }
 
 #[tokio::test]

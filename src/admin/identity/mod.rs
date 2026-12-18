@@ -109,6 +109,11 @@ impl Identity {
         Ok(wait.map(Denied::Delayed))
     }
 
+    async fn admit_round_trip(&self, client: IpAddr, now: i64) -> Result<Option<Denied>> {
+        let wait = self.store.write(move |tx| rate::admit_round_trip(tx, client, now)).await?;
+        Ok(wait.map(Denied::Delayed))
+    }
+
     async fn password_sign_in(
         &self,
         browser: PreAuthentication,

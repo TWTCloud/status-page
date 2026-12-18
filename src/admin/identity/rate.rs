@@ -36,6 +36,12 @@ pub(super) fn admit_address(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Resul
     bucket(tx, "address", &format!("auth/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
 }
 
+/// Round trips to an identity provider start from a link, which keeps them apart from the
+/// password sign-ins of the address.
+pub(super) fn admit_round_trip(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    bucket(tx, "address", &format!("trip/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+}
+
 pub(super) fn admit_pre_session(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
     bucket(tx, "address", &format!("pre/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
 }
