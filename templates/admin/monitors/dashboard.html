@@ -4,9 +4,10 @@
 {% include "admin/monitors/assets.html" %}
 {% endblock %}
 {% block content %}
+{% let new_monitor = "{}/new"|format(base) %}
 {% call ui::page_header() %}
   <h1>{{ shell.page.text("nav.monitors") }}</h1>
-  {% if can_manage %}<a class="btn primary" href="{{ base }}/new">{{ shell.page.text("monitors.new") }}</a>{% endif %}
+  {% if can_manage %}{% call ui::link_button(new_monitor, shell.page.text("monitors.new"), "primary") %}{% endcall %}{% endif %}
 {% endcall %}
 <div id="monitor-dashboard" data-monitor-dashboard data-events="{{ events_href }}">
   {% call ui::section("overview", "monitor-overview") %}
@@ -65,7 +66,7 @@
         <p>{{ shell.page.text("monitors.first_use") }}</p>
         {% if can_manage %}
         <p class="muted">{{ shell.page.text("monitors.first_use.help") }}</p>
-        <div><a class="btn primary" href="{{ base }}/new">{{ shell.page.text("monitors.first_use.create") }}</a></div>
+        <div>{% call ui::link_button(new_monitor, shell.page.text("monitors.first_use.create"), "primary") %}{% endcall %}</div>
         {% endif %}
       </div>
       {% else if rows.is_empty() %}
@@ -88,11 +89,11 @@
       </ul>
       {% endif %}
       {% if let Some(href) = next %}
-      <div class="panel-head"><a class="btn compact" href="{{ href }}">{{ shell.page.text("monitors.next") }}</a></div>
+      <div class="panel-head">{% call ui::link_button(href, shell.page.text("monitors.next"), "", true) %}{% endcall %}</div>
       {% endif %}
     {% endcall %}
     {% if let Some(view) = preview %}
-    <section id="monitor-preview" class="panel pad stack" aria-labelledby="preview-name">
+    {% call ui::section("panel pad stack", "preview-name", "monitor-preview") %}
       <header class="probe-heading">
         <div><h2 id="preview-name" tabindex="-1">{{ view.name }}</h2>
           <p class="muted small">{{ view.kind }}{% if !view.location_target.is_empty() %} · {{ view.location_target }}{% endif %}</p>
@@ -103,8 +104,8 @@
       {% include "admin/monitors/chart.html" %}
       {% let recent = view.recent %}
       {% include "admin/monitors/recent.html" %}
-      <div><a class="btn" href="{{ view.href }}">{{ shell.page.text("monitors.open_detail") }}</a></div>
-    </section>
+      <div>{% call ui::link_button(view.href, shell.page.text("monitors.open_detail")) %}{% endcall %}</div>
+    {% endcall %}
     {% endif %}
   </div>
 </div>

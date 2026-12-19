@@ -1,6 +1,6 @@
 //! Shared browser contracts for managing status pages and communications.
 
-use super::{AdminState, Locale, NavigationLink, REGISTERED_FEATURES};
+use super::{time_iso, AdminState, Locale, NavigationLink, Zone, REGISTERED_FEATURES};
 use crate::crypto::Secret;
 use crate::error::Error;
 use crate::http::admin::{Actor, ActorId, ApiProblem, BrowserForm, OpenApiOperation, OrgRequest, Permission};
@@ -16,6 +16,21 @@ use url::Url;
 /// Browser-only feature modules can re-export this for build.rs registration.
 pub fn openapi() -> Vec<OpenApiOperation> {
     Vec::new()
+}
+
+/// A machine-readable instant paired with its label in the selected time zone.
+pub(crate) struct DisplayDate {
+    pub iso: String,
+    pub label: String,
+}
+
+impl DisplayDate {
+    pub(crate) fn new(locale: Locale, zone: Zone, instant: i64) -> Option<Self> {
+        Some(Self {
+            iso: time_iso(instant)?,
+            label: locale.format_datetime(instant, zone)?,
+        })
+    }
 }
 
 #[derive(Clone)]

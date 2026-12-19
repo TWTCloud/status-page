@@ -1,5 +1,6 @@
+{% import "admin/components.html" as ui %}
 <div class="status-workspace">
-  <section class="panel pad stack" aria-labelledby="page-settings">
+  {% call ui::section("panel pad stack", "page-settings") %}
     <h2 id="page-settings">{{ shell.page.text("pages.settings.title") }}</h2>
     <dl class="status-summary">
       <dt>{{ shell.page.text("pages.address") }}</dt>
@@ -16,10 +17,10 @@
     <h3>{{ shell.page.text("pages.footer") }}</h3>
     <ul>{% for link in links %}<li><a href="{{ link.url }}">{{ link.label }}</a></li>{% endfor %}</ul>
     {% endif %}
-  </section>
-  <section class="panel pad stack" aria-labelledby="reader-appearance">
+  {% endcall %}
+  {% call ui::section("panel pad stack", "reader-appearance") %}
     <h2 id="reader-appearance">{{ shell.page.text("pages.appearance") }}</h2>
     {% include "admin/pages/preview.html" %}
-  </section>
+  {% endcall %}
 </div>
-<a class="btn" href="{{ root }}">{{ shell.page.text("pages.back") }}</a>
+{% call ui::link_button(root, shell.page.text("pages.back")) %}{% endcall %}

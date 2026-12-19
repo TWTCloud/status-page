@@ -7,7 +7,7 @@ mod list;
 mod templates;
 
 pub use super::status_admin::openapi;
-use super::status_admin::{paths, StatusActor, StatusNavigation, StatusSection};
+use super::status_admin::{paths, DisplayDate, StatusActor, StatusNavigation, StatusSection};
 use crate::http::admin::{time_iso, Zone, embedded_asset, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Permission, Shell};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
@@ -107,17 +107,12 @@ impl<'a> Screen<'a> {
         Ok((status, Html(html)).into_response())
     }
 
-    fn time(&self, at: i64, zone: Zone) -> Time {
-        Time {
+    fn time(&self, at: i64, zone: Zone) -> DisplayDate {
+        DisplayDate {
             label: self.locale.format_datetime(at, zone).unwrap_or_default(),
             iso: time_iso(at).unwrap_or_default(),
         }
     }
-}
-
-struct Time {
-    label: String,
-    iso: String,
 }
 
 fn page_title(page: &Page) -> &str {

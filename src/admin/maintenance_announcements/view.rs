@@ -2,7 +2,7 @@ use super::compose::{Composer, Invalid};
 use super::{paths, AdminState, ApiProblem, Result, StatusActor};
 use crate::http::admin::access::random_secret;
 use crate::http::admin::maintenance::announcement_rule;
-use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
+use crate::http::admin::status_admin::{DisplayDate, StatusNavigation, StatusSection};
 use crate::http::admin::{minute_offset, Zone, AppShell, Locale, NavigationLink, PageSize, Permission, Shell, REGISTERED_FEATURES};
 use crate::store::incidents::{preview_text, AdminPagination, AnnouncementFilter};
 use askama::Template;
@@ -105,7 +105,7 @@ struct Editor<'a> {
     first_occurrences: Option<String>,
     composer: Composer,
     occurrences: Vec<Occurrence>,
-    window: Option<String>,
+    window: Option<WindowDates>,
     page_url: Option<String>,
     editable: bool,
     show_selection: bool,
@@ -121,17 +121,34 @@ struct Occurrence {
     label: String,
 }
 
-fn window_label(locale: Locale, zone: Zone, start: i64, end: Option<i64>) -> Option<String> {
-    let start_label = locale.format_datetime(start, zone)?;
-    let Some(end) = end else { return Some(start_label) };
-    let (start, _) = zone.local_at(start)?;
-    let (end_local, offset) = zone.local_at(end)?;
-    let end_label = if start.date() == end_local.date() {
-        format!("{} {}", end_local.strftime("%H:%M"), minute_offset(offset))
-    } else {
-        locale.format_datetime(end, zone)?
-    };
-    Some(format!("{start_label} – {end_label}"))
+struct WindowDates {
+    start: DisplayDate,
+    end: Option<DisplayDate>,
+}
+
+impl WindowDates {
+    fn new(locale: Locale, zone: Zone, start: i64, end: Option<i64>) -> Option<Self> {
+        let start_date = DisplayDate::new(locale, zone, start)?;
+        let end_date = if let Some(end) = end {
+            let (start_local, _) = zone.local_at(start)?;
+            let (end_local, offset) = zone.local_at(end)?;
+            let mut date = DisplayDate::new(locale, zone, end)?;
+            if start_local.date() == end_local.date() {
+                date.label = format!("{} {}", end_local.strftime("%H:%M"), minute_offset(offset));
+            }
+            Some(date)
+        } else {
+            None
+        };
+        Some(Self { start: start_date, end: end_date })
+    }
+
+    fn option_label(&self) -> String {
+        match &self.end {
+            Some(end) => format!("{} – {}", self.start.label, end.label),
+            None => self.start.label.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -142,10 +159,13 @@ mod tests {
     fn announcement_offsets_round_historical_seconds_to_the_nearest_minute() {
         let zone = "America/Chicago".parse().unwrap();
         let start = -2_838_888_000; // 1880-01-15 12:00 UTC, Chicago local mean time.
+        let window = WindowDates::new(Locale::En, zone, start, Some(start + 50 * 60)).unwrap();
         assert_eq!(
-            window_label(Locale::En, zone, start, Some(start + 50 * 60)).as_deref(),
-            Some("Jan 15, 1880, 06:09 -05:51 – 06:59 -05:51")
+            window.option_label(),
+            "Jan 15, 1880, 06:09 -05:51 – 06:59 -05:51"
         );
+        assert_eq!(window.start.iso, "1880-01-15T12:00:00+00:00");
+        assert_eq!(window.end.unwrap().iso, "1880-01-15T12:50:00+00:00");
     }
 }
 
@@ -175,7 +195,7 @@ pub(super) fn editor(
     }
     let window = composer
         .window
-        .and_then(|window| window_label(ws.locale, zone, window.starts_at, window.ends_at));
+        .and_then(|window| WindowDates::new(ws.locale, zone, window.starts_at, window.ends_at));
     let future = composer.window.is_some_and(|window| window.starts_at > now);
     let show_selection =
         ws.can_edit() && composer.notice.is_none() && !upcoming.is_empty() && !composer.pages.is_empty();
@@ -203,7 +223,8 @@ pub(super) fn editor(
         .into_iter()
         .map(|window| Occurrence {
             key: window.starts_at.to_string(),
-            label: window_label(ws.locale, zone, window.starts_at, window.ends_at).unwrap_or_else(|| "—".into()),
+            label: WindowDates::new(ws.locale, zone, window.starts_at, window.ends_at)
+                .map_or_else(|| "—".into(), |dates| dates.option_label()),
         })
         .collect();
     let history_href = format!("{}/history", ws.base);
@@ -287,7 +308,7 @@ struct History<'a> {
 struct HistoryRow {
     title: String,
     page: String,
-    window: Option<String>,
+    window: Option<WindowDates>,
     status: &'static str,
     detail_href: String,
 }
@@ -332,7 +353,7 @@ pub(super) async fn history(
             page: pages.get(&record.page_id).cloned().unwrap_or_default(),
             window: record
                 .window
-                .and_then(|window| window_label(ws.locale, zone, window.starts_at, Some(window.ends_at))),
+                .and_then(|window| WindowDates::new(ws.locale, zone, window.starts_at, Some(window.ends_at))),
             status: match record.window {
                 None => "maintenance_announcements.unavailable",
                 Some(window) if window.starts_at > now => "maintenance_announcements.scheduled",

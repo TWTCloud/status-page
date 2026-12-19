@@ -267,6 +267,8 @@ small, .small { font-size: var(--text-caption); }
 .btn:not(:disabled):hover { background: var(--surface-subtle); }
 .btn.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .btn.primary:not(:disabled):hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.btn.danger { border-color: var(--outage-bar); color: var(--outage-ink); }
+.btn.danger:not(:disabled):hover { background: var(--outage-wash); }
 .btn:disabled { border-color: var(--line); color: var(--muted); }
 .btn.compact { min-block-size: 30px; padding: var(--space-compact) var(--space-inline); }
 .btn[aria-pressed="true"] {
@@ -275,7 +277,7 @@ small, .small { font-size: var(--text-caption); }
   color: var(--ink);
 }
 
-/* Only signals use the status colours. */
+/* Status tones supply the badge, dot and chart colours. */
 .up { --tone: var(--ok-ink); --wash: var(--ok-wash); --bar: var(--ok-bar); }
 .down { --tone: var(--outage-ink); --wash: var(--outage-wash); --bar: var(--outage-bar); }
 .pending { --tone: var(--warn-ink); --wash: var(--warn-wash); --bar: var(--warn-bar); }

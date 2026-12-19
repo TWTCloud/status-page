@@ -1,7 +1,8 @@
 {% extends "admin/pages/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block content %}
 <div class="status-admin stack-lg">
-  <header class="page-head">
+  {% call ui::page_header() %}
     {% if let Some(row) = row %}
     <div>
       <div class="cluster"><h1>{{ row.name }}</h1>{% include "admin/pages/lifecycle.html" %}</div>
@@ -12,11 +13,11 @@
       <p>{{ shell.page.text("pages.address.future") }} · {{ row.future_path }}</p>
       {% endif %}
     </div>
-    {% if let Some(public) = row.public %}<a class="btn" href="{{ public.url }}">{{ shell.page.text("pages.open_public") }}</a>{% endif %}
+    {% if let Some(public) = row.public %}{% call ui::link_button(public.url, shell.page.text("pages.open_public")) %}{% endcall %}{% endif %}
     {% else %}
     <div><h1>{{ shell.page.text("pages.create.title") }}</h1><p>{{ shell.page.text("pages.create.intro") }}</p></div>
     {% endif %}
-  </header>
+  {% endcall %}
   {% if let Some(row) = row %}
   {% if row.components.is_some() || row.incidents.is_some() %}
   <nav class="status-nav" aria-label="{{ row.name }}">

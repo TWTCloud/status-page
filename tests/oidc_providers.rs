@@ -403,7 +403,10 @@ async fn password_sign_in_closes_to_all_but_administrators() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "no new password account");
 
     let page = text(f.get(&mut browser, "/app/sign-in").await).await;
-    assert!(page.contains("/app/sign-in/oidc/fake") && page.contains("<details"));
+    let (providers, administrator) = page.split_once("<details").expect("administrator sign-in disclosure");
+    assert!(providers.contains("/app/sign-in/oidc/fake") && providers.contains("action=\"/app/sign-in/proxy\""));
+    assert_eq!(providers.matches("class=\"btn primary\"").count(), 1);
+    assert!(administrator.contains("action=\"/app/sign-in\""));
 
     f.password_session().await;
 }

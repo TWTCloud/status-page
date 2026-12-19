@@ -1,9 +1,9 @@
-{% macro page_header() -%}
-<header class="page-head">{{ caller() }}</header>
+{% macro page_header(header_classes = "page-head") -%}
+<header class="{{ header_classes }}">{{ caller() }}</header>
 {%- endmacro %}
 
-{% macro section(section_classes, heading_id = "") -%}
-<section class="{{ section_classes }}"{% if !heading_id.is_empty() %} aria-labelledby="{{ heading_id }}"{% endif %}>{{ caller() }}</section>
+{% macro section(section_classes, heading_id = "", section_id = "") -%}
+<section class="{{ section_classes }}"{% if !section_id.is_empty() %} id="{{ section_id }}"{% endif %}{% if !heading_id.is_empty() %} aria-labelledby="{{ heading_id }}"{% endif %}>{{ caller() }}</section>
 {%- endmacro %}
 
 {% macro field(field_id, field_label, field_classes = "", label_classes = "") -%}
@@ -35,8 +35,8 @@
 {% endcall %}
 {%- endmacro %}
 
-{% macro checkbox(name, label, checked = false, classes = "") -%}
-<label class="check{% if !classes.is_empty() %} {{ classes }}{% endif %}"><input type="checkbox" name="{{ name }}"{% if checked %} checked{% endif %}> <span>{{ label }}</span></label>
+{% macro checkbox(name, label, checked = false, classes = "", value = "") -%}
+<label class="check{% if !classes.is_empty() %} {{ classes }}{% endif %}"><input type="checkbox" name="{{ name }}"{% if !value.is_empty() %} value="{{ value }}"{% endif %}{% if checked %} checked{% endif %}> <span>{{ label }}</span></label>
 {%- endmacro %}
 
 {% macro email_field(id, label, placeholder, autocomplete = "email") -%}
@@ -89,6 +89,10 @@ btn{% if !variant.is_empty() %} {{ variant }}{% endif %}{% if compact %} compact
 <button type="{{ type }}" class="{% call button_class(variant, compact) %}{% endcall %}">{{ label }}</button>
 {%- endmacro %}
 
+{% macro link_button(href, label, variant = "", compact = false) -%}
+<a class="{% call button_class(variant, compact) %}{% endcall %}" href="{{ href }}">{{ label }}</a>
+{%- endmacro %}
+
 {% macro table(table_classes = "data-table", region_label = "", explicit_roles = false, labelled_by = "", scroll = true) -%}
 {% if scroll -%}
 <div class="table-scroll"{% if !region_label.is_empty() %} role="region" aria-label="{{ region_label }}" tabindex="0"{% endif %}>
@@ -127,7 +131,7 @@ btn{% if !variant.is_empty() %} {{ variant }}{% endif %}{% if compact %} compact
   <form class="stack" method="post" action="{{ action }}">
     {% call csrf(page) %}{% endcall %}
     <p><strong>{{ subject }}</strong><br>{{ help }}</p>
-    <div>{% call button(label, "", true) %}{% endcall %}</div>
+    <div>{% call button(label, "danger", true) %}{% endcall %}</div>
   </form>
 </details>
 {%- endmacro %}

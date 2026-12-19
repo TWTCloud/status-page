@@ -1,6 +1,6 @@
 use super::forms::{impact_key, status_key};
-use super::{page_title, paths, query_url, selected_id, Screen, Time};
-use crate::http::admin::status_admin::{resource_problem, StatusActor, StatusFeature};
+use super::{page_title, paths, query_url, selected_id, Screen};
+use crate::http::admin::status_admin::{resource_problem, DisplayDate, StatusActor, StatusFeature};
 use crate::http::admin::{AdminState, ApiProblem, AppShell, PageSize, Permission};
 use crate::store::incidents::{AdminPagination, AnnouncementFilter, IncidentPhase};
 use crate::store::pages::Page;
@@ -69,8 +69,8 @@ struct Row<'a> {
     page: &'a str,
     href: Option<String>,
     impact: Option<&'static str>,
-    start: Time,
-    end: Option<Time>,
+    start: DisplayDate,
+    end: Option<DisplayDate>,
     state: &'static str,
     tone: &'static str,
     automatic: bool,

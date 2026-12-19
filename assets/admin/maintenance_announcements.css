@@ -30,7 +30,6 @@
 
 .announcement-components { padding-inline-start: var(--space-stack); }
 .announcement-empty { padding-block: var(--space-section); }
-.announcement-danger { color: var(--outage-ink); }
 .announcement-error { background: var(--outage-wash); border-color: var(--outage-bar); color: var(--outage-ink); }
 .announcement-table tbody th { padding-inline-start: var(--panel-inset); }
 

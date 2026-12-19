@@ -10,7 +10,7 @@
   {% else %}
   <nav class="periods" aria-label="{{ shell.page.text("monitors.chart_period") }}">
     {% for period in chart.periods %}
-    <a class="btn compact" href="{{ period.href }}"{% if period.pressed %} aria-current="true" aria-pressed="true"{% endif %}>{{ period.label }}</a>
+    <a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ period.href }}"{% if period.pressed %} aria-current="true" aria-pressed="true"{% endif %}>{{ period.label }}</a>
     {% endfor %}
   </nav>
   {% endif %}

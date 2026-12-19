@@ -1,30 +1,31 @@
-<section class="panel pad stack" aria-labelledby="page-publication">
+{% import "admin/components.html" as ui %}
+{% call ui::section("panel pad stack", "page-publication") %}
   <h2 id="page-publication">{{ shell.page.text("pages.publication") }}</h2>
   {% if row.published %}
   <details>
     <summary>{{ shell.page.text("pages.unpublish") }}</summary>
     <form class="stack" method="post" action="{{ action_root }}/unpublish">
-      {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+      {% call ui::csrf(shell.page) %}{% endcall %}
       <p>{{ shell.page.text("pages.unpublish.help") }}</p>
-      <button class="btn status-delete" type="submit">{{ shell.page.text("pages.unpublish.confirm") }}</button>
+      {% call ui::button(shell.page.text("pages.unpublish.confirm"), "danger") %}{% endcall %}
     </form>
   </details>
   {% else %}
   <details{% if !editor.errors.is_empty() %} open{% endif %}>
     <summary>{{ shell.page.text("pages.publish") }}</summary>
     <form class="stack" method="post" action="{{ action_root }}/publish">
-      {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+      {% call ui::csrf(shell.page) %}{% endcall %}
       <p>{{ shell.page.text("pages.publish.help") }} <strong>{{ row.future_path }}</strong></p>
-      <button class="btn primary" type="submit">{{ shell.page.text("pages.publish.confirm") }}</button>
+      {% call ui::button(shell.page.text("pages.publish.confirm"), "primary") %}{% endcall %}
     </form>
   </details>
   {% endif %}
   <details>
     <summary>{{ shell.page.text("pages.delete") }}</summary>
     <form class="stack" method="post" action="{{ action_root }}/delete">
-      {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+      {% call ui::csrf(shell.page) %}{% endcall %}
       <p>{{ shell.page.text("pages.delete.help") }}</p>
-      <button class="btn status-delete" type="submit">{{ shell.page.text("pages.delete.confirm") }}</button>
+      {% call ui::button(shell.page.text("pages.delete.confirm"), "danger") %}{% endcall %}
     </form>
   </details>
-</section>
+{% endcall %}

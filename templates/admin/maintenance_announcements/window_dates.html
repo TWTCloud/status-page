@@ -1,0 +1,1 @@
+{% call ui::date(window.start.iso, window.start.label) %}{% endcall %}{% if let Some(end) = window.end %} – {% call ui::date(end.iso, end.label) %}{% endcall %}{% endif -%}

@@ -3,11 +3,11 @@
 {% block content %}
 {% call ui::page_header() %}
   <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.members.intro") }}</p></div>
-  <a class="btn primary" href="#invite-member">{{ shell.page.text("access.members.invite") }}</a>
+  {% call ui::link_button("#invite-member", shell.page.text("access.members.invite"), "primary") %}{% endcall %}
 {% endcall %}
 <div class="stack-lg">
   {% call ui::notice(notice) %}{% endcall %}
-  <section class="panel">
+  {% call ui::section("panel") %}
     <header class="panel-head"><h2>{{ shell.page.text("access.members.access") }}</h2></header>
     {% call ui::table("data-table", shell.page.text("access.members.access"), true) %}
         <caption class="sr-only">{{ shell.page.title }}</caption>
@@ -48,7 +48,7 @@
               <div class="cluster">
                 <form method="post" action="{{ root }}/invitations/{{ row.invite.id }}/resend">
                   {% call ui::csrf(shell.page) %}{% endcall %}
-                  <button class="btn compact">{{ shell.page.text("access.members.resend") }}</button>
+                  {% call ui::button(shell.page.text("access.members.resend"), "", true) %}{% endcall %}
                 </form>
                 {% call ui::confirmation(shell.page, (root ~ "/invitations/" ~ row.invite.id ~ "/revoke"), row.invite.email, shell.page.text("access.revoke"), shell.page.text("access.members.revoke_help"), shell.page.text("access.members.revoke_confirm")) %}{% endcall %}
               </div>
@@ -60,48 +60,48 @@
     {% endcall %}
     {% if next_members.is_some() || next_invitations.is_some() %}
     <nav class="cluster pad" aria-label="{{ shell.page.title }}">
-      {% if let Some(link) = next_members %}<a class="btn compact" href="{{ link }}">{{ shell.page.text("access.members.next") }}</a>{% endif %}
-      {% if let Some(link) = next_invitations %}<a class="btn compact" href="{{ link }}">{{ shell.page.text("access.invitations.next") }}</a>{% endif %}
+      {% if let Some(link) = next_members %}{% call ui::link_button(link, shell.page.text("access.members.next"), "", true) %}{% endcall %}{% endif %}
+      {% if let Some(link) = next_invitations %}{% call ui::link_button(link, shell.page.text("access.invitations.next"), "", true) %}{% endcall %}{% endif %}
     </nav>
     {% endif %}
-  </section>
+  {% endcall %}
   <div class="columns">
     <div class="stack">
-      <section class="panel pad stack" id="invite-member">
+      {% call ui::section("panel pad stack", "", "invite-member") %}
         <h2>{{ shell.page.text("access.members.invite") }}</h2>
         <form class="stack" method="post" action="{{ root }}/invitations">
           {% call ui::csrf(shell.page) %}{% endcall %}
           <div class="form-grid">
-            <div class="field"><label for="invite-email">{{ shell.page.text("access.members.invite_email") }}</label>
+            {% call ui::field("invite-email", shell.page.text("access.members.invite_email")) %}
               <input id="invite-email" name="email" type="email" maxlength="254" required autocomplete="email" placeholder="name@example.com" value="{{ forms.email }}"{% call ui::validation_attributes(refusal, "email") %}{% endcall %}>
-              {% call ui::validation_message(refusal, "email") %}{% endcall %}</div>
-            <div class="field"><label for="invite-role">{{ shell.page.text("access.role") }}</label>
-              <select id="invite-role" name="role">{% call ui::options(options, forms.invite_role) %}{% endcall %}</select></div>
+              {% call ui::validation_message(refusal, "email") %}{% endcall %}{% endcall %}
+            {% call ui::field("invite-role", shell.page.text("access.role")) %}
+              <select id="invite-role" name="role">{% call ui::options(options, forms.invite_role) %}{% endcall %}</select>{% endcall %}
           </div>
-          <div><button class="btn primary">{{ shell.page.text("access.members.send") }}</button></div>
+          <div>{% call ui::button(shell.page.text("access.members.send"), "primary") %}{% endcall %}</div>
         </form>
         {% if identity %}<a class="small" href="/app/invitations/accept">{{ shell.page.text("access.members.accept") }}</a>{% endif %}
-      </section>
-      <section class="panel pad stack" id="member-role">
+      {% endcall %}
+      {% call ui::section("panel pad stack", "", "member-role") %}
         <h2>{{ shell.page.text("access.members.change_role") }}</h2>
         <form class="stack" method="post" action="{{ root }}/members/role">
           {% call ui::csrf(shell.page) %}{% endcall %}
           <div class="form-grid">
-            <div class="field"><label for="member-account">{{ shell.page.text("access.members.member") }}</label>
+            {% call ui::field("member-account", shell.page.text("access.members.member")) %}
               <select id="member-account" name="account_id" required data-access-member-select{% call ui::validation_attributes(refusal, "account_id") %}{% endcall %}>
                 <option value="">{{ shell.page.text("access.members.choose_member") }}</option>
                 {% for row in members %}{% if row.editable %}<option value="{{ row.member.account_id }}"{% if forms.account_id.as_ref() == Some(row.member.account_id) %} selected{% endif %}>{{ row.member.email }}</option>{% endif %}{% endfor %}
               </select>
               {% call ui::validation_message(refusal, "account_id") %}{% endcall %}
-            </div>
-            <div class="field"><label for="member-role-value">{{ shell.page.text("access.members.new_role") }}</label>
-              <select id="member-role-value" name="role">{% call ui::options(options, forms.role) %}{% endcall %}</select></div>
+            {% endcall %}
+            {% call ui::field("member-role-value", shell.page.text("access.members.new_role")) %}
+              <select id="member-role-value" name="role">{% call ui::options(options, forms.role) %}{% endcall %}</select>{% endcall %}
           </div>
-          <div><button class="btn primary">{{ shell.page.text("access.save") }}</button></div>
+          <div>{% call ui::button(shell.page.text("access.save"), "primary") %}{% endcall %}</div>
         </form>
-      </section>
+      {% endcall %}
     </div>
-    <section class="panel pad stack">
+    {% call ui::section("panel pad stack") %}
       <h2>{{ shell.page.text("access.members.permissions") }}</h2>
       <dl class="list-detail stacked">
         <div><dt><strong>{{ shell.page.text("access.role.owner") }}</strong></dt><dd>{{ shell.page.text("access.role.owner.detail") }}</dd></div>
@@ -109,7 +109,7 @@
         <div><dt><strong>{{ shell.page.text("access.role.editor") }}</strong></dt><dd>{{ shell.page.text("access.role.editor.detail") }}</dd></div>
         <div><dt><strong>{{ shell.page.text("access.role.viewer") }}</strong></dt><dd>{{ shell.page.text("access.role.viewer.detail") }}</dd></div>
       </dl>
-    </section>
+    {% endcall %}
   </div>
 </div>
 {% endblock %}

@@ -2,9 +2,9 @@ use super::api::{self, ListQuery};
 use super::repo::{self, Changes};
 use super::{channel_id, ApiResult, ChannelPath};
 use crate::crypto::Secret;
-use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
+use crate::http::admin::status_admin::{DisplayDate, StatusNavigation, StatusSection};
 use crate::http::admin::{
-    time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
+    AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
 };
 use crate::import::SecretInput;
@@ -198,7 +198,7 @@ struct ChannelRow {
     enabled: bool,
     outcome: &'static str,
     status_class: &'static str,
-    timestamp: Option<(String, String)>,
+    timestamp: Option<DisplayDate>,
 }
 
 struct ChannelForm {
@@ -308,9 +308,7 @@ fn channel_row(locale: Locale, zone: Zone, channel: repo::Channel) -> ChannelRow
         Some(code) if is_retry(code) => ("channels.delivery.retry", "pending"),
         Some(_) => ("channels.delivery.failed", "down"),
     };
-    let timestamp = channel.last_delivery_at.and_then(|time| {
-        Some((time_iso(time)?, locale.format_datetime(time, zone)?))
-    });
+    let timestamp = channel.last_delivery_at.and_then(|time| DisplayDate::new(locale, zone, time));
     let count = channel.monitor_count;
     let plural = count != 1 && (count != 0 || locale != Locale::Fr);
     let unit = if plural { "channels.monitors.plural" } else { "channels.monitors.singular" };

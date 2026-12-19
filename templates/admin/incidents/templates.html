@@ -4,7 +4,10 @@
 <div class="incident-admin stack-lg">
   {% call ui::page_header() %}
     <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("incidents.templates.help") }}</p></div>
-    {% if editable %}<a class="{% call ui::button_class("primary") %}{% endcall %}" href="{{ href }}#template-editor">{{ shell.page.text("incidents.templates.create") }}</a>{% endif %}
+    {% if editable %}
+    {% let create_href = "{}#template-editor"|format(href) %}
+    {% call ui::link_button(create_href, shell.page.text("incidents.templates.create"), "primary") %}{% endcall %}
+    {% endif %}
   {% endcall %}
   {% if saved %}<p class="callout" role="status">{{ shell.page.text("incidents.templates.saved") }}</p>{% endif %}
   {% include "admin/incidents/form_errors.html" %}
@@ -15,7 +18,10 @@
         {% if rows.is_empty() %}
         <div class="pad status-empty stack">
           <h3>{{ shell.page.text("incidents.templates.empty") }}</h3>
-          {% if editable %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ href }}#template-editor">{{ shell.page.text("incidents.templates.create") }}</a>{% endif %}
+          {% if editable %}
+          {% let create_href = "{}#template-editor"|format(href) %}
+          {% call ui::link_button(create_href, shell.page.text("incidents.templates.create")) %}{% endcall %}
+          {% endif %}
         </div>
         {% else %}
         <ul class="choice-list">
@@ -30,16 +36,16 @@
       {% endcall %}
       {% if !first || next.is_some() %}
       <nav class="cluster" aria-label="{{ shell.page.text("incidents.pagination") }}">
-        {% if !first %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ href }}">{{ shell.page.text("incidents.first") }}</a>{% endif %}
+        {% if !first %}{% call ui::link_button(href, shell.page.text("incidents.first")) %}{% endcall %}{% endif %}
         {% if let Some(next) = next %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ next }}" rel="next">{{ shell.page.text("incidents.next") }}</a>{% endif %}
       </nav>
       {% endif %}
     </div>
     {% if editable %}
-    <section class="panel pad stack status-editor" id="template-editor" aria-labelledby="template-editor-title">
+    {% call ui::section("panel pad stack status-editor", "template-editor-title", "template-editor") %}
       <div class="cluster spread">
         <h2 id="template-editor-title">{% if editing %}{{ shell.page.text("incidents.templates.edit_title") }}{% else %}{{ shell.page.text("incidents.templates.create") }}{% endif %}</h2>
-        {% if let Some(use_href) = use_href %}<a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ use_href }}">{{ shell.page.text("incidents.templates.use") }}</a>{% endif %}
+        {% if let Some(use_href) = use_href %}{% call ui::link_button(use_href, shell.page.text("incidents.templates.use"), "", true) %}{% endcall %}{% endif %}
       </div>
       <form class="stack" action="{{ href }}" method="post">
         {% call ui::csrf(shell.page) %}{% endcall %}
@@ -68,9 +74,9 @@
         </details>
         {% call ui::button(shell.page.text("incidents.templates.submit"), "primary") %}{% endcall %}
       </form>
-    </section>
+    {% endcall %}
     {% else if editing %}
-    <section class="panel pad stack" id="template-editor" aria-labelledby="template-editor-title">
+    {% call ui::section("panel pad stack", "template-editor-title", "template-editor") %}
       <h2 id="template-editor-title">{{ fields.name }}</h2>
       <dl class="status-summary">
         <dt>{{ shell.page.text("incidents.templates.proposed_title") }}</dt><dd>{{ fields.draft.title }}</dd>
@@ -78,7 +84,7 @@
       </dl>
       <h3>{{ shell.page.text("incidents.templates.message") }}</h3>
       <p class="status-preview status-preview-copy">{{ fields.draft.body_markdown }}</p>
-    </section>
+    {% endcall %}
     {% endif %}
   </div>
 </div>

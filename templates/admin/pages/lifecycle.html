@@ -1,1 +1,2 @@
-{% if row.published %}<span class="status up">{{ shell.page.text("pages.published") }}</span>{% else %}<span class="status paused">{{ shell.page.text("pages.draft") }}</span>{% endif %}
+{% import "admin/components.html" as ui %}
+{% if row.published %}{% call ui::badge("up", shell.page.text("pages.published")) %}{% endcall %}{% else %}{% call ui::badge("paused", shell.page.text("pages.draft")) %}{% endcall %}{% endif %}

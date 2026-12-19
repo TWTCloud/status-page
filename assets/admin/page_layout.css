@@ -26,7 +26,6 @@
 .page-layout details > summary { font-weight: 600; color: var(--ink); }
 .page-layout .inline-rule { margin-block-start: var(--space-control); }
 .layout-error { color: var(--outage-ink); background: var(--outage-wash); border-color: var(--outage-bar); }
-.layout-delete { color: var(--outage-ink); }
 .page-layout [aria-invalid="true"] { border-color: var(--outage-bar); }
 .page-layout :is(#layout-feedback, #layout-problem) { margin-block-end: var(--space-control); }
 .page-layout :is(tr, section, details, #layout-problem):target,

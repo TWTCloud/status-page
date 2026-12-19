@@ -10,7 +10,7 @@
 .status-empty { padding-block: var(--space-section); }
 .status-empty p { max-inline-size: 52ch; }
 .status-error { color: var(--outage-ink); background: var(--outage-wash); border-color: var(--outage-bar); }
-.status-error a, .status-delete { color: var(--outage-ink); }
+.status-error a { color: var(--outage-ink); }
 .status-preview {
   --preview-accent: var(--line-control);
   border-block-start: 4px solid var(--preview-accent);

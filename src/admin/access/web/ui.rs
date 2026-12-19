@@ -3,7 +3,7 @@ use super::super::{members, organisations, random_secret, tokens, CommandResult}
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
 use crate::error::{invalid, Result};
-use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
+use crate::http::admin::status_admin::{DisplayDate, StatusNavigation, StatusSection};
 use crate::http::admin::{
     embedded_asset, expiry_midnight, time_zone_names, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm,
     IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest, Shell, Zone,
@@ -153,13 +153,13 @@ impl Context {
         self.actor.session().expect("browser session").locale
     }
 
-    fn locale_time(&self, at: i64) -> String {
+    fn locale_time(&self, at: i64) -> Option<DisplayDate> {
         let zone = self
             .actor
             .session()
             .and_then(|identity| identity.time_zone.parse::<Zone>().ok())
             .unwrap_or(Zone::UTC);
-        self.locale().format_datetime(at, zone).unwrap_or_else(|| "—".into())
+        DisplayDate::new(self.locale(), zone, at)
     }
 
     fn role_options(&self) -> Vec<(&'static str, &'static str)> {
@@ -839,8 +839,8 @@ struct TokenForm {
 struct TokenRow {
     token: tokens::TokenMetadata,
     scope_label: &'static str,
-    expiry: String,
-    last_used: String,
+    expiry: Option<DisplayDate>,
+    last_used: Option<DisplayDate>,
 }
 
 fn scope_key(scope: TokenScope) -> &'static str {
@@ -889,14 +889,8 @@ async fn tokens_page(
         .into_iter()
         .map(|token| TokenRow {
             scope_label: context.locale().text(scope_key(token.scope)),
-            expiry: token.expires_at.map_or_else(
-                || context.locale().text("access.none").into(),
-                |at| context.locale_time(at),
-            ),
-            last_used: token.last_used_at.map_or_else(
-                || context.locale().text("access.tokens.never_used").into(),
-                |at| context.locale_time(at),
-            ),
+            expiry: token.expires_at.and_then(|at| context.locale_time(at)),
+            last_used: token.last_used_at.and_then(|at| context.locale_time(at)),
             token,
         })
         .collect::<Vec<_>>();
@@ -1046,7 +1040,7 @@ struct Audit<'a> {
 }
 
 struct AuditRow {
-    date: String,
+    date: Option<DisplayDate>,
     author: String,
     resource: String,
     action: String,

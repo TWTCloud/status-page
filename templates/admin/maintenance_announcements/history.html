@@ -1,28 +1,28 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 
 {% block head %}
 <link rel="stylesheet" href="/assets/admin/maintenance_announcements.css">
 {% endblock %}
 
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <div>
     <h1>{{ shell.page.title }}</h1>
     <p>{{ name }}</p>
   </div>
   <div class="cluster">
-    <a class="btn" href="{{ calendar_href }}">{{ shell.page.text("maintenance_announcements.back") }}</a>
-    {% if let Some(href) = create_href %}<a class="btn primary" href="{{ href }}">{{ shell.page.text("maintenance_announcements.title") }}</a>{% endif %}
+    {% call ui::link_button(calendar_href, shell.page.text("maintenance_announcements.back")) %}{% endcall %}
+    {% if let Some(href) = create_href %}{% call ui::link_button(href, shell.page.text("maintenance_announcements.title"), "primary") %}{% endcall %}{% endif %}
   </div>
-</header>
+{% endcall %}
 <div class="announcement-flow stack-lg">
   {% if withdrawn %}<p class="callout" role="status">{{ shell.page.text("maintenance_announcements.withdrawn") }}</p>{% endif %}
   {% if rows.is_empty() %}
-  <section class="panel pad announcement-empty"><h2>{{ shell.page.text("maintenance_announcements.no_announcements") }}</h2></section>
+  {% call ui::section("panel pad announcement-empty") %}<h2>{{ shell.page.text("maintenance_announcements.no_announcements") }}</h2>{% endcall %}
   {% else %}
   <div class="panel">
-    <div class="table-scroll" tabindex="0" role="region" aria-label="{{ shell.page.title }}">
-      <table class="data-table announcement-table">
+    {% call ui::table("data-table announcement-table", shell.page.title) %}
         <thead>
           <tr>
             <th scope="col">{{ shell.page.text("maintenance_announcements.public_title") }}</th>
@@ -36,15 +36,14 @@
           <tr>
             <th scope="row"><a href="{{ row.detail_href }}">{{ row.title }}</a></th>
             <td><span class="mobile-label">{{ shell.page.text("maintenance_announcements.page") }}</span>{{ row.page }}</td>
-            <td><span class="mobile-label">{{ shell.page.text("maintenance_announcements.occurrence") }}</span>{% if let Some(window) = row.window %}{{ window }}{% else %}—{% endif %}</td>
-            <td><span class="status maintenance">{{ shell.page.text(row.status) }}</span></td>
+            <td><span class="mobile-label">{{ shell.page.text("maintenance_announcements.occurrence") }}</span>{% if let Some(window) = row.window %}{% include "admin/maintenance_announcements/window_dates.html" %}{% else %}—{% endif %}</td>
+            <td>{% call ui::badge("maintenance", shell.page.text(row.status)) %}{% endcall %}</td>
           </tr>
           {% endfor %}
         </tbody>
-      </table>
-    </div>
+    {% endcall %}
   </div>
   {% endif %}
-  {% if let Some(href) = next_href %}<a class="btn" href="{{ href }}">{{ shell.page.text("maintenance_announcements.next_page") }}</a>{% endif %}
+  {% if let Some(href) = next_href %}{% call ui::link_button(href, shell.page.text("maintenance_announcements.next_page")) %}{% endcall %}{% endif %}
 </div>
 {% endblock %}

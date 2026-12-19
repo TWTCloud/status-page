@@ -5,18 +5,18 @@
   {% call ui::page_header() %}
     <h1>{{ shell.page.title }}</h1>
     <div class="cluster">
-      <a class="{% call ui::button_class() %}{% endcall %}" href="{{ templates }}">{{ shell.page.text("incidents.templates.link") }}</a>
-      {% if add %}<a class="{% call ui::button_class("primary") %}{% endcall %}" href="{{ new }}">{{ shell.page.text("incidents.create.title") }}</a>{% endif %}
+      {% call ui::link_button(templates, shell.page.text("incidents.templates.link")) %}{% endcall %}
+      {% if add %}{% call ui::link_button(new, shell.page.text("incidents.create.title"), "primary") %}{% endcall %}{% endif %}
     </div>
   {% endcall %}
   {% if pages.is_empty() %}
   {% call ui::section("panel pad stack status-empty") %}
     <h2>{{ shell.page.text("pages.empty.title") }}</h2>
     {% if let Some(href) = new_page %}
-    <p>{{ shell.page.text("incidents.empty.no_page") }}</p>
-    <div><a class="{% call ui::button_class("primary") %}{% endcall %}" href="{{ href }}">{{ shell.page.text("pages.empty.create") }}</a></div>
+    {% call ui::empty_state(shell.page.text("incidents.empty.no_page"), "") %}{% endcall %}
+    <div>{% call ui::link_button(href, shell.page.text("pages.empty.create"), "primary") %}{% endcall %}</div>
     {% else %}
-    <p>{{ shell.page.text("incidents.empty.no_page_reader") }}</p>
+    {% call ui::empty_state(shell.page.text("incidents.empty.no_page_reader"), "") %}{% endcall %}
     {% endif %}
   {% endcall %}
   {% else %}
@@ -58,7 +58,7 @@
     {% endcall %}
     {% if first.is_some() || next.is_some() %}
     <nav class="cluster" aria-label="{{ shell.page.text("incidents.pagination") }}">
-      {% if let Some(first) = first %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ first }}">{{ shell.page.text("incidents.first") }}</a>{% endif %}
+      {% if let Some(first) = first %}{% call ui::link_button(first, shell.page.text("incidents.first")) %}{% endcall %}{% endif %}
       {% if let Some(next) = next %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ next }}" rel="next">{{ shell.page.text("incidents.next") }}</a>{% endif %}
     </nav>
     {% endif %}
