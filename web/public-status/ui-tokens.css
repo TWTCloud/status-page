@@ -1,0 +1,16 @@
+:root {
+  --space-compact: 0.25rem;
+  --space-inline: 0.5rem;
+  --space-control: 0.75rem;
+  --space-stack: 1rem;
+  --space-panel: 1.5rem;
+  --space-section: 2rem;
+  --space-layout: 3rem;
+
+  --text-caption: 0.75rem;
+  --text-label: 0.875rem;
+  --text-body: 1rem;
+  --text-subheading: 1.25rem;
+  --text-heading: 1.5rem;
+  --text-title: 2rem;
+}

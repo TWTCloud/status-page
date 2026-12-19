@@ -1,0 +1,27 @@
+# UI token exceptions
+
+The administration and public status page load the same spacing and text
+values from [ui-tokens.css](../../web/public-status/ui-tokens.css). Use the
+spacing roles for gaps, margins, padding and layout insets. Use the text roles
+for font sizes. Unitless zero, `auto`, percentages, inherited values and
+unitless line heights are valid CSS values in their usual roles.
+
+| Sheet and selector | Value | Reason |
+| --- | --- | --- |
+| `assets/admin/admin.css` `html` and `.field [aria-invalid="true"]` | `60px` scroll padding and `80px` scroll margin | Clear the sticky header and expose the focused invalid control and its label. |
+| `assets/admin/admin.css` `.brand-mark`, `.org-arrow` and `.monitor-link > .dot` | `3px` brand and chevron spacing, `7px` dot offset | Align the strokes of the mark and chevron and align the dot with the first line of a wrapped monitor name. |
+| `assets/admin/admin.css` checkbox and radio input rules | `3px` top margin | Align the top of the native controls with a text line. |
+| `assets/admin/admin.css` `.monitor-mini` and `.beat-strip` | `2px` bar gap | Fit the fixed number of checks in narrow cards and preserve the visible separation of statuses. |
+| `assets/admin/admin.css` `.simple-top` and `.auth-wrap` | `960px` alignment width and `8vh` vertical position | Center the authentication header and let the compact form rise on shorter viewports. The form's fluid margin is bounded by the spacing scale. |
+| `assets/admin/incidents.css` `.status-timeline > li` and its marker | `5px` rail margin and `5px`/`-5px` marker offsets | Center the 9px timeline marker over the 1px rail. |
+| `web/public-status/status.css` `.event-tag` | `2px` vertical padding | Preserve the compact event badge baseline in wrapping metadata rows. |
+| `web/public-status/status.css` `.daily-bars` | `clamp(1px, .19vw, 3px)` | Keep ninety separately visible history cells within the available line at narrow widths. |
+| `web/public-status/status.css` `.bar-tooltip` | `130px` anchor and `260px` clamp | Align the tooltip with the selected history cell and keep the tooltip within its chart. |
+| `web/public-status/status.css` `.timeline-card`, `.timeline-step::before`, and `.timeline-marker .icon` | Marker and rail dimensions of `20px`/`26px` and `15px`/`21px`, `1px` rail adjustments and an icon ratio of `.63` | Keep the dashed rail and its icon aligned at both responsive sizes. |
+
+Border widths, radii, shadows and focus outlines use their stroke dimensions.
+Control hit areas, chart and indicator dimensions, media breakpoints and grid
+track widths express fit and interaction constraints. The visually hidden
+utility needs a one-pixel clipping box. These measurements and icon glyph
+geometry have their own dimensions. The vendored uPlot stylesheet is served
+as distributed.

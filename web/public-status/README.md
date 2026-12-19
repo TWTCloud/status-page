@@ -9,7 +9,7 @@ host uses the corresponding paths without the `/p/example` prefix.
 | Archive | `/p/example/history` | `incidents.json` with optional `month` and `cursor`, and `summary.json` for ongoing incidents |
 | Event timeline | `/p/example/incidents/example-event` | `incidents/example-event.json` |
 
-Mount `status.css`, `status.js`, `i18n.js`, `source.js` and `widget.js` under
+Mount `ui-tokens.css`, `status.css`, `status.js`, `i18n.js`, `source.js` and `widget.js` under
 `/public-status/`.
 Serve the JSON routes and RSS and Atom feeds under the same page prefix.
 The router supplies CSP headers and the indexing policy for the selected

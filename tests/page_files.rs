@@ -12,6 +12,7 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
     let index = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(index.contains(r#"<meta name="status-api" content="https://api.status.example.com">"#));
     assert!(index.contains(r#"<meta name="status-page" content="example">"#));
+    assert!(index.contains(r#"<link rel="stylesheet" href="/public-status/ui-tokens.css">"#));
     assert!(index.contains("connect-src https://api.status.example.com;"));
     assert!(!index.contains("connect-src 'self'"));
 
@@ -23,7 +24,14 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
     assert!(headers.contains("X-Content-Type-Options: nosniff"));
 
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/public-status");
-    for name in ["status.css", "status.js", "i18n.js", "source.js", "widget.js"] {
+    for name in [
+        "ui-tokens.css",
+        "status.css",
+        "status.js",
+        "i18n.js",
+        "source.js",
+        "widget.js",
+    ] {
         assert_eq!(
             std::fs::read(out.join("public-status").join(name)).unwrap(),
             std::fs::read(source.join(name)).unwrap(),

@@ -490,6 +490,13 @@ async fn partial_router_preserves_health_and_push() {
         &to_bytes(css.into_body(), 64 * 1024).await.unwrap()[..],
         include_bytes!("../assets/admin/admin.css")
     );
+    let tokens = request(Method::GET, "/assets/admin/ui-tokens.css").await.unwrap();
+    assert_eq!(tokens.status(), StatusCode::OK);
+    assert_eq!(tokens.headers()[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    assert_eq!(
+        &to_bytes(tokens.into_body(), 64 * 1024).await.unwrap()[..],
+        include_bytes!("../web/public-status/ui-tokens.css")
+    );
     for css in [
         include_str!("../assets/admin/admin.css"),
         include_str!("../assets/admin/pages.css"),
