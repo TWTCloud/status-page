@@ -30,22 +30,28 @@ No build step is needed on the host. Choose a tag:
 | `1` | every 1.x release (recommended) |
 | `1.2`, `1.2.0` | one minor line, or one exact release |
 | `latest` | the newest release |
-| `main` | the main branch, for testing unreleased changes |
+| `main` | the main branch, including browser setup for a fresh instance |
+
+Use the `main` image and an empty volume for the browser setup.
 
 ```bash
-image=twtcloud/status-page:1
-# Or image=ghcr.io/twtcloud/status-page:1
-docker run -d --name status-page --restart unless-stopped \
+image=ghcr.io/twtcloud/status-page:main
+docker run -d --pull always --name status-page --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
-  --publish 127.0.0.1:8787:8787 \
+  --publish 127.0.0.1:8787:8788 \
   --mount type=volume,source=status-page-data,target=/var/lib/status-page \
   "$image"
 ```
 
-After startup, `curl --fail http://127.0.0.1:8787/healthz` returns
-`{"database":"ok"}` when the database is healthy. Docker uses the same endpoint
-for its health check.
+Run `docker logs status-page` and find the first setup code in the `setup_code`
+event. Open [https://127.0.0.1:8787](https://127.0.0.1:8787) on the Docker host.
+Compare the browser's certificate fingerprint with the SHA-256 fingerprint in
+the `setup_certificate` event before accepting the local exception. Enter the
+code and follow the assistant to create the account and organisation. Docker
+checks `/healthz` on the container's internal HTTP port `8787`.
+
+[English setup guide](docs/operations/onboarding.en.md) · [Guide de démarrage en français](docs/operations/onboarding.fr.md)
 
 ## Start with Compose
 
@@ -53,12 +59,14 @@ From the repository checkout, start the service defined in
 [examples/compose.yaml](examples/compose.yaml).
 
 ```bash
-docker compose -f examples/compose.yaml up -d --wait
+docker compose -f examples/compose.yaml up -d --wait --pull always
+docker compose -f examples/compose.yaml logs status-page
 ```
 
-Compose defaults to `twtcloud/status-page:1`. Set `STATUS_PAGE_IMAGE` in the
-Compose environment to pin a release or pull from GHCR, for example
-`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:1.2.0`.
+Compose defaults to `ghcr.io/twtcloud/status-page:main` and opens the same local
+HTTPS address. Set `STATUS_PAGE_IMAGE` to choose another registry or tag.
+Deployments that use a mounted settings file or an earlier release use the
+HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 
 To upgrade, pull the new image and recreate the container on the same volume.
 The server applies database migrations at startup. Take a backup first (see
@@ -70,13 +78,24 @@ The container runs as UID and GID `65532`. Its read-only root filesystem uses
 `/var/lib/status-page` for writable data. A fresh named volume inherits the
 correct ownership and mode `0700`. Preserve the volume across upgrades. It
 contains `status-page.sqlite3` and the `instance.key` that the server generates
-on first startup to encrypt configuration secrets.
+on first startup to encrypt configuration secrets. Back up the database and
+retain the instance key to restore the web settings and their secrets.
 
-The published port is bound to the host loopback. To serve through a reverse
-proxy, copy [settings.example.json](examples/settings.example.json) to
-`settings.json`, set `public_url` to the external URL, and mount the file at
-`/etc/status-page/settings.json` in read-only mode. Keep `listen` at
-`0.0.0.0:8787` when publishing that port from the container.
+Use **Platform settings** on the organisation chooser for changes to the
+address, proxies, mail, Telegram API and OIDC. A value supplied by a mounted
+`settings.json` takes priority and shows its source in the interface. Set
+`listen`, `data_dir` and `secret_key_file` in the file when customising the
+server's startup and storage.
+
+For a reverse proxy, forward to the container's HTTP port `8787` and terminate
+TLS at the proxy. The HTTP port can be published to host loopback, for example
+with `--publish 127.0.0.1:8786:8787` alongside local HTTPS. Set the public HTTPS
+address and trusted proxy ranges in **Platform settings**. When starting from
+a file, copy [settings.example.json](examples/settings.example.json), set
+`public_url` to the external URL, and mount it at
+`/etc/status-page/settings.json` in read-only mode. This keeps the existing
+HTTP entry point and skips the assistant. Keep `listen` at `0.0.0.0:8787`
+when publishing that port from the container.
 
 Behind a reverse proxy, a tunnel or a CDN, also set `trusted_proxies` to the
 address ranges of the proxies that connect to the server. Use
@@ -103,8 +122,9 @@ ICMP sockets on Linux while all capabilities remain dropped.
 
 ## Administration
 
-On a self-hosted instance, create the first administrator with the binary
-using the same settings, data directory and user as the server.
+On a new instance, the browser assistant creates the first administrator.
+For a self-hosted deployment using a settings file, `create-admin` uses the
+same settings, data directory and user as the server.
 
 ```bash
 status-page create-admin --email admin@example.com --password-file ./admin-password --settings ./settings.json
@@ -115,21 +135,22 @@ must have at least 15 characters. Sign in at `/app/sign-in` and open the
 default organisation. Enrol a second factor in the account security settings
 to enable reauthentication for token creation and organisation deletion.
 
-Existing settings files default to `mode: "self-hosted"`. To enable account
-mail and email notifications, set `smtp` with `host`, `from`, and, for an
-authenticated relay, `username` and `password_file`. The default is required
-STARTTLS on port 587. Use `tls: "implicit"` for implicit TLS on port 465.
-Set `telegram_api` to the instance's Bot API base URL to enable Telegram
-delivery.
+Configure and test SMTP from **Platform settings**, and add a Telegram
+notification channel from the organisation's notification settings. For
+file-based deployments, set `smtp` with `host`, `from`, and, for an authenticated
+relay, `username` and `password_file`. The default is required STARTTLS on
+port 587. Use `tls: "implicit"` for implicit TLS on port 465. Set `telegram_api`
+to the instance's Bot API base URL. Settings files default to `mode: "self-hosted"`.
 
 ### Sign-in through an identity provider
 
 People can also sign in through an OpenID Connect provider, GitHub, a trusted
 reverse proxy or Cloudflare Access. [one-auth](https://github.com/TWTCloud/one-auth)
-does the protocol work and gives its settings their names: put them in an
-`auth` block of the settings file, or in `AUTH_*` environment variables, but
-not both, which `check-settings` and the server refuse. Providers apply to the
-whole instance, in hosted mode too.
+does the protocol work and supplies the setting names. Configure an OIDC
+provider from **Platform settings**. Existing deployments can use the `auth`
+block of the settings file or `AUTH_*` environment variables. `check-settings`
+and the server reject simultaneous configuration through both external
+sources. Providers apply to the whole instance, in hosted mode too.
 
 Register `<public_url origin>/app/sign-in/oidc/<name>/callback` as the
 redirect URI, such as `https://status.example.com/app/sign-in/oidc/keycloak/callback`.

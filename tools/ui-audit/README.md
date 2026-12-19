@@ -27,9 +27,16 @@ The tools clean up the database and browser profile after each run.
 
 `capture.mjs` and `check.mjs` build the fixture by default. Pass `--fixture PATH`
 to reuse the `ui_audit` test executable from a locked build of the revision to
-capture. The keyboard check signs in, creates a push monitor and an incident
-draft, creates a status page draft and navigates to the public history. It
-checks focus visibility and horizontal overflow at both widths.
+capture. The keyboard check signs in, validates platform settings, creates a
+push monitor and an incident draft, creates a status page draft and navigates
+to the public history. It checks focus visibility and horizontal overflow at
+both widths.
+
+The setup captures render the real wizard forms with fictitious data and a
+fixed loopback origin. The setup keyboard check opens a fresh HTTPS instance
+at each width and follows the forms through sign-in in French. Chromium
+trusts the public key of that temporary fixture certificate for the run. The
+setup test keeps background workers stopped and uses no external services.
 
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).

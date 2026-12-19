@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
 import { withBrowser } from './browser.mjs';
-import { withFixture } from './capture.mjs';
+import { buildFixture, withFixture } from './capture.mjs';
 
 const { values } = parseArgs({ options: {
   chrome: { type: 'string' },
@@ -11,9 +11,13 @@ if (!values.chrome) throw new Error('Usage: node tools/ui-audit/check.mjs --chro
 
 const workspace = '/app/o/default';
 const quoted = JSON.stringify;
+const viewports = [
+  { width: 1440, height: 900, theme: 'light' },
+  { width: 390, height: 844, theme: 'dark' },
+];
 
 async function key(page, key, windowsVirtualKeyCode) {
-  const event = { key, code: key, windowsVirtualKeyCode };
+  const event = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode };
   await page.send('Input.dispatchKeyEvent', {
     ...event, type: 'keyDown', ...(key === 'Enter' ? { text: '\r' } : {}),
   });
@@ -38,7 +42,7 @@ async function type(page, selector, text) {
   await tabTo(page, selector);
   assert.ok(await page.evaluate('document.activeElement.labels?.length'), `${selector} has a label`);
   await page.send('Input.insertText', { text });
-  assert.equal(await page.evaluate('document.activeElement.value'), text, `${selector} accepts typing`);
+  assert.ok(await page.evaluate('document.activeElement.value') === text, `${selector} accepts typing`);
 }
 
 async function fits(page, width, name) {
@@ -129,12 +133,89 @@ async function statusPage(page, width) {
   await fits(page, width, 'Public history');
 }
 
-await withFixture(values.fixture, async fixture => {
+async function setupStep(page, step, width) {
+  const selector = `[data-setup-step="${step}"]`;
+  await page.waitFor(`Boolean(document.querySelector(${quoted(selector)}))`);
+  await fits(page, width, `Setup ${step}`);
+  assert.equal(await page.evaluate('document.documentElement.lang'), 'fr');
+  const unlabelled = await page.evaluate(`[...document.querySelectorAll(
+    ${quoted(selector + ' :is(input:not([type=hidden]), textarea, select, button)')}
+  )].filter(control => control.matches('button')
+    ? !control.textContent.trim()
+    : ![...control.labels].some(label => label.textContent.trim()))
+    .map(control => control.name)`);
+  assert.deepEqual(unlabelled, [], `Every control is named in setup step ${step}`);
+}
+
+async function setupNext(page, step, width) {
+  await activate(page, 'form[action="/setup"] button[type="submit"].primary');
+  await setupStep(page, step, width);
+}
+
+async function setup(page, fixture, width) {
+  await page.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': 'fr-FR,fr;q=0.9' } });
+  await page.visit('/setup', 200, '[data-setup-step=code]');
+  await setupStep(page, 'code', width);
+  await type(page, '#code', fixture.code);
+  await tabTo(page, '#lang');
+  assert.equal(await page.evaluate('document.activeElement.value'), 'fr', 'Locale follows the browser');
+  await setupNext(page, 'connection', width);
+  await page.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': 'en' } });
+  assert.equal(await page.evaluate('document.querySelector("#public_url").value'), fixture.origin);
+
+  await type(page, '#trusted_proxies', '192.0.2.1');
+  await activate(page, 'form[action="/setup"] button[type="submit"].primary');
+  await page.waitFor('document.activeElement?.id === "trusted_proxies" && document.activeElement.matches("[aria-invalid=true]")');
+  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.1');
+  assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /trusted_proxies-error/);
+  const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
+  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyDown', commands: ['SelectAll'] });
+  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyUp' });
+  await page.send('Input.insertText', { text: '192.0.2.0/24' });
+  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.0/24');
+  await setupNext(page, 'account', width);
+
+  await type(page, '#email', fixture.account.email);
+  await type(page, '#password', fixture.account.password);
+  await setupNext(page, 'organisation', width);
+  await type(page, '#organisation', 'Example Operations');
+  await setupNext(page, 'smtp', width);
+  await type(page, '#smtp_host', 'smtp.example.com');
+  await type(page, '#smtp_from', 'status@example.com');
+  await setupNext(page, 'telegram', width);
+  await type(page, '#telegram_token', '123:example-bot');
+  await type(page, '#telegram_chat', '192001');
+  await setupNext(page, 'oidc', width);
+  await type(page, '#oidc_issuer', 'https://identity.example.com/');
+  await type(page, '#oidc_client_id', 'example-workspace');
+  await type(page, '#oidc_client_secret', 'fictitious-oidc-secret');
+  await setupNext(page, 'monitor', width);
+  await type(page, '#monitor_name', 'Example Portal');
+  await type(page, '#monitor_url', 'https://example.com/health');
+  await setupNext(page, 'page', width);
+  await type(page, '#page_title', 'Example Services');
+  await tabTo(page, 'input[name="publish_page"]');
+  await key(page, ' ', 32);
+  assert.ok(await page.evaluate('document.activeElement.checked'), 'Publication can be selected with the keyboard');
+  await setupNext(page, 'review', width);
+  assert.ok(await page.evaluate('document.querySelector("dl").textContent.includes("Example Services")'));
+  await setupNext(page, 'completed', width);
+
+  await activate(page, 'a[href$="/app/sign-in?lang=fr"]');
+  await page.waitFor('location.pathname === "/app/sign-in" && document.querySelector("#email")');
+  assert.equal(await page.evaluate('document.documentElement.lang'), 'fr');
+  await type(page, '#email', fixture.account.email);
+  await type(page, '#password', fixture.account.password);
+  await activate(page, 'form[action="/app/sign-in"] button[type="submit"]');
+  await page.waitFor('location.pathname === "/app/organisations" && document.readyState === "complete"');
+  assert.equal(await page.evaluate('document.documentElement.lang'), 'fr');
+  assert.ok(await page.evaluate('document.querySelector("main").textContent.includes("Example Operations")'));
+}
+
+const binary = values.fixture ?? await buildFixture();
+await withFixture(binary, async fixture => {
   await withBrowser(values.chrome, fixture, async browser => {
-    for (const viewport of [
-      { width: 1440, height: 900, theme: 'light' },
-      { width: 390, height: 844, theme: 'dark' },
-    ]) {
+    for (const viewport of viewports) {
       const { width, theme } = viewport;
       const page = await browser.page(viewport);
       try {
@@ -150,3 +231,17 @@ await withFixture(values.fixture, async fixture => {
     }
   });
 });
+
+for (const viewport of viewports) {
+  await withFixture(binary, async fixture => {
+    await withBrowser(values.chrome, fixture, async browser => {
+      const page = await browser.page(viewport);
+      try {
+        await setup(page, fixture, viewport.width);
+        console.log(`HTTPS setup keyboard and sign-in checks passed at ${viewport.width}px (${viewport.theme}).`);
+      } finally {
+        await page.close();
+      }
+    });
+  }, 'setup::serve_setup_audit');
+}

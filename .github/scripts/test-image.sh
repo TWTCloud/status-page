@@ -3,9 +3,13 @@ set -euo pipefail
 
 image="$1"
 arch="$2"
+mode="${3:-full}"
+[[ "$mode" == full || "$mode" == --onboarding-only ]]
+scripts="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 container="status-page-test-$arch-${work##*.}"
 volume="$container"
+onboarding="$container-setup"
 fixture_pid=""
 edge_pid=""
 agent="$container-agent"
@@ -26,15 +30,40 @@ cleanup() {
     kill "$edge_pid" 2>/dev/null || true
     wait "$edge_pid" 2>/dev/null || true
   fi
-  docker rm -f "$agent" >/dev/null 2>&1 || true
+  docker rm -fv "$agent" >/dev/null 2>&1 || true
   docker volume rm -f "$agent" >/dev/null 2>&1 || true
-  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker rm -fv "$onboarding" >/dev/null 2>&1 || true
+  docker volume rm -f "$onboarding" >/dev/null 2>&1 || true
+  docker rm -fv "$container" >/dev/null 2>&1 || true
   docker volume rm -f "$volume" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+hardening=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
+
+test_onboarding() {
+  local port="${STATUS_PAGE_ONBOARDING_TEST_PORT:-8787}"
+  docker run -d --name "$onboarding" "${hardening[@]}" \
+    --sysctl 'net.ipv4.ping_group_range=65532 65532' --health-interval 1s \
+    --publish "127.0.0.1:$port:8788" \
+    --mount "type=volume,source=$onboarding,target=/var/lib/status-page" \
+    "$image" >/dev/null
+  python3 "$scripts/test-image-onboarding.py" "$onboarding"
+  docker stop --time 10 "$onboarding" >/dev/null
+  [[ "$(docker inspect --format '{{.State.ExitCode}}' "$onboarding")" == "0" ]]
+  docker rm "$onboarding" >/dev/null
+  docker volume rm "$onboarding" >/dev/null
+}
 
 [[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == "65532:65532" ]]
+if [[ "$mode" == --onboarding-only ]]; then
+  test_onboarding
+  exit
+fi
+
 docker create --name "$container" "$image" >/dev/null
 docker export "$container" > "$work/rootfs.tar"
 docker rm -v "$container" >/dev/null
@@ -61,14 +90,14 @@ with tarfile.open(sys.argv[1]) as archive:
     assert (data.uid, data.gid, data.mode) == (65532, 65532, 0o700)
     config_dir = archive.getmember("etc/status-page")
     assert (config_dir.uid, config_dir.gid, config_dir.mode) == (0, 0, 0o755), config_dir.mode
-    config = archive.getmember("etc/status-page/settings.json")
-    assert config.isfile() and (config.uid, config.gid, config.mode) == (0, 0, 0o444), config.mode
+    assert "etc/status-page/settings.json" not in archive.getnames()
 print(f"Uncompressed image filesystem ({sys.argv[2]}): {os.path.getsize(sys.argv[1])} bytes")
 PY
 
-hardening=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
 data_mount=(--mount "type=volume,source=$volume,target=/var/lib/status-page")
+settings_mount=(--mount "type=bind,source=$scripts/../../examples/settings.example.json,target=/etc/status-page/settings.json,readonly")
 docker run --rm "${hardening[@]}" "$image" check-settings
+test_onboarding
 
 gateway="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' bridge)"
 python3 - "$gateway" > "$work/http-port" <<'PY' &
@@ -116,11 +145,17 @@ stop_server() {
   [[ "$(docker inspect --format '{{.State.ExitCode}}' "$container")" == "0" ]]
 }
 
-# Start with an empty volume to exercise instance-key creation and migrations.
-docker run -d --name "$container" "${hardening[@]}" "${data_mount[@]}" \
+# Exercise the existing file-based deployment separately from onboarding.
+docker run -d --name "$container" "${hardening[@]}" "${data_mount[@]}" "${settings_mount[@]}" \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' --add-host "fixture.example.com:$gateway" \
   --health-interval 1s -p 127.0.0.1::8787 "$image" >/dev/null
 wait_for_health
+legacy_address="$(docker port "$container" 8787/tcp)"
+legacy_setup_status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' \
+  "http://$legacy_address/setup")"
+[[ "$legacy_setup_status" == "404" ]]
+legacy_logs="$(docker logs "$container" 2>&1)"
+[[ "$legacy_logs" != *'"event":"setup_code"'* ]]
 stop_server
 
 cat > "$work/monitors.json" <<JSON
@@ -137,7 +172,8 @@ volume_path="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
 # On the Linux runner, stage the private import as the image user and read the
 # live WAL database in place so the check sees committed heartbeats.
 sudo -n install -o 65532 -g 65532 -m 0600 "$work/monitors.json" "$volume_path/monitors.json"
-docker run --rm "${hardening[@]}" "${data_mount[@]}" "$image" import /var/lib/status-page/monitors.json
+docker run --rm "${hardening[@]}" "${data_mount[@]}" "${settings_mount[@]}" \
+  "$image" import /var/lib/status-page/monitors.json
 docker start "$container" >/dev/null
 wait_for_health
 

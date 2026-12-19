@@ -20,7 +20,7 @@ function completion(child) {
   });
 }
 
-async function buildFixture() {
+export async function buildFixture() {
   const build = spawn("cargo", [
     "test", "--locked", "--test", "ui_audit", "--no-run", "--message-format=json",
   ], { cwd: REPO, stdio: ["ignore", "pipe", "inherit"] });
@@ -53,11 +53,11 @@ async function loadFixture(path, child) {
   throw new Error("Timed out waiting for the capture fixture");
 }
 
-export async function withFixture(binary, useFixture) {
+export async function withFixture(binary, useFixture, fixtureTest = "serve_ui_audit") {
   const executable = binary ? resolve(binary) : await buildFixture();
   const root = await mkdtemp(join(tmpdir(), "status-page-ui-audit-"));
   const endpoint = join(root, "endpoint.json");
-  const child = spawn(executable, ["--ignored", "--exact", "serve_ui_audit", "--nocapture"], {
+  const child = spawn(executable, ["--ignored", "--exact", fixtureTest, "--nocapture"], {
     cwd: root,
     env: { UI_AUDIT_ENDPOINT_FILE: endpoint, TMPDIR: root },
     stdio: ["pipe", "inherit", "inherit"],

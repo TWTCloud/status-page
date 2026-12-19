@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -199,11 +200,19 @@ class Browser {
   }
 }
 
-export async function withBrowser(chrome, { origin, now }, useBrowser) {
+export async function withBrowser(chrome, { origin, now, certificate }, useBrowser) {
   const url = new URL(origin);
   const timestamp = Date.parse(now);
-  if (url.hostname !== "127.0.0.1" || url.protocol !== "http:" || url.origin !== origin || !url.port) {
-    throw new Error("The browser fixture must be an HTTP origin on 127.0.0.1");
+  if (url.hostname !== "127.0.0.1" || !["http:", "https:"].includes(url.protocol) || url.origin !== origin || !url.port) {
+    throw new Error("The browser fixture must be an HTTP or HTTPS origin on 127.0.0.1");
+  }
+  let tlsArgs = [];
+  if (url.protocol === "https:") {
+    const cert = new X509Certificate(certificate);
+    if (!cert.checkIP(url.hostname)) throw new Error("The HTTPS fixture certificate must cover 127.0.0.1");
+    const publicKey = cert.publicKey.export({ type: "spki", format: "der" });
+    const pin = createHash("sha256").update(publicKey).digest("base64");
+    tlsArgs = [`--ignore-certificate-errors-spki-list=${pin}`];
   }
   if (!Number.isFinite(timestamp)) throw new Error("The capture fixture needs a fixed time");
   if (!chrome) throw new Error(`Pass --chrome or set UI_AUDIT_CHROME to Chromium ${CHROME_VERSION}`);
@@ -221,6 +230,7 @@ export async function withBrowser(chrome, { origin, now }, useBrowser) {
       `--user-data-dir=${profile}`,
       `--proxy-server=http://127.0.0.1:${denyProxy.address().port}`,
       `--proxy-bypass-list=<-loopback>;${origin}`,
+      ...tlsArgs,
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--disable-quic",
