@@ -2,12 +2,12 @@
 {% import "admin/components.html" as ui %}
 
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <div>
     <h1>{{ shell.page.title }}</h1>
     <p>{{ account.email.expose() }} · {% if account.verified %}{{ shell.page.text("identity.email_verified") }}{% else %}{{ shell.page.text("identity.email_unverified") }}{% endif %}</p>
   </div>
-</header>
+{% endcall %}
 {% let notice = panel.notice() %}
 {% if let Some(key) = notice.text() %}
 <p class="callout" role="{% if notice.error() %}alert{% else %}status{% endif %}">{{ shell.page.text(key) }}</p>
@@ -15,11 +15,11 @@
 {% match panel %}
 {% when AccountPanel::Settings with (_) %}
 <div class="columns">
-  <section class="panel pad stack">
+  {% call ui::section("panel pad stack") %}
     <div class="cluster spread">
       <h2>{{ shell.page.text("identity.two_factor") }}</h2>
-      {% if enabled %}<span class="status up">{{ shell.page.text("identity.enabled") }}</span>
-      {% else %}<span class="status paused">{{ shell.page.text("identity.disabled") }}</span>{% endif %}
+      {% if enabled %}{% call ui::badge("up", shell.page.text("identity.enabled")) %}{% endcall %}
+      {% else %}{% call ui::badge("paused", shell.page.text("identity.disabled")) %}{% endcall %}{% endif %}
     </div>
     {% if enabled || !sources.reauthenticate.is_empty() %}
     <a href="/app/account/reauthenticate">{{ shell.page.text("identity.reauthenticate") }}</a>
@@ -53,31 +53,29 @@
       {% call ui::button(shell.page.text("identity.start_setup"), "primary") %}{% endcall %}
     </form>
     {% endif %}
-  </section>
-  <section class="panel pad stack">
+  {% endcall %}
+  {% call ui::section("panel pad stack") %}
     <h2>{{ shell.page.text("identity.preferences") }}</h2>
     <form class="stack" method="post" action="/app/account/preferences">
       {% call ui::csrf(shell.page) %}{% endcall %}
       <div class="form-grid">
-        <div class="field">
-          <label for="language">{{ shell.page.text("identity.language") }}</label>
+        {% call ui::field("language", shell.page.text("identity.language")) %}
           <select id="language" name="locale">
             <option value="fr"{% if shell.page.locale.code() == "fr" %} selected{% endif %}>{{ shell.page.text("identity.language_fr") }}</option>
             <option value="en"{% if shell.page.locale.code() == "en" %} selected{% endif %}>{{ shell.page.text("identity.language_en") }}</option>
           </select>
-        </div>
-        <div class="field">
-          <label for="account-zone">{{ shell.page.text("identity.time_zone") }}</label>
+        {% endcall %}
+        {% call ui::field("account-zone", shell.page.text("identity.time_zone")) %}
           <select id="account-zone" name="time_zone">
             {% for zone in zones %}<option{% if zone.name() == account.time_zone.as_str() %} selected{% endif %}>{{ zone.name() }}</option>{% endfor %}
           </select>
-        </div>
+        {% endcall %}
       </div>
       {% call ui::button(shell.page.text("identity.save_preferences"), "primary") %}{% endcall %}
     </form>
-  </section>
+  {% endcall %}
   {% if sources.shown() %}
-  <section class="panel pad stack">
+  {% call ui::section("panel pad stack") %}
     <h2>{{ shell.page.text("identity.identity_providers") }}</h2>
     {% if sources.linked.is_empty() %}
     <p class="muted">{{ shell.page.text("identity.no_linked") }}</p>
@@ -89,7 +87,7 @@
         <form method="post" action="/app/account/identities/unlink">
           {% call ui::csrf(shell.page) %}{% endcall %}
           <input type="hidden" name="identity" value="{{ linked.id }}">
-          <button type="submit" class="btn">{{ shell.page.text("identity.unlink") }}</button>
+          {% call ui::button(shell.page.text("identity.unlink")) %}{% endcall %}
         </form>
       </li>
       {% endfor %}
@@ -117,10 +115,10 @@
       </div>
     </form>
     {% endif %}
-  </section>
+  {% endcall %}
   {% endif %}
   {% if !account.verified %}
-  <section class="panel pad stack">
+  {% call ui::section("panel pad stack") %}
     <h2>{{ shell.page.text("identity.verify_email") }}</h2>
     <form class="stack" method="post" action="/app/account/verification/send">
       {% call ui::csrf(shell.page) %}{% endcall %}
@@ -134,11 +132,11 @@
         {% call ui::button(shell.page.text("identity.verify_code"), "primary") %}{% endcall %}
       </form>
     </details>
-  </section>
+  {% endcall %}
   {% endif %}
 </div>
 {% when AccountPanel::Enrolment with { setup, notice: _ } %}
-<section class="panel pad stack content-narrow">
+{% call ui::section("panel pad stack content-narrow") %}
   <h2>{{ shell.page.text("identity.start_setup") }}</h2>
   {% if let Some(key) = setup %}
   <p>{{ shell.page.text("identity.setup_manual") }}</p>
@@ -152,22 +150,24 @@
     {% call ui::button(shell.page.text("identity.activate_totp"), "primary") %}{% endcall %}
   </form>
   <a href="/app/account">{{ shell.page.text("identity.back_to_account") }}</a>
-</section>
+{% endcall %}
 {% when AccountPanel::RecoveryCodes with (codes) %}
-<section class="panel pad stack content-narrow">
+{% call ui::section("panel pad stack content-narrow") %}
   <h2>{{ shell.page.text("identity.recovery_codes") }}</h2>
   <p>{{ shell.page.text("identity.recovery_notice") }}</p>
   <ul>{% for code in codes %}<li><code>{{ code.expose() }}</code></li>{% endfor %}</ul>
-  <a href="/app/account" class="btn primary">{{ shell.page.text("identity.back_to_account") }}</a>
-</section>
+  {% call ui::link_button("/app/account", shell.page.text("identity.back_to_account"), "primary") %}{% endcall %}
+{% endcall %}
 {% when AccountPanel::Reauthenticate with (_, return_to) %}
-<section class="panel pad stack content-narrow">
+{% call ui::section("panel pad stack content-narrow") %}
   <h2>{{ shell.page.text("identity.reauthenticate") }}</h2>
   {% for provider in sources.reauthenticate %}
   <form method="post" action="/app/account/reauthenticate/oidc/{{ provider.name }}">
     {% call ui::csrf(shell.page) %}{% endcall %}
     {% if let Some(path) = return_to %}<input type="hidden" name="return_to" value="{{ path }}">{% endif %}
-    <button type="submit" class="btn primary">{{ shell.page.text("identity.confirm_with") }} {{ provider.label }}</button>
+    {% let variant = (!enabled && loop.first).then_some("primary").unwrap_or("") %}
+    {% let provider_label = "{} {}"|format(shell.page.text("identity.confirm_with"), provider.label) %}
+    {% call ui::button(provider_label, variant) %}{% endcall %}
   </form>
   {% endfor %}
   {% if enabled %}
@@ -181,6 +181,6 @@
   <p>{{ shell.page.text("identity.reauth_requires_totp") }}</p>
   {% endif %}
   <a href="/app/account">{{ shell.page.text("identity.back_to_account") }}</a>
-</section>
+{% endcall %}
 {% endmatch %}
 {% endblock %}

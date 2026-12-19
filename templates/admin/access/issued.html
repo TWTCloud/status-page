@@ -1,11 +1,12 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block head %}<script defer src="/assets/admin/access.js"></script>{% endblock %}
 {% block content %}
-<header class="page-head"><h1>{{ shell.page.title }}</h1></header>
-<section class="panel pad stack content-narrow">
+{% call ui::page_header() %}<h1>{{ shell.page.title }}</h1>{% endcall %}
+{% call ui::section("panel pad stack content-narrow") %}
   <h2>{{ shell.page.text("access.tokens.created") }}</h2>
   <p>{{ shell.page.text("access.tokens.copy_now") }}</p>
   <p class="callout"><code>{{ secret }}</code></p>
-  <div><a class="btn primary" href="{{ root }}/tokens" data-access-issued-done>{{ shell.page.text("access.tokens.done") }}</a></div>
-</section>
+  <div><a class="{% call ui::button_class("primary") %}{% endcall %}" href="{{ root }}/tokens" data-access-issued-done>{{ shell.page.text("access.tokens.done") }}</a></div>
+{% endcall %}
 {% endblock %}

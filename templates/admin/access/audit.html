@@ -2,7 +2,7 @@
 {% import "admin/components.html" as ui %}
 {% block content %}
 {% call ui::page_header() %}<div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.audit.intro") }}</p></div>{% endcall %}
-<section class="panel">
+{% call ui::section("panel") %}
   <header class="panel-head"><h2>{{ shell.page.text("access.audit.recent") }}</h2><p class="muted small">{{ shell.page.text("access.audit.local_time") }}</p></header>
   {% if events.is_empty() %}
   {% call ui::empty_state(shell.page.text("access.audit.empty"), "pad muted") %}{% endcall %}
@@ -26,7 +26,7 @@
         </tr>
       {% endfor %}</tbody>
   {% endcall %}
-  {% if let Some(cursor) = next %}<div class="pad"><a class="btn compact" href="?cursor={{ cursor }}">{{ shell.page.text("access.next") }}</a></div>{% endif %}
+  {% if let Some(cursor) = next %}<div class="pad">{% call ui::link_button(("?cursor=" ~ cursor), shell.page.text("access.next"), "", true) %}{% endcall %}</div>{% endif %}
   {% endif %}
-</section>
+{% endcall %}
 {% endblock %}

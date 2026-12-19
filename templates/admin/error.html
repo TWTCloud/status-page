@@ -1,8 +1,9 @@
 {% extends "admin/auth_base.html" %}
+{% import "admin/components.html" as ui %}
 
 {% block content %}
-<section class="panel auth-form stack">
-  <header class="stack"><h1>{{ shell.title }}</h1><p class="muted">{{ help }}</p></header>
-  <div><a class="btn primary" href="{{ shell.home_href }}">{{ action }}</a></div>
-</section>
+{% call ui::section("panel auth-form stack") %}
+  {% call ui::page_header("stack") %}<h1>{{ shell.title }}</h1><p class="muted">{{ help }}</p>{% endcall %}
+  <div>{% call ui::link_button(shell.home_href, action, "primary") %}{% endcall %}</div>
+{% endcall %}
 {% endblock %}

@@ -2,8 +2,8 @@
 {% import "admin/components.html" as ui %}
 
 {% block content %}
-<section class="panel auth-form stack">
-  <header class="stack"><h1>{{ shell.title }}</h1><p class="muted">{{ detail }}</p></header>
+{% call ui::section("panel auth-form stack") %}
+  {% call ui::page_header("stack") %}<h1>{{ shell.title }}</h1><p class="muted">{{ detail }}</p>{% endcall %}
   {% if let Some(key) = notice.text() %}
   <p class="callout" role="{% if notice.error() %}alert{% else %}status{% endif %}">{{ shell.text(key) }}</p>
   {% endif %}
@@ -13,12 +13,15 @@
     {% if !providers.is_empty() || proxy %}
     <div class="stack">
       {% for provider in providers %}
-      <a class="btn primary" href="/app/sign-in/oidc/{{ provider.name }}">{{ shell.text("identity.sign_in_with") }} {{ provider.label }}</a>
+      {% let variant = (!local && loop.first).then_some("primary").unwrap_or("") %}
+      {% let provider_label = "{} {}"|format(shell.text("identity.sign_in_with"), provider.label) %}
+      {% call ui::link_button(("/app/sign-in/oidc/" ~ provider.name), provider_label, variant) %}{% endcall %}
       {% endfor %}
       {% if proxy %}
       <form method="post" action="/app/sign-in/proxy">
         {% call ui::csrf(shell) %}{% endcall %}
-        {% call ui::button(shell.text("identity.sign_in_proxy"), "primary") %}{% endcall %}
+        {% let variant = (!local && providers.is_empty()).then_some("primary").unwrap_or("") %}
+        {% call ui::button(shell.text("identity.sign_in_proxy"), variant) %}{% endcall %}
       </form>
       {% endif %}
     </div>
@@ -97,10 +100,11 @@
   {% when AuthPage::ResetDone or AuthPage::Continue or AuthPage::Refused %}{% endmatch %}
   {% endif %}
   {% if let Some(destination) = destination %}
-    <a class="btn primary" href="{{ destination.url }}">{{ shell.text("identity.continue_to") }} {{ destination.label }}</a>
+    {% let destination_label = "{} {}"|format(shell.text("identity.continue_to"), destination.label) %}
+    {% call ui::link_button(destination.url, destination_label, "primary") %}{% endcall %}
   {% endif %}
   {% if !page.is_sign_in() %}
     <a href="/app/sign-in">{{ shell.text("identity.back_to_sign_in") }}</a>
   {% endif %}
-</section>
+{% endcall %}
 {% endblock %}

@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <div><h1>{{ name }}</h1><p>{{ role }}</p></div>
-</header>
+{% endcall %}
 {% endblock %}

@@ -6,9 +6,9 @@
     <h1>{{ shell.page.title }}</h1>
     {% if let Some(email) = email %}<p>{{ email }}</p>{% endif %}
   </div>
-  {% if identity %}<a class="btn" href="/app/invitations/accept">{{ shell.page.text("access.members.accept") }}</a>{% endif %}
+  {% if identity %}{% call ui::link_button("/app/invitations/accept", shell.page.text("access.members.accept")) %}{% endcall %}{% endif %}
 {% endcall %}
-<section class="panel">
+{% call ui::section("panel") %}
   {% if choices.is_empty() %}
   <p class="pad">{{ shell.page.text("access.choose.empty") }}</p>
   {% else %}
@@ -28,5 +28,5 @@
     {% endfor %}
   </ul>
   {% endif %}
-</section>
+{% endcall %}
 {% endblock %}
