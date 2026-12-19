@@ -2,7 +2,7 @@ use super::calendar::{self, Calendar, CalendarQuery, Entry};
 use super::repo::{self, validation, Command, Draft, Immediate, Maintenance, Target};
 use super::schedule::Schedule;
 use super::{execute, parse_query, rule_id, ApiResult, IMMEDIATE_NAME};
-use crate::http::admin::status_admin::{paths, StatusFeature, StatusNavigation, StatusSection};
+use crate::http::admin::status_admin::{paths, DisplayDate, StatusFeature, StatusNavigation, StatusSection};
 use crate::http::admin::{
     AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest, Permission, Shell, Zone,
     REGISTERED_FEATURES,
@@ -102,8 +102,8 @@ struct RuleView {
     targets: String,
     status: &'static str,
     style: &'static str,
-    start: Option<String>,
-    end: Option<String>,
+    start: Option<DisplayDate>,
+    end: Option<DisplayDate>,
     action: Option<(&'static str, &'static str)>,
     announcement: Option<String>,
 }
@@ -394,7 +394,7 @@ impl RuleView {
         let manual_start = rule.started_at.filter(|_| manual && running);
         let start = occurrence.as_ref().map(|value| value.window.starts_at).or(manual_start);
         let end = occurrence.and_then(|value| value.window.ends_at);
-        let format = |time| ws.locale.format_datetime(time, zone);
+        let format = |time| DisplayDate::new(ws.locale, zone, time);
         let action = if ws.can_edit && rule.enabled && manual {
             Some(if running {
                 ("end", "maintenance.end")

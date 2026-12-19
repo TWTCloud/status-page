@@ -1,11 +1,12 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 
 {% block head %}
 <script defer src="/assets/admin/maintenance.js"></script>
 {% endblock %}
 
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <div>
     <h1>{{ shell.page.title }}</h1>
     {% if week.is_some() %}<p>{{ shell.page.text("maintenance.intro") }}</p>{% endif %}
@@ -15,7 +16,7 @@
   {% else %}
     <a class="btn" href="{{ base }}">{{ shell.page.text("maintenance.back") }}</a>
   {% endif %}
-</header>
+{% endcall %}
 
 <div class="stack-lg">
   {% if let Some(week) = week %}
@@ -40,18 +41,18 @@
       {% endfor %}
     </dl>
     {% if week.rows.is_empty() %}
-      <p class="muted">{{ shell.page.text("maintenance.empty") }}</p>
+      {% call ui::empty_state(shell.page.text("maintenance.empty"), "muted") %}{% endcall %}
     {% else %}
     <ul class="list-detail">
       {% for row in week.rows %}
       <li>
         <div>
-          <span class="status {{ row.style }}">{{ shell.page.text(row.status) }}</span>
+          {% call ui::badge(row.style, shell.page.text(row.status)) %}{% endcall %}
           <strong>{{ row.name }}</strong>
           <p class="muted small">
             {% if row.targets.is_empty() %}{{ shell.page.text("maintenance.no_targets") }}{% else %}{{ row.targets }}{% endif %}
-            {% if let Some(start) = row.start %} · {{ start }}{% endif %}
-            {% if let Some(end) = row.end %} – {{ end }}{% endif %}
+            {% if let Some(start) = row.start %} · {% call ui::date(start.iso, start.label) %}{% endcall %}{% endif %}
+            {% if let Some(end) = row.end %} – {% call ui::date(end.iso, end.label) %}{% endcall %}{% endif %}
           </p>
         </div>
         {% if editor.is_some() || row.announcement.is_some() %}
