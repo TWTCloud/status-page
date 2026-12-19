@@ -42,7 +42,7 @@
         {% call ui::csrf(shell.page) %}{% endcall %}
         {% call ui::password_field("disable-password", shell.page.text("identity.password")) %}{% endcall %}
         {% let totp_id = "disable-totp" %}{% let recovery_id = "disable-recovery" %}{% include "admin/identity/factor_fields.html" %}
-        {% call ui::button(shell.page.text("identity.disable_totp"), "primary") %}{% endcall %}
+        {% call ui::button(shell.page.text("identity.disable_totp"), "danger") %}{% endcall %}
       </form>
     </details>
     {% else %}
@@ -87,7 +87,7 @@
         <form method="post" action="/app/account/identities/unlink">
           {% call ui::csrf(shell.page) %}{% endcall %}
           <input type="hidden" name="identity" value="{{ linked.id }}">
-          {% call ui::button(shell.page.text("identity.unlink")) %}{% endcall %}
+          {% call ui::button(shell.page.text("identity.unlink"), "danger") %}{% endcall %}
         </form>
       </li>
       {% endfor %}

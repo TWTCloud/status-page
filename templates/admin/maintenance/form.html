@@ -110,7 +110,7 @@
     <form class="stack" action="{{ base }}/{{ id }}/delete" method="post">
       {% call ui::csrf(shell.page) %}{% endcall %}
       <p class="muted small">{{ shell.page.text("maintenance.delete_help") }}</p>
-      <div>{% call ui::button(shell.page.text("maintenance.delete_confirm")) %}{% endcall %}</div>
+      <div>{% call ui::button(shell.page.text("maintenance.delete_confirm"), "danger") %}{% endcall %}</div>
     </form>
   </details>
   {% endif %}

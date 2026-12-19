@@ -115,7 +115,7 @@
           {% call ui::csrf(shell.page) %}{% endcall %}
           <input type="hidden" name="request_key" value="{{ key }}">
           <p>{{ shell.page.text("maintenance_announcements.withdraw_effect") }}</p>
-          {% call ui::button(shell.page.text("maintenance_announcements.confirm_withdraw"), "announcement-danger") %}{% endcall %}
+          {% call ui::button(shell.page.text("maintenance_announcements.confirm_withdraw"), "danger") %}{% endcall %}
         </form>
       </details>
       {% endif %}
