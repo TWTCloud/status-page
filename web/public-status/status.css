@@ -435,10 +435,12 @@ main:focus { outline: none; }
 .legend li { display: inline-flex; align-items: center; gap: var(--space-compact); }
 .legend i { inline-size: 6px; block-size: 11px; border-radius: 2px; }
 
+#history-controls { min-inline-size: 0; max-inline-size: 100%; }
 .history-filter { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-inline) var(--space-control); }
 .history-filter label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-inline); min-inline-size: 0; color: var(--muted); font-size: var(--text-label); }
 .history-filter input {
   min-block-size: 36px;
+  min-inline-size: 0;
   max-inline-size: 100%;
   padding: var(--space-compact) var(--space-inline);
   border: 1px solid var(--line-control);
