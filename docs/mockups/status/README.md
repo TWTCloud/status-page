@@ -1,17 +1,21 @@
 # Public status page mockups
 
-Serve this directory over HTTP so the browser can fetch the fixtures:
+From the repository root, start a loopback server so the mockups can load the
+fixtures and shared UI stylesheet.
 
 ```sh
-python3 -m http.server 8768 --bind localhost --directory docs/mockups/status
+python3 -m http.server 8768 --bind 127.0.0.1
 ```
 
-Open `http://localhost:8768/`. The index links to the public page, archive,
-incident timeline, five banner variants, loading, failure, frozen copy and
-embeds. The pages follow the system color scheme. The history bars accept
-pointer movement, touch and keyboard input. Focus a chart and use the
-arrow keys or Home and End to inspect individual days. Escape dismisses the
-tooltip.
+Open the [public mockup index](http://127.0.0.1:8768/docs/mockups/status/). It
+links to the public page, archive, incident timeline, five banner variants,
+loading, failure, frozen copy and embeds. The pages follow the system color
+scheme. The history bars accept pointer movement, touch and keyboard input.
+Focus a chart and use the arrow keys or Home and End to inspect individual
+days. Escape dismisses the tooltip.
+
+Open the [administration mockup index](http://127.0.0.1:8768/docs/mockups/admin/)
+from the same server.
 
 [status.schema.json](data/status.schema.json) defines the HTTP responses.
 [example.json](data/example.json) wraps the summary, daily history and archive

@@ -101,27 +101,22 @@ function validateScreens(fixture) {
 
 async function capture(browser, fixture, output, width, viewportHeight, theme) {
   const captures = [];
-  const page = await browser.page({ width, height: viewportHeight, theme });
-  try {
-    let currentSession;
-    for (const { id, path, session, status = 200, ready } of fixture.screens) {
-      try {
-        if (session !== currentSession) {
-          await page.clearCookies();
-          if (session) await page.setCookie(fixture.sessions[session]);
-          currentSession = session;
-        }
-        await page.visit(path, status, ready);
-        const { png, height } = await page.screenshot(width);
-        const file = `screens/${id}-${width}-${theme}.png`;
-        await writeFile(join(output, file), png);
-        captures.push({ id, file, width, viewportHeight, height, theme, status });
-      } catch (error) {
-        throw new Error(`Capture failed for ${id} at ${width}px in ${theme} mode`, { cause: error });
-      }
+  for (const { id, path, session, status = 200, ready } of fixture.screens) {
+    // Full-page capture temporarily resizes Chromium's surface. Start a new
+    // target for each screen so that resize ends with the captured document.
+    const page = await browser.page({ width, height: viewportHeight, theme });
+    try {
+      if (session) await page.setCookie(fixture.sessions[session]);
+      await page.visit(path, status, ready);
+      const { png, height } = await page.screenshot();
+      const file = `screens/${id}-${width}-${theme}.png`;
+      await writeFile(join(output, file), png);
+      captures.push({ id, file, width, viewportHeight, height, theme, status });
+    } catch (error) {
+      throw new Error(`Capture failed for ${id} at ${width}px in ${theme} mode`, { cause: error });
+    } finally {
+      await page.close();
     }
-  } finally {
-    await page.close();
   }
   console.log(`Captured ${captures.length} screens at ${width}px in ${theme} mode`);
   return captures;

@@ -509,6 +509,10 @@ The container build uses static musl and a distroless runtime. The image workflo
 tests the running container on native amd64 and arm64 runners. See the
 [all-in-one design](docs/design/all-in-one.md) for the architecture and roadmap.
 
+Use the [interface component guidelines](docs/design/ui-components.md) for
+changes to the administration and public status pages. The [UI audit](tools/ui-audit/README.md)
+runs the screens and keyboard checks against fictitious loopback data.
+
 ## License
 
 Copyright TWT Cloud. Licensed under either the
