@@ -1,14 +1,15 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block head %}
 {% include "admin/monitors/assets.html" %}
 {% endblock %}
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <h1>{{ shell.page.text("nav.monitors") }}</h1>
   {% if can_manage %}<a class="btn primary" href="{{ base }}/new">{{ shell.page.text("monitors.new") }}</a>{% endif %}
-</header>
+{% endcall %}
 <div id="monitor-dashboard" data-monitor-dashboard data-events="{{ events_href }}">
-  <section class="overview" aria-labelledby="monitor-overview">
+  {% call ui::section("overview", "monitor-overview") %}
     <h2 id="monitor-overview">{{ shell.page.text("monitors.overview") }}</h2>
     <ul>
       {% for item in counts %}
@@ -16,47 +17,45 @@
       {% endfor %}
     </ul>
     <span class="small muted total">{{ total }} {{ shell.page.text("monitors.probes") }}</span>
-  </section>
-  {% if let Some(message) = feedback %}
-  <p class="callout" role="status">{{ message }}</p>
-  {% endif %}
+  {% endcall %}
+  {% call ui::notice(feedback) %}{% endcall %}
   <div class="split">
-    <section class="panel" aria-labelledby="monitor-title">
+    {% call ui::section("panel", "monitor-title") %}
       <header class="panel-head">
         <div class="cluster spread"><h2 id="monitor-title">{{ shell.page.text("monitors.list") }}</h2><span class="small muted">{{ matching }} / {{ total }}</span></div>
         {% if !first_use %}
         <form method="get" action="{{ base }}" data-monitor-filters>
           <div class="filters">
-            <div class="field search"><label for="monitor-search">{{ shell.page.text("monitors.search") }}</label>
+            {% call ui::field("monitor-search", shell.page.text("monitors.search"), "search") %}
               <input id="monitor-search" type="search" name="search" value="{{ filters.search }}" placeholder="{{ shell.page.text("monitors.search_hint") }}">
-            </div>
-            <div class="field"><label for="monitor-status">{{ shell.page.text("monitors.field.status") }}</label>
+            {% endcall %}
+            {% call ui::field("monitor-status", shell.page.text("monitors.field.status")) %}
               <select id="monitor-status" name="status"><option value="">{{ shell.page.text("monitors.all_statuses") }}</option>
                 {% for status in statuses %}<option value="{{ status.value }}"{% if filters.status == status.value %} selected{% endif %}>{{ status.label }}</option>{% endfor %}
               </select>
-            </div>
-            <div class="field"><label for="monitor-kind-filter">{{ shell.page.text("monitors.field.kind") }}</label>
+            {% endcall %}
+            {% call ui::field("monitor-kind-filter", shell.page.text("monitors.field.kind")) %}
               <select id="monitor-kind-filter" name="kind"><option value="">{{ shell.page.text("monitors.all_types") }}</option>
                 {% for kind in kinds %}<option value="{{ kind.value }}"{% if filters.kind == kind.value %} selected{% endif %}>{{ kind.label }}</option>{% endfor %}
               </select>
-            </div>
-            <div class="field"><label for="monitor-tag">{{ shell.page.text("monitors.tag") }}</label>
+            {% endcall %}
+            {% call ui::field("monitor-tag", shell.page.text("monitors.tag")) %}
               <select id="monitor-tag" name="tag"><option value="">{{ shell.page.text("monitors.all_tags") }}</option>
                 {% for tag in tags %}<option value="{{ tag }}"{% if filters.tag == *tag %} selected{% endif %}>{{ tag }}</option>{% endfor %}
               </select>
-            </div>
+            {% endcall %}
           </div>
           <div class="cluster">
-            <button type="submit" class="btn compact">{{ shell.page.text("monitors.filter") }}</button>
+            {% call ui::button(shell.page.text("monitors.filter"), "", true) %}{% endcall %}
             {% if can_reset %}<a href="{{ base }}">{{ shell.page.text("monitors.reset_filters") }}</a>{% endif %}
           </div>
         </form>
         {% endif %}
         {% if can_operate && !rows.is_empty() %}
         <form class="cluster inline-rule" method="post" action="{{ base }}/bulk" id="monitor-bulk">
-          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
-          <button type="submit" class="btn compact" name="intent" value="pause" data-bulk-action>{{ shell.page.text("monitors.bulk_pause") }}</button>
-          <button type="submit" class="btn compact" name="intent" value="resume" data-bulk-action>{{ shell.page.text("monitors.bulk_resume") }}</button>
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          <button type="submit" class="{% call ui::button_class("", true) %}{% endcall %}" name="intent" value="pause" data-bulk-action>{{ shell.page.text("monitors.bulk_pause") }}</button>
+          <button type="submit" class="{% call ui::button_class("", true) %}{% endcall %}" name="intent" value="resume" data-bulk-action>{{ shell.page.text("monitors.bulk_resume") }}</button>
           <span class="small muted" aria-live="polite" data-selected-count></span>
         </form>
         {% endif %}
@@ -70,7 +69,7 @@
         {% endif %}
       </div>
       {% else if rows.is_empty() %}
-      <p class="pad muted">{{ shell.page.text("monitors.empty") }}</p>
+      {% call ui::empty_state(shell.page.text("monitors.empty"), "pad muted") %}{% endcall %}
       {% else %}
       <ul class="monitor-list">
         {% for row in rows %}
@@ -91,14 +90,14 @@
       {% if let Some(href) = next %}
       <div class="panel-head"><a class="btn compact" href="{{ href }}">{{ shell.page.text("monitors.next") }}</a></div>
       {% endif %}
-    </section>
+    {% endcall %}
     {% if let Some(view) = preview %}
     <section id="monitor-preview" class="panel pad stack" aria-labelledby="preview-name">
       <header class="probe-heading">
         <div><h2 id="preview-name" tabindex="-1">{{ view.name }}</h2>
           <p class="muted small">{{ view.kind }}{% if !view.location_target.is_empty() %} · {{ view.location_target }}{% endif %}</p>
         </div>
-        <span class="status {{ view.class }}">{{ view.status }}</span>
+        {% call ui::badge(view.class, view.status) %}{% endcall %}
       </header>
       {% let chart = view.chart %}
       {% include "admin/monitors/chart.html" %}

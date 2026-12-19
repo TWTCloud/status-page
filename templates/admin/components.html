@@ -1,0 +1,133 @@
+{% macro page_header() -%}
+<header class="page-head">{{ caller() }}</header>
+{%- endmacro %}
+
+{% macro section(section_classes, heading_id = "") -%}
+<section class="{{ section_classes }}"{% if !heading_id.is_empty() %} aria-labelledby="{{ heading_id }}"{% endif %}>{{ caller() }}</section>
+{%- endmacro %}
+
+{% macro field(field_id, field_label, field_classes = "", label_classes = "") -%}
+<div class="field{% if !field_classes.is_empty() %} {{ field_classes }}{% endif %}">
+  <label{% if !label_classes.is_empty() %} class="{{ label_classes }}"{% endif %} for="{{ field_id }}">{{ field_label }}</label>
+  {{ caller() }}
+</div>
+{%- endmacro %}
+
+{% macro field_help(id, message) -%}
+<small id="{{ id }}">{{ message }}</small>
+{%- endmacro %}
+
+{% macro field_state(invalid, description, focus) -%}
+{% if invalid %} aria-invalid="true" aria-describedby="{{ description }}"{% if focus %} autofocus{% endif %}{% endif %}
+{%- endmacro %}
+
+{% macro field_error(id, message, show = true) -%}
+{% if show -%}
+<small class="field-error" id="{{ id }}">{{ message }}</small>
+{%- endif %}
+{%- endmacro %}
+
+{% macro input_field(id, name, label, type, value, placeholder, invalid = false, focus = false, error = "") -%}
+{% let error_id = "{}-error"|format(name) %}
+{% call field(id, label) %}
+  <input id="{{ id }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" placeholder="{{ placeholder }}"{% call field_state(invalid, error_id, focus) %}{% endcall %}>
+  {% call field_error(error_id, error, invalid) %}{% endcall %}
+{% endcall %}
+{%- endmacro %}
+
+{% macro checkbox(name, label, checked = false, classes = "") -%}
+<label class="check{% if !classes.is_empty() %} {{ classes }}{% endif %}"><input type="checkbox" name="{{ name }}"{% if checked %} checked{% endif %}> <span>{{ label }}</span></label>
+{%- endmacro %}
+
+{% macro email_field(id, label, placeholder, autocomplete = "email") -%}
+{% call field(id, label) %}
+  <input id="{{ id }}" name="email" type="email" required maxlength="254" autocomplete="{{ autocomplete }}" placeholder="{{ placeholder }}">
+{% endcall %}
+{%- endmacro %}
+
+{% macro password_field(id, label, help = "") -%}
+{% call field(id, label) %}
+  {% if help.is_empty() %}
+  <input id="{{ id }}" name="password" type="password" required autocomplete="current-password" maxlength="1024">
+  {% else %}
+  {% let help_id = "{}-help"|format(id) %}
+  <input id="{{ id }}" name="password" type="password" required autocomplete="new-password" minlength="15" maxlength="1024" aria-describedby="{{ help_id }}">
+  {% call field_help(help_id, help) %}{% endcall %}
+  {% endif %}
+{% endcall %}
+{%- endmacro %}
+
+{% macro one_time_code(id, name, label, maxlength, required = true, numeric = false) -%}
+{% call field(id, label) %}
+  <input id="{{ id }}" name="{{ name }}" type="text" autocomplete="{% if name == "recovery_code" %}off{% else %}one-time-code{% endif %}"{% if numeric %} inputmode="numeric" pattern="[0-9]{6}"{% endif %} maxlength="{{ maxlength }}"{% if !numeric %} autocapitalize="off" spellcheck="false"{% endif %}{% if required %} required{% endif %}>
+{% endcall %}
+{%- endmacro %}
+
+{% macro validation_attributes(refusal, name) -%}
+{% if let Some(error) = refusal %}
+  {%- if error.field == name -%}
+    {% let error_id = "{}-error"|format(name) %}
+    {%- call field_state(true, error_id, true) %}{% endcall -%}
+  {% endif -%}
+{% endif -%}
+{%- endmacro %}
+
+{% macro validation_message(refusal, name) -%}
+{% if let Some(error) = refusal %}
+  {%- if error.field == name %}
+    {% let error_id = "{}-error"|format(name) %}
+    {% call field_error(error_id, error.message) %}{% endcall %}
+  {% endif %}
+{% endif %}
+{%- endmacro %}
+
+{% macro button_class(variant = "", compact = false) -%}
+btn{% if !variant.is_empty() %} {{ variant }}{% endif %}{% if compact %} compact{% endif %}
+{%- endmacro %}
+
+{% macro button(label, variant = "", compact = false, type = "submit") -%}
+<button type="{{ type }}" class="{% call button_class(variant, compact) %}{% endcall %}">{{ label }}</button>
+{%- endmacro %}
+
+{% macro table(table_classes = "data-table", region_label = "", explicit_roles = false, labelled_by = "", scroll = true) -%}
+{% if scroll -%}
+<div class="table-scroll"{% if !region_label.is_empty() %} role="region" aria-label="{{ region_label }}" tabindex="0"{% endif %}>
+{% endif -%}
+  <table class="{{ table_classes }}"{% if explicit_roles %} role="table"{% endif %}{% if !labelled_by.is_empty() %} aria-labelledby="{{ labelled_by }}"{% endif %}>{{ caller() }}</table>
+{% if scroll %}</div>{% endif %}
+{%- endmacro %}
+
+{% macro badge(tone, label) -%}
+<span class="status{% if !tone.is_empty() %} {{ tone }}{% endif %}">{{ label }}</span>
+{%- endmacro %}
+
+{% macro empty_state(message, classes = "small muted") -%}
+<p class="{{ classes }}">{{ message }}</p>
+{%- endmacro %}
+
+{% macro date(iso, label, classes = "") -%}
+<time{% if !classes.is_empty() %} class="{{ classes }}"{% endif %} datetime="{{ iso }}">{{ label }}</time>
+{%- endmacro %}
+
+{% macro csrf(page) -%}
+{% if let Some(token) = page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+{%- endmacro %}
+
+{% macro options(pairs, selected) -%}
+{% for (value, label) in pairs %}<option value="{{ value }}"{% if *value == selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+{%- endmacro %}
+
+{% macro notice(message) -%}
+{% if let Some(text) = message %}<p class="callout" role="status">{{ text }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro confirmation(page, action, subject, disclosure, help, label) -%}
+<details class="row-confirm">
+  <summary class="btn compact" aria-label="{{ disclosure }} · {{ subject }}">{{ disclosure }}</summary>
+  <form class="stack" method="post" action="{{ action }}">
+    {% call csrf(page) %}{% endcall %}
+    <p><strong>{{ subject }}</strong><br>{{ help }}</p>
+    <div>{% call button(label, "", true) %}{% endcall %}</div>
+  </form>
+</details>
+{%- endmacro %}

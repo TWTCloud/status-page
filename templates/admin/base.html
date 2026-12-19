@@ -1,21 +1,5 @@
-<!doctype html>
-<html lang="{{ shell.page.locale.code() }}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ shell.page.title }} · {{ shell.page.text("shell.administration") }}</title>
-  <link rel="stylesheet" href="/assets/admin/ui-tokens.css">
-  <link rel="stylesheet" href="/assets/admin/admin.css">
-  {% if let Some(token) = shell.page.csrf_token %}
-  <meta name="csrf-token" content="{{ token }}">
-  {% endif %}
-  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0,"historyRestoreAsHxRequest":false}'>
-  <script defer src="/assets/admin/htmx/htmx.min.js"></script>
-  <script defer src="/assets/admin/base.js"></script>
-  {% block head %}{% endblock %}
-</head>
-<body hx-history="false">
-  <a class="skip-link" href="#content">{{ shell.page.text("shell.skip_link") }}</a>
+{% extends "admin/document.html" %}
+{% block body %}
   <div class="shell">
     <header class="topbar">
       <button class="btn compact menu-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="app-sidebar" hidden>{{ shell.page.text("shell.menu") }}</button>
@@ -67,5 +51,4 @@
     </main>
   </div>
   <p class="callout request-problem" role="alert" data-request-problem data-failed="{{ shell.page.text("shell.request_failed") }}" data-offline="{{ shell.page.text("shell.request_offline") }}" data-expired="{{ shell.page.text("shell.request_expired") }}" data-sign-in="{{ shell.page.text("identity.sign_in") }}"></p>
-</body>
-</html>
+{% endblock %}

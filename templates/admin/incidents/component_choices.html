@@ -1,0 +1,26 @@
+{% if component_choices.is_empty() %}
+{% call ui::empty_state(shell.page.text("incidents.components.empty")) %}{% endcall %}
+{% else %}
+<fieldset>
+  <legend class="sr-only">{{ shell.page.text("incidents.components.choose") }}</legend>
+  <div class="status-component-choice status-component-head" aria-hidden="true"><span>{{ shell.page.text("incidents.components.name") }}</span><span>{{ shell.page.text("incidents.components.override") }}</span></div>
+  {% for component in component_choices %}
+  <div class="status-component-choice" data-component-choice>
+    <label class="check">
+      <input type="checkbox" name="component_{{ component.id }}"{% if component.checked %} checked{% endif %}>
+      <span>{{ component.name }}{% if !component.published %} <span class="small muted">({{ shell.page.text("incidents.components.unpublished") }})</span>{% endif %}</span>
+    </label>
+    {% let override_id = "override-{}"|format(component.id) %}
+    {% let override_label = "{} · {}"|format(shell.page.text("incidents.components.override"), component.name) %}
+    {% call ui::field(override_id, override_label, "incident-override-control", "sr-only") %}
+      <select id="{{ override_id }}" name="override_{{ component.id }}">
+        <option value="">{{ shell.page.text("incidents.components.no_override") }}</option>
+        {% for option in component.states %}
+        <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ shell.page.text(option.label) }}</option>
+        {% endfor %}
+      </select>
+    {% endcall %}
+  </div>
+  {% endfor %}
+</fieldset>
+{% endif %}

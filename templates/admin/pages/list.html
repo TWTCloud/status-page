@@ -1,4 +1,5 @@
 {% extends "admin/pages/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block content %}
 <div class="status-admin stack-lg">
   <header class="page-head">
@@ -43,7 +44,7 @@
               <span class="mobile-label" aria-hidden="true">{{ shell.page.text("pages.incident.latest") }}</span>
               {% if let Some(incident) = row.incident %}
               {% if let Some(href) = incident.href %}<a href="{{ href }}">{{ incident.name }}</a>{% else %}{{ incident.name }}{% endif %}
-              <span class="secondary small muted">{{ incident.state }}{% if let Some(date) = incident.date %} · <time datetime="{{ incident.iso }}">{{ date }}</time>{% endif %}</span>
+              <span class="secondary small muted">{{ incident.state }}{% if let Some(date) = incident.date %} · {% call ui::date(incident.iso, date) %}{% endcall %}{% endif %}</span>
               {% else %}<span class="muted">{{ shell.page.text("pages.incident.none") }}</span>{% endif %}
             </td>
           </tr>

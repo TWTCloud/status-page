@@ -1,59 +1,61 @@
 {% extends "admin/incidents/base.html" %}
-{% import "admin/incidents/forms.html" as form %}
+{% import "admin/components.html" as ui %}
 {% block content %}
 <div class="incident-admin stack-lg">
-  <header class="page-head">
+  {% call ui::page_header() %}
     <div>
-      <div class="cluster"><h1>{{ incident.name }}</h1><span class="status {{ tone }}">{{ shell.page.text(state) }}</span></div>
+      <div class="cluster"><h1>{{ incident.name }}</h1>{% call ui::badge(tone, shell.page.text(state)) %}{% endcall %}</div>
       <p>{% if let Some(link) = page_href %}<a href="{{ link }}">{{ page }}</a>{% else %}{{ page }}{% endif %} · {{ shell.page.text(impact) }}{% if incident.automatic %} · {{ shell.page.text("incidents.automatic") }}{% endif %}</p>
     </div>
     <div class="cluster">
-      {% if let Some(url) = public_url %}<a class="btn" href="{{ url }}">{{ shell.page.text("incidents.public_link") }}</a>{% endif %}
-      {% if can_update %}<a class="btn primary" href="#incident-update">{{ shell.page.text("incidents.update.title") }}</a>
-      {% else if can_edit && can_publish && published_at.is_none() %}<a class="btn primary" href="#incident-publish">{{ shell.page.text("incidents.publish.action") }}</a>{% endif %}
+      {% if let Some(url) = public_url %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ url }}">{{ shell.page.text("incidents.public_link") }}</a>{% endif %}
+      {% if can_update %}<a class="{% call ui::button_class("primary") %}{% endcall %}" href="#incident-update">{{ shell.page.text("incidents.update.title") }}</a>
+      {% else if can_edit && can_publish && published_at.is_none() %}<a class="{% call ui::button_class("primary") %}{% endcall %}" href="#incident-publish">{{ shell.page.text("incidents.publish.action") }}</a>{% endif %}
     </div>
-  </header>
+  {% endcall %}
   {% if let Some(notice) = notice %}<p class="callout" role="status">{{ shell.page.text(notice) }}</p>{% endif %}
-  {% call form::errors(shell.page, feedback) %}{% endcall %}
+  {% include "admin/incidents/form_errors.html" %}
   <div class="status-workspace">
     <div class="stack-lg">
-      <section class="panel pad stack" aria-labelledby="timeline-title">
+      {% call ui::section("panel pad stack", "timeline-title") %}
         <div class="cluster spread"><h2 id="timeline-title">{{ shell.page.text("incidents.timeline") }}</h2><span class="small muted">{{ zone }}</span></div>
         <ol class="status-timeline">
           {% for entry in timeline %}
           <li>
-            <div class="cluster spread"><h3>{{ shell.page.text(entry.state) }}</h3><time datetime="{{ entry.time.iso }}">{{ entry.time.label }}</time></div>
+            <div class="cluster spread"><h3>{{ shell.page.text(entry.state) }}</h3>{% call ui::date(entry.time.iso, entry.time.label) %}{% endcall %}</div>
             <p>{{ entry.text }}</p>
           </li>
           {% endfor %}
         </ol>
         {% if !latest || older.is_some() %}
         <nav class="cluster" aria-label="{{ shell.page.text("incidents.pagination") }}">
-          {% if !latest %}<a class="btn compact" href="{{ href }}">{{ shell.page.text("incidents.update.latest") }}</a>{% endif %}
-          {% if let Some(older) = older %}<a class="btn compact" href="{{ older }}" rel="next">{{ shell.page.text("incidents.update.older") }}</a>{% endif %}
+          {% if !latest %}<a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ href }}">{{ shell.page.text("incidents.update.latest") }}</a>{% endif %}
+          {% if let Some(older) = older %}<a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ older }}" rel="next">{{ shell.page.text("incidents.update.older") }}</a>{% endif %}
         </nav>
         {% endif %}
-      </section>
+      {% endcall %}
       {% if can_update %}
       <section class="panel pad stack status-editor" id="incident-update" aria-labelledby="update-title">
         <h2 id="update-title">{{ shell.page.text("incidents.update.title") }}</h2>
         <form class="stack" action="{{ href }}/updates" method="post">
-          {% call form::token(shell.page, update.key) %}{% endcall %}
-          <div class="field">
-            <label for="update-status">{{ shell.page.text("incidents.update.state") }}</label>
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          <input type="hidden" name="key" value="{{ update.key }}">
+          {% call ui::field("update-status", shell.page.text("incidents.update.state")) %}
             <select id="update-status" name="status">
               {% for state in update_states %}<option value="{{ state.value }}"{% if state.selected %} selected{% endif %}>{{ shell.page.text(state.label) }}</option>{% endfor %}
             </select>
-          </div>
-          <div class="field"><label for="update-message">{{ shell.page.text("incidents.field.message") }}</label><textarea id="update-message" name="body_markdown" rows="3" required>{{ update.body_markdown }}</textarea></div>
+          {% endcall %}
+          {% call ui::field("update-message", shell.page.text("incidents.field.message")) %}
+            <textarea id="update-message" name="body_markdown" rows="3" required>{{ update.body_markdown }}</textarea>
+          {% endcall %}
           <details class="incident-preview-details"{% if feedback.preview.is_some() %} open{% endif %}>
             <summary>{{ shell.page.text("incidents.preview.title") }}</summary>
             <div class="stack">
-              {% call form::show_preview(shell.page, feedback) %}{% endcall %}
-              <button type="submit" class="btn" formaction="{{ href }}/updates/preview" formnovalidate>{{ shell.page.text("incidents.preview.action") }}</button>
+              {% include "admin/incidents/public_preview.html" %}
+              <button type="submit" class="{% call ui::button_class() %}{% endcall %}" formaction="{{ href }}/updates/preview" formnovalidate>{{ shell.page.text("incidents.preview.action") }}</button>
             </div>
           </details>
-          <button type="submit" class="btn primary">{{ shell.page.text("incidents.update.submit") }}</button>
+          {% call ui::button(shell.page.text("incidents.update.submit"), "primary") %}{% endcall %}
         </form>
       </section>
       {% endif %}
@@ -61,11 +63,16 @@
       <details class="panel pad status-editor"{% if edit_open %} open{% endif %}>
         <summary>{{ shell.page.text("incidents.edit.title") }}</summary>
         <form class="stack" action="{{ href }}" method="post">
-          {% call form::token(shell.page, edit.key) %}{% endcall %}
-          <div class="field"><label for="edit-title">{{ shell.page.text("incidents.field.title") }}</label><input id="edit-title" name="title" value="{{ edit.title }}" required></div>
-          {% call form::impacts(shell.page, edit_impacts) %}{% endcall %}
-          {% call form::components(shell.page, edit_components) %}{% endcall %}
-          <button type="submit" class="btn primary">{{ shell.page.text("incidents.edit.submit") }}</button>
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          <input type="hidden" name="key" value="{{ edit.key }}">
+          {% call ui::field("edit-title", shell.page.text("incidents.field.title")) %}
+            <input id="edit-title" name="title" value="{{ edit.title }}" required>
+          {% endcall %}
+          {% let impact_options = edit_impacts %}
+          {% include "admin/incidents/impact_options.html" %}
+          {% let component_choices = edit_components %}
+          {% include "admin/incidents/component_choices.html" %}
+          {% call ui::button(shell.page.text("incidents.edit.submit"), "primary") %}{% endcall %}
         </form>
       </details>
       {% endif %}
@@ -74,39 +81,43 @@
       <section id="incident-publish" class="panel pad stack" aria-labelledby="publish-title">
         <h2 id="publish-title">{{ shell.page.text("incidents.publish.title") }}</h2>
         {% if let Some(time) = published_at %}
-        <p class="small muted">{{ shell.page.text("incidents.publish.date") }} <time datetime="{{ time.iso }}">{{ time.label }}</time></p>
+        <p class="small muted">{{ shell.page.text("incidents.publish.date") }} {% call ui::date(time.iso, time.label) %}{% endcall %}</p>
         {% else %}
         <p class="small muted">{{ shell.page.text("incidents.publish.private") }}</p>
         <dl class="status-summary"><dt>{{ shell.page.text("incidents.destination") }}</dt><dd>{{ destination }}</dd></dl>
         {% if can_edit %}
           {% if can_publish %}
           <form action="{{ href }}/publish" method="post">
-            {% call form::token(shell.page, publish_key) %}{% endcall %}
-            <button type="submit" class="btn primary">{{ shell.page.text("incidents.publish.confirm") }}</button>
+            {% call ui::csrf(shell.page) %}{% endcall %}
+            <input type="hidden" name="key" value="{{ publish_key }}">
+            {% call ui::button(shell.page.text("incidents.publish.confirm"), "primary") %}{% endcall %}
           </form>
           {% else %}<p class="callout incident-feedback">{{ shell.page.text("incidents.publish.blocked") }}</p>{% endif %}
         {% endif %}
         {% endif %}
       </section>
-      <section class="panel pad stack" aria-labelledby="affected-title">
+      {% call ui::section("panel pad stack", "affected-title") %}
         <h2 id="affected-title">{{ shell.page.text("incidents.components.title") }}</h2>
         {% if has_affected %}
         <ul class="incident-affected stack">
           {% for component in components %}{% if component.checked %}
-          <li class="cluster spread"><strong>{{ component.name }}</strong>{% if let Some(label) = component.override_label %}<span class="status pending">{{ shell.page.text(label) }}</span>{% endif %}</li>
+          <li class="cluster spread"><strong>{{ component.name }}</strong>{% if let Some(label) = component.override_label %}{% call ui::badge("pending", shell.page.text(label)) %}{% endcall %}{% endif %}</li>
           {% endif %}{% endfor %}
         </ul>
-        {% else %}<p class="small muted">{{ shell.page.text("incidents.components.none_selected") }}</p>{% endif %}
+        {% else %}{% call ui::empty_state(shell.page.text("incidents.components.none_selected")) %}{% endcall %}{% endif %}
         {% if resolved %}<p class="small muted">{{ shell.page.text("incidents.resolve.cleared") }}</p>{% endif %}
-      </section>
+      {% endcall %}
       {% if can_update %}
       <details class="panel pad status-editor"{% if resolution_open %} open{% endif %}>
         <summary>{{ shell.page.text("incidents.resolve.title") }}</summary>
         <form class="stack" action="{{ href }}/resolve" method="post">
-          {% call form::token(shell.page, resolution.key) %}{% endcall %}
-          <div class="field"><label for="resolution-message">{{ shell.page.text("incidents.resolve.message") }}</label><textarea id="resolution-message" name="body_markdown" rows="3" required>{{ resolution.body_markdown }}</textarea></div>
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          <input type="hidden" name="key" value="{{ resolution.key }}">
+          {% call ui::field("resolution-message", shell.page.text("incidents.resolve.message")) %}
+            <textarea id="resolution-message" name="body_markdown" rows="3" required>{{ resolution.body_markdown }}</textarea>
+          {% endcall %}
           <p class="small muted">{{ shell.page.text("incidents.resolve.help") }}</p>
-          <button type="submit" class="btn primary">{{ shell.page.text("incidents.resolve.submit") }}</button>
+          {% call ui::button(shell.page.text("incidents.resolve.submit"), "primary") %}{% endcall %}
         </form>
       </details>
       {% endif %}

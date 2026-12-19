@@ -1,0 +1,10 @@
+<form class="stack" method="get" action="{{ base }}#{{ selector_anchor }}">
+  <input type="hidden" name="panel" value="{{ selector_panel }}">
+  {% call ui::field(selector_id, selector_label) %}
+    <select id="{{ selector_id }}" name="item" required>
+      <option value="">{{ shell.page.text("page_layout.choose") }}</option>
+      {% for option in selector_options %}<option value="{{ option.id }}">{{ option.label }}</option>{% endfor %}
+    </select>
+  {% endcall %}
+  {% call ui::button(selector_submit) %}{% endcall %}
+</form>

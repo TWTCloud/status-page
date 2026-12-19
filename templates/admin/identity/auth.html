@@ -1,5 +1,5 @@
 {% extends "admin/auth_base.html" %}
-{% import "admin/identity/fields.html" as fields %}
+{% import "admin/components.html" as ui %}
 
 {% block content %}
 <section class="panel auth-form stack">
@@ -17,21 +17,18 @@
       {% endfor %}
       {% if proxy %}
       <form method="post" action="/app/sign-in/proxy">
-        {% call fields::csrf(shell) %}{% endcall %}
-        {% call fields::button(shell, "identity.sign_in_proxy") %}{% endcall %}
+        {% call ui::csrf(shell) %}{% endcall %}
+        {% call ui::button(shell.text("identity.sign_in_proxy"), "primary") %}{% endcall %}
       </form>
       {% endif %}
     </div>
     {% endif %}
     {% if !local %}<details class="inline-rule"><summary>{{ shell.text("identity.administrator_sign_in") }}</summary>{% endif %}
     <form class="stack" method="post" action="/app/sign-in">
-      {% call fields::csrf(shell) %}{% endcall %}
-      <div class="field">
-        <label for="email">{{ shell.text("identity.email") }}</label>
-        <input id="email" name="email" type="email" autocomplete="username" required maxlength="254" placeholder="{{ shell.text("identity.example_email") }}">
-      </div>
-      {% call fields::password(shell, "password", false) %}{% endcall %}
-      {% call fields::button(shell, "identity.submit_sign_in") %}{% endcall %}
+      {% call ui::csrf(shell) %}{% endcall %}
+      {% call ui::email_field("email", shell.text("identity.email"), shell.text("identity.example_email"), "username") %}{% endcall %}
+      {% call ui::password_field("password", shell.text("identity.password")) %}{% endcall %}
+      {% call ui::button(shell.text("identity.submit_sign_in"), "primary") %}{% endcall %}
     </form>
     <div class="auth-links inline-rule">
       <a href="/app/recover">{{ shell.text("identity.forgot_password_link") }}</a>
@@ -41,52 +38,52 @@
     {% if !local %}</details>{% endif %}
   {% when AuthPage::SecondFactor %}
     <form class="stack" method="post" action="/app/sign-in/second-factor">
-      {% call fields::csrf(shell) %}{% endcall %}
-      {% call fields::totp(shell, "totp", true) %}{% endcall %}
-      {% call fields::button(shell, "identity.verify_code") %}{% endcall %}
+      {% call ui::csrf(shell) %}{% endcall %}
+      {% call ui::one_time_code("totp", "totp", shell.text("identity.verification_code"), 6, true, true) %}{% endcall %}
+      {% call ui::button(shell.text("identity.verify_code"), "primary") %}{% endcall %}
     </form>
     <details class="inline-rule">
       <summary>{{ shell.text("identity.use_recovery") }}</summary>
       <form class="stack" method="post" action="/app/sign-in/second-factor">
-        {% call fields::csrf(shell) %}{% endcall %}
-        {% call fields::recovery(shell, "recovery-code", true) %}{% endcall %}
-        {% call fields::button(shell, "identity.verify_recovery") %}{% endcall %}
+        {% call ui::csrf(shell) %}{% endcall %}
+        {% call ui::one_time_code("recovery-code", "recovery_code", shell.text("identity.recovery_code"), 64, true) %}{% endcall %}
+        {% call ui::button(shell.text("identity.verify_recovery"), "primary") %}{% endcall %}
       </form>
     </details>
   {% when AuthPage::Recover or AuthPage::EmailSignIn %}
     {% let reset = page.is_recover() %}
     <form class="stack" method="post" action="{% if reset %}/app/recover{% else %}/app/email-sign-in{% endif %}">
-      {% call fields::csrf(shell) %}{% endcall %}
-      {% call fields::email(shell, "email", "identity.email") %}{% endcall %}
-      {% call fields::button(shell, "identity.send_code") %}{% endcall %}
+      {% call ui::csrf(shell) %}{% endcall %}
+      {% call ui::email_field("email", shell.text("identity.email"), shell.text("identity.example_email")) %}{% endcall %}
+      {% call ui::button(shell.text("identity.send_code"), "primary") %}{% endcall %}
     </form>
     <details class="inline-rule"{% if notice.error() %} open{% endif %}>
       <summary>{{ shell.text("identity.received_code") }}</summary>
       <form class="stack" method="post" action="{% if reset %}/app/recover/confirm{% else %}/app/email-sign-in/confirm{% endif %}">
-        {% call fields::csrf(shell) %}{% endcall %}
-        {% call fields::code(shell, "email-code", "identity.email_code") %}{% endcall %}
+        {% call ui::csrf(shell) %}{% endcall %}
+        {% call ui::one_time_code("email-code", "code", shell.text("identity.email_code"), 256) %}{% endcall %}
         {% if reset %}
-          {% call fields::password(shell, "new-password", true) %}{% endcall %}
-          {% call fields::button(shell, "identity.reset_password") %}{% endcall %}
+          {% call ui::password_field("new-password", shell.text("identity.new_password"), shell.text("identity.password_length")) %}{% endcall %}
+          {% call ui::button(shell.text("identity.reset_password"), "primary") %}{% endcall %}
         {% else %}
-          {% call fields::button(shell, "identity.verify_code") %}{% endcall %}
+          {% call ui::button(shell.text("identity.verify_code"), "primary") %}{% endcall %}
         {% endif %}
       </form>
     </details>
   {% when AuthPage::Invite or AuthPage::InviteExisting %}
     {% let existing = page.is_existing_invite() %}
     <form class="stack" method="post" action="{% if existing %}/app/invitations/accept-existing{% else %}/app/invitations/accept{% endif %}">
-      {% call fields::csrf(shell) %}{% endcall %}
-      {% call fields::email(shell, "invite-email", "identity.invited_email") %}{% endcall %}
-      {% call fields::code(shell, "invitation-code", "identity.invitation_code") %}{% endcall %}
+      {% call ui::csrf(shell) %}{% endcall %}
+      {% call ui::email_field("invite-email", shell.text("identity.invited_email"), shell.text("identity.example_email")) %}{% endcall %}
+      {% call ui::one_time_code("invitation-code", "code", shell.text("identity.invitation_code"), 256) %}{% endcall %}
       {% if !existing && local %}
-        {% call fields::password(shell, "invite-password", true) %}{% endcall %}
+        {% call ui::password_field("invite-password", shell.text("identity.new_password"), shell.text("identity.password_length")) %}{% endcall %}
       {% endif %}
       {% if !existing %}
         <p class="muted">{{ shell.text("identity.invite_existing_help") }}</p>
       {% endif %}
       {% if existing || local %}
-        {% call fields::button(shell, "identity.invitation") %}{% endcall %}
+        {% call ui::button(shell.text("identity.invitation"), "primary") %}{% endcall %}
       {% endif %}
       {% if !existing %}
         {% for provider in providers %}

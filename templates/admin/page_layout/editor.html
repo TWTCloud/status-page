@@ -4,51 +4,46 @@
     {% else %}{{ shell.page.text("page_layout.from_source") }}{% endif %}
   </summary>
   {% if source_choices.is_empty() %}
-  <p class="small muted">{{ shell.page.text("page_layout.no_sources") }}</p>
+  {% call ui::empty_state(shell.page.text("page_layout.no_sources")) %}{% endcall %}
   {% else %}
   {% let form = component_editor.form %}
   <form class="stack" id="component-form" method="post" action="{{ component_editor.action }}">
-    {% call forms::csrf() %}{% endcall %}
-    <div class="field">
-      <label for="component-monitor">{{ shell.page.text("page_layout.source") }}</label>
-      <select id="component-monitor" name="monitor_id" required{% if self.invalid("component-monitor") %} aria-invalid="true" aria-describedby="layout-problem"{% endif %}>
+    {% call ui::csrf(shell.page) %}{% endcall %}
+    {% call ui::field("component-monitor", shell.page.text("page_layout.source")) %}
+      <select id="component-monitor" name="monitor_id" required{% call ui::field_state(self.invalid("component-monitor"), "layout-problem", false) %}{% endcall %}>
         <option value="">{{ shell.page.text("page_layout.choose_source") }}</option>
         {% for option in source_choices %}
         <option value="{{ option.id }}"{% if form.monitor_id == option.id %} selected{% endif %}>{{ option.label }}</option>
         {% endfor %}
       </select>
-    </div>
-    <div class="field">
-      <label for="component-name">{{ shell.page.text("page_layout.public_name") }}</label>
-      <input id="component-name" name="name" value="{{ form.name }}" required{% if self.invalid("component-name") %} aria-invalid="true" aria-describedby="layout-problem"{% endif %}>
-    </div>
-    <div class="field">
-      <label for="component-description">{{ shell.page.text("page_layout.description") }}</label>
+    {% endcall %}
+    {% call ui::field("component-name", shell.page.text("page_layout.public_name")) %}
+      <input id="component-name" name="name" value="{{ form.name }}" required{% call ui::field_state(self.invalid("component-name"), "layout-problem", false) %}{% endcall %}>
+    {% endcall %}
+    {% call ui::field("component-description", shell.page.text("page_layout.description")) %}
       <textarea id="component-description" name="description" rows="2">{{ form.description }}</textarea>
-    </div>
+    {% endcall %}
     <div class="form-grid">
-      <div class="field">
-        <label for="component-group">{{ shell.page.text("page_layout.group") }}</label>
-        <select id="component-group" name="group_id"{% if self.invalid("component-group") %} aria-invalid="true" aria-describedby="layout-problem"{% endif %}>
+      {% call ui::field("component-group", shell.page.text("page_layout.group")) %}
+        <select id="component-group" name="group_id"{% call ui::field_state(self.invalid("component-group"), "layout-problem", false) %}{% endcall %}>
           <option value="">{{ shell.page.text("page_layout.ungrouped") }}</option>
           {% for option in group_choices %}
           <option value="{{ option.id }}"{% if form.group_id == option.id %} selected{% endif %}>{{ option.label }}</option>
           {% endfor %}
         </select>
-      </div>
-      <div class="field">
-        <label for="component-latency">{{ shell.page.text("page_layout.latency") }}</label>
-        <input id="component-latency" name="latency_threshold_ms" value="{{ form.latency_threshold_ms }}" type="number" min="1" max="4294967295" step="1" placeholder="{{ shell.page.text("page_layout.optional") }}"{% if self.invalid("component-latency") %} aria-invalid="true" aria-describedby="layout-problem"{% endif %}>
-      </div>
+      {% endcall %}
+      {% call ui::field("component-latency", shell.page.text("page_layout.latency")) %}
+        <input id="component-latency" name="latency_threshold_ms" value="{{ form.latency_threshold_ms }}" type="number" min="1" max="4294967295" step="1" placeholder="{{ shell.page.text("page_layout.optional") }}"{% call ui::field_state(self.invalid("component-latency"), "layout-problem", false) %}{% endcall %}>
+      {% endcall %}
     </div>
     <label class="check"><input type="checkbox" name="published" value="1"{% if form.published.is_some() %} checked{% endif %}>{{ shell.page.text("page_layout.show_publicly") }}</label>
     <div class="cluster">
       {% if component_editor.confirm %}
-      <button type="submit" class="btn primary" name="confirm_publication" value="1" aria-describedby="layout-problem">
+      <button type="submit" class="{% call ui::button_class("primary") %}{% endcall %}" name="confirm_publication" value="1" aria-describedby="layout-problem">
         {% if form.published.is_some() %}{{ shell.page.text("page_layout.confirm_publish_button") }}
         {% else %}{{ shell.page.text("page_layout.confirm_hide_button") }}{% endif %}
       </button>
-      {% else %}<button type="submit" class="btn primary">{{ shell.page.text("page_layout.save_component") }}</button>{% endif %}
+      {% else %}{% call ui::button(shell.page.text("page_layout.save_component"), "primary") %}{% endcall %}{% endif %}
       {% if component_editor.id.is_some() || component_editor.confirm %}
       <a href="{{ base }}#component-editor">{{ shell.page.text("page_layout.cancel") }}</a>
       {% endif %}

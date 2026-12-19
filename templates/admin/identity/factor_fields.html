@@ -1,0 +1,4 @@
+{% import "admin/components.html" as ui %}
+<p class="muted">{{ shell.page.text("identity.one_factor") }}</p>
+{% call ui::one_time_code(totp_id, "totp", shell.page.text("identity.verification_code"), 6, false, true) %}{% endcall %}
+{% call ui::one_time_code(recovery_id, "recovery_code", shell.page.text("identity.recovery_code"), 64, false) %}{% endcall %}

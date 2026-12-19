@@ -1,10 +1,11 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block head %}
 {% include "admin/monitors/assets.html" %}
 {% endblock %}
 {% block content %}
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
-<header class="page-head">
+{% call ui::page_header() %}
   <div><h1>{{ view.name }}</h1>
     <p>{% if !view.location_target.is_empty() %}{{ view.location_target }} · {% endif %}{{ view.kind }} · {{ view.placement }}</p>
     {% if !view.description.is_empty() %}<p>{{ view.description }}</p>{% endif %}
@@ -15,27 +16,31 @@
     <a class="btn primary" href="{{ view.href }}/edit">{{ shell.page.text("monitors.edit") }}</a>
   </div>
   {% endif %}
-</header>
+{% endcall %}
 <div class="columns">
-  <section class="panel pad stack">
+  {% call ui::section("panel pad stack") %}
     <div class="cluster spread">
       <div class="cluster">
-        <span class="status {{ view.class }}">{{ view.status }}</span>
-        {% if let Some(last) = view.last %}<span class="small muted">{{ shell.page.text("monitors.last_check") }} <time datetime="{{ last.iso }}">{{ last.label }}</time></span>{% endif %}
+        {% call ui::badge(view.class, view.status) %}{% endcall %}
+        {% if let Some(last) = view.last %}<span class="small muted">{{ shell.page.text("monitors.last_check") }} {% call ui::date(last.iso, last.label) %}{% endcall %}</span>{% endif %}
       </div>
       <div class="cluster">
         {% if can_manage && view.testable %}
         <form method="post" action="{{ view.href }}/test" hx-post="{{ view.href }}/test" hx-target="#monitor-test-result" hx-swap="outerHTML">
-          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
-          <button type="submit" class="btn compact">{{ shell.page.text("monitors.test_now") }}</button>
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          {% call ui::button(shell.page.text("monitors.test_now"), "", true) %}{% endcall %}
         </form>
         {% else if can_manage && view.remote %}
         <p class="small muted">{{ shell.page.text("monitors.test.remote") }}</p>
         {% endif %}
         {% if can_operate %}
         <form method="post" action="{{ view.href }}/{% if view.active %}pause{% else %}resume{% endif %}">
-          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
-          <button type="submit" class="btn compact">{% if view.active %}{{ shell.page.text("monitors.pause") }}{% else %}{{ shell.page.text("monitors.resume") }}{% endif %}</button>
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          {% if view.active %}
+            {% call ui::button(shell.page.text("monitors.pause"), "", true) %}{% endcall %}
+          {% else %}
+            {% call ui::button(shell.page.text("monitors.resume"), "", true) %}{% endcall %}
+          {% endif %}
         </form>
         {% endif %}
       </div>
@@ -45,47 +50,47 @@
     {% include "admin/monitors/chart.html" %}
     {% let recent = view.recent %}
     {% include "admin/monitors/recent.html" %}
-  </section>
+  {% endcall %}
   <div class="stack">
     {% if view.show_certificate %}
-    <section class="panel pad stack">
+    {% call ui::section("panel pad stack") %}
       <div class="cluster spread"><h2>{{ shell.page.text("monitors.tls_certificate") }}</h2>
         {% if let Some(certificate) = view.certificate %}
-        {% if certificate.expired %}<span class="status down">{{ shell.page.text("monitors.expired") }}</span>
-        {% else %}<span class="status up">{{ shell.page.text("monitors.not_expired") }}</span>{% endif %}
+        {% if certificate.expired %}{% call ui::badge("down", shell.page.text("monitors.expired")) %}{% endcall %}
+        {% else %}{% call ui::badge("up", shell.page.text("monitors.not_expired")) %}{% endcall %}{% endif %}
         {% endif %}
       </div>
       {% if let Some(certificate) = view.certificate %}
       <dl class="list-detail">
         <div><dt>{{ shell.page.text("monitors.subject") }}</dt><dd>{{ certificate.subject }}</dd></div>
         <div><dt>{{ shell.page.text("monitors.issuer") }}</dt><dd>{{ certificate.issuer }}</dd></div>
-        <div><dt>{{ shell.page.text("monitors.expires_at") }}</dt><dd><time datetime="{{ certificate.expiry.iso }}">{{ certificate.expiry.label }}</time></dd></div>
+        <div><dt>{{ shell.page.text("monitors.expires_at") }}</dt><dd>{% call ui::date(certificate.expiry.iso, certificate.expiry.label) %}{% endcall %}</dd></div>
       </dl>
       {% else %}
-      <p class="muted small">{{ shell.page.text("monitors.no_certificate") }}</p>
+      {% call ui::empty_state(shell.page.text("monitors.no_certificate"), "muted small") %}{% endcall %}
       {% endif %}
-    </section>
+    {% endcall %}
     {% endif %}
-    <section class="panel pad stack">
+    {% call ui::section("panel pad stack") %}
       <h2>{{ shell.page.text("monitors.important") }}</h2>
-      {% if view.events.is_empty() %}<p class="muted small">{{ shell.page.text("monitors.no_events") }}</p>
+      {% if view.events.is_empty() %}{% call ui::empty_state(shell.page.text("monitors.no_events"), "muted small") %}{% endcall %}
       {% else %}
       <ul class="list-detail">{% for event in view.events %}
-        <li><span class="status {{ event.class }}">{{ event.label }}</span><time datetime="{{ event.time.iso }}">{{ event.time.label }}</time></li>
+        <li>{% call ui::badge(event.class, event.label) %}{% endcall %}{% call ui::date(event.time.iso, event.time.label) %}{% endcall %}</li>
       {% endfor %}</ul>
       {% endif %}
-    </section>
+    {% endcall %}
     {% if can_manage %}
-    <section class="panel pad">
+    {% call ui::section("panel pad") %}
       <details>
         <summary>{{ shell.page.text("monitors.delete") }}</summary>
         <form method="post" action="{{ view.href }}/delete" class="stack inline-rule">
-          {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+          {% call ui::csrf(shell.page) %}{% endcall %}
           <p>{{ shell.page.text("monitors.delete_prompt") }}</p>
-          <div><button type="submit" class="btn">{{ shell.page.text("monitors.delete") }}</button></div>
+          <div>{% call ui::button(shell.page.text("monitors.delete")) %}{% endcall %}</div>
         </form>
       </details>
-    </section>
+    {% endcall %}
     {% endif %}
   </div>
 </div>

@@ -1,0 +1,1 @@
+<option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %} data-proxy-reason="{{ location.proxy_reason }}"{% if location.blocked %} data-location-blocked{% endif %}{% if location.proxy_blocked %} data-proxy-blocked{% endif %}>{{ location.label }}</option>
