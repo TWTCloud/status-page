@@ -225,16 +225,18 @@ function applyPage(page) {
   links.hidden = !links.childElementCount;
 }
 
-function timestamp(value, formatter = formats.dateTime) {
-  const time = node("time", "", formatter.format(new Date(value)) + "\u00a0UTC");
+function timeElement(value, formatter, suffix = "") {
+  const time = node("time", "", formatter.format(new Date(value)) + suffix);
   time.dateTime = value;
   return time;
 }
 
+function timestamp(value, formatter = formats.dateTime) {
+  return timeElement(value, formatter, "\u00a0UTC");
+}
+
 function dateLabel(value, formatter = formats.yearDate) {
-  const time = node("time", "", formatter.format(new Date(value)));
-  time.dateTime = value;
-  return time;
+  return timeElement(value, formatter);
 }
 
 function percent(value) {
