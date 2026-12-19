@@ -109,7 +109,7 @@ async function statusPage(page, width) {
   await activate(page, 'a[href="#main"]');
   assert.equal(await page.evaluate('document.activeElement.id'), 'main', 'Public skip link enters main');
   await activate(page, '#screen-link');
-  await page.waitFor('location.pathname.endsWith("/history") && document.querySelector("#view:not(:empty)")');
+  await page.waitFor('location.pathname.endsWith("/history") && document.querySelector("#view .day-group")');
   await fits(page, width, 'Public history');
 }
 

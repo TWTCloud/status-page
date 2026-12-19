@@ -31,3 +31,36 @@ checks focus visibility and horizontal overflow at both widths.
 
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).
+
+## Visual comparison in pull requests
+
+The `visual-diff` job checks out the PR's base and head commits and runs each
+revision's fixture with the same browser pin. A fresh capture of the head must
+match the first capture pixel for pixel. The job summary links to an artifact
+named with the head SHA. Download it and open `report.md` for the before,
+after and difference images. `determinism.md` records the repeated-head check.
+
+Declare an intentional visual change in the PR description. Use the screen
+IDs from the manifest or the report and give each screen a reason. Several
+IDs may share a line when the same explanation applies to all of them.
+
+````markdown
+```ui-diff
+monitor-create, monitor-edit | The probe form now uses shared field spacing.
+```
+````
+
+A PR with no intended visible changes can leave out the block. The check fails
+when a changed screen is absent from the declaration. An existing declaration
+also applies to added or removed screen IDs and covers all four variants.
+Editing the PR description runs the visual check again. The PR's checked-out
+base and head SHAs are recorded in the report.
+
+To compare two local capture directories, save the same declaration in a
+text file and run the comparator. Omit `--pr-body` to require zero differences.
+
+```sh
+node tools/ui-audit/compare.mjs \
+  --base target/ui-before --head target/ui-after --output target/ui-report \
+  --base-sha "$base_sha" --head-sha "$head_sha" --pr-body target/ui-pr-body.md
+```

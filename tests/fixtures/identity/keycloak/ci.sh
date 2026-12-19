@@ -39,7 +39,7 @@ cargo test --locked --test oidc_keycloak --no-run
 
 ready=false
 for ((attempt = 0; attempt < 90; attempt++)); do
-  if curl --silent --fail "$KEYCLOAK_ISSUER/.well-known/openid-configuration" >/dev/null; then
+  if curl --noproxy '*' --silent --fail "$KEYCLOAK_ISSUER/.well-known/openid-configuration" >/dev/null; then
     ready=true
     break
   fi

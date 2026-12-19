@@ -1,0 +1,124 @@
+name: ui-visual
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - '.github/workflows/ui-visual.yml'
+      - 'assets/admin/**'
+      - 'build.rs'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'docs/mockups/**'
+      - 'src/admin/**'
+      - 'src/http/**'
+      - 'src/page_files.rs'
+      - 'src/phase3.rs'
+      - 'src/public_*/**'
+      - 'src/settings.rs'
+      - 'src/store/public_status.rs'
+      - 'templates/**'
+      - 'tests/ui_audit.rs'
+      - 'tests/ui_audit/**'
+      - 'tools/ui-audit/**'
+      - 'web/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-visual-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  visual-diff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Set up the locked browser and Rust toolchain
+        id: setup
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          chrome=$(head/tools/ui-audit/install-chrome.sh "$RUNNER_TEMP/browser")
+          printf 'UI_AUDIT_CHROME=%s\nCAPTURES=%s/ui-visual\nCARGO_TARGET_DIR=%s/visual-target\n' \
+            "$chrome" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Compare tool tests
+        run: node --test head/tools/ui-audit/compare.test.mjs
+      - name: Capture the base, head, and a fresh repeat of the head
+        run: |
+          test "$(git -C base rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C head rev-parse HEAD)" = "$HEAD_SHA"
+          build_fixture() {
+            cargo +1.95.0 test --manifest-path "$1/Cargo.toml" --locked --test ui_audit --no-run --message-format=json |
+              jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "ui_audit") | .executable]
+                | if length == 1 and .[0] != null then .[0] else error("UI audit fixture binary not found") end'
+          }
+          # Each revision supplies its screen inventory and uses the same pinned browser.
+          base_fixture=$(build_fixture base)
+          node head/tools/ui-audit/capture.mjs --fixture "$base_fixture" --output "$CAPTURES/base"
+          head_fixture=$(build_fixture head)
+          node head/tools/ui-audit/capture.mjs --fixture "$head_fixture" --output "$CAPTURES/head"
+          node head/tools/ui-audit/capture.mjs --fixture "$head_fixture" --output "$CAPTURES/repeat"
+          node head/tools/ui-audit/check.mjs --chrome "$UI_AUDIT_CHROME" --fixture "$head_fixture"
+      - name: Verify identical captures on the same head SHA
+        run: |
+          node head/tools/ui-audit/compare.mjs \
+            --base "$CAPTURES/head" --head "$CAPTURES/repeat" --output "$CAPTURES" \
+            --base-sha "$HEAD_SHA" --head-sha "$HEAD_SHA" --report-name determinism
+      - name: Check visual changes against the PR scope
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/ui-pr-body.md"
+          node head/tools/ui-audit/compare.mjs \
+            --base "$CAPTURES/base" --head "$CAPTURES/head" --output "$CAPTURES" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --pr-body "$RUNNER_TEMP/ui-pr-body.md"
+      - name: Upload the captures and reports
+        if: ${{ !cancelled() }}
+        id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-visual-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/ui-visual/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Link reports to the reviewed SHA
+        if: ${{ !cancelled() && steps.artifact.outputs.artifact-url != '' }}
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          {
+            printf '### UI visual comparison\n\n'
+            printf 'Base `%s`\n\nHead `%s`\n\n' "$BASE_SHA" "$HEAD_SHA"
+            printf '[Before, after, repeat capture, and per-page reports](%s)\n\n' "$ARTIFACT_URL"
+            for report in report determinism; do
+              if [[ -f "$CAPTURES/$report.json" ]]; then
+                jq -r --arg file "$report.json" '"`\($file)` records \(.changed) changed captures out of \(.compared)."' "$CAPTURES/$report.json"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
