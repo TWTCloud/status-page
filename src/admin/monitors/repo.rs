@@ -134,7 +134,7 @@ pub(crate) fn apply(
             let previous = id.map(|id| monitors::get_in(&scope, tx, key, id)).transpose()?;
             let children = input.children.clone();
             let tags = input.tags.clone().map(normalize_tags).transpose()?;
-            let local = local_id(tx)?;
+            let local = monitors::local_id(tx)?;
             let monitor = input.into_monitor(scope, previous.as_ref(), local)?;
             let was_remote = previous.as_ref().is_some_and(|row| row.location_id != local);
             check_placement(tx, actor, &monitor, was_remote, now)?;
@@ -375,14 +375,6 @@ pub(crate) struct FormOptions {
     pub channels: Vec<Choice>,
 }
 
-fn local_id(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row(
-        "SELECT id FROM location WHERE org_id IS NULL AND kind = 'local'",
-        [],
-        |row| row.get(0),
-    )?)
-}
-
 pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormOptions> {
     store
         .read(move |conn| {
@@ -400,7 +392,7 @@ pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormO
                 })
             };
             let options = FormOptions {
-                local: local_id(&db)?,
+                local: monitors::local_id(&db)?,
                 placements: placements(&db, scope)?,
                 monitors: monitors
                     .query_map([scope.org_id], read)?

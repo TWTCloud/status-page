@@ -19,8 +19,10 @@ const FEATURES: &[&str] = &[
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/admin");
+    println!("cargo:rerun-if-changed=src/http/setup/i18n");
 
-    let admin = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src/admin");
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let admin = root.join("src/admin");
     let mut modules = String::new();
     let mut catalogues = String::from("const FEATURE_CATALOGUES: &[(&str, &str)] = &[\n");
     let mut registered = Vec::new();
@@ -48,6 +50,10 @@ fn main() {
             }
         }
     }
+    let setup = root.join("src/http/setup/i18n");
+    let en = setup.join("en.json");
+    let fr = setup.join("fr.json");
+    writeln!(catalogues, "(include_str!({en:?}), include_str!({fr:?})),").unwrap();
     modules.push_str(&assembly);
     modules.push_str("(router, operations)\n}\n");
     modules.push_str(&catalogues);

@@ -1,9 +1,9 @@
 use super::super::contract::{Membership, Role};
-use super::super::{append_audit, AuditAction, AuditResource};
+use super::super::{append_audit, append_audit_for, AuditAction, AuditResource};
 use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::status_admin::{StatusFeature, StatusNavigation};
-use crate::http::admin::{Zone, Actor, AdminState, ApiProblem, Locale, Permission, SessionRequest};
+use crate::http::admin::{Zone, Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest};
 use crate::store::{OrgScope, Store};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -94,14 +94,7 @@ pub(super) fn update(
         }
         current.audit_retention_days = days;
     }
-    let written = tx
-        .execute(
-            "UPDATE organization SET name = ?2, slug = ?3 WHERE id = ?1
-         AND NOT EXISTS (SELECT 1 FROM organization WHERE slug = ?3 AND id <> ?1)",
-            params![scope.org_id, current.name, current.slug],
-        )
-        .map_err(Error::from)?;
-    if written == 0 {
+    if !write_name(tx, scope, &current.name, &current.slug)? {
         return Err(ApiProblem::conflict("slug_in_use"));
     }
     tx.execute(
@@ -128,6 +121,27 @@ pub(super) fn update(
         now,
     )?;
     Ok(current)
+}
+
+fn write_name(tx: &Transaction<'_>, scope: OrgScope, name: &str, slug: &str) -> Result<bool> {
+    Ok(tx.execute(
+        "UPDATE organization SET name = ?2, slug = ?3 WHERE id = ?1
+         AND NOT EXISTS (SELECT 1 FROM organization WHERE slug = ?3 AND id <> ?1)",
+        params![scope.org_id, name, slug],
+    )? == 1)
+}
+
+pub(crate) fn prepare_initial_organisation(name: &str) -> Result<String> {
+    label(name.to_owned(), "organisation")
+}
+
+pub(crate) fn rename_initial_organisation(
+    tx: &Transaction<'_>, scope: OrgScope, account_id: i64, name: &str, now: i64,
+) -> Result<()> {
+    if !write_name(tx, scope, name, "default")? {
+        return Err(Error::Code("cannot name the first organisation"));
+    }
+    append_audit_for(tx, scope, ActorId::Account(account_id), AuditResource::Organisation, Some(scope.org_id), AuditAction::Updated, now)
 }
 
 pub(super) fn label(value: String, field: &'static str) -> Result<String> {

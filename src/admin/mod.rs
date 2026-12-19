@@ -613,6 +613,7 @@ impl Default for PageSize {
     }
 }
 
+pub(crate) use mutations::append_audit_for;
 pub use mutations::{
     append_audit, append_identity_audit, list_audit, prune_audit, write_once, AuditAction, AuditEntry, AuditFilter,
     AuditPage, AuditResource, IdempotencyRequest, MutationOutcome, MutationResponse,
@@ -621,7 +622,7 @@ pub use mutations::{
 mod mutations {
     use super::{fingerprint, PageSize};
     use crate::error::{Error, Result};
-    use crate::http::admin::{single_header, Actor, ApiProblem};
+    use crate::http::admin::{single_header, Actor, ActorId, ApiProblem};
     use crate::store::{OrgScope, Store};
     use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
     use axum::response::{IntoResponse, Response};
@@ -716,12 +717,32 @@ mod mutations {
         action: AuditAction,
         occurred_at: i64,
     ) -> Result<()> {
-        let (actor_kind, actor_id) = actor.id().parts();
+        append_audit_for(
+            tx,
+            actor.scope(),
+            actor.id(),
+            resource,
+            resource_id,
+            action,
+            occurred_at,
+        )
+    }
+
+    pub(crate) fn append_audit_for(
+        tx: &Transaction<'_>,
+        scope: OrgScope,
+        actor: ActorId,
+        resource: AuditResource,
+        resource_id: Option<i64>,
+        action: AuditAction,
+        occurred_at: i64,
+    ) -> Result<()> {
+        let (actor_kind, actor_id) = actor.parts();
         tx.execute(
             "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                actor.scope().org_id,
+                scope.org_id,
                 actor_kind,
                 actor_id,
                 resource.code(),

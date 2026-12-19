@@ -1,10 +1,13 @@
 use axum::extract::{Request, State};
 use axum::response::Response;
+use axum::serve::ListenerExt;
 use axum::{Extension, Router};
 use status_page::backup::BackupJob;
 use status_page::crypto::Key;
 use status_page::error::{Error, FieldError, Result};
 use status_page::http::admin::runtime::Runtime;
+use status_page::http::setup::session::{SetupSession, SetupTls};
+use status_page::http::setup::Wizard;
 use status_page::http::ProjectionHealth;
 use status_page::phase3::Phase3;
 use status_page::platform_control::{PlatformChange, PlatformControl};
@@ -16,17 +19,28 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 use tower::ServiceExt;
+
+const LOCAL_HTTPS_PORT: u16 = 8788;
 
 pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: impl Future<Output = ()>) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(source.base().listen)
         .await
         .map_err(|_| Error::Code("cannot bind listener"))?;
     let persisted = PlatformSettings::load(&store, &key).await?;
-    if !source.file_present() && persisted.public_url.is_none() && !setup_available(&store).await? {
+    let local_https = !source.file_present();
+    let onboarding = local_https && setup_available(&store).await?;
+    if local_https && !onboarding && persisted.public_url.is_none() {
         source.use_legacy_origin();
     }
     let base = source.base();
+    let tls_listener = if local_https {
+        let address = SocketAddr::new(base.listen.ip(), LOCAL_HTTPS_PORT);
+        Some(super::local_tls::bind(&base.data_dir, address).await?)
+    } else {
+        None
+    };
     let backup = base
         .backup
         .as_ref()
@@ -40,6 +54,17 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
         backup,
     };
     let prepared = instance.prepare(&persisted).await?;
+    let directory = &instance.control.source().base().data_dir;
+    let wizard = if onboarding {
+        Some(Wizard::start(
+            instance.control.clone(),
+            instance.store.clone(),
+            directory,
+        )?)
+    } else {
+        SetupSession::clear_code(directory);
+        None
+    };
     if let Err(error) = prepared.runtime.start_checks().await {
         prepared.runtime.registry().stop_all().await;
         return Err(error);
@@ -54,17 +79,34 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
         tokio::spawn(async move { job.run_scheduled(&store, &key, requested).await })
     });
     let app = Router::new().fallback(dispatch).with_state(requests);
-    let mut served = tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-            .with_graceful_shutdown(stopping(requested))
+    let mut servers = JoinSet::new();
+    let http_app = app.clone();
+    let http_stop = requested.clone();
+    servers.spawn(async move {
+        axum::serve(listener, http_app.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(stopping(http_stop))
             .await
     });
+    if let Some(tls_listener) = tls_listener {
+        let app = match wizard {
+            Some(wizard) => wizard.guide(app.merge(wizard.routes())).layer(Extension(SetupTls)),
+            None => app,
+        };
+        servers.spawn(async move {
+            axum::serve(
+                tls_listener.tap_io(|_| {}),
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(stopping(requested))
+            .await
+        });
+    }
     tokio::pin!(shutdown);
     tracing::info!("server started");
     let exit = loop {
         tokio::select! {
             _ = &mut shutdown => break None,
-            result = &mut served => break Some(result),
+            result = servers.join_next() => break result,
             Some(change) = changes.recv() => instance.apply(change, &active, &mut running).await,
         }
     };
@@ -76,13 +118,13 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
             tracing::warn!("backup worker failed");
         }
     }
-    let served = match exit {
-        Some(result) => result,
-        None => served.await,
-    };
-    served
-        .map_err(|_| Error::Code("server task failed"))?
-        .map_err(|_| Error::Code("server failed"))?;
+    let mut failed = exit.is_some_and(|result| !matches!(result, Ok(Ok(()))));
+    while let Some(result) = servers.join_next().await {
+        failed |= !matches!(result, Ok(Ok(())));
+    }
+    if failed {
+        return Err(Error::Code("server failed"));
+    }
     tracing::info!("server stopped");
     Ok(())
 }
@@ -139,7 +181,7 @@ impl Instance {
         })
     }
 
-    async fn apply(&self, change: PlatformChange, active: &watch::Sender<Router>, running: &mut Running) {
+    async fn apply(&self, mut change: PlatformChange, active: &watch::Sender<Router>, running: &mut Running) {
         let result = async {
             let current = self.control.current().await?;
             let sources = self.control.source().resolve(&current)?.sources;
@@ -176,7 +218,7 @@ impl Instance {
             }
             // Validate and construct every consumer before committing the new configuration.
             let next = self.prepare(candidate).await?;
-            candidate.save(&self.store, &self.key).await?;
+            change.commit(&self.store, &self.key).await?;
             running.stop().await;
             drop(active.send_replace(next.app.clone()));
             *running = next.start(true);

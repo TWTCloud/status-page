@@ -14,11 +14,11 @@ pub(super) use web::remember_browser_locale;
 pub use web::{openapi, routes};
 
 use super::contract::{AdapterFuture, IdentityLookup, SessionIdentity};
-use super::Locale;
+use super::{Locale, Zone};
 use crate::crypto::{Key, Secret};
 use crate::error::{invalid, Context, Result};
 use crate::http::admin::credential_digest;
-use crate::store::Store;
+use crate::store::{OrgScope, Store};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ipnet::IpNet;
@@ -64,6 +64,27 @@ pub trait InvitationAcceptance: Send + Sync {
     fn accept(&self, tx: &Transaction<'_>, claim: InvitationClaim<'_>) -> Result<bool>;
 }
 
+/// A validated first account whose password has already been hashed off the request executor.
+#[derive(Clone)]
+pub(crate) struct PreparedAdmin {
+    email: String,
+    hash: Secret,
+    locale: Locale,
+    zone: Zone,
+}
+
+impl PreparedAdmin {
+    pub(crate) async fn new(email: &str, password: Secret, locale: Locale, zone: Zone) -> Result<Self> {
+        let email = valid_email(email).ok_or_else(|| invalid("email"))?;
+        let hash = password::hash(password).await?;
+        Ok(Self { email, hash, locale, zone })
+    }
+
+    pub(crate) fn create_in(self, tx: &Transaction<'_>, now: i64) -> Result<(i64, OrgScope)> {
+        repository::bootstrap_in(tx, &self.email, &self.hash, self.locale, self.zone, now)
+    }
+}
+
 impl Identity {
     pub fn new(store: Store, key: Key, trusted_proxies: Vec<IpNet>) -> Self {
         Self { store, key, trusted_proxies, invitations: None, providers: Providers::default() }
@@ -77,9 +98,8 @@ impl Identity {
     /// The caller obtains the password through a hidden prompt or a private
     /// input file. Bootstrap is restricted to the first self-hosted account.
     pub async fn bootstrap_admin(&self, email: &str, password: Secret, now: i64) -> Result<i64> {
-        let email = valid_email(email).ok_or_else(|| invalid("email"))?;
-        let hash = password::hash(password).await?;
-        repository::bootstrap(self, email, hash, now).await
+        let admin = PreparedAdmin::new(email, password, Locale::En, Zone::UTC).await?;
+        self.store.write(move |tx| admin.create_in(tx, now).map(|(id, _)| id)).await
     }
 
     /// Read a password from a private file, removing a final line ending.

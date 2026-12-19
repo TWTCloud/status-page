@@ -52,10 +52,21 @@ impl PageRepo {
 
     pub async fn create(&self, scope: &OrgScope, actor: AuditActor, fields: PageFields) -> Result<Page> {
         self.write(scope, actor, "page.create", move |_, scope, tx| {
-            let id = save_page(scope, tx, None, &fields)?;
-            Ok((page_in(scope, tx, id)?, id, None))
+            let page = Self::create_in(scope, tx, &fields)?;
+            let id = page.id;
+            Ok((page, id, None))
         })
         .await
+    }
+
+    pub(crate) fn create_in(scope: &OrgScope, tx: &Transaction<'_>, fields: &PageFields) -> Result<Page> {
+        let id = save_page(scope, tx, None, fields)?;
+        page_in(scope, tx, id)
+    }
+
+    pub(crate) fn validate_initial_page(fields: &PageFields) -> Result<()> {
+        require_name("title", &fields.title)?;
+        validate_page_fields(fields)
     }
 
     pub async fn update(&self, scope: &OrgScope, actor: AuditActor, id: i64, fields: PageFields) -> Result<Page> {
@@ -72,24 +83,28 @@ impl PageRepo {
 
     pub async fn publish(&self, scope: &OrgScope, actor: AuditActor, id: i64) -> Result<Page> {
         self.write(scope, actor, "page.publish", move |key, scope, tx| {
-            let page = page_in(scope, tx, id)?;
-            require_name("title", &page.fields.title)?;
-            let layout = visible_layout(scope, tx, page)?;
-            for entry in layout.components {
-                require_name("component.name", &entry.component.fields.name)?;
-                monitors::get_in(scope, tx, key, entry.component.fields.monitor_id)?;
-            }
-            for group in layout.groups {
-                require_name("group.name", &group.fields.name)?;
-            }
-            tx.execute(
-                "UPDATE status_page SET lifecycle = 'published' WHERE org_id = ?1 AND id = ?2 AND lifecycle = 'draft'",
-                params![scope.org_id, id],
-            )
-            .map_err(slug_conflict)?;
-            Ok((page_in(scope, tx, id)?, id, None))
+            Self::publish_in(scope, tx, key, id).map(|page| (page, id, None))
         })
         .await
+    }
+
+    pub(crate) fn publish_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, id: i64) -> Result<Page> {
+        let page = page_in(scope, tx, id)?;
+        require_name("title", &page.fields.title)?;
+        let layout = visible_layout(scope, tx, page)?;
+        for entry in layout.components {
+            require_name("component.name", &entry.component.fields.name)?;
+            monitors::get_in(scope, tx, key, entry.component.fields.monitor_id)?;
+        }
+        for group in layout.groups {
+            require_name("group.name", &group.fields.name)?;
+        }
+        tx.execute(
+            "UPDATE status_page SET lifecycle = 'published' WHERE org_id = ?1 AND id = ?2 AND lifecycle = 'draft'",
+            params![scope.org_id, id],
+        )
+        .map_err(slug_conflict)?;
+        page_in(scope, tx, id)
     }
 
     pub async fn unpublish(&self, scope: &OrgScope, actor: AuditActor, id: i64) -> Result<Page> {
@@ -233,11 +248,23 @@ impl PageRepo {
     ) -> Result<Component> {
         self.write(scope, actor, "page.component.create", move |key, scope, tx| {
             let page = page_in(scope, tx, page_id)?;
-            validate_component(scope, tx, key, &page, &fields)?;
-            let id = save_component(scope, tx, page_id, None, &fields)?;
-            Ok((component_in(scope, tx, page_id, id)?, page_id, Some(id)))
+            let component = Self::create_component_in(scope, tx, key, &page, &fields)?;
+            let id = component.id;
+            Ok((component, page_id, Some(id)))
         })
         .await
+    }
+
+    pub(crate) fn create_component_in(
+        scope: &OrgScope,
+        tx: &Transaction<'_>,
+        key: &Key,
+        page: &Page,
+        fields: &ComponentFields,
+    ) -> Result<Component> {
+        validate_component(scope, tx, key, page, fields)?;
+        let id = save_component(scope, tx, page.id, None, fields)?;
+        component_in(scope, tx, page.id, id)
     }
 
     pub async fn update_component(

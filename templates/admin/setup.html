@@ -1,0 +1,95 @@
+{% extends "admin/auth_base.html" %}
+{% import "admin/components.html" as ui %}
+
+{% macro attributes(field) -%}
+  id="{{ field.name }}" name="{{ field.name }}"
+  {%- if field.required %} required{% endif %}
+  {%- if let Some(autocomplete) = field.autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
+  {%- if field.error.is_some() %}
+    {% call ui::field_state(true, field.description, true) %}{% endcall %}
+  {%- else if !field.description.is_empty() %} aria-describedby="{{ field.description }}"{% endif %}
+{%- endmacro %}
+
+{% block content %}
+{% call ui::section("panel auth-form", "setup-title") %}
+  <div class="stack" data-setup-step="{{ step }}">
+    {% call ui::page_header("stack") %}
+      {% if let Some(progress) = progress %}<p class="small muted">{{ progress }}</p>{% endif %}
+      <h1 id="setup-title">{{ shell.title }}</h1>
+      {% if !detail.is_empty() %}<p class="muted">{{ detail }}</p>{% endif %}
+    {% endcall %}
+    {% if let Some(alert) = alert %}<p class="callout" role="alert" tabindex="-1" autofocus>{{ alert }}</p>{% endif %}
+    {% call ui::notice(confirmation) %}{% endcall %}
+    {% if let Some(href) = sign_in %}
+      {% call ui::link_button(href, shell.text("setup.sign_in"), "primary") %}{% endcall %}
+    {% else if shell.csrf_token.is_some() %}
+      {% if step == "code" %}
+        <p>{{ shell.text("setup.code.logs") }} <code>docker logs status-page</code></p>
+      {% endif %}
+      {% if !summary.is_empty() %}
+        <dl class="list-detail stacked">
+        {% for row in summary %}
+          <div><dt>{{ row.title }}</dt><dd>{{ row.value }}</dd></div>
+        {% endfor %}
+        </dl>
+      {% endif %}
+      <form class="stack" method="post" action="/setup">
+        {% call ui::csrf(shell) %}{% endcall %}
+        <input type="hidden" name="step" value="{{ step }}">
+        {% for field in fields %}
+          {% if field.kind == "checkbox" %}
+            {% call ui::checkbox(field.name, field.label, field.value == "true", "", "true") %}{% endcall %}
+          {% else %}
+            {% call ui::field(field.name, field.label) %}
+              {% if field.kind == "textarea" %}
+                <textarea {% call attributes(field) %}{% endcall %} rows="3" spellcheck="false">{{ field.value }}</textarea>
+              {% else if field.kind == "select" %}
+                <select {% call attributes(field) %}{% endcall %}>
+                  {% for choice in field.choices %}
+                    <option value="{{ choice.value }}"{% if choice.value == field.value %} selected{% endif %}{% if let Some(lang) = choice.lang %} lang="{{ lang }}"{% endif %}>{{ choice.label }}</option>
+                  {% endfor %}
+                </select>
+              {% else %}
+                <input type="{{ field.kind }}" {% call attributes(field) %}{% endcall %}
+                  {%- if field.kind != "password" %} value="{{ field.value }}"{% endif %}
+                  {%- if let Some(min_length) = field.min_length %} minlength="{{ min_length }}"{% endif %}
+                  {%- if let Some(max_length) = field.max_length %} maxlength="{{ max_length }}"{% endif %}
+                  {%- if field.kind == "number" %} min="1" max="65535"{% endif %}
+                  {%- if field.kind == "url" || field.kind == "password" %} autocapitalize="off" spellcheck="false"{% endif %}>
+              {% endif %}
+              {% if let Some(help) = field.help %}
+                {% let help_id = "{}-help"|format(field.name) %}
+                {% call ui::field_help(help_id, help) %}{% endcall %}
+              {% endif %}
+              {% if let Some(error) = field.error %}
+                {% let error_id = "{}-error"|format(field.name) %}
+                {% call ui::field_error(error_id, error) %}{% endcall %}
+              {% endif %}
+            {% endcall %}
+          {% endif %}
+        {% endfor %}
+        {% if let Some(callback) = callback %}
+          <dl class="list-detail stacked">
+            <div><dt>{{ shell.text("setup.oidc.callback") }}</dt><dd><code>{{ callback }}</code></dd></div>
+          </dl>
+          <p class="small muted">{{ shell.text("setup.oidc.callback_help") }}</p>
+        {% endif %}
+        {% call ui::button(submit, "primary") %}{% endcall %}
+        {% if can_go_back || can_skip || smtp %}
+          <div class="cluster">
+            {% if can_go_back %}
+              <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="intent" value="back" formnovalidate>{{ shell.text("setup.back") }}</button>
+            {% endif %}
+            {% if can_skip %}
+              <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="intent" value="skip" formnovalidate>{{ shell.text("setup.skip") }}</button>
+            {% endif %}
+            {% if smtp %}
+              <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="intent" value="test_smtp">{{ shell.text("setup.smtp.test") }}</button>
+            {% endif %}
+          </div>
+        {% endif %}
+      </form>
+    {% endif %}
+  </div>
+{% endcall %}
+{% endblock %}

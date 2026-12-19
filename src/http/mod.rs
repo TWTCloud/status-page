@@ -19,6 +19,7 @@ pub mod manage_pages;
 mod manage_status;
 mod public_pages;
 mod push;
+pub mod setup;
 
 const HEALTH_PATH: &str = "/healthz";
 
