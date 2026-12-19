@@ -1,29 +1,12 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block head %}
 <script defer src="/assets/admin/monitors.js"></script>
 {% endblock %}
-{% macro invalid(field) %}
-{% if self.invalid(field) %} aria-invalid="true" aria-describedby="{{ field }}-error"{% if self.focus(field) %} autofocus{% endif %}{% endif %}
-{% endmacro %}
-{% macro error(field) %}
-{% if self.invalid(field) %}<small class="field-error" id="{{ field }}-error">{{ shell.page.text("monitors.invalid_field") }}</small>{% endif %}
-{% endmacro %}
-{% macro entry(id, field, type, placeholder) %}
-<div class="field">
-  <label for="{{ id }}">{{ self.field_name(field) }}</label>
-  <input id="{{ id }}" name="{{ field }}" type="{{ type }}" value="{{ draft.value(field) }}" placeholder="{{ placeholder }}"{{ invalid(field) }}>
-  {{ error(field) }}
-</div>
-{% endmacro %}
-{% macro flag(field) %}
-<label class="check"><input type="checkbox" name="{{ field }}"{% if draft.checked(field) %} checked{% endif %}> <span>{{ self.field_name(field) }}</span></label>
-{% endmacro %}
-{% macro location_option(location) %}
-<option value="{{ location.id }}" data-location-reason="{{ location.reason }}"{% if location.local %} data-local{% endif %}{% if location.selected %} selected{% endif %} data-proxy-reason="{{ location.proxy_reason }}"{% if location.blocked %} data-location-blocked{% endif %}{% if location.proxy_blocked %} data-proxy-blocked{% endif %}>{{ location.label }}</option>
-{% endmacro %}
 {% block content %}
+{% let invalid_message = shell.page.text("monitors.invalid_field") %}
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
-<header class="page-head"><h1>{{ title }}</h1></header>
+{% call ui::page_header() %}<h1>{{ title }}</h1>{% endcall %}
 {% if !errors.is_empty() %}
 <div class="callout" role="alert">
   <p>{{ shell.page.text("monitors.invalid_form") }}</p>
@@ -31,108 +14,122 @@
 </div>
 {% endif %}
 <form id="monitor-form" class="stack" method="post" action="{{ action }}" data-monitor-form{% if remote_source %} data-remote-source{% endif %}>
-  {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+  {% call ui::csrf(shell.page) %}{% endcall %}
   <input type="hidden" name="display_kind" value="{{ variant }}">
   <div class="columns">
     <div class="stack">
-      <section class="panel pad stack">
+      {% call ui::section("panel pad stack") %}
         <h2>{{ shell.page.text("monitors.identification") }}</h2>
         <div class="form-grid">
-          {{ entry("field-name", "name", "text", "") }}
-          <div class="field">
-            <label for="monitor-kind">{{ self.field_name("kind") }}</label>
-            <select id="monitor-kind" name="kind" data-choose-kind{% if type_focus %} autofocus{% endif %}{{ invalid("kind") }}>
+          {% call ui::input_field("field-name", "name", self.field_name("name"), "text",
+            draft.value("name"), "", self.invalid("name"), self.focus("name"), invalid_message) %}{% endcall %}
+          {% call ui::field("monitor-kind", self.field_name("kind")) %}
+            <select id="monitor-kind" name="kind" data-choose-kind{% if type_focus %} autofocus{% endif %}{% call ui::field_state(self.invalid("kind"), "kind-error", self.focus("kind")) %}{% endcall %}>
               {% for kind in kinds %}<option value="{{ kind.value }}"{% if variant == kind.value %} selected{% endif %}>{{ kind.label }}</option>{% endfor %}
             </select>
-            {{ error("kind") }}
-            <div><button class="btn compact" type="submit" name="intent" value="choose_type" formnovalidate data-kind-submit>{{ shell.page.text("monitors.choose_type") }}</button></div>
-          </div>
-          <div class="field full"><label for="field-description">{{ self.field_name("description") }}</label><textarea id="field-description" name="description">{{ draft.value("description") }}</textarea></div>
-          <div class="field">
-            <label for="field-location">{{ self.field_name("location_id") }}</label>
+            {% call ui::field_error("kind-error", invalid_message, self.invalid("kind")) %}{% endcall %}
+            <div><button class="{% call ui::button_class("", true) %}{% endcall %}" type="submit" name="intent" value="choose_type" formnovalidate data-kind-submit>{{ shell.page.text("monitors.choose_type") }}</button></div>
+          {% endcall %}
+          {% call ui::field("field-description", self.field_name("description"), "full") %}
+            <textarea id="field-description" name="description">{{ draft.value("description") }}</textarea>
+          {% endcall %}
+          {% call ui::field("field-location", self.field_name("location_id")) %}
             <select id="field-location" name="location_id" data-location required
               aria-describedby="location-help location-reason{% if self.invalid("location_id") && location_reason.is_empty() %} location_id-error{% endif %}"{% if self.invalid("location_id") %} aria-invalid="true"{% if self.focus("location_id") %} autofocus{% endif %}{% endif %}>
-              {% for location in locations %}{% if location.local %}{{ location_option(location) }}{% endif %}{% endfor %}
+              {% for location in locations %}{% if location.local %}{% include "admin/monitors/location_option.html" %}{% endif %}{% endfor %}
               {% for (group, label) in [("shared", "monitors.placement.shared"), ("private", "monitors.placement.private")] %}
                 {% if self.has_locations(group) %}
                   <optgroup label="{{ shell.page.text(label) }}">
-                    {% for location in locations %}{% if location.group == *group %}{{ location_option(location) }}{% endif %}{% endfor %}
+                    {% for location in locations %}{% if location.group == *group %}{% include "admin/monitors/location_option.html" %}{% endif %}{% endfor %}
                   </optgroup>
                 {% endif %}
               {% endfor %}
             </select>
             <small id="location-help">{{ shell.page.text("monitors.placement.help") }} <a href="{{ collectors }}">{{ shell.page.text("monitors.placement.collectors") }}</a></small>
             <small id="location-reason" role="status" data-location-reason-output>{{ location_reason }}</small>
-            {% if location_reason.is_empty() %}{{ error("location_id") }}{% endif %}
-          </div>
-          <div class="field">
-            <label for="field-parent">{{ self.field_name("parent") }}</label>
-            <select id="field-parent" name="parent"{{ invalid("parent") }}>
+            {% call ui::field_error("location_id-error", invalid_message, self.invalid("location_id") && location_reason.is_empty()) %}{% endcall %}
+          {% endcall %}
+          {% call ui::field("field-parent", self.field_name("parent")) %}
+            <select id="field-parent" name="parent"{% call ui::field_state(self.invalid("parent"), "parent-error", self.focus("parent")) %}{% endcall %}>
               <option value="">{{ shell.page.text("monitors.no_parent") }}</option>
               {% for parent in parents %}<option value="{{ parent.value }}"{% if parent.checked %} selected{% endif %}>{{ parent.label }}</option>{% endfor %}
             </select>
-            {{ error("parent") }}
-          </div>
-          {{ entry("field-tags", "tags", "text", "") }}
-          {{ flag("active") }}
+            {% call ui::field_error("parent-error", invalid_message, self.invalid("parent")) %}{% endcall %}
+          {% endcall %}
+          {% call ui::input_field("field-tags", "tags", self.field_name("tags"), "text",
+            draft.value("tags"), "", self.invalid("tags"), self.focus("tags"), invalid_message) %}{% endcall %}
+          {% call ui::checkbox("active", self.field_name("active"), draft.checked("active")) %}{% endcall %}
         </div>
-      </section>
-      <section class="panel pad stack" aria-labelledby="probe-settings">
+      {% endcall %}
+      {% call ui::section("panel pad stack", "probe-settings") %}
         <h2 id="probe-settings">{{ shell.page.text("monitors.probe_settings") }}</h2>
         {% if http %}
         <fieldset class="stack">
           <legend>{{ shell.page.text("monitors.http_request") }}</legend>
           <div class="form-grid">
-            {{ entry("http-url", "url", "url", "https://example.com/") }}
-            {{ entry("http-method", "method", "text", "GET") }}
-            {{ entry("http-codes", "accepted_status_codes", "text", "200-299") }}
-            {{ entry("http-redirects", "max_redirects", "number", "10") }}
-            {{ flag("ignore_tls") }}
-            <div class="field full"><label for="http-headers">{{ self.field_name("headers") }}</label>
-              <textarea id="http-headers" name="headers" autocomplete="off" placeholder="Accept: application/json"{{ invalid("headers") }}></textarea>{{ error("headers") }}
-            </div>
-            <div class="field full"><label for="http-body">{{ self.field_name("body") }}</label>
-              <textarea id="http-body" name="body" autocomplete="off"{{ invalid("body") }}></textarea>{{ error("body") }}
-            </div>
-            <div class="field full"><label for="http-query">{{ self.field_name("query") }}</label>
-              <input id="http-query" name="query" type="password" autocomplete="off"{{ invalid("query") }}>{{ error("query") }}
-            </div>
-            <div class="field"><label for="basic-user">{{ self.field_name("username") }}</label>
-              <input id="basic-user" name="username" type="text" autocomplete="off"{{ invalid("basic_auth") }}>{{ error("basic_auth") }}
-            </div>
-            <div class="field"><label for="basic-password">{{ self.field_name("password") }}</label>
+            {% for (id, name, input_type, placeholder) in [
+              ("http-url", "url", "url", "https://example.com/"),
+              ("http-method", "method", "text", "GET"),
+              ("http-codes", "accepted_status_codes", "text", "200-299"),
+              ("http-redirects", "max_redirects", "number", "10"),
+            ] %}
+              {% call ui::input_field(id, name, self.field_name(name), input_type,
+                draft.value(name), placeholder, self.invalid(name), self.focus(name), invalid_message) %}{% endcall %}
+            {% endfor %}
+            {% call ui::checkbox("ignore_tls", self.field_name("ignore_tls"), draft.checked("ignore_tls")) %}{% endcall %}
+            {% call ui::field("http-headers", self.field_name("headers"), "full") %}
+              <textarea id="http-headers" name="headers" autocomplete="off" placeholder="Accept: application/json"{% call ui::field_state(self.invalid("headers"), "headers-error", self.focus("headers")) %}{% endcall %}></textarea>
+              {% call ui::field_error("headers-error", invalid_message, self.invalid("headers")) %}{% endcall %}
+            {% endcall %}
+            {% call ui::field("http-body", self.field_name("body"), "full") %}
+              <textarea id="http-body" name="body" autocomplete="off"{% call ui::field_state(self.invalid("body"), "body-error", self.focus("body")) %}{% endcall %}></textarea>
+              {% call ui::field_error("body-error", invalid_message, self.invalid("body")) %}{% endcall %}
+            {% endcall %}
+            {% call ui::field("http-query", self.field_name("query"), "full") %}
+              <input id="http-query" name="query" type="password" autocomplete="off"{% call ui::field_state(self.invalid("query"), "query-error", self.focus("query")) %}{% endcall %}>
+              {% call ui::field_error("query-error", invalid_message, self.invalid("query")) %}{% endcall %}
+            {% endcall %}
+            {% call ui::field("basic-user", self.field_name("username")) %}
+              <input id="basic-user" name="username" type="text" autocomplete="off"{% call ui::field_state(self.invalid("basic_auth"), "basic_auth-error", self.focus("basic_auth")) %}{% endcall %}>
+              {% call ui::field_error("basic_auth-error", invalid_message, self.invalid("basic_auth")) %}{% endcall %}
+            {% endcall %}
+            {% call ui::field("basic-password", self.field_name("password")) %}
               <input id="basic-password" name="password" type="password" autocomplete="new-password">
-            </div>
+            {% endcall %}
             {% if draft.credentials_set %}
             <p class="small muted full">{{ shell.page.text("monitors.credentials_set") }}</p>
-            <label class="check full"><input type="checkbox" name="clear_credentials"> <span>{{ shell.page.text("monitors.clear_credentials") }}</span></label>
+            {% call ui::checkbox("clear_credentials", shell.page.text("monitors.clear_credentials"), false, "full") %}{% endcall %}
             {% endif %}
           </div>
         </fieldset>
         <fieldset class="stack">
           <legend>{{ shell.page.text("monitors.phase5.proxy") }}</legend>
           <div class="form-grid">
-            <div class="field"><label for="proxy-scheme">{{ self.field_name("proxy_scheme") }}</label>
-              <select id="proxy-scheme" name="proxy_scheme" data-proxy-scheme{{ invalid("proxy_scheme") }}>
+            {% call ui::field("proxy-scheme", self.field_name("proxy_scheme")) %}
+              <select id="proxy-scheme" name="proxy_scheme" data-proxy-scheme{% call ui::field_state(self.invalid("proxy_scheme"), "proxy_scheme-error", self.focus("proxy_scheme")) %}{% endcall %}>
               {% for scheme in ["", "http", "https", "socks4", "socks4a", "socks5", "socks5h"] %}
                 <option value="{{ scheme }}"{% if draft.value("proxy_scheme") == *scheme %} selected{% endif %}>{{ self.choice_name(scheme) }}</option>
               {% endfor %}
-              </select>{{ error("proxy_scheme") }}
-            </div>
+              </select>
+              {% call ui::field_error("proxy_scheme-error", invalid_message, self.invalid("proxy_scheme")) %}{% endcall %}
+            {% endcall %}
           </div>
           <fieldset class="form-grid" data-proxy-fields>
             <legend class="sr-only">{{ shell.page.text("monitors.phase5.proxy") }}</legend>
-            {{ entry("proxy-host", "proxy_host", "text", "example.com") }}
-            {{ entry("proxy-port", "proxy_port", "number", "") }}
-            <div class="field"><label for="proxy-user">{{ self.field_name("proxy_username") }}</label>
-              <input id="proxy-user" name="proxy_username" type="password" autocomplete="off"{{ invalid("proxy_auth") }}>{{ error("proxy_auth") }}
-            </div>
-            <div class="field"><label for="proxy-password">{{ self.field_name("proxy_password") }}</label>
+            {% call ui::input_field("proxy-host", "proxy_host", self.field_name("proxy_host"), "text",
+              draft.value("proxy_host"), "example.com", self.invalid("proxy_host"), self.focus("proxy_host"), invalid_message) %}{% endcall %}
+            {% call ui::input_field("proxy-port", "proxy_port", self.field_name("proxy_port"), "number",
+              draft.value("proxy_port"), "", self.invalid("proxy_port"), self.focus("proxy_port"), invalid_message) %}{% endcall %}
+            {% call ui::field("proxy-user", self.field_name("proxy_username")) %}
+              <input id="proxy-user" name="proxy_username" type="password" autocomplete="off"{% call ui::field_state(self.invalid("proxy_auth"), "proxy_auth-error", self.focus("proxy_auth")) %}{% endcall %}>
+              {% call ui::field_error("proxy_auth-error", invalid_message, self.invalid("proxy_auth")) %}{% endcall %}
+            {% endcall %}
+            {% call ui::field("proxy-password", self.field_name("proxy_password")) %}
               <input id="proxy-password" name="proxy_password" type="password" autocomplete="new-password">
-            </div>
+            {% endcall %}
             {% if draft.proxy_credentials_set %}
               <p class="small muted full">{{ shell.page.text("monitors.phase5.secret_present") }}</p>
-              <label class="check full"><input type="checkbox" name="clear_proxy_auth"> <span>{{ shell.page.text("monitors.clear_credentials") }}</span></label>
+              {% call ui::checkbox("clear_proxy_auth", shell.page.text("monitors.clear_credentials"), false, "full") %}{% endcall %}
             {% endif %}
             <p class="small muted full">{{ shell.page.text("monitors.phase5.proxy_warning") }}</p>
           </fieldset>
@@ -140,50 +137,60 @@
         {% endif %}
         {% if variant == "keyword" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.keyword_check") }}</legend><div class="form-grid">
-          {{ entry("http-keyword", "keyword", "text", "") }}
-          {{ flag("inverted") }}
+          {% call ui::input_field("http-keyword", "keyword", self.field_name("keyword"), "text",
+            draft.value("keyword"), "", self.invalid("keyword"), self.focus("keyword"), invalid_message) %}{% endcall %}
+          {% call ui::checkbox("inverted", self.field_name("inverted"), draft.checked("inverted")) %}{% endcall %}
         </div></fieldset>
         {% endif %}
         {% if variant == "json-query" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.json_check") }}</legend><div class="form-grid">
-          {{ entry("json-path", "json_path", "text", "$.status") }}
-          <div class="field"><label for="json-operator">{{ self.field_name("operator") }}</label>
-            <select id="json-operator" name="operator"{{ invalid("operator") }}>
+          {% call ui::input_field("json-path", "json_path", self.field_name("json_path"), "text",
+            draft.value("json_path"), "$.status", self.invalid("json_path"), self.focus("json_path"), invalid_message) %}{% endcall %}
+          {% call ui::field("json-operator", self.field_name("operator")) %}
+            <select id="json-operator" name="operator"{% call ui::field_state(self.invalid("operator"), "operator-error", self.focus("operator")) %}{% endcall %}>
               {% for operator in ["==", "!=", "<", "<=", ">", ">=", "contains"] %}<option value="{{ operator }}"{% if draft.value("operator") == *operator %} selected{% endif %}>{{ operator }}</option>{% endfor %}
-            </select>{{ error("operator") }}
-          </div>
-          {{ entry("json-expected", "expected", "text", "true") }}
+            </select>
+            {% call ui::field_error("operator-error", invalid_message, self.invalid("operator")) %}{% endcall %}
+          {% endcall %}
+          {% call ui::input_field("json-expected", "expected", self.field_name("expected"), "text",
+            draft.value("expected"), "true", self.invalid("expected"), self.focus("expected"), invalid_message) %}{% endcall %}
         </div></fieldset>
         {% endif %}
         {% if !phase_fields.is_empty() %}
         <div class="form-grid">
           {% for field in phase_fields %}
             {% if field.control == "flag" %}
-              {{ flag(field.name) }}
+              {% call ui::checkbox(field.name, self.field_name(field.name), draft.checked(field.name)) %}{% endcall %}
             {% else %}
-              <div class="field{% if field.control.ends_with("textarea") || field.control == "json" %} full{% endif %}">
-                <label for="phase-field-{{ field.name }}">{{ self.field_name(field.name) }}</label>
+              {% let field_id = "phase-field-{}"|format(field.name) %}
+              {% let error_id = "{}-error"|format(field.name) %}
+              {% let invalid = self.invalid(field.name) %}
+              {% let focus = self.focus(field.name) %}
+              {% let full_width = field.control.ends_with("textarea") || field.control == "json" %}
+              {% let classes = full_width.then_some("full").unwrap_or("") %}
+              {% call ui::field(field_id, self.field_name(field.name), classes) %}
                 {% if field.control == "select" %}
-                  <select id="phase-field-{{ field.name }}" name="{{ field.name }}"{{ invalid(field.name) }}>
+                  <select id="{{ field_id }}" name="{{ field.name }}"{% call ui::field_state(invalid, error_id, focus) %}{% endcall %}>
                     {% for option in field.options %}
                       <option value="{{ option }}"{% if draft.value(field.name) == *option %} selected{% endif %}>{{ self.choice_name(option) }}</option>
                     {% endfor %}
                   </select>
                 {% else if field.control == "secret_textarea" %}
-                  <textarea id="phase-field-{{ field.name }}" name="{{ field.name }}" autocomplete="off"{{ invalid(field.name) }}></textarea>
+                  <textarea id="{{ field_id }}" name="{{ field.name }}" autocomplete="off"{% call ui::field_state(invalid, error_id, focus) %}{% endcall %}></textarea>
                 {% else if field.secret() %}
-                  <input id="phase-field-{{ field.name }}" name="{{ field.name }}" type="password" autocomplete="new-password"{{ invalid(field.name) }}>
+                  <input id="{{ field_id }}" name="{{ field.name }}" type="password" autocomplete="new-password"{% call ui::field_state(invalid, error_id, focus) %}{% endcall %}>
                 {% else if field.control == "textarea" || field.control == "json" %}
-                  <textarea id="phase-field-{{ field.name }}" name="{{ field.name }}"{{ invalid(field.name) }}>{{ draft.value(field.name) }}</textarea>
+                  <textarea id="{{ field_id }}" name="{{ field.name }}"{% call ui::field_state(invalid, error_id, focus) %}{% endcall %}>{{ draft.value(field.name) }}</textarea>
                 {% else %}
-                  <input id="phase-field-{{ field.name }}" name="{{ field.name }}" type="{{ field.control }}" value="{{ draft.value(field.name) }}"{{ invalid(field.name) }}>
+                  <input id="{{ field_id }}" name="{{ field.name }}" type="{{ field.control }}" value="{{ draft.value(field.name) }}"{% call ui::field_state(invalid, error_id, focus) %}{% endcall %}>
                 {% endif %}
-                {{ error(field.name) }}
+                {% call ui::field_error(error_id, invalid_message, invalid) %}{% endcall %}
                 {% if field.secret() && draft.checked(field.name) %}
                   <small>{{ shell.page.text("monitors.phase5.secret_present") }}</small>
-                  <label class="check"><input type="checkbox" name="clear_{{ field.name }}"> <span>{{ shell.page.text("monitors.phase5.clear_secret") }}</span></label>
+                  {% let clear = "clear_{}"|format(field.name) %}
+                  {% call ui::checkbox(clear, shell.page.text("monitors.phase5.clear_secret")) %}{% endcall %}
                 {% endif %}
-              </div>
+              {% endcall %}
             {% endif %}
           {% endfor %}
         </div>
@@ -192,38 +199,48 @@
         {% endif %}
         {% if variant == "dns" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.dns_check") }}</legend><div class="form-grid">
-          {{ entry("dns-host", "host", "text", "example.com") }}
-          <div class="field"><label for="dns-record">{{ self.field_name("record_type") }}</label>
-            <select id="dns-record" name="record_type"{{ invalid("record_type") }}>
+          {% call ui::input_field("dns-host", "host", self.field_name("host"), "text",
+            draft.value("host"), "example.com", self.invalid("host"), self.focus("host"), invalid_message) %}{% endcall %}
+          {% call ui::field("dns-record", self.field_name("record_type")) %}
+            <select id="dns-record" name="record_type"{% call ui::field_state(self.invalid("record_type"), "record_type-error", self.focus("record_type")) %}{% endcall %}>
               {% for record in ["A", "AAAA", "CAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"] %}<option value="{{ record }}"{% if draft.value("record_type") == *record %} selected{% endif %}>{{ record }}</option>{% endfor %}
-            </select>{{ error("record_type") }}
-          </div>
-          {{ entry("dns-servers", "servers", "text", "192.0.2.53") }}
-          {{ entry("dns-port", "port", "number", "53") }}
-          <div class="field full"><label for="dns-conditions">{{ self.field_name("conditions") }}</label>
-            <textarea id="dns-conditions" name="conditions" placeholder="contains example.com"{{ invalid("conditions") }}>{{ draft.value("conditions") }}</textarea>{{ error("conditions") }}
-          </div>
+            </select>
+            {% call ui::field_error("record_type-error", invalid_message, self.invalid("record_type")) %}{% endcall %}
+          {% endcall %}
+          {% call ui::input_field("dns-servers", "servers", self.field_name("servers"), "text",
+            draft.value("servers"), "192.0.2.53", self.invalid("servers"), self.focus("servers"), invalid_message) %}{% endcall %}
+          {% call ui::input_field("dns-port", "port", self.field_name("port"), "number",
+            draft.value("port"), "53", self.invalid("port"), self.focus("port"), invalid_message) %}{% endcall %}
+          {% call ui::field("dns-conditions", self.field_name("conditions"), "full") %}
+            <textarea id="dns-conditions" name="conditions" placeholder="contains example.com"{% call ui::field_state(self.invalid("conditions"), "conditions-error", self.focus("conditions")) %}{% endcall %}>{{ draft.value("conditions") }}</textarea>
+            {% call ui::field_error("conditions-error", invalid_message, self.invalid("conditions")) %}{% endcall %}
+          {% endcall %}
         </div></fieldset>
         {% endif %}
         {% if variant == "port" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.tcp_check") }}</legend><div class="form-grid">
-          {{ entry("tcp-host", "host", "text", "example.com") }}
-          {{ entry("tcp-port", "port", "number", "443") }}
-          {{ flag("tls") }}
+          {% call ui::input_field("tcp-host", "host", self.field_name("host"), "text",
+            draft.value("host"), "example.com", self.invalid("host"), self.focus("host"), invalid_message) %}{% endcall %}
+          {% call ui::input_field("tcp-port", "port", self.field_name("port"), "number",
+            draft.value("port"), "443", self.invalid("port"), self.focus("port"), invalid_message) %}{% endcall %}
+          {% call ui::checkbox("tls", self.field_name("tls"), draft.checked("tls")) %}{% endcall %}
         </div></fieldset>
         {% endif %}
         {% if variant == "ping" %}
         <fieldset class="stack"><legend>{{ shell.page.text("monitors.ping_check") }}</legend><div class="form-grid">
-          {{ entry("icmp-host", "host", "text", "example.net") }}
-          <div class="field"><label for="ip-family">{{ self.field_name("ip_family") }}</label>
-            <select id="ip-family" name="ip_family"{{ invalid("ip_family") }}>
+          {% call ui::input_field("icmp-host", "host", self.field_name("host"), "text",
+            draft.value("host"), "example.net", self.invalid("host"), self.focus("host"), invalid_message) %}{% endcall %}
+          {% call ui::field("ip-family", self.field_name("ip_family")) %}
+            <select id="ip-family" name="ip_family"{% call ui::field_state(self.invalid("ip_family"), "ip_family-error", self.focus("ip_family")) %}{% endcall %}>
               <option value="auto">{{ shell.page.text("monitors.automatic") }}</option>
               <option value="v4"{% if draft.value("ip_family") == "v4" %} selected{% endif %}>IPv4</option>
               <option value="v6"{% if draft.value("ip_family") == "v6" %} selected{% endif %}>IPv6</option>
             </select>
-            <small>{{ shell.page.text("monitors.family_help") }}</small>{{ error("ip_family") }}
-          </div>
-          {{ entry("icmp-count", "packet_count", "number", "3") }}
+            <small>{{ shell.page.text("monitors.family_help") }}</small>
+            {% call ui::field_error("ip_family-error", invalid_message, self.invalid("ip_family")) %}{% endcall %}
+          {% endcall %}
+          {% call ui::input_field("icmp-count", "packet_count", self.field_name("packet_count"), "number",
+            draft.value("packet_count"), "3", self.invalid("packet_count"), self.focus("packet_count"), invalid_message) %}{% endcall %}
         </div></fieldset>
         {% endif %}
         {% if variant == "push" %}
@@ -235,49 +252,59 @@
         </fieldset>
         {% endif %}
         {% if variant == "group" %}
-        <fieldset class="stack"{{ invalid("children") }}><legend>{{ shell.page.text("monitors.children") }}</legend>
-          {% if children.is_empty() %}<p class="muted small">{{ shell.page.text("monitors.no_children") }}</p>{% else %}
+        <fieldset class="stack"{% call ui::field_state(self.invalid("children"), "children-error", self.focus("children")) %}{% endcall %}><legend>{{ shell.page.text("monitors.children") }}</legend>
+          {% if children.is_empty() %}{% call ui::empty_state(shell.page.text("monitors.no_children"), "muted small") %}{% endcall %}{% else %}
           <div class="form-grid">{% for child in children %}
-            <label class="check"><input type="checkbox" name="child.{{ child.value }}"{% if child.checked %} checked{% endif %}> <span>{{ child.label }}</span></label>
+            {% let name = "child.{}"|format(child.value) %}
+            {% call ui::checkbox(name, child.label, child.checked) %}{% endcall %}
           {% endfor %}</div>
           {% endif %}
-          {{ error("children") }}
+          {% call ui::field_error("children-error", invalid_message, self.invalid("children")) %}{% endcall %}
         </fieldset>
         {% endif %}
         {% if tls %}
-        <fieldset class="stack"><legend>{{ shell.page.text("monitors.expires_at") }}</legend>{{ flag("expiry_notification") }}</fieldset>
+        <fieldset class="stack">
+          <legend>{{ shell.page.text("monitors.expires_at") }}</legend>
+          {% call ui::checkbox("expiry_notification", self.field_name("expiry_notification"), draft.checked("expiry_notification")) %}{% endcall %}
+        </fieldset>
         {% endif %}
-      </section>
+      {% endcall %}
     </div>
     <div class="stack">
-      <section class="panel pad stack">
+      {% call ui::section("panel pad stack") %}
         <h2>{{ shell.page.text("monitors.frequency") }}</h2>
         <div class="form-grid">
-          {{ entry("timing-interval", "interval", "number", "60") }}
-          {{ entry("timing-timeout", "timeout", "number", "48") }}
-          {{ entry("timing-retry", "retry_interval", "number", "60") }}
-          {{ entry("timing-attempts", "max_retries", "number", "0") }}
-          {{ entry("timing-resend", "resend_interval", "number", "0") }}
+          {% for (id, name, placeholder) in [
+            ("timing-interval", "interval", "60"),
+            ("timing-timeout", "timeout", "48"),
+            ("timing-retry", "retry_interval", "60"),
+            ("timing-attempts", "max_retries", "0"),
+            ("timing-resend", "resend_interval", "0"),
+          ] %}
+            {% call ui::input_field(id, name, self.field_name(name), "number",
+              draft.value(name), placeholder, self.invalid(name), self.focus(name), invalid_message) %}{% endcall %}
+          {% endfor %}
         </div>
-        {{ flag("upside_down") }}
-      </section>
+        {% call ui::checkbox("upside_down", self.field_name("upside_down"), draft.checked("upside_down")) %}{% endcall %}
+      {% endcall %}
       <fieldset class="panel pad stack">
         <legend class="sr-only">{{ shell.page.text("nav.notifications") }}</legend>
         <h2>{{ shell.page.text("nav.notifications") }}</h2>
-        {% if channels.is_empty() %}<p class="small muted">{{ shell.page.text("monitors.no_channels") }}</p>{% endif %}
+        {% if channels.is_empty() %}{% call ui::empty_state(shell.page.text("monitors.no_channels")) %}{% endcall %}{% endif %}
         {% for channel in channels %}
-        <label class="check"><input type="checkbox" name="channel.{{ channel.value }}"{% if channel.checked %} checked{% endif %}> <span>{{ channel.label }}</span></label>
+        {% let name = "channel.{}"|format(channel.value) %}
+        {% call ui::checkbox(name, channel.label, channel.checked) %}{% endcall %}
         {% endfor %}
       </fieldset>
     </div>
   </div>
   <div class="cluster form-actions">
-    <button class="btn primary" type="submit" name="intent" value="save" data-save-monitor>{{ submit }}</button>
+    <button class="{% call ui::button_class("primary") %}{% endcall %}" type="submit" name="intent" value="save" data-save-monitor>{{ submit }}</button>
     {% if variant != "group" && variant != "push" %}
       {% if test.is_some() %}
-      <button class="btn" type="submit" form="monitor-test-form" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
+      <button class="{% call ui::button_class() %}{% endcall %}" type="submit" form="monitor-test-form" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
       {% else if !remote_source && location_reason.is_empty() %}
-      <button class="btn" type="button" disabled aria-describedby="test-first-save" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
+      <button class="{% call ui::button_class() %}{% endcall %}" type="button" disabled aria-describedby="test-first-save" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.test_now") }}</button>
       <span id="test-first-save" class="small muted" data-local-test{% if remote %} hidden{% endif %}>{{ shell.page.text("monitors.save_to_test") }}</span>
       {% endif %}
       <span class="small muted" data-remote-test-note{% if !remote %} hidden{% endif %}>{{ shell.page.text("monitors.test.remote") }}</span>
@@ -287,7 +314,7 @@
 </form>
 {% if let Some(path) = test %}
 <form id="monitor-test-form" method="post" action="{{ path }}" hx-post="{{ path }}" hx-target="#monitor-test-result" hx-swap="outerHTML">
-  {% if let Some(token) = shell.page.csrf_token %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+  {% call ui::csrf(shell.page) %}{% endcall %}
 </form>
 <p id="monitor-test-result" role="status"></p>
 {% endif %}

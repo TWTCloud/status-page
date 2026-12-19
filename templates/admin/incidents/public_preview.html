@@ -1,0 +1,6 @@
+{% if let Some(text) = feedback.preview %}
+<div class="status-preview status-preview-copy" id="public-text" role="status" tabindex="-1" autofocus>{{ text }}</div>
+{% else %}
+{% call ui::empty_state(shell.page.text("incidents.preview.empty"), "status-preview small muted") %}{% endcall %}
+{% endif %}
+<p class="small muted">{{ shell.page.text("incidents.preview.help") }}</p>

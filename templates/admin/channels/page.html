@@ -1,4 +1,5 @@
 {% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block head %}
 {% if form.is_some() %}
 <script defer src="/assets/admin/channels.js"></script>
@@ -58,7 +59,7 @@
               <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.last_delivery") }}</span>
               <span class="status {{ row.status_class }}">{{ row.outcome }}</span>
               {% if let Some((iso, label)) = row.timestamp %}
-              <time class="muted small" datetime="{{ iso }}">{{ label }}</time>
+              {% call ui::date(iso, label, "muted small") %}{% endcall %}
               {% endif %}
             </td>
             {% if form.is_some() %}

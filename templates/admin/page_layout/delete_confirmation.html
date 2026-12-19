@@ -1,0 +1,9 @@
+<form class="stack" method="post" action="{{ confirmation.action }}">
+  {% call ui::csrf(shell.page) %}{% endcall %}
+  <p><strong>{{ confirmation.name }}</strong></p>
+  <p>{{ delete_help }}</p>
+  <div class="cluster">
+    {% call ui::button(delete_label, "layout-delete") %}{% endcall %}
+    <a href="{{ base }}">{{ shell.page.text("page_layout.cancel") }}</a>
+  </div>
+</form>

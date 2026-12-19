@@ -1,0 +1,6 @@
+{% if !feedback.errors.is_empty() %}
+<section class="panel pad stack incident-feedback" id="form-errors" tabindex="-1" autofocus role="alert" aria-labelledby="form-errors-title">
+  <h2 id="form-errors-title">{{ shell.page.text("incidents.error.heading") }}</h2>
+  <ul>{% for key in feedback.errors %}<li>{{ shell.page.text(key) }}</li>{% endfor %}</ul>
+</section>
+{% endif %}

@@ -1,4 +1,5 @@
 {% extends "admin/collectors/base.html" %}
+{% import "admin/components.html" as ui %}
 {% block content %}
 <a class="back" href="{{ base }}">{{ shell.page.text("collectors.back") }}</a>
 <header class="page-head">
@@ -14,7 +15,7 @@
     <h2 id="collector-contact">{{ shell.page.text("collectors.connection") }}</h2>
     <dl class="metric-line collector-metrics">
       <div><dt>{{ shell.page.text("collectors.contact") }}</dt><dd>
-        {% if let Some(contact) = row.contact %}<time datetime="{{ contact.iso }}">{{ contact.label }}</time>
+        {% if let Some(contact) = row.contact %}{% call ui::date(contact.iso, contact.label) %}{% endcall %}
         {% else %}{{ shell.page.text("collectors.never") }}{% endif %}
       </dd></div>
       <div><dt>{{ shell.page.text("collectors.version") }}</dt><dd>{{ version }}</dd></div>
@@ -51,7 +52,7 @@
             <td role="cell">{% if let Some(href) = probe.href %}<a href="{{ href }}">{{ probe.name }}</a>{% else %}{{ probe.name }}{% endif %}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.kind") }}</span>{{ probe.kind }}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.state") }}</span><span class="status {{ probe.class }}">{{ probe.status }}</span></td>
-            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.last_beat") }}</span>{% if let Some(last) = probe.last %}<time datetime="{{ last.iso }}">{{ last.label }}</time>{% else %}—{% endif %}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.last_beat") }}</span>{% if let Some(last) = probe.last %}{% call ui::date(last.iso, last.label) %}{% endcall %}{% else %}—{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>

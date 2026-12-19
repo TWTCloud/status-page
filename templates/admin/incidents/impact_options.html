@@ -1,0 +1,8 @@
+<fieldset class="full">
+  <legend>{{ shell.page.text("incidents.impact.label") }}</legend>
+  <div class="impact-options">
+    {% for option in impact_options %}
+    <label class="check"><input type="radio" name="impact" value="{{ option.value }}"{% if option.selected %} checked{% endif %}>{{ shell.page.text(option.label) }}</label>
+    {% endfor %}
+  </div>
+</fieldset>

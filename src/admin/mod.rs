@@ -492,6 +492,11 @@ pub struct Shell<'a> {
 }
 
 impl Shell<'_> {
+    /// Common document metadata for the authentication and workspace layouts.
+    pub fn page(&self) -> &Shell<'_> {
+        self
+    }
+
     pub fn text<'a>(&self, key: &'a str) -> &'a str {
         self.locale.text(key)
     }
@@ -513,6 +518,12 @@ pub struct AppShell<'a> {
     pub breadcrumbs: &'a [NavigationLink<'a>],
     pub account: Option<NavigationLink<'a>>,
     pub sign_out: Option<&'a str>,
+}
+
+impl AppShell<'_> {
+    pub fn page(&self) -> &Shell<'_> {
+        &self.page
+    }
 }
 
 #[derive(Clone)]

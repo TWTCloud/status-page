@@ -1,0 +1,8 @@
+{% let name_id = "group-name-{}"|format(group_suffix) %}
+{% let description_id = "group-description-{}"|format(group_suffix) %}
+{% call ui::field(name_id, shell.page.text("page_layout.group_name")) %}
+  <input id="{{ name_id }}" name="name" value="{{ group_values.name }}" required{% call ui::field_state(self.invalid(name_id), "layout-problem", false) %}{% endcall %}>
+{% endcall %}
+{% call ui::field(description_id, shell.page.text("page_layout.description")) %}
+  <textarea id="{{ description_id }}" name="description" rows="2">{{ group_values.description }}</textarea>
+{% endcall %}
