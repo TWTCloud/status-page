@@ -2,24 +2,23 @@
 {% import "admin/components.html" as ui %}
 {% block content %}
 <div class="status-admin stack-lg">
-  <header class="page-head">
+  {% call ui::page_header() %}
     <div><h1>{{ shell.page.text("nav.pages") }}</h1><p>{% if can_write %}{{ shell.page.text("pages.list.intro") }}{% else %}{{ shell.page.text("pages.reader") }}{% endif %}</p></div>
-    {% if can_write %}<a class="btn primary" href="{{ new_url }}">{{ shell.page.text("pages.create") }}</a>{% endif %}
-  </header>
+    {% if can_write %}{% call ui::link_button(new_url, shell.page.text("pages.create"), "primary") %}{% endcall %}{% endif %}
+  {% endcall %}
   {% if let Some(message) = notice %}<p class="callout" role="status">{{ shell.page.text(message.key()) }}</p>{% endif %}
   {% if rows.is_empty() %}
-  <section class="panel pad stack status-empty">
+  {% call ui::section("panel pad stack status-empty") %}
     <h2>{{ shell.page.text("pages.empty.title") }}</h2>
     {% if can_write %}
     <p>{{ shell.page.text("pages.empty.intro") }}</p>
-    <a class="btn primary" href="{{ new_url }}">{{ shell.page.text("pages.empty.create") }}</a>
+    {% call ui::link_button(new_url, shell.page.text("pages.empty.create"), "primary") %}{% endcall %}
     {% endif %}
-  </section>
+  {% endcall %}
   {% else %}
-  <section class="panel" aria-labelledby="page-list">
+  {% call ui::section("panel", "page-list") %}
     <header class="panel-head cluster spread"><h2 id="page-list">{{ shell.page.text("pages.list.all") }}</h2><span class="small muted">{{ count }} {{ count_label }}</span></header>
-    <div class="table-scroll">
-      <table class="data-table">
+    {% call ui::table("data-table") %}
         <thead><tr>
           <th scope="col">{{ shell.page.text("pages.page") }}</th><th scope="col">{{ shell.page.text("pages.state") }}</th>
           <th scope="col">{{ shell.page.text("pages.visibility") }}</th><th scope="col">{{ shell.page.text("pages.address") }}</th>
@@ -50,9 +49,8 @@
           </tr>
           {% endfor %}
         </tbody>
-      </table>
-    </div>
-  </section>
+      {% endcall %}
+  {% endcall %}
   {% endif %}
 </div>
 {% endblock %}
