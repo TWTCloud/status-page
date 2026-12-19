@@ -1,23 +1,27 @@
 {% extends "admin/collectors/base.html" %}
 {% import "admin/components.html" as ui %}
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <div>
     <h1>{{ shell.page.text("nav.collectors") }}</h1>
     <p>{% if platform %}{{ shell.page.text("collectors.platform_intro") }}{% else %}{{ shell.page.text("collectors.intro") }}{% endif %}</p>
   </div>
   {% if can_create %}
-  <a class="btn primary" href="{{ base }}/new">{% if platform %}{{ shell.page.text("collectors.create_shared") }}{% else %}{{ shell.page.text("collectors.create_private") }}{% endif %}</a>
+    {% let create = "{}/new"|format(base) %}
+    {% if platform %}
+      {% call ui::link_button(create, shell.page.text("collectors.create_shared"), "primary") %}{% endcall %}
+    {% else %}
+      {% call ui::link_button(create, shell.page.text("collectors.create_private"), "primary") %}{% endcall %}
+    {% endif %}
   {% endif %}
-</header>
+{% endcall %}
 <div class="stack-lg">
-<section class="panel" aria-labelledby="collector-list">
+{% call ui::section("panel", "collector-list") %}
   <div class="panel-head"><h2 id="collector-list">{{ shell.page.text("collectors.locations") }}</h2></div>
   {% if rows.is_empty() %}
-  <p class="pad muted">{{ shell.page.text("collectors.empty") }}</p>
+  {% call ui::empty_state(shell.page.text("collectors.empty"), "pad muted") %}{% endcall %}
   {% else %}
-  <div class="table-scroll">
-    <table class="data-table collector-table" role="table">
+  {% call ui::table("data-table collector-table", explicit_roles = true) %}
       <thead role="rowgroup">
         <tr role="row">
           <th scope="col" role="columnheader">{{ shell.page.text("collectors.collector") }}</th>
@@ -33,7 +37,7 @@
           <td role="cell">{% if let Some(href) = row.href %}<a href="{{ href }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.kind") }}</span>{{ shell.page.text(row.kind) }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.state") }}</span>
-            {% if let Some(state) = row.state %}<span class="status {{ state.class() }}">{{ state.label(shell.page.locale) }}</span>{% else %}<span class="muted">—</span>{% endif %}
+            {% if let Some(state) = row.state %}{% call ui::badge(state.class(), state.label(shell.page.locale)) %}{% endcall %}{% else %}<span class="muted">—</span>{% endif %}
           </td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.contact") }}</span>
             {% if let Some(contact) = row.contact %}{% call ui::date(contact.iso, contact.label) %}{% endcall %}
@@ -44,12 +48,11 @@
         </tr>
         {% endfor %}
       </tbody>
-    </table>
-  </div>
+  {% endcall %}
   {% endif %}
-</section>
+{% endcall %}
 {% if !events.is_empty() %}
-<section class="panel pad stack" aria-labelledby="collector-events">
+{% call ui::section("panel pad stack", "collector-events") %}
   <h2 id="collector-events">{{ shell.page.text("collectors.events") }}</h2>
   <ul class="stack">
     {% for event in events %}
@@ -58,7 +61,7 @@
     </li>
     {% endfor %}
   </ul>
-</section>
+{% endcall %}
 {% endif %}
 </div>
 {% endblock %}

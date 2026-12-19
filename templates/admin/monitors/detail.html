@@ -12,8 +12,10 @@
   </div>
   {% if can_manage %}
   <div class="cluster">
-    <a class="btn" href="{{ view.href }}/clone">{{ shell.page.text("monitors.clone") }}</a>
-    <a class="btn primary" href="{{ view.href }}/edit">{{ shell.page.text("monitors.edit") }}</a>
+    {% let clone = "{}/clone"|format(view.href) %}
+    {% let edit = "{}/edit"|format(view.href) %}
+    {% call ui::link_button(clone, shell.page.text("monitors.clone")) %}{% endcall %}
+    {% call ui::link_button(edit, shell.page.text("monitors.edit"), "primary") %}{% endcall %}
   </div>
   {% endif %}
 {% endcall %}
@@ -87,7 +89,7 @@
         <form method="post" action="{{ view.href }}/delete" class="stack inline-rule">
           {% call ui::csrf(shell.page) %}{% endcall %}
           <p>{{ shell.page.text("monitors.delete_prompt") }}</p>
-          <div>{% call ui::button(shell.page.text("monitors.delete")) %}{% endcall %}</div>
+          <div>{% call ui::button(shell.page.text("monitors.delete"), "danger") %}{% endcall %}</div>
         </form>
       </details>
     {% endcall %}
