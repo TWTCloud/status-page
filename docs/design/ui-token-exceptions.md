@@ -25,3 +25,15 @@ track widths express fit and interaction constraints. The visually hidden
 utility needs a one-pixel clipping box. These measurements and icon glyph
 geometry have their own dimensions. The vendored uPlot stylesheet is served
 as distributed.
+
+## Reference mockups
+
+The mockups use the corresponding production exceptions for their control,
+focus, chart and timeline geometry. The `.component-popover` in
+`docs/mockups/status/status.css` uses `min(255px, calc(100vw - 83px))` to fit
+its label-anchored popup within a narrow viewport. The select chevron in
+`docs/mockups/admin/admin.css` uses the 12px × 8px SVG drawing dimensions.
+
+The historical standalone prototype at `web/index.html` has its own bundled
+font and `web/style.css`. The [December interface audit](../audit-ui-2026-12.md)
+describes the scope of the deployed public shell and administration.
