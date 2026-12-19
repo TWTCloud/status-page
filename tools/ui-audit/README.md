@@ -19,8 +19,10 @@ The ignored `serve_ui_audit` integration test runs the application on a random
 loopback port. It seeds the admin roles, probes, status pages and incidents
 with fictitious data. It leaves external providers and background workers
 disabled. Each viewport and color scheme starts with a fresh SQLite database
-and temporary browser profile so it has its own request quota. The browser can
-only send requests to its fixture origin. Closing stdin shuts down the fixture.
+and temporary browser profile so it has its own request quota. Each full-page
+capture gets a new browser target and measures the current document at the
+configured viewport. The browser can only send requests to its fixture origin.
+Closing stdin shuts down the fixture.
 The tools clean up the database and browser profile after each run.
 
 `capture.mjs` and `check.mjs` build the fixture by default. Pass `--fixture PATH`

@@ -65,11 +65,12 @@ class Protocol {
 }
 
 class Page {
-  constructor(protocol, origin, context, session) {
+  constructor(protocol, origin, context, session, viewport) {
     this.protocol = protocol;
     this.origin = origin;
     this.context = context;
     this.session = session;
+    this.viewport = viewport;
   }
 
   send(method, params) {
@@ -121,16 +122,12 @@ class Page {
     if (!result.success) throw new Error("Chromium rejected the fixture cookie");
   }
 
-  clearCookies() {
-    return this.send("Network.clearBrowserCookies");
-  }
-
   close() {
     return this.protocol.send("Target.disposeBrowserContext", { browserContextId: this.context });
   }
 
-  async screenshot(width) {
-    await this.evaluate(`(async () => {
+  async screenshot() {
+    const layout = await this.evaluate(`(async () => {
       // The public fallback footer can display the randomly assigned fixture port.
       const host = document.querySelector("[data-public-host]");
       if (host?.textContent === location.host) host.textContent = "status.example.test";
@@ -141,9 +138,18 @@ class Page {
         .filter(image => image.loading !== "lazy")
         .map(image => image.decode().catch(() => {})));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // Reading scrollHeight forces layout in the current document.
+      return {
+        width: innerWidth,
+        height: innerHeight,
+        contentHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+      };
     })()`);
-    const { cssContentSize } = await this.send("Page.getLayoutMetrics");
-    const height = Math.ceil(cssContentSize.height);
+    const { width, height: viewportHeight } = this.viewport;
+    if (layout.width !== width || layout.height !== viewportHeight) {
+      throw new Error(`Expected a ${width}×${viewportHeight} viewport, got ${layout.width}×${layout.height}`);
+    }
+    const height = Math.max(viewportHeight, layout.contentHeight);
     const { data } = await this.send("Page.captureScreenshot", {
       format: "png", fromSurface: true, captureBeyondViewport: true,
       clip: { x: 0, y: 0, width, height, scale: 1 },
@@ -163,7 +169,7 @@ class Browser {
     const { browserContextId } = await this.protocol.send("Target.createBrowserContext", { disposeOnDetach: true });
     const { targetId } = await this.protocol.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await this.protocol.send("Target.attachToTarget", { targetId, flatten: true });
-    const page = new Page(this.protocol, this.origin, browserContextId, sessionId);
+    const page = new Page(this.protocol, this.origin, browserContextId, sessionId, { width, height });
     await page.send("Page.enable");
     await page.send("Network.enable");
     await page.send("Network.setBypassServiceWorker", { bypass: true });
