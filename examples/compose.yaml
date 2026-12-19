@@ -2,7 +2,7 @@ name: status-page
 
 services:
   status-page:
-    image: "${STATUS_PAGE_IMAGE:-twtcloud/status-page:1}"
+    image: "${STATUS_PAGE_IMAGE:-ghcr.io/twtcloud/status-page:main}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -10,7 +10,7 @@ services:
       net.ipv4.ping_group_range: "65532 65532"
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:8787:8788"
     volumes:
       - status-data:/var/lib/status-page
     healthcheck:

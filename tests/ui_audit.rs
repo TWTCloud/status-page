@@ -32,6 +32,8 @@ use uuid::Uuid;
 
 #[path = "ui_audit/scenarios.rs"]
 mod scenarios;
+#[path = "ui_audit/setup.rs"]
+mod setup;
 #[path = "ui_audit/snapshots.rs"]
 mod snapshots;
 
@@ -402,33 +404,39 @@ async fn serve_ui_audit() {
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &store, &key, &password).await;
     prepare_provider_sign_in(&mut fixture, settings, &key).await;
+    setup::prepare_captures(&mut fixture, temp.path()).await;
     phase3.publish_snapshots_once().await.unwrap();
 
-    let mut file = tempfile::NamedTempFile::new_in(root).unwrap();
-    serde_json::to_writer(
-        &mut file,
-        &json!({
+    publish_endpoint(
+        &endpoint,
+        json!({
             "origin": fixture.origin,
             "now": NOW_ISO,
             "account": { "email": OWNER, "password": password },
             "sessions": fixture.sessions,
             "screens": fixture.screens,
         }),
-    )
-    .unwrap();
-    file.persist_noclobber(&endpoint).unwrap();
+    );
 
     let app = fixture
         .app
         .merge(fixture.prepared)
         .layer(middleware::from_fn(public_fixture));
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()))
-                .await
-                .unwrap()
-                .unwrap();
-        })
+        .with_graceful_shutdown(stdin_closed())
         .await
+        .unwrap();
+}
+
+fn publish_endpoint(endpoint: &std::path::Path, document: Value) {
+    let mut file = tempfile::NamedTempFile::new_in(endpoint.parent().unwrap()).unwrap();
+    serde_json::to_writer(&mut file, &document).unwrap();
+    file.persist_noclobber(endpoint).unwrap();
+}
+
+async fn stdin_closed() {
+    tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()))
+        .await
+        .unwrap()
         .unwrap();
 }
