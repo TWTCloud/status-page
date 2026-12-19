@@ -6,7 +6,7 @@
 {% endif %}
 {% endblock %}
 {% block content %}
-<header class="page-head">
+{% call ui::page_header() %}
   <div>
     {% if editing %}
     <h1>{{ shell.page.text("channels.edit") }}</h1>
@@ -16,23 +16,22 @@
     {% endif %}
   </div>
   {% if editing %}
-  <div class="cluster"><a class="btn" href="{{ base }}">{{ shell.page.text("channels.back") }}</a></div>
+  <div class="cluster">{% call ui::link_button(base, shell.page.text("channels.back")) %}{% endcall %}</div>
   {% else if form.is_some() %}
-  <div class="cluster"><a class="btn primary" href="#new-channel">{{ shell.page.text("channels.new") }}</a></div>
+  <div class="cluster">{% call ui::link_button("#new-channel", shell.page.text("channels.new"), "primary") %}{% endcall %}</div>
   {% endif %}
-</header>
+{% endcall %}
 <div class="stack-lg">
   {% if !editing %}
-  <section class="panel">
+  {% call ui::section("panel") %}
     <header class="panel-head">
       <h2>{{ shell.page.text("channels.list") }}</h2>
       <p class="muted small">{{ shell.page.text("channels.delivery_summary") }}</p>
     </header>
     {% if rows.is_empty() %}
-    <p class="pad muted">{{ shell.page.text("channels.empty") }}</p>
+    {% call ui::empty_state(shell.page.text("channels.empty"), "pad muted") %}{% endcall %}
     {% else %}
-    <div class="table-scroll" role="region" aria-label="{{ shell.page.text("channels.table") }}" tabindex="0">
-      <table class="data-table" role="table">
+    {% call ui::table("data-table", shell.page.text("channels.table"), true) %}
         <caption class="sr-only">{{ shell.page.text("channels.table") }}</caption>
         <thead role="rowgroup">
           <tr role="row">
@@ -57,18 +56,18 @@
             </td>
             <td role="cell">
               <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.last_delivery") }}</span>
-              <span class="status {{ row.status_class }}">{{ row.outcome }}</span>
-              {% if let Some((iso, label)) = row.timestamp %}
-              {% call ui::date(iso, label, "muted small") %}{% endcall %}
+              {% call ui::badge(row.status_class, row.outcome) %}{% endcall %}
+              {% if let Some(time) = row.timestamp %}
+              {% call ui::date(time.iso, time.label, "muted small") %}{% endcall %}
               {% endif %}
             </td>
             {% if form.is_some() %}
             <td role="cell">
               <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.action") }}</span>
-              {% if let Some(token) = shell.page.csrf_token %}
+              {% if shell.page.csrf_token.is_some() %}
               <form method="post" action="{{ base }}/{{ row.id }}/test">
-                <input type="hidden" name="csrf_token" value="{{ token }}">
-                <button type="submit" class="btn compact" aria-label="{{ shell.page.text("channels.send_test") }} · {{ row.name }}"{% if !row.enabled %} disabled{% endif %}>{{ shell.page.text("channels.test") }}</button>
+                {% call ui::csrf(shell.page) %}{% endcall %}
+                <button type="submit" class="{% call ui::button_class("", true) %}{% endcall %}" aria-label="{{ shell.page.text("channels.send_test") }} · {{ row.name }}"{% if !row.enabled %} disabled{% endif %}>{{ shell.page.text("channels.test") }}</button>
               </form>
               {% endif %}
             </td>
@@ -76,11 +75,11 @@
           </tr>
           {% endfor %}
         </tbody>
-      </table>
-    </div>
+    {% endcall %}
     {% endif %}
     {% if let Some(next) = next %}
-    <p class="pad"><a class="btn compact" href="{{ base }}?cursor={{ next }}">{{ shell.page.text("channels.next") }}</a></p>
+    {% let next_href = "{}?cursor={}"|format(base, next) %}
+    <p class="pad">{% call ui::link_button(next_href, shell.page.text("channels.next"), "", true) %}{% endcall %}</p>
     {% endif %}
     {% if let Some(notice) = notice %}
     <p class="callout table-feedback" role="status">{{ notice }}</p>
@@ -88,7 +87,7 @@
     {% if let Some(problem) = problem %}
     <p class="callout table-feedback" role="alert">{{ problem }}</p>
     {% endif %}
-  </section>
+  {% endcall %}
   {% endif %}
   {% if let Some(form) = form %}
     {% include "admin/channels/form.html" %}

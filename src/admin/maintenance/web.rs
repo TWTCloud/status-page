@@ -91,7 +91,7 @@ struct WeekView {
 
 struct DayView {
     weekday: &'static str,
-    date: u32,
+    date: DisplayDate,
     active: bool,
     scheduled: bool,
 }
@@ -468,7 +468,10 @@ fn week_view(ws: &Workspace<'_>, calendar: Calendar, targets: &[Target], limit: 
             .zip(SHORT_DAYS)
             .map(|(day, weekday)| DayView {
                 weekday,
-                date: day.date.day() as u32,
+                date: DisplayDate {
+                    iso: day.date.to_string(),
+                    label: day.date.day().to_string(),
+                },
                 active: day.active,
                 scheduled: day.scheduled,
             })

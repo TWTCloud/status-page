@@ -1,49 +1,49 @@
-<section class="panel pad stack content-narrow" id="new-channel">
+{% call ui::section("panel pad stack content-narrow", "", "new-channel") %}
   {% if !editing %}<h2>{{ shell.page.text("channels.new") }}</h2>{% endif %}
-  {% if let Some(token) = shell.page.csrf_token %}
+  {% if shell.page.csrf_token.is_some() %}
   {% if editing %}
     {% if let Some(problem) = problem %}<p class="callout" role="alert">{{ problem }}</p>{% endif %}
   {% endif %}
   <form class="stack" method="post" action="{{ base }}{% if let Some(id) = form.id %}/{{ id }}{% endif %}">
-    <input type="hidden" name="csrf_token" value="{{ token }}">
+    {% call ui::csrf(shell.page) %}{% endcall %}
     <div class="form-grid">
-      <div class="field">
-        <label for="channel-name">{{ shell.page.text("channels.form_name") }}</label>
+      {% call ui::field("channel-name", shell.page.text("channels.form_name")) %}
         <input id="channel-name" name="name" type="text" maxlength="100" value="{{ form.name }}" required>
-      </div>
-      <div class="field">
-        <label for="channel-type">{{ shell.page.text("channels.type") }}</label>
+      {% endcall %}
+      {% call ui::field("channel-type", shell.page.text("channels.type")) %}
         <select id="channel-type" name="type" data-channel-variants>
           {% for kind in form.kinds %}<option value="{{ kind.code }}"{% if kind.selected %} selected{% endif %}>{{ kind.label }}</option>{% endfor %}
         </select>
-      </div>
+      {% endcall %}
     </div>
     {% for group in form.groups %}
     <fieldset class="stack" data-channel-provider="{{ group.kinds }}">
       <legend>{{ group.legend }}</legend>
       <div class="form-grid">
         {% for input in group.inputs %}
-        <div class="field">
-          <label for="channel-{{ input.code }}">{{ input.label }}</label>
-          <input id="channel-{{ input.code }}" name="{{ input.code }}" type="password" maxlength="4096"
+        {% let channel_input_id = "channel-{}"|format(input.code) %}
+        {% let configured_id = "{}-configured"|format(channel_input_id) %}
+        {% call ui::field(channel_input_id, input.label) %}
+          <input id="{{ channel_input_id }}" name="{{ input.code }}" type="password" maxlength="4096"
             inputmode="{{ input.input_mode }}" autocomplete="new-password" spellcheck="false"
-            aria-describedby="channel-privacy{% if input.configured %} channel-{{ input.code }}-configured{% endif %}"
+            aria-describedby="channel-privacy{% if input.configured %} {{ configured_id }}{% endif %}"
             {% if !input.placeholder.is_empty() %}placeholder="{{ input.placeholder }}"{% endif %}>
           {% if input.configured %}
           <div data-channel-configured>
-            <small id="channel-{{ input.code }}-configured">{{ shell.page.text("channels.configured") }}</small>
-            <label class="check"><input name="clear_{{ input.code }}" type="checkbox" value="1"> <span>{{ shell.page.text("channels.clear") }}</span></label>
+            {% call ui::field_help(configured_id, shell.page.text("channels.configured")) %}{% endcall %}
+            {% let clear_name = "clear_{}"|format(input.code) %}
+            {% call ui::checkbox(clear_name, shell.page.text("channels.clear"), false, "", "1") %}{% endcall %}
           </div>
           {% endif %}
-        </div>
+        {% endcall %}
         {% endfor %}
       </div>
     </fieldset>
     {% endfor %}
     <small id="channel-privacy" class="muted">{{ shell.page.text("channels.privacy") }}</small>
     <div class="stack">
-      <label class="check"><input name="is_default" type="checkbox" value="1"{% if form.is_default %} checked{% endif %}> <span>{{ shell.page.text("channels.form_default") }}</span></label>
-      <label class="check"><input name="enabled" type="checkbox" value="1"{% if form.enabled %} checked{% endif %}> <span>{{ shell.page.text("channels.enabled") }}</span></label>
+      {% call ui::checkbox("is_default", shell.page.text("channels.form_default"), form.is_default, "", "1") %}{% endcall %}
+      {% call ui::checkbox("enabled", shell.page.text("channels.enabled"), form.enabled, "", "1") %}{% endcall %}
     </div>
     {% if !form.monitors.is_empty() %}
     <fieldset class="stack">
@@ -51,24 +51,26 @@
       <input type="hidden" name="edit_assignments" value="1">
       <div class="form-grid">
         {% for monitor in form.monitors %}
-        <label class="check"><input name="monitor_{{ monitor.id }}" type="checkbox" value="1"{% if monitor.selected %} checked{% endif %}> <span>{{ monitor.name }}</span></label>
+        {% let monitor_field = "monitor_{}"|format(monitor.id) %}
+        {% call ui::checkbox(monitor_field, monitor.name, monitor.selected, "", "1") %}{% endcall %}
         {% endfor %}
       </div>
     </fieldset>
     {% endif %}
     <div class="cluster">
-      <button type="submit" class="btn primary">{% if editing %}{{ shell.page.text("channels.save") }}{% else %}{{ shell.page.text("channels.add") }}{% endif %}</button>
+      {% if editing %}{% call ui::button(shell.page.text("channels.save"), "primary") %}{% endcall %}
+      {% else %}{% call ui::button(shell.page.text("channels.add"), "primary") %}{% endcall %}{% endif %}
     </div>
   </form>
   {% if let Some(id) = form.id %}
   <details>
     <summary>{{ shell.page.text("channels.delete") }}</summary>
     <form class="stack" method="post" action="{{ base }}/{{ id }}/delete">
-      <input type="hidden" name="csrf_token" value="{{ token }}">
+      {% call ui::csrf(shell.page) %}{% endcall %}
       <p class="muted small">{{ shell.page.text("channels.delete_help") }}</p>
-      <div class="cluster"><button type="submit" class="btn">{{ shell.page.text("channels.delete") }}</button></div>
+      <div class="cluster">{% call ui::button(shell.page.text("channels.delete")) %}{% endcall %}</div>
     </form>
   </details>
   {% endif %}
   {% endif %}
-</section>
+{% endcall %}

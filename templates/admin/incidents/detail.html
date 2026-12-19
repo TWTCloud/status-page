@@ -8,9 +8,9 @@
       <p>{% if let Some(link) = page_href %}<a href="{{ link }}">{{ page }}</a>{% else %}{{ page }}{% endif %} · {{ shell.page.text(impact) }}{% if incident.automatic %} · {{ shell.page.text("incidents.automatic") }}{% endif %}</p>
     </div>
     <div class="cluster">
-      {% if let Some(url) = public_url %}<a class="{% call ui::button_class() %}{% endcall %}" href="{{ url }}">{{ shell.page.text("incidents.public_link") }}</a>{% endif %}
-      {% if can_update %}<a class="{% call ui::button_class("primary") %}{% endcall %}" href="#incident-update">{{ shell.page.text("incidents.update.title") }}</a>
-      {% else if can_edit && can_publish && published_at.is_none() %}<a class="{% call ui::button_class("primary") %}{% endcall %}" href="#incident-publish">{{ shell.page.text("incidents.publish.action") }}</a>{% endif %}
+      {% if let Some(url) = public_url %}{% call ui::link_button(url, shell.page.text("incidents.public_link")) %}{% endcall %}{% endif %}
+      {% if can_update %}{% call ui::link_button("#incident-update", shell.page.text("incidents.update.title"), "primary") %}{% endcall %}
+      {% else if can_edit && can_publish && published_at.is_none() %}{% call ui::link_button("#incident-publish", shell.page.text("incidents.publish.action"), "primary") %}{% endcall %}{% endif %}
     </div>
   {% endcall %}
   {% if let Some(notice) = notice %}<p class="callout" role="status">{{ shell.page.text(notice) }}</p>{% endif %}
@@ -29,13 +29,13 @@
         </ol>
         {% if !latest || older.is_some() %}
         <nav class="cluster" aria-label="{{ shell.page.text("incidents.pagination") }}">
-          {% if !latest %}<a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ href }}">{{ shell.page.text("incidents.update.latest") }}</a>{% endif %}
+          {% if !latest %}{% call ui::link_button(href, shell.page.text("incidents.update.latest"), "", true) %}{% endcall %}{% endif %}
           {% if let Some(older) = older %}<a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ older }}" rel="next">{{ shell.page.text("incidents.update.older") }}</a>{% endif %}
         </nav>
         {% endif %}
       {% endcall %}
       {% if can_update %}
-      <section class="panel pad stack status-editor" id="incident-update" aria-labelledby="update-title">
+      {% call ui::section("panel pad stack status-editor", "update-title", "incident-update") %}
         <h2 id="update-title">{{ shell.page.text("incidents.update.title") }}</h2>
         <form class="stack" action="{{ href }}/updates" method="post">
           {% call ui::csrf(shell.page) %}{% endcall %}
@@ -57,7 +57,7 @@
           </details>
           {% call ui::button(shell.page.text("incidents.update.submit"), "primary") %}{% endcall %}
         </form>
-      </section>
+      {% endcall %}
       {% endif %}
       {% if can_edit %}
       <details class="panel pad status-editor"{% if edit_open %} open{% endif %}>
@@ -78,7 +78,7 @@
       {% endif %}
     </div>
     <div class="stack-lg">
-      <section id="incident-publish" class="panel pad stack" aria-labelledby="publish-title">
+      {% call ui::section("panel pad stack", "publish-title", "incident-publish") %}
         <h2 id="publish-title">{{ shell.page.text("incidents.publish.title") }}</h2>
         {% if let Some(time) = published_at %}
         <p class="small muted">{{ shell.page.text("incidents.publish.date") }} {% call ui::date(time.iso, time.label) %}{% endcall %}</p>
@@ -95,7 +95,7 @@
           {% else %}<p class="callout incident-feedback">{{ shell.page.text("incidents.publish.blocked") }}</p>{% endif %}
         {% endif %}
         {% endif %}
-      </section>
+      {% endcall %}
       {% call ui::section("panel pad stack", "affected-title") %}
         <h2 id="affected-title">{{ shell.page.text("incidents.components.title") }}</h2>
         {% if has_affected %}

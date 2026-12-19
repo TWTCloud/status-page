@@ -4,7 +4,7 @@
 <div class="incident-admin stack-lg">
   {% call ui::page_header() %}
     <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("incidents.create.help") }}</p></div>
-    <a class="{% call ui::button_class() %}{% endcall %}" href="{{ templates_url }}">{{ shell.page.text("incidents.templates.manage") }}</a>
+    {% call ui::link_button(templates_url, shell.page.text("incidents.templates.manage")) %}{% endcall %}
   {% endcall %}
   {% include "admin/incidents/form_errors.html" %}
   <form id="incident-context" method="get" action="{{ action }}"></form>
@@ -55,7 +55,8 @@
       {% endcall %}
       <div class="cluster form-actions">
         {% call ui::button(shell.page.text("incidents.create.submit"), "primary") %}{% endcall %}
-        <a class="{% call ui::button_class() %}{% endcall %}" href="{{ list }}?view=drafts">{{ shell.page.text("incidents.cancel") }}</a>
+        {% let drafts = "{}?view=drafts"|format(list) %}
+        {% call ui::link_button(drafts, shell.page.text("incidents.cancel")) %}{% endcall %}
       </div>
     </div>
     <div class="stack-lg">

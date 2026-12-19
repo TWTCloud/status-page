@@ -1,6 +1,6 @@
 use super::forms::{self, ComponentChoice, ComponentFields, Feedback, KeyForm, MessageForm, Mutation, OptionLabel};
-use super::{form_key, page_title, paths, query_url, Screen, Time};
-use crate::http::admin::status_admin::{resource_problem, StatusActor, StatusFeature, StatusForm};
+use super::{form_key, page_title, paths, query_url, Screen};
+use crate::http::admin::status_admin::{resource_problem, DisplayDate, StatusActor, StatusFeature, StatusForm};
 use crate::http::admin::{AdminState, ApiProblem, AppShell, Permission};
 use crate::store::incidents::{preview_text, AddUpdate, AffectedComponent, Command, Cursor, EditIncident, Impact, Incident, IncidentStatus};
 use crate::store::pages::{Component, Lifecycle, Page};
@@ -70,7 +70,7 @@ struct Context {
     href: String,
 }
 
-struct TimelineEntry { state: &'static str, text: String, time: Time }
+struct TimelineEntry { state: &'static str, text: String, time: DisplayDate }
 
 #[derive(Template)]
 #[template(path = "admin/incidents/detail.html")]
@@ -91,7 +91,7 @@ struct Detail<'a> {
     latest: bool,
     components: Vec<ComponentChoice<'a>>,
     has_affected: bool,
-    published_at: Option<Time>,
+    published_at: Option<DisplayDate>,
     resolved: bool,
     can_edit: bool,
     can_publish: bool,
