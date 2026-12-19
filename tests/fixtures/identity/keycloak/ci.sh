@@ -11,7 +11,7 @@ cleanup() {
   if ((status != 0)); then
     docker logs "$container" >&2 || true
   fi
-  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker rm -fv "$container" >/dev/null 2>&1 || true
   rm -rf "$fixture_dir"
 }
 trap cleanup EXIT
