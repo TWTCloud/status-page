@@ -299,7 +299,7 @@ async fn respond(fixture: &Fixture, uri: &Uri) -> Response {
 async fn asset(name: &str) -> Response {
     let content_type = match name {
         "index.html" => "text/html; charset=utf-8",
-        "status.css" => "text/css; charset=utf-8",
+        "status.css" | "ui-tokens.css" => "text/css; charset=utf-8",
         "status.js" | "i18n.js" | "source.js" | "widget.js" => "text/javascript; charset=utf-8",
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

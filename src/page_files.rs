@@ -9,10 +9,12 @@ use url::{Host, Url};
 
 pub(crate) const INDEX: &str = include_str!("../web/public-status/index.html");
 pub(crate) const NOT_FOUND: &str = include_str!("../web/public-status/not-found.html");
+pub(crate) const UI_TOKENS: &[u8] = include_bytes!("../web/public-status/ui-tokens.css");
 pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Files served under `/public-status/`: name, media type, content.
-pub(crate) const ASSETS: [(&str, &str, &[u8]); 5] = [
+pub(crate) const ASSETS: [(&str, &str, &[u8]); 6] = [
+    ("ui-tokens.css", "text/css; charset=utf-8", UI_TOKENS),
     (
         "status.css",
         "text/css; charset=utf-8",

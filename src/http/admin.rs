@@ -913,6 +913,7 @@ async fn asset_handler(Path(asset): Path<String>) -> Result<Response, ApiProblem
     const JS: &str = "text/javascript; charset=utf-8";
     const TEXT: &str = "text/plain; charset=utf-8";
     let (content_type, bytes): (&str, &[u8]) = match asset.as_str() {
+        "ui-tokens.css" => (CSS, crate::page_files::UI_TOKENS),
         "admin.css" => (CSS, include_bytes!("../../assets/admin/admin.css")),
         "base.js" => (JS, include_bytes!("../../assets/admin/base.js")),
         "htmx/htmx.min.js" => (JS, include_bytes!("../../assets/admin/htmx/htmx.min.js")),

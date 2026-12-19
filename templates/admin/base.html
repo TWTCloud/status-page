@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ shell.page.title }} · {{ shell.page.text("shell.administration") }}</title>
+  <link rel="stylesheet" href="/assets/admin/ui-tokens.css">
   <link rel="stylesheet" href="/assets/admin/admin.css">
   {% if let Some(token) = shell.page.csrf_token %}
   <meta name="csrf-token" content="{{ token }}">

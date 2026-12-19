@@ -491,6 +491,10 @@ async fn server_and_static_assets_use_the_same_contract() {
             include_bytes!("../web/public-status/status.js").as_slice(),
         ),
         (
+            "/public-status/ui-tokens.css",
+            include_bytes!("../web/public-status/ui-tokens.css").as_slice(),
+        ),
+        (
             "/public-status/widget.js",
             include_bytes!("../web/public-status/widget.js").as_slice(),
         ),
