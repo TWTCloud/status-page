@@ -76,6 +76,7 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false, features = 
 tokio-util = { version = "=0.7.20", default-features = false, features = ["compat"], optional = true }
 tonic = { version = "=0.14.10", default-features = false, features = ["channel", "tls-aws-lc", "tls-webpki-roots"], optional = true }
 totp-rs = { version = "6.0", default-features = false, features = ["alloc", "zeroize"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 url = { version = "2", default-features = false, features = ["serde", "std"] }
@@ -88,7 +89,6 @@ zeroize = { version = "1", default-features = false, features = ["alloc"] }
 jsonschema = { version = "0.65.0", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 tokio = { version = "1", default-features = false, features = ["io-util", "test-util"] }
-tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [profile.release]
 panic = "abort"

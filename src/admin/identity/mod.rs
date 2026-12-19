@@ -10,6 +10,7 @@ mod repository;
 mod web;
 
 pub use providers::Providers;
+pub(super) use web::remember_browser_locale;
 pub use web::{openapi, routes};
 
 use super::contract::{AdapterFuture, IdentityLookup, SessionIdentity};

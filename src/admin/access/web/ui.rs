@@ -14,7 +14,7 @@ use axum::extract::{DefaultBodyLimit, OriginalUri, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -296,6 +296,7 @@ struct Chooser<'a> {
     email: Option<&'a str>,
     choices: &'a [organisations::Choice],
     identity: bool,
+    platform_settings: bool,
 }
 
 impl Chooser<'_> {
@@ -304,12 +305,15 @@ impl Chooser<'_> {
     }
 }
 
-async fn chooser(State(state): State<AdminState>, session: SessionRequest) -> CommandResult<Response> {
+async fn chooser(
+    State(state): State<AdminState>, session: SessionRequest,
+    platform: Option<Extension<crate::platform_control::PlatformControl>>,
+) -> CommandResult<Response> {
     let choices = organisations::choices(&state.store, &session).await?;
     let token = session.csrf_token();
     let locale = session.identity.locale;
     let status_navigation = organisations::selected_status_navigation(&state, &choices, locale);
-    html(
+    let mut response = html(
         Chooser {
             shell: AppShell {
                 page: Shell {
@@ -331,9 +335,12 @@ async fn chooser(State(state): State<AdminState>, session: SessionRequest) -> Co
             email: session.identity.verified_email.as_ref().map(Secret::expose),
             choices: &choices,
             identity: REGISTERED_FEATURES.contains(&"identity"),
+            platform_settings: platform.is_some() && session.identity.platform_admin,
         }
         .render(),
-    )
+    )?;
+    super::super::super::identity::remember_browser_locale(&mut response, locale);
+    Ok(response)
 }
 
 #[derive(Deserialize)]

@@ -1,49 +1,63 @@
 use crate::backup::{self, BackupSettings, S3Settings};
-use crate::error::{Context, Error, Result};
+use crate::error::{invalid, Context, Error, Result};
 use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
 use crate::monitor::valid_web_url;
+use crate::platform_settings::PlatformSettings;
 use crate::public_snapshot::S3SnapshotStorage;
 use ipnet::IpNet;
 use one_auth::AuthSettings;
 use rusty_s3::{Bucket, UrlStyle};
-use serde::Deserialize;
+use serde::{de::IgnoredAny, Deserialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use url::Url;
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub listen: SocketAddr,
     pub data_dir: PathBuf,
     pub public_url: Url,
     /// Ordinary public status origin. Older settings use public_url.
-    #[serde(default)]
     pub public_origin: Option<Url>,
     /// Origin that hosts the status page files when they are deployed away
     /// from the public origin, which then serves only the public data.
-    #[serde(default)]
     pub shell_origin: Option<Url>,
     /// Private, independently provisioned public snapshot storage.
-    #[serde(default)]
     pub snapshot: Option<SnapshotSettings>,
-    #[serde(default)]
     pub backup: Option<BackupSettings>,
     pub secret_key_file: PathBuf,
-    #[serde(default)]
     pub trusted_proxies: Vec<IpNet>,
-    #[serde(default = "default_log_level")]
     pub log_level: String,
-    #[serde(default)]
     pub mode: Mode,
-    #[serde(default)]
     pub smtp: Option<SmtpSettings>,
-    #[serde(default)]
     pub telegram_api: Option<Url>,
     /// Sign-in through identity providers and trusted proxies, under one-auth's names. Without
     /// this block, the `AUTH_*` environment variables give the same settings.
-    #[serde(default)]
     pub auth: Option<AuthSettings>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            listen: ([0, 0, 0, 0], 8787).into(),
+            data_dir: PathBuf::from("/var/lib/status-page"),
+            public_url: "https://127.0.0.1:8787".parse().expect("local public origin"),
+            public_origin: None,
+            shell_origin: None,
+            snapshot: None,
+            backup: None,
+            secret_key_file: PathBuf::from("/var/lib/status-page/instance.key"),
+            trusted_proxies: Vec::new(),
+            log_level: "info".into(),
+            mode: Mode::SelfHosted,
+            smtp: None,
+            telegram_api: None,
+            auth: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -70,13 +84,10 @@ impl Settings {
         var: impl Fn(&str) -> Option<String>,
         names: impl IntoIterator<Item = String>,
     ) -> Result<AuthSettings> {
-        // Only the variables one-auth reads: another program's AUTH_TOKEN is no conflict.
-        let one_auth = |name: &str| {
-            ["AUTH_OIDC_", "AUTH_PROXY_", "AUTH_LOCAL_"]
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-        };
-        let from_environment = names.into_iter().any(|name| one_auth(&name));
+        self.auth_settings_from(var, configured_auth_environment(names))
+    }
+
+    fn auth_settings_from(&self, var: impl Fn(&str) -> Option<String>, from_environment: bool) -> Result<AuthSettings> {
         match &self.auth {
             Some(_) if from_environment => Err(Error::Code(
                 "authentication settings are both in the settings file and in AUTH_* variables",
@@ -87,6 +98,194 @@ impl Settings {
                 tracing::error!(event = "auth_settings", error = %error);
                 Error::Code("invalid AUTH_* settings")
             }),
+        }
+    }
+}
+
+fn configured_auth_environment(names: impl IntoIterator<Item = String>) -> bool {
+    // Only the variables one-auth reads: another program's AUTH_TOKEN is no conflict.
+    names.into_iter().any(|name| {
+        ["AUTH_OIDC_", "AUTH_PROXY_", "AUTH_LOCAL_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    })
+}
+
+const DEFAULT_FILE: &str = "/etc/status-page/settings.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingSource {
+    Default,
+    Database,
+    File,
+    Environment,
+}
+
+impl SettingSource {
+    pub fn is_locked(self) -> bool {
+        matches!(self, Self::File | Self::Environment)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingSources {
+    pub public_url: SettingSource,
+    pub trusted_proxies: SettingSource,
+    pub smtp: SettingSource,
+    pub oidc: SettingSource,
+    pub telegram_api: SettingSource,
+}
+
+pub struct EffectiveSettings {
+    pub settings: Settings,
+    pub smtp: Option<SmtpTransport>,
+    pub auth: AuthSettings,
+    pub sources: SettingSources,
+}
+
+/// Static configuration and the exact keys supplied in the file, including explicit nulls.
+#[derive(Clone)]
+pub struct SettingsSource {
+    settings: Settings,
+    file_keys: Option<BTreeSet<String>>,
+}
+
+impl SettingsSource {
+    pub fn load(explicit_path: Option<&Path>) -> Result<Self> {
+        Self::load_path(
+            explicit_path.unwrap_or(Path::new(DEFAULT_FILE)),
+            explicit_path.is_some(),
+        )
+    }
+
+    fn load_path(path: &Path, explicit: bool) -> Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let settings = parse_settings(&bytes)?;
+                let keys: BTreeMap<String, IgnoredAny> =
+                    serde_json::from_slice(&bytes).or_code("invalid settings JSON")?;
+                Ok(Self {
+                    settings,
+                    file_keys: Some(keys.into_keys().collect()),
+                })
+            }
+            Err(error)
+                if !explicit
+                    && error.kind() == ErrorKind::NotFound
+                    && std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
+            {
+                Ok(Self {
+                    settings: Settings::default(),
+                    file_keys: None,
+                })
+            }
+            Err(_) => Err(Error::Code("cannot read settings")),
+        }
+    }
+
+    pub fn base(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn file_present(&self) -> bool {
+        self.file_keys.is_some()
+    }
+
+    /// Old images implicitly mounted the example file even for an already-initialized database.
+    pub fn use_legacy_origin(&mut self) {
+        if !self.file_present() {
+            self.settings.public_url = "https://status.example.com".parse().expect("legacy example origin");
+        }
+    }
+
+    pub fn resolve(&self, database: &PlatformSettings) -> Result<EffectiveSettings> {
+        self.resolve_with(
+            database,
+            |name| std::env::var(name).ok(),
+            std::env::vars().map(|(name, _)| name),
+        )
+    }
+
+    fn resolve_with(
+        &self,
+        database: &PlatformSettings,
+        var: impl Fn(&str) -> Option<String>,
+        names: impl IntoIterator<Item = String>,
+    ) -> Result<EffectiveSettings> {
+        let mut settings = self.settings.clone();
+        let from_environment = configured_auth_environment(names);
+        let oidc_source = if from_environment && self.settings.auth.is_none() {
+            SettingSource::Environment
+        } else {
+            self.source("auth", database.oidc.is_some())
+        };
+        let sources = SettingSources {
+            public_url: self.source("public_url", database.public_url.is_some()),
+            trusted_proxies: self.source("trusted_proxies", database.trusted_proxies.is_some()),
+            smtp: self.source("smtp", database.smtp.is_some()),
+            oidc: oidc_source,
+            telegram_api: self.source("telegram_api", database.telegram_api.is_some()),
+        };
+        if let Some(url) = database
+            .public_url
+            .as_ref()
+            .filter(|_| sources.public_url == SettingSource::Database)
+        {
+            if !is_http_origin(url) || url.scheme() != "https" || url.port() == Some(0) {
+                return Err(invalid("public_url"));
+            }
+            settings.public_url = url.clone();
+        }
+        if let Some(proxies) = database
+            .trusted_proxies
+            .as_ref()
+            .filter(|_| sources.trusted_proxies == SettingSource::Database)
+        {
+            settings.trusted_proxies.clone_from(proxies);
+        }
+        if let Some(url) = database
+            .telegram_api
+            .as_ref()
+            .filter(|_| sources.telegram_api == SettingSource::Database)
+        {
+            if url.scheme() != "https" || !valid_web_url(url) || url.query().is_some() || url.port() == Some(0) {
+                return Err(invalid("telegram_api"));
+            }
+            settings.telegram_api = Some(url.clone());
+        }
+        validate_settings(&settings)?;
+
+        let smtp = match database
+            .smtp
+            .as_ref()
+            .filter(|_| sources.smtp == SettingSource::Database)
+        {
+            Some(smtp) => Some(smtp.transport()?),
+            None => settings.smtp_transport()?,
+        };
+        let auth = match database
+            .oidc
+            .as_ref()
+            .filter(|_| sources.oidc == SettingSource::Database)
+        {
+            Some(oidc) => oidc.auth_settings()?,
+            None => settings.auth_settings_from(var, from_environment)?,
+        };
+        Ok(EffectiveSettings {
+            settings,
+            smtp,
+            auth,
+            sources,
+        })
+    }
+
+    fn source(&self, key: &str, stored: bool) -> SettingSource {
+        if self.file_keys.as_ref().is_some_and(|keys| keys.contains(key)) {
+            SettingSource::File
+        } else if stored {
+            SettingSource::Database
+        } else {
+            SettingSource::Default
         }
     }
 }
@@ -143,13 +342,18 @@ fn is_http_origin(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-fn default_log_level() -> String {
-    "info".into()
-}
-
 pub fn load_settings(path: &Path) -> Result<Settings> {
     let bytes = std::fs::read(path).or_code("cannot read settings")?;
-    let settings: Settings = serde_json::from_slice(&bytes).or_code("invalid settings JSON")?;
+    parse_settings(&bytes)
+}
+
+fn parse_settings(bytes: &[u8]) -> Result<Settings> {
+    let settings: Settings = serde_json::from_slice(bytes).or_code("invalid settings JSON")?;
+    validate_settings(&settings)?;
+    Ok(settings)
+}
+
+fn validate_settings(settings: &Settings) -> Result<()> {
     if !matches!(settings.public_url.scheme(), "http" | "https")
         || settings.public_url.host().is_none()
         || !settings.public_url.username().is_empty()
@@ -201,12 +405,15 @@ pub fn load_settings(path: &Path) -> Result<Settings> {
     ) {
         return Err(Error::Code("invalid log_level"));
     }
-    Ok(settings)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::Secret;
+    use crate::http::admin::mail::SmtpTls;
+    use crate::platform_settings::{PlatformOidc, PlatformSmtp};
     use serde_json::json;
 
     fn settings(auth: Option<serde_json::Value>) -> Settings {
@@ -256,5 +463,84 @@ mod tests {
             settings(None).auth_settings_with(var, names).is_err(),
             "a provider needs its client ID"
         );
+    }
+
+    #[test]
+    fn an_absent_implicit_file_uses_defaults_but_a_broken_path_does_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let source = SettingsSource::load_path(&path, false).unwrap();
+        assert!(!source.file_present());
+        assert_eq!(source.base().public_url.as_str(), "https://127.0.0.1:8787/");
+        assert!(SettingsSource::load(Some(&path)).is_err());
+
+        std::os::unix::fs::symlink(directory.path().join("missing"), &path).unwrap();
+        assert!(SettingsSource::load_path(&path, false).is_err());
+    }
+
+    #[test]
+    fn file_values_take_precedence_and_omitted_values_are_resolved_by_field() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        std::fs::write(&path, br#"{"trusted_proxies": [], "smtp": null, "auth": null}"#).unwrap();
+        let source = SettingsSource::load(Some(&path)).unwrap();
+        assert!(source.file_present());
+        let database = PlatformSettings {
+            public_url: Some("https://status.example.com".parse().unwrap()),
+            trusted_proxies: Some(vec!["192.0.2.0/24".parse().unwrap()]),
+            smtp: Some(PlatformSmtp {
+                host: "mail.example.com".into(),
+                port: None,
+                tls: SmtpTls::StartTls,
+                from: "status@example.com".into(),
+                username: None,
+                password: None,
+            }),
+            oidc: Some(PlatformOidc {
+                name: "example".into(),
+                issuer: "https://auth.example.com/realm".parse().unwrap(),
+                client_id: "status-page".into(),
+                client_secret: Secret::new("example-client-secret"),
+                label: None,
+            }),
+            telegram_api: Some("https://bot-api.example.com".parse().unwrap()),
+            ..PlatformSettings::default()
+        };
+        let (var, names) = variables(&[]);
+        let active = source.resolve_with(&database, var, names).unwrap();
+        assert_eq!(active.settings.public_url, database.public_url.clone().unwrap());
+        assert!(active.settings.trusted_proxies.is_empty());
+        assert_eq!(active.settings.telegram_api, database.telegram_api);
+        assert!(active.smtp.is_none());
+        assert!(active.auth.oidc.providers.is_empty());
+        assert_eq!(
+            active.sources,
+            SettingSources {
+                public_url: SettingSource::Database,
+                trusted_proxies: SettingSource::File,
+                smtp: SettingSource::File,
+                oidc: SettingSource::File,
+                telegram_api: SettingSource::Database,
+            }
+        );
+
+        std::fs::write(&path, br#"{"public_url": "https://fixed.example.com"}"#).unwrap();
+        let source = SettingsSource::load(Some(&path)).unwrap();
+        let (var, names) = variables(&[]);
+        let active = source.resolve_with(&database, var, names).unwrap();
+        assert_eq!(active.settings.public_url.as_str(), "https://fixed.example.com/");
+        assert_eq!(active.sources.public_url, SettingSource::File);
+        assert_eq!(
+            active.settings.trusted_proxies,
+            database.trusted_proxies.clone().unwrap()
+        );
+        assert!(active.smtp.is_some());
+        assert_eq!(active.auth.oidc.providers[0].name, "example");
+
+        let (var, names) = variables(&[("AUTH_LOCAL_ENABLED", "false")]);
+        let active = source.resolve_with(&database, var, names).unwrap();
+        assert_eq!(active.sources.oidc, SettingSource::Environment);
+        assert!(active.auth.oidc.providers.is_empty());
+        assert!(!active.auth.local.enabled);
     }
 }

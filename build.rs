@@ -13,6 +13,7 @@ const FEATURES: &[&str] = &[
     "page_layout",
     "incidents",
     "maintenance_announcements",
+    "platform",
 ];
 
 fn main() {

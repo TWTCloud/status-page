@@ -6,7 +6,7 @@ use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
+use axum::{Extension, Router};
 use rusqlite::params;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -17,8 +17,9 @@ use status_page::http::admin::{
     credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
 };
 use status_page::phase3::Phase3;
+use status_page::platform_control::PlatformControl;
 use status_page::public_snapshot::Clock;
-use status_page::settings::Settings;
+use status_page::settings::{Settings, SettingsSource};
 use status_page::store::Store;
 use std::collections::BTreeMap;
 use std::io;
@@ -369,7 +370,19 @@ async fn serve_ui_audit() {
         clock,
     )
     .unwrap();
-    let app = runtime.router_with_phase3(&phase3).unwrap();
+    let platform_file = temp.path().join("platform-settings.json");
+    std::fs::write(
+        &platform_file,
+        json!({
+            "listen": "127.0.0.1:0", "public_url": "https://status.example.com/", "data_dir": data,
+            "secret_key_file": temp.path().join("key"), "auth": {},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let source = SettingsSource::load(Some(&platform_file)).unwrap();
+    let (platform, _changes) = PlatformControl::new(source, store.clone(), key.clone());
+    let app = runtime.router_with_phase3(&phase3).unwrap().layer(Extension(platform));
     let mut fixture = Fixture {
         app,
         origin,

@@ -5,7 +5,7 @@ use lettre::message::header::{ContentTransferEncoding, ContentType};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::error::Error as _;
 use std::fmt;
 use std::io::{self, Read};
@@ -43,7 +43,7 @@ impl fmt::Debug for SmtpSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SmtpTls {
     #[default]
@@ -55,8 +55,12 @@ pub enum SmtpTls {
 impl SmtpSettings {
     /// Check local settings and load credentials. This does not contact the relay.
     pub fn validate(&self) -> Result<SmtpTransport> {
+        self.transport(None)
+    }
+
+    pub(crate) fn transport(&self, inline_password: Option<&Secret>) -> Result<SmtpTransport> {
         let host = self.host.as_str();
-        rustls::pki_types::ServerName::try_from(host).or_code("invalid SMTP host")?;
+        rustls::pki_types::ServerName::try_from(host).map_err(|_| invalid("smtp.host"))?;
         let from = address(&self.from).ok_or_else(|| invalid("smtp.from"))?;
         let port = self.port.unwrap_or(match self.tls {
             SmtpTls::StartTls => 587,
@@ -70,7 +74,7 @@ impl SmtpSettings {
         if let Some(path) = &self.ca_file {
             tls = tls.add_root_certificate(load_ca(path)?);
         }
-        let tls = tls.build_rustls().or_code("invalid SMTP TLS settings")?;
+        let tls = tls.build_rustls().map_err(|_| invalid("smtp.tls"))?;
         let tls = match self.tls {
             SmtpTls::StartTls => Tls::Required(tls),
             SmtpTls::Implicit => Tls::Wrapper(tls),
@@ -79,21 +83,26 @@ impl SmtpSettings {
             .port(port)
             .tls(tls)
             .timeout(Some(SEND_TIMEOUT));
-        match (&self.username, &self.password_file) {
+        let password = match (&self.password_file, inline_password) {
+            (Some(path), None)
+                if self
+                    .username
+                    .as_ref()
+                    .is_some_and(|user| valid_credential(user.expose())) =>
+            {
+                Some(load_password(path)?)
+            }
+            (None, Some(password)) if valid_credential(password.expose()) => Some(password.clone()),
+            (None, None) => None,
+            _ => return Err(invalid("smtp.credentials")),
+        };
+        match (&self.username, password) {
             (None, None) => {}
-            (Some(username), Some(path)) if valid_credential(username.expose()) => {
-                let mut password = Zeroizing::new(String::new());
-                files::open_private(path, false)?
-                    .take(MAX_CREDENTIAL_BYTES as u64 + 3)
-                    .read_to_string(&mut password)
-                    .or_code("cannot read SMTP password file")?;
-                let password = password
-                    .strip_suffix('\n')
-                    .map_or(password.as_str(), |line| line.strip_suffix('\r').unwrap_or(line));
-                if !valid_credential(password) {
-                    return Err(invalid("smtp.password_file"));
-                }
-                relay = relay.credentials(Credentials::new(username.expose().to_owned(), password.to_owned()));
+            (Some(username), Some(password)) if valid_credential(username.expose()) => {
+                relay = relay.credentials(Credentials::new(
+                    username.expose().to_owned(),
+                    password.expose().to_owned(),
+                ));
             }
             _ => return Err(invalid("smtp.credentials")),
         }
@@ -102,6 +111,21 @@ impl SmtpSettings {
             relay: Arc::new(relay.build()),
         })
     }
+}
+
+fn load_password(path: &Path) -> Result<Secret> {
+    let mut buffer = Zeroizing::new(String::new());
+    files::open_private(path, false)?
+        .take(MAX_CREDENTIAL_BYTES as u64 + 3)
+        .read_to_string(&mut buffer)
+        .or_code("cannot read SMTP password file")?;
+    let password = buffer
+        .strip_suffix('\n')
+        .map_or(buffer.as_str(), |line| line.strip_suffix('\r').unwrap_or(line));
+    if !valid_credential(password) {
+        return Err(invalid("smtp.password_file"));
+    }
+    Ok(Secret::new(password))
 }
 
 fn load_ca(path: &Path) -> Result<Certificate> {

@@ -27,6 +27,7 @@ use crate::store::{monitors::list_active_local_in, OrgScope, Store, StoreSink};
 use async_trait::async_trait;
 use axum::{Extension, Router};
 use monitors::Monitors;
+use one_auth::AuthSettings;
 use rusqlite::Transaction;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -50,8 +51,19 @@ pub struct Runtime {
 
 impl Runtime {
     pub async fn new(store: Store, key: Key, settings: &Settings, smtp: Option<SmtpTransport>) -> Result<Self> {
+        Self::new_with_auth(store, key, settings, smtp, &settings.auth_settings()?).await
+    }
+
+    pub async fn new_with_auth(
+        store: Store,
+        key: Key,
+        settings: &Settings,
+        smtp: Option<SmtpTransport>,
+        auth: &AuthSettings,
+    ) -> Result<Self> {
         let collectors = CollectorStore::new(store.clone(), key.clone());
-        Self::assemble(store, key, settings, smtp, Arc::new(clock::now), collectors).await
+        let providers = Providers::new(auth)?;
+        Self::assemble(store, key, settings, smtp, providers, Arc::new(clock::now), collectors).await
     }
 
     #[doc(hidden)]
@@ -64,7 +76,8 @@ impl Runtime {
     ) -> Result<Self> {
         let now = clock.clone();
         let collectors = CollectorStore::with_clock(store.clone(), key.clone(), move || now());
-        Self::assemble(store, key, settings, smtp, clock, collectors).await
+        let providers = identity_providers(settings)?;
+        Self::assemble(store, key, settings, smtp, providers, clock, collectors).await
     }
 
     async fn assemble(
@@ -72,6 +85,7 @@ impl Runtime {
         key: Key,
         settings: &Settings,
         smtp: Option<SmtpTransport>,
+        providers: Providers,
         clock: Clock,
         collectors: CollectorStore,
     ) -> Result<Self> {
@@ -100,9 +114,7 @@ impl Runtime {
                 .with_server_placement_source(placements.clone()),
         );
         let access = Arc::new(Access::new(store.clone()));
-        let identity = Arc::new(
-            instance_identity(store.clone(), key.clone(), settings).with_providers(identity_providers(settings)?),
-        );
+        let identity = Arc::new(instance_identity(store.clone(), key.clone(), settings).with_providers(providers));
         let monitors = Arc::new(Monitors::new(
             store.clone(),
             key.clone(),

@@ -928,10 +928,29 @@ async fn browser_forms_use_locale_origin_and_cookie_bound_csrf() {
         ))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
+    let locale = Cookie::from_response(response.headers(), "__Host-sp_locale");
+    assert_eq!(locale.header(), "__Host-sp_locale=fr");
     let html = String::from_utf8(to_bytes(response.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(html.contains("lang=\"fr\"") && html.contains("Préférences enregistrées."));
     let account = body_json(f.account(&session).await).await;
     assert_eq!(account["time_zone"], "Europe/Paris");
+    for (path, cookie) in [
+        ("/app/sign-in", locale.header()),
+        ("/app/sign-in?lang=fr", String::new()),
+    ] {
+        let response = f
+            .send(
+                request("GET", path)
+                    .header(header::ACCEPT_LANGUAGE, "en")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = String::from_utf8(to_bytes(response.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
+        assert!(html.contains("lang=\"fr\"") && html.contains("Se connecter"));
+    }
     let query = f
         .send(
             request("GET", "/app/sign-in?verification_code=fixture")
