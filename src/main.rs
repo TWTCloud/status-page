@@ -1,15 +1,16 @@
 mod agent;
+mod server;
 
-use status_page::backup::{self, BackupJob, RestoreSource, S3Storage};
+use status_page::backup::{self, RestoreSource, S3Storage};
 use status_page::clock;
 use status_page::crypto::Key;
 use status_page::error::{Error, Result};
-use status_page::http::admin::runtime::{identity_providers, instance_identity, Runtime};
-use status_page::http::{healthcheck, snapshot_gateway, ProjectionHealth};
+use status_page::http::admin::runtime::{identity_providers, instance_identity};
+use status_page::http::{healthcheck, snapshot_gateway};
 use status_page::import;
 use status_page::phase3::Phase3;
 use status_page::public_snapshot::SnapshotStorage;
-use status_page::settings::{load_settings, Mode, Settings};
+use status_page::settings::{Mode, Settings, SettingsSource};
 use status_page::store::Store;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
@@ -18,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::watch;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]\n       status-page agent --server-url URL --token-file PATH --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR";
@@ -47,7 +47,7 @@ enum Args {
     },
     Server {
         command: Command,
-        settings: PathBuf,
+        settings: Option<PathBuf>,
     },
     ExportShell {
         api: String,
@@ -150,7 +150,6 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     ) {
         return None;
     }
-    let settings = settings.unwrap_or_else(|| PathBuf::from("/etc/status-page/settings.json"));
     Some(Args::Server { command, settings })
 }
 
@@ -194,9 +193,9 @@ async fn run(args: Args) -> Result<()> {
             status_page::page_files::export(&api, page.as_deref(), &out)
         }
         Args::Server { command, settings } => {
-            let settings = load_settings(&settings).inspect_err(|_| init_tracing("info"))?;
-            init_tracing(&settings.log_level);
-            execute(command, settings).await
+            let source = SettingsSource::load(settings.as_deref()).inspect_err(|_| init_tracing("info"))?;
+            init_tracing(&source.base().log_level);
+            execute(command, source).await
         }
     }
 }
@@ -221,96 +220,35 @@ fn init_tracing(level: &str) {
         .init();
 }
 
-async fn execute(command: Command, settings: Settings) -> Result<()> {
+async fn execute(command: Command, source: SettingsSource) -> Result<()> {
+    let settings = source.base();
     match command {
         Command::CheckSettings => {
             settings.smtp_transport()?;
-            identity_providers(&settings)?;
+            identity_providers(settings)?;
             println!(r#"{{"valid":true}}"#);
             return Ok(());
         }
         Command::Healthcheck => return healthcheck(settings.listen).await,
-        Command::Restore(source, checksum) => return restore_database(&settings, source, checksum).await,
+        Command::Restore(backup, checksum) => return restore_database(settings, backup, checksum).await,
         Command::CreateAdmin { .. } if settings.mode != Mode::SelfHosted => {
             return Err(Error::Code("create-admin requires self-hosted mode"));
         }
         _ => {}
     }
 
-    let smtp = if matches!(command, Command::Server) {
-        settings.smtp_transport()?
-    } else {
-        None
-    };
     let _database_guard = backup::lock_database(&settings.data_dir)?;
     let store = Store::open(&settings.data_dir).await?;
     match command {
         Command::Server => {
             let signal = shutdown_signal()?;
-            let listener = tokio::net::TcpListener::bind(settings.listen)
-                .await
-                .map_err(|_| Error::Code("cannot bind listener"))?;
             status_page::probe::ping::warn_if_icmp_not_permitted();
             let key = engine_key(&store, &settings.secret_key_file).await?;
-            let phase3 = Arc::new(configure_phase3(store.clone(), &key, &settings)?);
-            let backup = settings
-                .backup
-                .as_ref()
-                .map(|config| BackupJob::new(config, &settings.data_dir, settings.snapshot_bucket()).map(Arc::new))
-                .transpose()?;
-            let (stop_worker, requested) = watch::channel(false);
-            let runtime = Runtime::new(store.clone(), key.clone(), &settings, smtp)
-                .await?
-                .with_shutdown(requested.clone());
-            let registry = runtime.registry().clone();
-            let app = runtime
-                .router_with_phase3(&phase3)?
-                .layer(axum::Extension(ProjectionHealth {
-                    phase3: phase3.clone(),
-                    backup: backup.clone(),
-                }));
-            if let Err(error) = runtime.start_checks().await {
-                registry.stop_all().await;
-                return Err(error);
-            }
-            let phase3_worker = {
-                let shutdown = stop_worker.subscribe();
-                tokio::spawn(async move { phase3.run(shutdown).await })
-            };
-            let backup_worker = backup.map(|job| {
-                let shutdown = stop_worker.subscribe();
-                tokio::spawn(async move { job.run_scheduled(&store, &key, shutdown).await })
-            });
-            let workers = tokio::spawn(runtime.run_workers(requested));
-            let signal_worker = stop_worker.clone();
-            tracing::info!("server started");
-            let shutdown = async move {
-                signal.await;
-                signal_worker.send_replace(true);
-            };
-            let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-                .with_graceful_shutdown(shutdown)
-                .await;
-            stop_worker.send_replace(true);
-            if workers.await.is_err() {
-                tracing::warn!("background workers failed");
-            }
-            registry.stop_all().await;
-            if phase3_worker.await.is_err() {
-                tracing::warn!("public projection worker failed");
-            }
-            if let Some(worker) = backup_worker {
-                if worker.await.is_err() {
-                    tracing::warn!("backup worker failed");
-                }
-            }
-            served.map_err(|_| Error::Code("server failed"))?;
-            tracing::info!("server stopped");
-            Ok(())
+            server::run(store, key, source, signal).await
         }
         Command::SnapshotGateway => {
             let key = Key::load(&settings.secret_key_file)?;
-            let phase3 = configure_phase3(store, &key, &settings)?;
+            let phase3 = configure_phase3(store, &key, settings)?;
             let app = snapshot_gateway(&phase3)?;
             let listener = tokio::net::TcpListener::bind(settings.listen)
                 .await
@@ -325,7 +263,7 @@ async fn execute(command: Command, settings: Settings) -> Result<()> {
             password_file: Some(path),
         } => {
             let key = engine_key(&store, &settings.secret_key_file).await?;
-            instance_identity(store, key, &settings)
+            instance_identity(store, key, settings)
                 .bootstrap_admin_from_file(&email, &path, clock::now())
                 .await?;
             Ok(())

@@ -82,6 +82,22 @@ async function monitor(page, width) {
   await fits(page, width, 'Monitor detail');
 }
 
+async function platformSettings(page, width) {
+  await activate(page, 'a[href="/platform/settings"]');
+  await heading(page, 'Platform settings');
+  await fits(page, width, 'Platform settings');
+  assert.ok(await page.evaluate(`{
+    const url = document.querySelector('#platform-public-url');
+    url.matches(':disabled') && url.labels.length &&
+      document.getElementById('platform-public-url-source').textContent.includes('settings.json');
+  }`), 'The public address is labelled and read-only with its file source');
+  await type(page, '#platform-trusted-proxies', '192.0.2.1');
+  await activate(page, 'form[action="/platform/settings/connection"] button[type="submit"]');
+  await page.waitFor('document.activeElement?.id === "platform-trusted-proxies" && document.activeElement.matches("[aria-invalid=true]")');
+  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.1');
+  assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /-error/);
+}
+
 async function incident(page, width) {
   await page.visit(`${workspace}/incidents/new`, 200, '#incident-title');
   await fits(page, width, 'Incident form');
@@ -123,6 +139,7 @@ await withFixture(values.fixture, async fixture => {
       const page = await browser.page(viewport);
       try {
         await signIn(page, fixture.account, width);
+        await platformSettings(page, width);
         await monitor(page, width);
         await incident(page, width);
         await statusPage(page, width);

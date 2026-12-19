@@ -16,7 +16,7 @@ use crate::http::admin::{
 };
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderValue, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, MethodRouter};
@@ -33,6 +33,8 @@ pub use spec::openapi;
 const BODY_LIMIT: usize = 16 * 1024;
 const ORGANISATIONS: &str = "/app/organisations";
 const PRE_SESSION_API: &str = "/api/v1/auth/pre-session";
+const LOCALE_COOKIE: &str = "__Host-sp_locale";
+const LOCALE_LIFETIME: i64 = 365 * 86400;
 
 #[derive(Clone, Copy)]
 struct Paths {
@@ -100,13 +102,41 @@ async fn fixed_paths(request: Request, next: Next) -> Response {
         && request.uri().query().is_some_and(|query| {
             url::form_urlencoded::parse(query.as_bytes()).all(|(key, _)| key == "return_to")
         });
-    if request.uri().query().is_some() && !return_only {
+    let locale_only = request.method() == Method::GET && sign_in_locale(request.uri()).is_some();
+    if request.uri().query().is_some() && !return_only && !locale_only {
         return ApiProblem::bad_request("identity_query_not_supported").into_response();
     }
     next.run(request).await
 }
 
 type Reply = Result<Response, ApiProblem>;
+
+fn parse_locale(value: &str) -> Option<Locale> {
+    match value {
+        "en" => Some(Locale::En),
+        "fr" => Some(Locale::Fr),
+        _ => None,
+    }
+}
+
+fn sign_in_locale(uri: &Uri) -> Option<Locale> {
+    if uri.path() != SIGN_IN.web {
+        return None;
+    }
+    parse_locale(uri.query()?.strip_prefix("lang=")?)
+}
+
+fn browser_locale(headers: &HeaderMap) -> Locale {
+    match credentials(headers, LOCALE_COOKIE) {
+        Ok(Credential::Cookie(value)) => parse_locale(value),
+        _ => None,
+    }
+    .unwrap_or_else(|| Locale::from_accept_language(headers))
+}
+
+pub(in super::super) fn remember_browser_locale(response: &mut Response, locale: Locale) {
+    set_cookie(response, LOCALE_COOKIE, locale.code(), LOCALE_LIFETIME);
+}
 
 struct Context {
     identity: Arc<Identity>,
@@ -141,7 +171,7 @@ impl FromRequestParts<AdminState> for Context {
         Ok(Self {
             client: rate::address(peer.ip(), &identity.trusted_proxies, &parts.headers),
             peer: peer.ip(),
-            locale: Locale::from_accept_language(&parts.headers),
+            locale: browser_locale(&parts.headers),
             identity,
             api: parts.uri.path().starts_with("/api/v1/"),
             session: cookie(SESSION_COOKIE)?,
@@ -372,8 +402,16 @@ async fn pre_session_api(ctx: Context, State(state): State<AdminState>) -> Reply
     open_pre_session(ctx, &state, AuthPage::SignIn).await
 }
 
-async fn sign_in_page(ctx: Context, State(state): State<AdminState>) -> Reply {
-    open_pre_session(ctx, &state, AuthPage::SignIn).await
+async fn sign_in_page(mut ctx: Context, State(state): State<AdminState>, uri: Uri) -> Reply {
+    let selected = sign_in_locale(&uri);
+    if let Some(locale) = selected {
+        ctx.locale = locale;
+    }
+    let mut response = open_pre_session(ctx, &state, AuthPage::SignIn).await?;
+    if let Some(locale) = selected {
+        remember_browser_locale(&mut response, locale);
+    }
+    Ok(response)
 }
 
 async fn recover_page(ctx: Context, State(state): State<AdminState>) -> Reply {
@@ -531,11 +569,14 @@ async fn accept_existing(
     }
 }
 
-async fn sign_out(ctx: Context, State(state): State<AdminState>, Input(_guard, _): Input<SessionRequest, Empty>) -> Reply {
+async fn sign_out(ctx: Context, State(state): State<AdminState>, Input(guard, _): Input<SessionRequest, Empty>) -> Reply {
     ctx.identity.logout(ctx.session_digest()?, ctx.pre.as_ref().map(super::secret_digest), state.now()).await?;
     let mut response = ctx.status(StatusCode::NO_CONTENT, SIGN_IN.web);
     clear_cookie(&mut response, SESSION_COOKIE);
     clear_cookie(&mut response, PRE_SESSION_COOKIE);
+    if !ctx.api {
+        remember_browser_locale(&mut response, guard.identity.locale);
+    }
     Ok(response)
 }
 
@@ -564,7 +605,11 @@ async fn preferences(
 ) -> Reply {
     match ctx.identity.preferences(ctx.session_digest()?, form.locale, form.time_zone, state.now()).await? {
         Ok(()) if ctx.api => Ok(StatusCode::NO_CONTENT.into_response()),
-        Ok(()) => account_panel(&ctx, &state, &guard, AccountPanel::Settings(Notice::PreferencesSaved), StatusCode::OK).await,
+        Ok(()) => {
+            let mut response = account_panel(&ctx, &state, &guard, AccountPanel::Settings(Notice::PreferencesSaved), StatusCode::OK).await?;
+            remember_browser_locale(&mut response, form.locale);
+            Ok(response)
+        }
         Err(_) => Err(ApiProblem::unauthorized()),
     }
 }

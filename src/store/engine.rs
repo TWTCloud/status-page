@@ -85,7 +85,8 @@ impl Store {
                      OR EXISTS(SELECT 1 FROM notification)
                      OR EXISTS(SELECT 1 FROM account WHERE totp_seed IS NOT NULL)
                      OR EXISTS(SELECT 1 FROM account_challenge WHERE sealed_payload IS NOT NULL)
-                     OR EXISTS(SELECT 1 FROM mail_job WHERE payload IS NOT NULL)",
+                     OR EXISTS(SELECT 1 FROM mail_job WHERE payload IS NOT NULL)
+                     OR EXISTS(SELECT 1 FROM platform_settings WHERE smtp IS NOT NULL OR oidc IS NOT NULL)",
                 [],
                 |r| r.get(0),
             )?)

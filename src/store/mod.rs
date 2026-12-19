@@ -61,6 +61,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0010_component_override_reasons.sql")),
     PHASE5_REBUILD,
     M::up(include_str!("migrations/0012_account_identity.sql")),
+    M::up(include_str!("migrations/0013_platform_settings.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

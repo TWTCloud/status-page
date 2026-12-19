@@ -185,5 +185,8 @@ fn check_database(file: &mut File, path: &Path, key: &Key, latest_schema: u32) -
             crypto::open_with_aad(key, &encrypted, &aad).or_code("backup does not match the instance key")?;
         }
     }
+    if version >= crate::platform_settings::SCHEMA_VERSION {
+        crate::platform_settings::check_backup(&connection, key)?;
+    }
     Ok(())
 }

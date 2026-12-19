@@ -397,6 +397,7 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
         Screen::admin("account", "/app/account"),
         Screen::new("account-french", "/app/account").session("editor"),
         Screen::admin("organisations", "/app/organisations"),
+        Screen::admin("platform-settings", "/platform/settings"),
         Screen::admin("organisation-settings", format!("{ADMIN}/settings")),
         Screen::admin("members", format!("{ADMIN}/members")),
         Screen::admin("tokens", format!("{ADMIN}/tokens")),

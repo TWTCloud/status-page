@@ -1,0 +1,234 @@
+use axum::extract::{Request, State};
+use axum::response::Response;
+use axum::{Extension, Router};
+use status_page::backup::BackupJob;
+use status_page::crypto::Key;
+use status_page::error::{Error, FieldError, Result};
+use status_page::http::admin::runtime::Runtime;
+use status_page::http::ProjectionHealth;
+use status_page::phase3::Phase3;
+use status_page::platform_control::{PlatformChange, PlatformControl};
+use status_page::platform_settings::{setup_available, PlatformSettings};
+use status_page::settings::SettingsSource;
+use status_page::store::Store;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+use tower::ServiceExt;
+
+pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: impl Future<Output = ()>) -> Result<()> {
+    let listener = tokio::net::TcpListener::bind(source.base().listen)
+        .await
+        .map_err(|_| Error::Code("cannot bind listener"))?;
+    let persisted = PlatformSettings::load(&store, &key).await?;
+    if !source.file_present() && persisted.public_url.is_none() && !setup_available(&store).await? {
+        source.use_legacy_origin();
+    }
+    let base = source.base();
+    let backup = base
+        .backup
+        .as_ref()
+        .map(|config| BackupJob::new(config, &base.data_dir, base.snapshot_bucket()).map(Arc::new))
+        .transpose()?;
+    let (control, mut changes) = PlatformControl::new(source, store.clone(), key.clone());
+    let instance = Instance {
+        control,
+        store,
+        key,
+        backup,
+    };
+    let prepared = instance.prepare(&persisted).await?;
+    if let Err(error) = prepared.runtime.start_checks().await {
+        prepared.runtime.registry().stop_all().await;
+        return Err(error);
+    }
+    let (active, requests) = watch::channel(prepared.app.clone());
+    let mut running = prepared.start(false);
+    let (stop, requested) = watch::channel(false);
+    let backup_worker = instance.backup.clone().map(|job| {
+        let store = instance.store.clone();
+        let key = instance.key.clone();
+        let requested = requested.clone();
+        tokio::spawn(async move { job.run_scheduled(&store, &key, requested).await })
+    });
+    let app = Router::new().fallback(dispatch).with_state(requests);
+    let mut served = tokio::spawn(async move {
+        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(stopping(requested))
+            .await
+    });
+    tokio::pin!(shutdown);
+    tracing::info!("server started");
+    let exit = loop {
+        tokio::select! {
+            _ = &mut shutdown => break None,
+            result = &mut served => break Some(result),
+            Some(change) = changes.recv() => instance.apply(change, &active, &mut running).await,
+        }
+    };
+    stop.send_replace(true);
+    drop(changes);
+    running.stop().await;
+    if let Some(worker) = backup_worker {
+        if worker.await.is_err() {
+            tracing::warn!("backup worker failed");
+        }
+    }
+    let served = match exit {
+        Some(result) => result,
+        None => served.await,
+    };
+    served
+        .map_err(|_| Error::Code("server task failed"))?
+        .map_err(|_| Error::Code("server failed"))?;
+    tracing::info!("server stopped");
+    Ok(())
+}
+
+async fn dispatch(State(active): State<watch::Receiver<Router>>, request: Request) -> Response {
+    let app = active.borrow().clone();
+    match app.oneshot(request).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    }
+}
+
+async fn stopping(mut stop: watch::Receiver<bool>) {
+    let _ = stop.wait_for(|requested| *requested).await;
+}
+
+struct Instance {
+    control: PlatformControl,
+    store: Store,
+    key: Key,
+    backup: Option<Arc<BackupJob>>,
+}
+
+impl Instance {
+    async fn prepare(&self, candidate: &PlatformSettings) -> Result<Prepared> {
+        let config = self.control.source().resolve(candidate)?;
+        let phase3 = Arc::new(super::configure_phase3(
+            self.store.clone(),
+            &self.key,
+            &config.settings,
+        )?);
+        let (stop, requested) = watch::channel(false);
+        let runtime = Runtime::new_with_auth(
+            self.store.clone(),
+            self.key.clone(),
+            &config.settings,
+            config.smtp,
+            &config.auth,
+        )
+        .await?
+        .with_shutdown(requested);
+        let app = runtime
+            .router_with_phase3(&phase3)?
+            .layer(Extension(self.control.clone()))
+            .layer(Extension(ProjectionHealth {
+                phase3: phase3.clone(),
+                backup: self.backup.clone(),
+            }));
+        Ok(Prepared {
+            app,
+            runtime,
+            phase3,
+            stop,
+        })
+    }
+
+    async fn apply(&self, change: PlatformChange, active: &watch::Sender<Router>, running: &mut Running) {
+        let result = async {
+            let current = self.control.current().await?;
+            let sources = self.control.source().resolve(&current)?.sources;
+            let candidate = &change.candidate;
+            let locked_changes = [
+                (
+                    "public_url",
+                    sources.public_url,
+                    current.public_url != candidate.public_url,
+                ),
+                (
+                    "trusted_proxies",
+                    sources.trusted_proxies,
+                    current.trusted_proxies != candidate.trusted_proxies,
+                ),
+                ("smtp", sources.smtp, current.smtp != candidate.smtp),
+                ("oidc", sources.oidc, current.oidc != candidate.oidc),
+                (
+                    "telegram_api",
+                    sources.telegram_api,
+                    current.telegram_api != candidate.telegram_api,
+                ),
+            ];
+            let fields = locked_changes
+                .into_iter()
+                .filter(|(_, source, changed)| source.is_locked() && *changed)
+                .map(|(field, _, _)| FieldError {
+                    field,
+                    code: "read_only",
+                })
+                .collect::<Vec<_>>();
+            if !fields.is_empty() {
+                return Err(Error::Validation(fields));
+            }
+            // Validate and construct every consumer before committing the new configuration.
+            let next = self.prepare(candidate).await?;
+            candidate.save(&self.store, &self.key).await?;
+            running.stop().await;
+            drop(active.send_replace(next.app.clone()));
+            *running = next.start(true);
+            Ok(())
+        }
+        .await;
+        let _ = change.reply.send(result);
+    }
+}
+
+struct Prepared {
+    app: Router,
+    runtime: Runtime,
+    phase3: Arc<Phase3>,
+    stop: watch::Sender<bool>,
+}
+
+impl Prepared {
+    fn start(self, reconcile: bool) -> Running {
+        let worker_stop = self.stop.subscribe();
+        let phase3_stop = worker_stop.clone();
+        let registry = self.runtime.registry().clone();
+        let task = tokio::spawn(async move {
+            if reconcile {
+                // A failed refresh (for example during a busy SQLite write) is retried.
+                tokio::select! {
+                    _ = stopping(worker_stop.clone()) => {}
+                    _ = async {
+                        while let Err(error) = self.runtime.start_checks().await {
+                            tracing::warn!(%error, "cannot refresh checks after settings change");
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                        }
+                    } => {}
+                }
+            }
+            tokio::join!(self.runtime.run_workers(worker_stop), self.phase3.run(phase3_stop));
+            registry.stop_all().await;
+        });
+        Running { stop: self.stop, task }
+    }
+}
+
+struct Running {
+    stop: watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Running {
+    async fn stop(&mut self) {
+        self.stop.send_replace(true);
+        if (&mut self.task).await.is_err() {
+            tracing::warn!("background workers failed");
+        }
+    }
+}

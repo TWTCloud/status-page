@@ -13,6 +13,8 @@ pub mod monitor;
 pub mod notify;
 pub mod page_files;
 pub mod phase3;
+pub mod platform_control;
+pub mod platform_settings;
 pub mod probe;
 pub mod public_extras;
 pub mod public_json;

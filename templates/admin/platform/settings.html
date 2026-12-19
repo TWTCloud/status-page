@@ -1,0 +1,125 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+
+{% macro attributes(row, invalid, described) -%}
+{% if row.locked %} disabled{% endif %}{% if row.required %} required{% endif %}
+{%- if invalid %}{% call ui::field_state(true, described, true) %}{% endcall %}{% else if !described.is_empty() %} aria-describedby="{{ described }}"{% endif %}
+{%- endmacro %}
+
+{% macro setting(row, group_source = "") -%}
+  {% let id = row.id() %}
+  {% let invalid = self.invalid(row) %}
+  {% let described = self.described_by(row, group_source) %}
+  {% call ui::field(id, self.label(row)) %}
+    {% if row.kind == "textarea" %}
+    <textarea id="{{ id }}" name="{{ row.name() }}" rows="2" autocapitalize="off" spellcheck="false"{% call attributes(row, invalid, described) %}{% endcall %}>{{ row.value }}</textarea>
+    {% else if row.kind == "tls" %}
+    <select id="{{ id }}" name="{{ row.name() }}"{% call attributes(row, invalid, described) %}{% endcall %}>
+      <option value="starttls"{% if row.value == "starttls" %} selected{% endif %}>STARTTLS</option>
+      <option value="implicit"{% if row.value == "implicit" %} selected{% endif %}>TLS</option>
+    </select>
+    {% else %}
+    <input id="{{ id }}" name="{{ row.name() }}" type="{{ row.kind }}" value="{{ row.value }}"{% call attributes(row, invalid, described) %}{% endcall %}{% if row.kind == "password" %} autocomplete="new-password" maxlength="4096"{% else if row.kind == "number" %} min="1" max="65535"{% else if row.kind == "url" %} autocapitalize="off" spellcheck="false"{% endif %}>
+    {% endif %}
+    {% if invalid %}{% if let Some(message) = self.refusal() %}
+      {% call ui::field_error("{}-error"|format(id), message) %}{% endcall %}
+    {% endif %}{% endif %}
+    {% if let Some(help) = row.help %}{% call ui::field_help("{}-help"|format(id), self.text(help)) %}{% endcall %}{% endif %}
+    {% if let Some(source) = row.source %}{% call ui::field_help("{}-source"|format(id), self.source(source)) %}{% endcall %}{% endif %}
+  {% endcall %}
+{%- endmacro %}
+
+{% macro proof() -%}
+{% call ui::csrf(shell.page) %}{% endcall %}
+<input type="hidden" name="revision" value="{{ revision }}">
+{%- endmacro %}
+
+{% macro disable(action, label, help) -%}
+<details class="inline-rule">
+  <summary>{{ label }}</summary>
+  <form class="stack" action="{{ action }}" method="post">
+    {% call proof() %}{% endcall %}
+    <p class="muted">{{ help }}</p>
+    <div>{% call ui::button(label, "danger") %}{% endcall %}</div>
+  </form>
+</details>
+{%- endmacro %}
+
+{% block content %}
+{% call ui::page_header() %}
+  <div><h1>{{ shell.page.title }}</h1></div>
+  {% call ui::link_button("/app/organisations", self.text("access.choose")) %}{% endcall %}
+{% endcall %}
+<div class="stack-lg content-narrow">
+  {% call ui::notice(self.notice()) %}{% endcall %}
+  {% if let Some(url) = new_address %}<div>{% call ui::link_button(url, self.text("platform.settings.open_new_address")) %}{% endcall %}</div>{% endif %}
+  {% if let Some(message) = self.refusal() %}
+    <p class="callout" role="alert" tabindex="-1"{% if self.focus_refusal() %} autofocus{% endif %}>{{ message }}</p>
+  {% endif %}
+  {% call ui::section("panel pad stack", "platform-connection-heading") %}
+    <h2 id="platform-connection-heading">{{ self.text("platform.settings.connection") }}</h2>
+    <form class="stack" action="/platform/settings/connection" method="post">
+      {% call proof() %}{% endcall %}
+      {% for row in connection %}{% call setting(row) %}{% endcall %}{% endfor %}
+      {% if self.connection_writable() %}<div>{% call ui::button(self.text("platform.settings.save_connection"), "primary") %}{% endcall %}</div>{% endif %}
+    </form>
+  {% endcall %}
+
+  {% call ui::section("panel pad stack", "platform-smtp-heading") %}
+    <h2 id="platform-smtp-heading">{{ self.text("platform.settings.smtp") }}</h2>
+    <p id="platform-smtp-source" class="small muted">{{ self.source(&smtp.source) }}</p>
+    <form class="stack" action="/platform/settings/smtp" method="post">
+      {% call proof() %}{% endcall %}
+      <div class="form-grid">
+        {% for row in smtp.fields %}{% call setting(row, "platform-smtp-source") %}{% endcall %}{% endfor %}
+      </div>
+      {% if self.writable(&smtp.source) || smtp.configured %}
+      <fieldset class="inline-rule stack">
+        <legend>{{ self.text("platform.settings.test_heading") }}</legend>
+        {% call setting(smtp.recipient) %}{% endcall %}
+        <p class="small muted">{{ self.text("platform.settings.test_help") }}</p>
+        <div class="cluster">
+          {% if self.writable(&smtp.source) %}{% call ui::button(self.text("platform.settings.save_smtp"), "primary") %}{% endcall %}{% endif %}
+          <button type="submit" formaction="/platform/settings/smtp/test" class="{% call ui::button_class() %}{% endcall %}">{{ self.text("platform.settings.test_send") }}</button>
+        </div>
+      </fieldset>
+      {% endif %}
+    </form>
+    {% if self.writable(&smtp.source) && smtp.configured %}
+      {% call disable("/platform/settings/smtp/disable", self.text("platform.settings.disable_smtp"), self.text("platform.settings.disable_smtp_help")) %}{% endcall %}
+    {% endif %}
+  {% endcall %}
+
+  {% call ui::section("panel pad stack", "platform-oidc-heading") %}
+    <h2 id="platform-oidc-heading">{{ self.text("platform.settings.oidc") }}</h2>
+    <p id="platform-oidc-source" class="small muted">{{ self.source(&oidc.source) }}</p>
+    {% if self.writable(&oidc.source) %}
+    <form class="stack" action="/platform/settings/oidc" method="post">
+      {% call proof() %}{% endcall %}
+      <div class="form-grid">
+        {% for row in oidc.fields %}{% call setting(row, "platform-oidc-source") %}{% endcall %}{% endfor %}
+      </div>
+      <div class="stack">
+        <p>{{ self.text("platform.settings.oidc_callback") }} <code>{{ oidc.callback }}</code></p>
+        <div>{% call ui::button(self.text("platform.settings.save_oidc"), "primary") %}{% endcall %}</div>
+      </div>
+    </form>
+    {% if oidc.configured %}
+      {% call disable("/platform/settings/oidc/disable", self.text("platform.settings.disable_oidc"), self.text("platform.settings.disable_oidc_help")) %}{% endcall %}
+    {% endif %}
+    {% else if oidc.providers.is_empty() %}
+      {% call ui::empty_state(self.text("platform.settings.oidc_empty")) %}{% endcall %}
+    {% else %}
+      {% for provider in oidc.providers %}
+      <dl class="stack">
+        <div><dt>{{ self.text("platform.settings.oidc.name") }}</dt><dd>{{ provider.name }}</dd></div>
+        {% if let Some(issuer) = provider.issuer %}<div><dt>{{ self.text("platform.settings.oidc.issuer") }}</dt><dd>{{ issuer }}</dd></div>{% endif %}
+        <div><dt>{{ self.text("platform.settings.oidc.client_id") }}</dt><dd>{{ provider.client_id }}</dd></div>
+        {% if let Some(label) = provider.label %}<div><dt>{{ self.text("platform.settings.oidc.label") }}</dt><dd>{{ label }}</dd></div>{% endif %}
+        {% if provider.client_secret.is_some() || provider.client_secret_file.is_some() %}<div><dt>{{ self.text("platform.settings.oidc.client_secret") }}</dt><dd>{{ self.text("platform.settings.secret_configured") }}</dd></div>{% endif %}
+      </dl>
+      {% endfor %}
+    {% endif %}
+  {% endcall %}
+</div>
+{% endblock %}

@@ -6,7 +6,11 @@ use axum::Router;
 use http::{Method, StatusCode};
 use rusqlite::Connection;
 use status_page::backup::{lock_database, restore, BackupJob, BackupSettings, RestoreSource, S3Storage};
-use status_page::crypto::Key;
+use status_page::crypto::{Key, Secret};
+use status_page::http::admin::mail::SmtpTls;
+use status_page::platform_settings::{
+    complete_setup_in, setup_available, PlatformOidc, PlatformSettings, PlatformSmtp,
+};
 use status_page::{import, store::Store};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -660,6 +664,81 @@ async fn restored_secrets_open_with_original_key() {
     assert!(import::import(&reopened, &Key::from_bytes(&[22; 32]), update.path())
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn platform_secrets_and_completed_setup_survive_backup_and_restore() {
+    let tmp = TempDir::new().unwrap();
+    let source = tmp.path().join("source");
+    let target = tmp.path().join("target");
+    let key_file = instance_key(21);
+    let other_key = instance_key(22);
+    let key = Key::load(key_file.path()).unwrap();
+    let store = Store::open(&source).await.unwrap();
+    assert!(setup_available(&store).await.unwrap());
+    assert!(!store.has_encrypted_configuration().await.unwrap());
+    let settings = PlatformSettings {
+        public_url: Some("https://status.example.com".parse().unwrap()),
+        smtp: Some(PlatformSmtp {
+            host: "mail.example.com".into(),
+            port: None,
+            tls: SmtpTls::StartTls,
+            from: "status@example.com".into(),
+            username: Some("example-smtp-user".into()),
+            password: Some(Secret::new("example-smtp-secret")),
+        }),
+        oidc: Some(PlatformOidc {
+            name: "example".into(),
+            issuer: "https://auth.example.com".parse().unwrap(),
+            client_id: "status-page".into(),
+            label: None,
+            client_secret: Secret::new("example-client-secret"),
+        }),
+        ..PlatformSettings::default()
+    };
+    let staged = settings.clone();
+    let staged_key = key.clone();
+    store
+        .write(move |tx| {
+            staged.save_in(tx, &staged_key)?;
+            complete_setup_in(tx)
+        })
+        .await
+        .unwrap();
+    assert!(store.has_encrypted_configuration().await.unwrap());
+    assert!(!setup_available(&store).await.unwrap());
+    let failure = settings.save(&store, &key).await.unwrap_err();
+    assert!(matches!(failure, status_page::error::Error::Validation(fields) if fields[0].code == "stale"));
+
+    let copy = tmp.path().join("platform.sqlite3");
+    store.backup(&copy).await.unwrap();
+    let bytes = fs::read(&copy).unwrap();
+    for plaintext in ["example-smtp-user", "example-smtp-secret", "example-client-secret"] {
+        assert!(!bytes
+            .windows(plaintext.len())
+            .any(|window| window == plaintext.as_bytes()));
+    }
+    let checksum = sha256(&bytes);
+    let backup = || RestoreSource::File {
+        path: &copy,
+        sha256: &checksum,
+    };
+    let failure = restore(&target, other_key.path(), Store::SCHEMA_VERSION, backup())
+        .await
+        .unwrap_err();
+    assert!(failure.to_string().contains("instance key"));
+    restore(&target, key_file.path(), Store::SCHEMA_VERSION, backup())
+        .await
+        .unwrap();
+    let restored = Store::open(&target).await.unwrap();
+    assert_eq!(
+        PlatformSettings::load(&restored, &key).await.unwrap(),
+        PlatformSettings {
+            revision: 1,
+            ..settings
+        }
+    );
+    assert!(!setup_available(&restored).await.unwrap());
 }
 
 #[tokio::test]
