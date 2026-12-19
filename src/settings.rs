@@ -144,7 +144,7 @@ pub struct EffectiveSettings {
 }
 
 /// Static configuration and the exact keys supplied in the file, including explicit nulls.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SettingsSource {
     settings: Settings,
     file_keys: Option<BTreeSet<String>>,
@@ -174,10 +174,7 @@ impl SettingsSource {
                     && error.kind() == ErrorKind::NotFound
                     && std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
             {
-                Ok(Self {
-                    settings: Settings::default(),
-                    file_keys: None,
-                })
+                Ok(Self::default())
             }
             Err(_) => Err(Error::Code("cannot read settings")),
         }

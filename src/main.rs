@@ -1,4 +1,5 @@
 mod agent;
+mod local_tls;
 mod server;
 
 use status_page::backup::{self, RestoreSource, S3Storage};

@@ -20,7 +20,24 @@ const SELECT: &str = "SELECT m.id, m.name, m.description, m.active, m.location_i
 
 pub async fn create(scope: &OrgScope, store: &Store, key: &Key, monitor: Monitor) -> Result<Monitor> {
     let (scope, key) = (*scope, key.clone());
-    store.write(move |tx| save(&scope, tx, &key, monitor, false)).await
+    store.write(move |tx| create_in(&scope, tx, &key, monitor)).await
+}
+
+pub(crate) fn create_in(
+    scope: &OrgScope,
+    tx: &rusqlite::Transaction<'_>,
+    key: &Key,
+    monitor: Monitor,
+) -> Result<Monitor> {
+    save(scope, tx, key, monitor, false)
+}
+
+pub(crate) fn local_id(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT id FROM location WHERE org_id IS NULL AND kind = 'local'",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 pub async fn update(scope: &OrgScope, store: &Store, key: &Key, monitor: Monitor) -> Result<Monitor> {

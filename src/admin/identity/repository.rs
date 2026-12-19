@@ -1,8 +1,9 @@
-use super::{Digest, Identity, ABSOLUTE_LIFETIME, IDLE_LIFETIME};
+use super::{Digest, ABSOLUTE_LIFETIME, IDLE_LIFETIME};
 use crate::crypto::Secret;
 use crate::error::{Error, Result};
 use crate::http::admin::contract::SessionIdentity;
-use crate::http::admin::Locale;
+use crate::http::admin::{Locale, Zone};
+use crate::store::OrgScope;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
@@ -69,29 +70,30 @@ pub(super) fn create_account(
     Ok((written == 1).then(|| tx.last_insert_rowid()))
 }
 
-pub(super) async fn bootstrap(
-    identity: &Identity,
-    email: String,
-    hash: Secret,
+pub(super) fn bootstrap_in(
+    tx: &Transaction<'_>,
+    email: &str,
+    hash: &Secret,
+    locale: Locale,
+    zone: Zone,
     now: i64,
-) -> Result<i64> {
-    identity.store.write(move |tx| {
-        let has_accounts = tx.query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| row.get::<_, bool>(0))?;
-        if has_accounts {
-            return Err(Error::Code("first administrator already exists"));
-        }
-        let id = create_account(tx, &email, &hash, Locale::En, now, true)?
-            .ok_or(Error::Code("cannot create first administrator"))?;
-        let owners = tx.execute(
-            "INSERT INTO membership (org_id, account_id, role, created_at)
-             SELECT id, ?1, 'owner', ?2 FROM organization WHERE slug = 'default'",
-            params![id, now],
-        )?;
-        if owners != 1 {
-            return Err(Error::Code("default organisation is missing"));
-        }
-        Ok(id)
-    }).await
+) -> Result<(i64, OrgScope)> {
+    let has_accounts = tx.query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| row.get::<_, bool>(0))?;
+    if has_accounts {
+        return Err(Error::Code("first administrator already exists"));
+    }
+    let scope = OrgScope {
+        org_id: tx.query_row("SELECT id FROM organization WHERE slug = 'default'", [], |row| row.get(0))
+            .optional()?.ok_or(Error::Code("default organisation is missing"))?,
+    };
+    let id = create_account(tx, email, hash, locale, now, true)?
+        .ok_or(Error::Code("cannot create first administrator"))?;
+    tx.execute("UPDATE account SET time_zone = ?2 WHERE id = ?1", params![id, zone.name()])?;
+    tx.execute(
+        "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?1, ?2, 'owner', ?3)",
+        params![scope.org_id, id, now],
+    )?;
+    Ok((id, scope))
 }
 
 pub(super) struct ActiveSession {
