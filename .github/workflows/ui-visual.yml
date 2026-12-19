@@ -63,8 +63,7 @@ jobs:
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           chrome=$(head/tools/ui-audit/install-chrome.sh "$RUNNER_TEMP/browser")
-          printf 'UI_AUDIT_CHROME=%s\nCAPTURES=%s/ui-visual\nCARGO_TARGET_DIR=%s/visual-target\n' \
-            "$chrome" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'UI_AUDIT_CHROME=%s\nCAPTURES=%s/ui-visual\n' "$chrome" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Compare tool tests
         run: node --test head/tools/ui-audit/compare.test.mjs
       - name: Capture the base, head, and a fresh repeat of the head
@@ -72,7 +71,8 @@ jobs:
           test "$(git -C base rev-parse HEAD)" = "$BASE_SHA"
           test "$(git -C head rev-parse HEAD)" = "$HEAD_SHA"
           build_fixture() {
-            cargo +1.95.0 test --manifest-path "$1/Cargo.toml" --locked --test ui_audit --no-run --message-format=json |
+            cargo +1.95.0 test --manifest-path "$1/Cargo.toml" --target-dir "$RUNNER_TEMP/visual-target/$1" \
+              --locked --test ui_audit --no-run --message-format=json |
               jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "ui_audit") | .executable]
                 | if length == 1 and .[0] != null then .[0] else error("UI audit fixture binary not found") end'
           }
