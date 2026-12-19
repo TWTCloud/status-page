@@ -199,8 +199,8 @@ impl Fixture {
             .insert(role, Cookie::from_response(&response, SESSION_COOKIE));
     }
 
-    /// Keep a response that is only available after a POST. Its one-time state
-    /// is prepared once so all viewports and themes see the same version.
+    /// Keep a response that needs a particular fixture configuration or form state.
+    /// Prepare it once so the browser needs no setup interaction.
     async fn prepared(
         &mut self,
         id: &'static str,
@@ -222,6 +222,48 @@ impl Fixture {
         self.prepared = std::mem::take(&mut self.prepared).route(&path, route);
         self.screens.push(Screen::new(id, path).status(expected));
     }
+}
+
+async fn prepare_provider_sign_in(fixture: &mut Fixture, mut settings: Settings, key: &Key) {
+    settings.data_dir.set_file_name("provider-data");
+    let providers = [("workspace", "Example Workspace"), ("identity", "Example Identity")].map(|(name, label)| {
+        json!({
+            "name": name, "issuer": format!("{}/_ui-audit/issuer/{name}", fixture.origin),
+            "client_id": "fixture-status-page", "client_secret": "fixture-client-secret", "label": label,
+        })
+    });
+    settings.auth = Some(
+        serde_json::from_value(json!({
+            "oidc": { "providers": providers },
+            "proxy": { "trusted_networks": ["192.0.2.0/24"], "user_header": "X-Example-User" },
+            "local": { "enabled": false },
+        }))
+        .unwrap(),
+    );
+    let store = Store::open(&settings.data_dir).await.unwrap();
+    let runtime = Runtime::new_with_clock(store, key.clone(), &settings, None, Arc::new(|| NOW))
+        .await
+        .unwrap();
+
+    // GET only renders configured choices. Keep this router off the browser
+    // listener so an OIDC or proxy sign-in cannot be started from the capture.
+    let request = fixture
+        .request(Method::GET, "/app/sign-in", None)
+        .body(Body::empty())
+        .unwrap();
+    let response = runtime.router().oneshot(request).await.unwrap();
+    fixture
+        .prepared("sign-in-providers", response, StatusCode::OK, |html| {
+            for path in [
+                "/app/sign-in/oidc/workspace",
+                "/app/sign-in/oidc/identity",
+                "/app/sign-in/proxy",
+            ] {
+                assert!(html.contains(path), "missing sign-in choice {path}");
+            }
+            html
+        })
+        .await;
 }
 
 async fn body(response: Response) -> Bytes {
@@ -346,6 +388,7 @@ async fn serve_ui_audit() {
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &store, &key, &password).await;
+    prepare_provider_sign_in(&mut fixture, settings, &key).await;
     phase3.publish_snapshots_once().await.unwrap();
 
     let mut file = tempfile::NamedTempFile::new_in(root).unwrap();

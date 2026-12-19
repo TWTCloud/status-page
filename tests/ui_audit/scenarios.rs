@@ -365,6 +365,25 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
         .await);
     prepare_forms(fixture, store, &fresh, password, draft_page).await;
 
+    let monitor_href = format!("{ADMIN}/monitors/{monitor}");
+    let monitor_detail = fixture.get(&monitor_href, Some(&fresh)).await;
+    fixture
+        .prepared(
+            "monitor-delete-confirmation",
+            monitor_detail,
+            StatusCode::OK,
+            |mut html| {
+                // Open the existing disclosure around the rendered delete form.
+                let delete_form = format!("action=\"{monitor_href}/delete\"");
+                let form = html.find(&delete_form).expect("monitor delete form");
+                let disclosure = html[..form].rfind("<details>").expect("monitor delete disclosure");
+                assert!(!html[disclosure..form].contains("</details>"));
+                html.insert_str(disclosure + "<details".len(), " open");
+                html
+            },
+        )
+        .await;
+
     let layout = format!("{ADMIN}/pages/{page}/components");
     let announcement_root = format!("{ADMIN}/maintenances/{maintenance}/announcements");
     fixture.screens.extend([
@@ -389,7 +408,7 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
         Screen::admin("monitor-create", format!("{ADMIN}/monitors/new")),
         Screen::admin("monitor-edit", format!("{ADMIN}/monitors/{monitor}/edit")),
         Screen::admin("monitor-clone", format!("{ADMIN}/monitors/{monitor}/clone")),
-        Screen::admin("monitor-detail", format!("{ADMIN}/monitors/{monitor}")),
+        Screen::admin("monitor-detail", monitor_href),
         Screen::admin(
             "monitor-results",
             format!("{ADMIN}/monitors/{monitor}?period=7d&table=true"),
