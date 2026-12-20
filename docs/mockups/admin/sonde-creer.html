@@ -85,8 +85,10 @@
             </section>
             <section class="panel pad stack"><h2>Paramètres du contrôle</h2><fieldset class="stack" data-when="http keyword json-query">
           <legend>Requête HTTP</legend>
-          <div class="form-grid"><div class="field full"><label for="url">URL</label>
-            <input id="url" name="url" type="url" placeholder="https://www.example.com"></div>
+          <div class="form-grid"><div class="field full"><label for="url">Adresse HTTP</label>
+            <input id="url" name="url" type="text" inputmode="url" autocapitalize="off" spellcheck="false"
+              placeholder="example.com" aria-describedby="url-help">
+            <small id="url-help">Sans protocole indiqué, l’adresse commence par https://.</small></div>
           <div class="field"><label for="methode">Méthode</label>
             <select id="methode" name="methode"><option value="GET">GET</option>
               <option value="HEAD">HEAD</option>
@@ -164,7 +166,7 @@
           <div class="field"><label for="packets">Nombre de paquets</label>
             <input id="packets" name="packets" type="number" value="3" min="1"></div></div>
         </fieldset><fieldset class="stack" data-when="push">
-          <legend>Réception de battements</legend>
+          <legend>Réception de signaux</legend>
           <div class="form-grid"><div class="full stack"><p class="muted">Enregistrez la sonde, puis créez son jeton Push dans les réglages des jetons.</p>
           <p><code>POST /api/v1/monitors/{sonde}/heartbeats</code></p>
           <p class="small muted">Transmettez le jeton dans l’en-tête <code>Authorization</code>.</p>
@@ -205,7 +207,7 @@
         <noscript><p class="callout">Les champs de tous les types sont affichés. Activez JavaScript pour voir la sélection dynamique.</p></noscript>
         <div class="cluster form-actions">
           <button type="submit" class="btn primary">Créer la sonde</button>
-          <button type="button" class="btn" data-probe-test data-feedback="probe-feedback" data-message="Contrôle simulé terminé. Aucun battement ni notification enregistré.">Tester maintenant</button>
+          <button type="button" class="btn" data-probe-test data-feedback="probe-feedback" data-message="Contrôle simulé terminé. Aucune vérification ni notification enregistrée.">Tester maintenant</button>
           <a href="sondes.html">Annuler</a>
         </div>
         <p class="small muted" data-location-test-help hidden>Le test immédiat est disponible sur le collecteur local.</p>

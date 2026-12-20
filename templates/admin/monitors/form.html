@@ -1,5 +1,17 @@
 {% extends "admin/base.html" %}
 {% import "admin/components.html" as ui %}
+{% macro address_field(id, name, placeholder, help) %}
+  {% let help_id = "{}-help"|format(name) %}
+  {% let error_id = "{}-error"|format(name) %}
+  {% let invalid = self.invalid(name) %}
+  {% let description = "{} {}"|format(help_id, error_id) %}
+  {% call ui::field(id, self.field_name(name)) %}
+    <input id="{{ id }}" name="{{ name }}" type="text" inputmode="url" autocapitalize="off" spellcheck="false"
+      value="{{ draft.value(name) }}" placeholder="{{ placeholder }}"{% if !invalid %} aria-describedby="{{ help_id }}"{% endif %}{% call ui::field_state(invalid, description, self.focus(name)) %}{% endcall %}>
+    {% call ui::field_help(help_id, help) %}{% endcall %}
+    {% call ui::field_error(error_id, shell.page.text("monitors.invalid_field"), invalid) %}{% endcall %}
+  {% endcall %}
+{% endmacro %}
 {% block head %}
 <script defer src="/assets/admin/monitors.js"></script>
 {% endblock %}
@@ -67,8 +79,8 @@
         <fieldset class="stack">
           <legend>{{ shell.page.text("monitors.http_request") }}</legend>
           <div class="form-grid">
+            {% call address_field("http-url", "url", "example.com", shell.page.text("monitors.http_url_help")) %}{% endcall %}
             {% for (id, name, input_type, placeholder) in [
-              ("http-url", "url", "url", "https://example.com/"),
               ("http-method", "method", "text", "GET"),
               ("http-codes", "accepted_status_codes", "text", "200-299"),
               ("http-redirects", "max_redirects", "number", "10"),
@@ -161,6 +173,8 @@
           {% for field in phase_fields %}
             {% if field.control == "flag" %}
               {% call ui::checkbox(field.name, self.field_name(field.name), draft.checked(field.name)) %}{% endcall %}
+            {% else if field.name == "websocket_url" %}
+              {% call address_field("phase-field-websocket_url", "websocket_url", "example.com/socket", shell.page.text("monitors.websocket_url_help")) %}{% endcall %}
             {% else %}
               {% let field_id = "phase-field-{}"|format(field.name) %}
               {% let error_id = "{}-error"|format(field.name) %}

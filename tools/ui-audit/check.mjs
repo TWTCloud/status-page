@@ -84,6 +84,22 @@ async function monitor(page, width) {
   await activate(page, '[data-save-monitor]');
   await heading(page, name);
   await fits(page, width, 'Monitor detail');
+
+  await page.visit(`${workspace}/monitors/new`, 200, '#http-url');
+  await fits(page, width, 'HTTP monitor form');
+  const httpName = `Keyboard HTTP monitor ${width}`;
+  await type(page, '#field-name', httpName);
+  await type(page, '#http-url', 'example.com');
+  await tabTo(page, '#monitor-form input[name="active"]');
+  await key(page, ' ', 32);
+  assert.equal(await page.evaluate('document.activeElement.checked'), false);
+  await activate(page, '[data-save-monitor]');
+  await heading(page, httpName);
+  const detail = await page.evaluate('location.pathname');
+  assert.ok(await page.evaluate('document.querySelector("h1").parentElement.textContent.includes("https://example.com")'));
+  await fits(page, width, 'HTTP monitor detail');
+  await page.visit(`${detail}/edit`, 200, '#http-url');
+  assert.equal(await page.evaluate('document.querySelector("#http-url").value'), 'https://example.com/');
 }
 
 async function platformSettings(page, width) {
@@ -290,6 +306,9 @@ await withFixture(binary, async fixture => {
         await signIn(page, fixture.account, width);
         await platformSettings(page, width);
         await monitor(page, width);
+        const results = fixture.screens.find(screen => screen.id === 'monitor-results');
+        await page.visit(results.path, 200, '.measurement-intervals');
+        await fits(page, width, 'Monitor measurements');
         await incident(page, width);
         await statusPage(page, width);
         console.log(`Keyboard, focus and overflow checks passed at ${width}px (${theme}).`);

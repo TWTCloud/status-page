@@ -33,7 +33,7 @@
   "collectors.assigned": "Sondes rattachées",
   "collectors.create_probe": "Créer une sonde ici",
   "collectors.probe": "Sonde",
-  "collectors.last_beat": "Dernier battement",
+  "collectors.last_beat": "Dernier contact",
   "collectors.credential": "Identifiant de l’agent",
   "collectors.pair": "Afficher le jeton d’appairage",
   "collectors.rotate": "Remplacer le jeton",

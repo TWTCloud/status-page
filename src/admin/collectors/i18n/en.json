@@ -33,7 +33,7 @@
   "collectors.assigned": "Assigned monitors",
   "collectors.create_probe": "Create a monitor here",
   "collectors.probe": "Monitor",
-  "collectors.last_beat": "Last heartbeat",
+  "collectors.last_beat": "Last contact",
   "collectors.credential": "Agent credential",
   "collectors.pair": "Show pairing token",
   "collectors.rotate": "Replace the token",

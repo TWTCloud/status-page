@@ -4,6 +4,7 @@ use super::{engine, monitors, ObservedCertificate, OrgScope, Store};
 use crate::clock::DAY;
 use crate::crypto::Key;
 use crate::engine::stats::{Bucket, Stats};
+use crate::engine::Status;
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::http::admin::access::require_current;
 use crate::http::admin::collectors::repo::{placement, placements, Placement};
@@ -471,7 +472,7 @@ pub(crate) async fn listing(
                 let recent = beats(&db, scope, id, None, 12, false)?.into_iter().rev().map(|beat| beat.status).collect();
                 items.push(Card {
                     id, name, kind, status, parent, tags: tags(&db, scope, id)?, recent,
-                    uptime_24h: summary(&db, scope, id, Period::Day, now)?.uptime,
+                    uptime_24h: summary(&db, scope, id, Period::Day, now, None)?.uptime,
                 });
             }
 
@@ -606,8 +607,16 @@ pub(crate) struct PeriodSummary {
     pub peak: Option<u32>,
 }
 
-fn summary(conn: &Connection, scope: OrgScope, id: i64, period: Period, now: i64) -> Result<PeriodSummary> {
+fn summary(
+    conn: &Connection,
+    scope: OrgScope,
+    id: i64,
+    period: Period,
+    now: i64,
+    since: Option<i64>,
+) -> Result<PeriodSummary> {
     let (table, first, last, _) = period_window(period, now);
+    let first = since.map_or(first, |since| period.bucket().start(since));
     Ok(conn.query_row(
         &format!(
             "SELECT coalesce(sum(up), 0), coalesce(sum(down), 0),
@@ -644,44 +653,149 @@ pub(crate) async fn report(store: &Store, scope: OrgScope, id: i64, selected: Pe
         .read(move |conn| {
             let db = conn.unchecked_transaction()?;
             require_monitor(&db, scope, id)?;
-            let summaries = Period::ALL
-                .into_iter()
-                .map(|period| summary(&db, scope, id, period, now))
-                .collect::<Result<Vec<_>>>()?;
-            let uptime = summaries
-                .iter()
-                .filter(|entry| Period::UPTIME.iter().any(|p| p.code() == entry.period))
-                .map(|entry| (entry.period, entry.uptime))
-                .collect();
-            let (table, first, last, width) = period_window(selected, now);
-            let mut statement = db.prepare(&format!(
-                "SELECT timestamp, up, down, maintenance, ping_avg, ping_min, ping_max FROM {table}
+            report_in(&db, scope, id, selected, now, None)
+        })
+        .await
+}
+
+fn report_in(
+    conn: &Connection,
+    scope: OrgScope,
+    id: i64,
+    selected: Period,
+    now: i64,
+    since: Option<i64>,
+) -> Result<Report> {
+    let summaries = Period::ALL
+        .into_iter()
+        .map(|period| summary(conn, scope, id, period, now, since))
+        .collect::<Result<Vec<_>>>()?;
+    let uptime = summaries
+        .iter()
+        .filter(|entry| Period::UPTIME.iter().any(|p| p.code() == entry.period))
+        .map(|entry| (entry.period, entry.uptime))
+        .collect();
+    let (table, first, last, width) = period_window(selected, now);
+    let first_sample = since.map_or(first, |since| selected.bucket().start(since));
+    let mut statement = conn.prepare(&format!(
+        "SELECT timestamp, up, down, maintenance, ping_avg, ping_min, ping_max FROM {table}
              WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp BETWEEN ?3 AND ?4"
-            ))?;
-            let mut data = statement
-                .query_map(params![scope.org_id, id, first, last], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        Stats {
-                            up: row.get(1)?,
-                            down: row.get(2)?,
-                            maintenance: row.get(3)?,
-                            ping_avg: row.get(4)?,
-                            ping_min: row.get(5)?,
-                            ping_max: row.get(6)?,
-                        },
-                    ))
-                })?
-                .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-            let buckets = (first..=last)
-                .step_by(width)
-                .map(|time| Point::from_stats(time, data.remove(&time).unwrap_or_default()))
+    ))?;
+    let mut data = statement
+        .query_map(params![scope.org_id, id, first_sample, last], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                Stats {
+                    up: row.get(1)?,
+                    down: row.get(2)?,
+                    maintenance: row.get(3)?,
+                    ping_avg: row.get(4)?,
+                    ping_min: row.get(5)?,
+                    ping_max: row.get(6)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    // Keep at least two timestamps for the chart to draw a time axis.
+    let first_bucket = first_sample.min(last - width as i64);
+    let buckets = (first_bucket..=last)
+        .step_by(width)
+        .map(|time| Point::from_stats(time, data.remove(&time).unwrap_or_default()))
+        .collect();
+    Ok(Report {
+        period: selected.code(),
+        uptime,
+        summaries,
+        buckets,
+    })
+}
+
+pub(crate) struct ShortHistory {
+    pub since_creation: bool,
+    pub checks: u64,
+}
+
+pub(crate) struct ChartReport {
+    pub report: Report,
+    pub selected: Period,
+    pub periods: Vec<Period>,
+    pub short_history: Option<ShortHistory>,
+}
+
+pub(crate) async fn chart_report(
+    store: &Store,
+    scope: OrgScope,
+    id: i64,
+    requested: Period,
+    now: i64,
+    compact: bool,
+) -> Result<ChartReport> {
+    store
+        .read(move |conn| {
+            let db = conn.unchecked_transaction()?;
+            if compact {
+                require_monitor(&db, scope, id)?;
+                let report = report_in(&db, scope, id, requested, now, None)?;
+                return Ok(ChartReport {
+                    report,
+                    selected: requested,
+                    periods: Vec::new(),
+                    short_history: None,
+                });
+            }
+
+            let (created_at, present_since): (Option<i64>, Option<i64>) = db
+                .query_row(
+                    "SELECT created_at, coalesce(created_at, (
+                    SELECT min(observed_at) FROM (
+                        SELECT min(time) AS observed_at FROM heartbeat WHERE org_id = ?1 AND monitor_id = ?2
+                            AND status <> ?4
+                        UNION ALL
+                        SELECT min(timestamp) + ?3 - 1 FROM stat_daily WHERE org_id = ?1 AND monitor_id = ?2
+                            AND (up > 0 OR down > 0)
+                    )
+                )) FROM monitor WHERE org_id = ?1 AND id = ?2",
+                    params![scope.org_id, id, DAY, Status::Maintenance as u8],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or(Error::NotFound)?;
+            let periods: Vec<_> = Period::ALL
+                .into_iter()
+                .filter(|period| present_since.is_some_and(|since| since <= now - period.seconds()))
                 .collect();
-            Ok(Report {
-                period: selected.code(),
-                uptime,
-                summaries,
-                buckets,
+            let selected = if periods.contains(&requested) {
+                requested
+            } else {
+                Period::Day
+            };
+            let short_history = if periods.is_empty() {
+                let checks: i64 = db.query_row(
+                    "SELECT coalesce(sum(up + down), 0) FROM stat_daily
+                     WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp <= ?3
+                     AND (?4 IS NULL OR timestamp >= ?4)",
+                    params![
+                        scope.org_id,
+                        id,
+                        crate::clock::day_start(now),
+                        created_at.map(crate::clock::day_start)
+                    ],
+                    |row| row.get(0),
+                )?;
+                Some(ShortHistory {
+                    since_creation: created_at.is_some(),
+                    checks: checks.max(0) as u64,
+                })
+            } else {
+                None
+            };
+            let since = created_at.filter(|_| short_history.is_some());
+            let report = report_in(&db, scope, id, selected, now, since)?;
+            Ok(ChartReport {
+                report,
+                selected,
+                periods,
+                short_history,
             })
         })
         .await

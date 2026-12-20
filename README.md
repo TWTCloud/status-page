@@ -3,9 +3,9 @@
 status-page is a self-hosted monitoring service and status page, written in
 Rust and shipped as one container image.
 
-- **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, push and group
-  monitors, with certificate expiry checks. Heartbeats, uptime statistics and
-  retention are stored in SQLite.
+- **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, WebSocket, push and
+  group monitors, with certificate expiry checks. Check results and uptime
+  statistics are stored in SQLite.
 - **Notifications:** webhook, Discord, ntfy, Telegram, Slack, Microsoft Teams
   and email.
 - **Administration:** accounts with two-factor authentication, organisations,
@@ -142,6 +142,21 @@ file-based deployments, set `smtp` with `host`, `from`, and, for an authenticate
 relay, `username` and `password_file`. The default is required STARTTLS on
 port 587. Use `tls: "implicit"` for implicit TLS on port 465. Set `telegram_api`
 to the instance's Bot API base URL. Settings files default to `mode: "self-hosted"`.
+
+### Monitor addresses and check results
+
+In the monitor form, enter `example.com` to use HTTPS for HTTP, keyword and
+JSONPath checks, or WSS for a WebSocket check. An explicit `http://` or
+`ws://` is kept for the corresponding monitor type. The monitor detail and
+edit form show the saved address. Use an explicit scheme with a single-label
+host and a port, such as `https://intranet:8443`.
+
+On the monitor detail, the measurement table shows each period once the
+monitor is old enough for it. For monitors younger than 24 hours,
+**Since creation** shows the number of recorded checks. Older monitors
+with an unknown creation date show **Available measurements** until their
+recorded checks establish a full period. The interval view lists
+intervals with recorded checks, newest first, up to 50 per page.
 
 ### Sign-in through an identity provider
 

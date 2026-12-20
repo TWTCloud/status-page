@@ -72,6 +72,16 @@ async fn monitor(store: &Store, key: &Key, name: &str, description: &str, kind: 
 }
 
 async fn add_results(store: &Store, monitor: i64, unstable: bool) {
+    store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE monitor SET created_at = ?1 WHERE org_id = ?2 AND id = ?3",
+                params![NOW - 23 * 3600, SCOPE.org_id, monitor],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let sink = StoreSink::new(store.clone());
     for offset in (0..35).rev() {
         let failed = unstable && offset % 8 == 3;
