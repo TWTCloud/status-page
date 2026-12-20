@@ -40,21 +40,27 @@ image=ghcr.io/twtcloud/status-page:main
 docker run -d --pull always --name status-page --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
-  --publish 127.0.0.1:8787:8788 \
+  --publish 8787:8788 \
   --mount type=volume,source=status-page-data,target=/var/lib/status-page \
   "$image"
 ```
 
-Run `docker logs status-page` and find the first setup code in the `setup_code`
-event. Open [https://127.0.0.1:8787](https://127.0.0.1:8787) on the Docker host.
-Compare the browser's certificate fingerprint with the SHA-256 fingerprint in
-the `setup_certificate` event before accepting the local exception. Enter the
-code and choose **Server** to create the account and organisation. Choose
+Run `docker logs status-page` and find the setup code in the `setup_code`
+event. Open `https://192.0.2.10:8787/setup` using the Docker host's actual IP
+address or DNS name. To publish only on the Docker host, use
+`--publish 127.0.0.1:8787:8788` and open
+[https://127.0.0.1:8787/setup](https://127.0.0.1:8787/setup). Compare the
+browser's certificate fingerprint with the SHA-256 fingerprint in the
+`setup_certificate` event before accepting the exception. Enter the code and
+choose **Server** to create the account and organisation. The address you
+opened becomes the default administration address. Choose
 **Collector for an existing server** to enter its public HTTPS address and a
 pairing code from that server. The volume preserves the chosen role. Once paired,
 the collector's local page shows the server, last contact and assigned monitor
 count. Docker checks `/healthz` on the container's internal HTTP port `8787`.
 
+The setup guides show how to verify the certificate from another machine and
+how to start behind a reverse proxy or Cloudflare Tunnel.
 [English setup guide](docs/operations/onboarding.en.md) · [Guide de démarrage en français](docs/operations/onboarding.fr.md)
 
 ## Start with Compose
@@ -67,8 +73,8 @@ docker compose -f examples/compose.yaml up -d --wait --pull always
 docker compose -f examples/compose.yaml logs status-page
 ```
 
-Compose defaults to `ghcr.io/twtcloud/status-page:main` and opens the same local
-HTTPS address. Set `STATUS_PAGE_IMAGE` to choose another registry or tag.
+Compose defaults to `ghcr.io/twtcloud/status-page:main` and publishes HTTPS on
+`127.0.0.1:8787`. Set `STATUS_PAGE_IMAGE` to choose another registry or tag.
 Deployments that use a mounted settings file or an earlier release use the
 HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 
@@ -92,10 +98,13 @@ address, proxies, mail, Telegram API and OIDC. A value supplied by a mounted
 server's startup and storage.
 
 For a reverse proxy, forward to the container's HTTP port `8787` and terminate
-TLS at the proxy. The HTTP port can be published to host loopback, for example
-with `--publish 127.0.0.1:8786:8787` alongside local HTTPS. Set the public HTTPS
-address and trusted proxy ranges in **Platform settings**. When starting from
-a file, copy [settings.example.json](examples/settings.example.json), set
+TLS at the proxy. Preserve the browser's `Host` and set `X-Forwarded-Proto` to
+`https` on HTTPS requests. The HTTP port can be published to host loopback, for
+example with `--publish 127.0.0.1:8786:8787`. Open `/setup` through the proxy to
+configure a fresh instance. During **Review**, you can confirm or edit the
+proposed trusted proxy address or leave it unset. After setup, use
+**Platform → Settings** to change the public HTTPS address or trusted proxies.
+When starting from a file, copy [settings.example.json](examples/settings.example.json), set
 `public_url` to the external URL, and mount it at
 `/etc/status-page/settings.json` in read-only mode. This keeps the existing
 HTTP entry point and skips the assistant. Keep `listen` at `0.0.0.0:8787`
@@ -106,6 +115,10 @@ address ranges of the proxies that connect to the server. Use
 `["127.0.0.1/32"]` when the proxy and the server binary run on the same host.
 In a container, a proxy on the Docker host usually connects from the gateway
 address of the container's network, which `docker network inspect` shows.
+To configure the ranges at launch, set `STATUS_PAGE_TRUSTED_PROXIES` to a
+comma-separated list of CIDRs such as `192.0.2.20/32,192.0.2.21/32`. The
+variable applies during setup and appears as the source of the read-only
+value in **Platform → Settings**.
 
 For a connection from a listed proxy, the server takes the client address from
 the rightmost `X-Forwarded-For` entry that is not itself a listed proxy, so the

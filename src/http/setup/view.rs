@@ -13,6 +13,7 @@ pub(super) struct View<'a> {
     pub notice: Option<Feedback>,
     pub status: StatusCode,
     pub values: BTreeMap<&'static str, String>,
+    pub detected_proxy: Option<&'a str>,
     pub summary: Vec<ReviewGroup>,
     pub furthest_step: Step,
     pub has_password: bool,
@@ -22,17 +23,31 @@ pub(super) struct View<'a> {
 
 pub(super) struct ReviewGroup {
     title: &'static str,
-    edit_label: String,
-    edit_step: &'static str,
+    edit: Option<ReviewEdit>,
     rows: Vec<ReviewRow>,
+}
+
+struct ReviewEdit {
+    label: String,
+    step: &'static str,
 }
 
 impl ReviewGroup {
     pub(super) fn new(locale: Locale, title: &'static str, step: Step, rows: Vec<ReviewRow>) -> Self {
         Self {
             title,
-            edit_label: edit_label(locale, title),
-            edit_step: step.name(),
+            edit: Some(ReviewEdit {
+                label: edit_label(locale, title),
+                step: step.name(),
+            }),
+            rows,
+        }
+    }
+
+    pub(super) fn read_only(title: &'static str, rows: Vec<ReviewRow>) -> Self {
+        Self {
+            title,
+            edit: None,
             rows,
         }
     }
@@ -146,7 +161,7 @@ struct SetupPage<'a> {
     steps: Vec<StepItem>,
     alert: Option<String>,
     sign_in: Option<&'a str>,
-    local_setup: Option<String>,
+    https_setup: Option<String>,
     back: Option<&'static str>,
     submit: &'static str,
 }
@@ -156,7 +171,7 @@ pub(super) fn render(view: View<'_>) -> Response {
     let step = view.step;
     let is_completed = view.sign_in.is_some();
     let is_recovery = matches!(view.notice, Some(Feedback::OtherBrowser));
-    let open_local = matches!(view.notice, Some(Feedback::OpenLocal));
+    let open_https = matches!(view.notice, Some(Feedback::OpenHttps));
     let has_step = !is_completed && !is_recovery && view.csrf.is_some();
     let mut fields = if has_step { fields(&view) } else { Vec::new() };
     let invalid = match &view.notice {
@@ -175,8 +190,8 @@ pub(super) fn render(view: View<'_>) -> Response {
         "completed"
     } else if is_recovery {
         "restart"
-    } else if open_local {
-        "local"
+    } else if open_https {
+        "https"
     } else {
         step.name()
     };
@@ -222,7 +237,7 @@ pub(super) fn render(view: View<'_>) -> Response {
         steps,
         alert,
         sign_in: view.sign_in,
-        local_setup: open_local.then(|| format!("{}/setup", view.origin.trim_end_matches('/'))),
+        https_setup: open_https.then(|| format!("{}/setup", view.origin.trim_end_matches('/'))),
         back: if view.editing {
             Some(locale.text("setup.cancel_edit"))
         } else if matches!(
@@ -309,10 +324,6 @@ fn fields(view: &View<'_>) -> Vec<Field> {
                 .autocomplete("one-time-code")
                 .limited(128),
         ],
-        Step::Connection => vec![
-            field("public_url", "url", view.origin).required(),
-            field("trusted_proxies", "textarea", ""),
-        ],
         Step::Account => vec![
             field("email", "email", "")
                 .required()
@@ -327,13 +338,18 @@ fn fields(view: &View<'_>) -> Vec<Field> {
             ),
         ],
         Step::Organisation => vec![field("organisation", "text", "").required().limited(128)],
-        Step::Role | Step::Review => Vec::new(),
+        Step::Review => view
+            .detected_proxy
+            .map(|proxy| field("trusted_proxies", "text", proxy).autocomplete("off"))
+            .into_iter()
+            .collect(),
+        Step::Role => Vec::new(),
     }
 }
 
 fn feedback(locale: Locale, feedback: Option<&Feedback>, field_error: bool) -> Option<String> {
     let key = match feedback {
-        None | Some(Feedback::OtherBrowser | Feedback::OpenLocal) => return None,
+        None | Some(Feedback::OtherBrowser | Feedback::OpenHttps) => return None,
         Some(Feedback::Invalid(_) | Feedback::InvalidCode | Feedback::Collector(_)) if field_error => return None,
         Some(Feedback::Invalid(_)) => "setup.error.invalid",
         Some(Feedback::InvalidCode) => "setup.error.code",

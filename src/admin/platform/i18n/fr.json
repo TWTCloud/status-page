@@ -5,6 +5,7 @@
   "platform.settings.public_url_help": "Adresse HTTPS utilisée pour ouvrir cette instance. Après un changement d’adresse, il peut être nécessaire de se reconnecter.",
   "platform.settings.trusted_proxies": "Proxys de confiance",
   "platform.settings.trusted_proxies_help": "Saisissez les plages CIDR des proxys qui se connectent directement à status-page, par exemple 192.0.2.0/24. Séparez les plages par des virgules ou des retours à la ligne. Chaque proxy doit ajouter l’adresse de connexion à X-Forwarded-For.",
+  "platform.settings.source_env_trusted_proxies": "Défini au démarrage par STATUS_PAGE_TRUSTED_PROXIES.",
   "platform.settings.telegram_api": "Adresse de l’API Bot Telegram",
   "platform.settings.telegram_api_help": "Laissez vide pour désactiver les envois Telegram. Gérez les jetons et les destinataires dans les canaux de notification de l’organisation.",
   "platform.settings.save_connection": "Enregistrer l’adresse et le réseau",

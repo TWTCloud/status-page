@@ -10,13 +10,14 @@ On the Docker host, start the `main` image with a new named volume.
 docker run -d --pull always --name status-page --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
-  --publish 127.0.0.1:8787:8788 \
+  --publish 8787:8788 \
   --mount type=volume,source=status-page-data,target=/var/lib/status-page \
   ghcr.io/twtcloud/status-page:main
 ```
 
-From a repository checkout, the [Compose example](../../examples/compose.yaml)
-uses the same image and address.
+This command publishes HTTPS on all interfaces. For access from the Docker
+host only, use `--publish 127.0.0.1:8787:8788`. The
+[Compose example](../../examples/compose.yaml) uses that loopback mapping.
 
 ```bash
 docker compose -f examples/compose.yaml up -d --wait --pull always
@@ -25,28 +26,89 @@ docker compose -f examples/compose.yaml logs status-page
 
 ## Open the assistant
 
+On a fresh instance, opening the HTTPS homepage or another page takes you
+to `/setup`. After server setup, the homepage takes you to `/app`.
+
 1. For `docker run`, read `docker logs status-page`. In either set of logs,
    find the `setup_code` event and keep the `code` value private. The
    `setup_certificate` event holds the certificate fingerprint in `sha256`.
-2. On the Docker host, open [https://127.0.0.1:8787](https://127.0.0.1:8787/setup)
-   or [https://localhost:8787](https://localhost:8787/setup).
-   The browser shows a warning for the self-signed certificate. In the
-   certificate details, compare its SHA-256 fingerprint with the one in
-   the container logs. Accept the local exception when they match.
+2. Open `https://192.0.2.10:8787/setup`, substituting the Docker host's IP
+   address or DNS name and the published HTTPS port. On the Docker host
+   you can also open [https://127.0.0.1:8787/setup](https://127.0.0.1:8787/setup).
+   For direct HTTPS, verify the self-signed certificate as described below.
+   Behind a proxy or tunnel, open its public HTTPS address.
 3. Enter the code and choose a language. Choose **Server**, then enter the
    first administrator's email, a password of at least 12 characters and a
    time zone. Name the organisation.
-4. Review the details and finish setup. The access address defaults to the
-   origin you opened in your browser, with an empty list of trusted proxies.
-   Use **Edit** beside **Access address** if you already know the public URL or
-   trusted proxy ranges. Then sign in with the account you created.
+4. Review the details and finish setup. The assistant uses the origin you
+   opened in your browser as the default administration address. When a
+   proxy is detected, **Trusted proxies** shows its address in CIDR form.
+   Keep it to trust that proxy, edit the range, or clear the field to leave
+   it unset. Then sign in with the account you created.
 
-Use the same browser and address to continue an existing setup. If you have lost
-that session, choose **Start over here**. This clears your draft and writes a new
-`setup_code` event. Enter the latest code from the container logs. Each code can
-be used once and expires after 30 minutes. If an unused code expires, restart
-the container with `docker restart status-page` and read the latest code. With
-Compose, use `docker compose -f examples/compose.yaml restart status-page`.
+Use the same browser and address to continue an existing setup. Each code can
+be used once and expires after 30 minutes. If you lose the session or the code
+expires, restart the container with `docker restart status-page` and read the
+latest `setup_code` event. With Compose, use
+`docker compose -f examples/compose.yaml restart status-page`.
+
+### Verify the certificate from another machine
+
+Get the `sha256` value from the Docker host's `setup_certificate` log over a
+trusted connection such as SSH. On the machine where you will open the
+assistant, read the fingerprint from the certificate the server presents.
+[OpenSSL certificate fingerprints](https://docs.openssl.org/3.5/man1/openssl-x509/#fingerprint)
+
+```bash
+host=192.0.2.10
+port=8787
+openssl s_client -connect "$host:$port" </dev/null 2>/dev/null \
+  | openssl x509 -noout -sha256 -fingerprint
+```
+
+Substitute your actual host and published port. In the browser warning, open
+the certificate details and check that its SHA-256 fingerprint matches the
+log and the command output before accepting the exception or entering the
+code. The certificate is self-signed and the browser may also report that the
+certificate name differs from the address you opened.
+
+### Start behind a reverse proxy or Cloudflare Tunnel
+
+For a proxy or `cloudflared` running on the Docker host, replace the Docker
+command's port mapping with `--publish 127.0.0.1:8786:8787`. The browser uses
+HTTPS to the proxy, and the proxy connects to the private HTTP port. Preserve
+the public `Host`, including its port if present, and overwrite
+`X-Forwarded-Proto` with the original scheme. The assistant accepts `https`
+on this HTTP listener. A plain HTTP request receives a message with an HTTPS
+address. If you remap the direct HTTPS listener to a different port, use the
+published port for direct access.
+
+In an existing Nginx HTTPS virtual host for `status.example.test`, use this
+location block. [Nginx proxy directives](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8786;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+For Cloudflare Tunnel, add a **Published application** route with hostname
+`status.example.test` and **Service URL** `http://127.0.0.1:8786`. Leave the
+HTTP Host Header override unset to keep the public hostname. Cloudflare sets
+`X-Forwarded-Proto` from the browser's connection. With either example, open
+`https://status.example.test/setup`.
+[Published application routes](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader) · [Cloudflare HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
+
+To set trusted proxies at launch, add
+`--env STATUS_PAGE_TRUSTED_PROXIES=192.0.2.20/32,192.0.2.21/32` to `docker run`,
+using the source addresses of the proxies that connect to the container. A
+proxy on the Docker host usually connects from the Docker network gateway.
+The variable applies during setup and takes precedence over the stored and file
+settings. **Platform → Settings** shows the variable as the source, with the
+value read-only while the variable is set.
 
 ## Install a collector on another machine
 
@@ -58,7 +120,7 @@ Local password accounts need two-factor authentication for this action.
 
 Copy the Docker command from the pairing screen and run it on the collector
 machine. If you have already started a container with an empty volume, open
-its local assistant, enter its setup code and choose **Collector for an
+its assistant over HTTPS, enter its setup code and choose **Collector for an
 existing server**. Enter the server's public HTTPS address and the pairing
 code shown by the server.
 

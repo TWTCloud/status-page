@@ -1,7 +1,8 @@
 use super::{publish_endpoint, stdin_closed, Cookie, Fixture, ADMIN, NOW, NOW_ISO};
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::http::{header, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::serve::{Listener, ListenerExt};
 use axum::{Extension, Router};
@@ -24,9 +25,11 @@ use tower::ServiceExt;
 mod local_tls;
 
 const AUTHORITY: &str = "127.0.0.1:8787";
-const ORIGIN: &str = "https://127.0.0.1:8787";
+const LAN_AUTHORITY: &str = "192.0.2.10:8787";
+const PROXY_AUTHORITY: &str = "status.example.test";
+const PROXY_CIDR: &str = "192.0.2.20/32";
 const SETUP_COOKIE: &str = "__Host-sp_setup";
-const EMAIL: &str = "owner@example.com";
+const EMAIL: &str = "owner@example.test";
 const PASSWORD: &str = "An example onboarding passphrase";
 
 struct Setup {
@@ -84,13 +87,24 @@ async fn request(
     }
     if form.is_some() {
         request = request
-            .header(header::ORIGIN, ORIGIN)
+            .header(header::ORIGIN, format!("https://{authority}"))
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     }
     app.clone()
         .oneshot(request.body(form.map_or_else(Body::empty, Body::from)).unwrap())
         .await
         .unwrap()
+}
+
+// Model the headers and peer address seen by the app behind a TLS terminator.
+async fn from_proxy(mut request: Request, next: Next) -> Response {
+    request
+        .headers_mut()
+        .insert("x-forwarded-proto", "https".parse().unwrap());
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 20], 53210))));
+    next.run(request).await
 }
 
 fn csrf(html: &str) -> &str {
@@ -174,11 +188,11 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
             html.replace(&proof, "fixture-proof")
         })
         .await;
-    let local_address = request(&app, Method::GET, "status.example.com", None, None).await;
+    let plain = request(&setup.wizard.routes(), Method::GET, LAN_AUTHORITY, None, None).await;
     fixture
-        .prepared("setup-local", local_address, StatusCode::FORBIDDEN, |html| {
-            check_screen(&html, "local", &setup.code);
-            assert!(html.contains(&format!("href=\"{ORIGIN}/setup\"")));
+        .prepared("setup-https", plain, StatusCode::FORBIDDEN, |html| {
+            check_screen(&html, "https", &setup.code);
+            assert!(html.contains("href=\"https://192.0.2.10:8788/setup\""));
             html
         })
         .await;
@@ -198,13 +212,6 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
             "setup-review",
             "review",
         ),
-        (
-            "review",
-            &[("intent", "edit"), ("edit_step", "connection")],
-            "setup-connection",
-            "connection",
-        ),
-        ("connection", &[("public_url", ORIGIN)], "", "review"),
         ("review", &[], "setup-completed", "completed"),
     ];
     for &(previous, fields, id, step) in transitions {
@@ -219,32 +226,29 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
             assert_eq!(response.status(), StatusCode::SEE_OTHER, "submit {previous}");
             request(&app, Method::GET, AUTHORITY, Some(&cookie), None).await
         };
-        if id.is_empty() {
-            assert_eq!(response.status(), StatusCode::OK);
-        } else {
-            fixture
-                .prepared(id, response, StatusCode::OK, |html| {
-                    check_screen(&html, step, &setup.code);
-                    html.replace(&proof, "fixture-proof")
-                })
-                .await;
-        }
+        fixture
+            .prepared(id, response, StatusCode::OK, |html| {
+                check_screen(&html, step, &setup.code);
+                html.replace(&proof, "fixture-proof")
+            })
+            .await;
         if step == "account" {
             let other_browser = request(&app, Method::GET, AUTHORITY, None, None).await;
             fixture
                 .prepared("setup-restart", other_browser, StatusCode::FORBIDDEN, |html| {
                     check_screen(&html, "restart", &setup.code);
-                    assert!(html.contains("Recommencer ici</button>"));
-                    html.replace(csrf(&html), "fixture-proof")
+                    assert!(!html.contains("<form"));
+                    html
                 })
                 .await;
         }
     }
     capture_dashboard(fixture, &setup).await;
+    capture_proxied_review(fixture, &Setup::new(&root.join("capture-proxied-setup")).await).await;
 
     let setup = Setup::new(&root.join("capture-collector-setup")).await;
     let app = setup.wizard.routes().layer(Extension(SetupTls));
-    let entry = request(&app, Method::GET, AUTHORITY, None, None).await;
+    let entry = request(&app, Method::GET, LAN_AUTHORITY, None, None).await;
     let cookie = Cookie::from_response(&entry, SETUP_COOKIE);
     let html = String::from_utf8(super::body(entry).await.to_vec()).unwrap();
     let proof = csrf(&html);
@@ -256,10 +260,10 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
             .append_pair("csrf_token", proof)
             .extend_pairs(fields)
             .finish();
-        let response = request(&app, Method::POST, AUTHORITY, Some(&cookie), Some(encoded)).await;
+        let response = request(&app, Method::POST, LAN_AUTHORITY, Some(&cookie), Some(encoded)).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
     }
-    let collector = request(&app, Method::GET, AUTHORITY, Some(&cookie), None).await;
+    let collector = request(&app, Method::GET, LAN_AUTHORITY, Some(&cookie), None).await;
     fixture
         .prepared("setup-collector", collector, StatusCode::OK, |html| {
             check_screen(&html, "collector", &setup.code);
@@ -286,6 +290,41 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
         .await;
 }
 
+async fn capture_proxied_review(fixture: &mut Fixture, setup: &Setup) {
+    let app = setup.wizard.routes().layer(middleware::from_fn(from_proxy));
+    let entry = request(&app, Method::GET, PROXY_AUTHORITY, None, None).await;
+    let cookie = Cookie::from_response(&entry, SETUP_COOKIE);
+    let html = String::from_utf8(super::body(entry).await.to_vec()).unwrap();
+    let proof = csrf(&html);
+    let transitions: &[&[(&str, &str)]] = &[
+        &[("step", "code"), ("code", &setup.code), ("lang", "fr")],
+        &[("step", "role"), ("role", "server")],
+        &[
+            ("step", "account"),
+            ("email", EMAIL),
+            ("password", PASSWORD),
+            ("time_zone", "Europe/Paris"),
+        ],
+        &[("step", "organisation"), ("organisation", "Example Operations")],
+    ];
+    for fields in transitions {
+        let encoded = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf_token", proof)
+            .extend_pairs(fields.iter().copied())
+            .finish();
+        let response = request(&app, Method::POST, PROXY_AUTHORITY, Some(&cookie), Some(encoded)).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    }
+    let review = request(&app, Method::GET, PROXY_AUTHORITY, Some(&cookie), None).await;
+    fixture
+        .prepared("setup-review-proxy", review, StatusCode::OK, |html| {
+            check_screen(&html, "review", &setup.code);
+            assert!(html.contains(&format!("value=\"{PROXY_CIDR}\"")));
+            html.replace(proof, "fixture-proof")
+        })
+        .await;
+}
+
 #[tokio::test]
 #[ignore = "started by tools/ui-audit/check.mjs"]
 async fn serve_setup_audit() {
@@ -306,7 +345,7 @@ async fn serve_setup_audit() {
         .wizard
         .guide(runtime.router())
         .merge(setup.wizard.routes())
-        .layer(Extension(SetupTls))
+        .layer(middleware::from_fn(from_proxy))
         .layer(Extension(setup.control));
     publish_endpoint(
         &endpoint,
@@ -318,11 +357,8 @@ async fn serve_setup_audit() {
             "account": { "email": EMAIL, "password": PASSWORD },
         }),
     );
-    axum::serve(
-        listener.tap_io(|_| {}),
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(stdin_closed())
-    .await
-    .unwrap();
+    axum::serve(listener.tap_io(|_| {}), app)
+        .with_graceful_shutdown(stdin_closed())
+        .await
+        .unwrap();
 }

@@ -10,6 +10,7 @@ work="$(mktemp -d)"
 container="status-page-test-$arch-${work##*.}"
 volume="$container"
 onboarding="$container-setup"
+onboarding_env="$container-setup-env"
 fixture_pid=""
 edge_pid=""
 agent="$container-agent"
@@ -34,6 +35,8 @@ cleanup() {
   docker volume rm -f "$agent" >/dev/null 2>&1 || true
   docker rm -fv "$onboarding" >/dev/null 2>&1 || true
   docker volume rm -f "$onboarding" >/dev/null 2>&1 || true
+  docker rm -fv "$onboarding_env" >/dev/null 2>&1 || true
+  docker volume rm -f "$onboarding_env" >/dev/null 2>&1 || true
   docker rm -fv "$container" >/dev/null 2>&1 || true
   docker volume rm -f "$volume" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -45,22 +48,34 @@ trap 'exit 143' TERM
 hardening=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
 
 test_onboarding() {
+  local target="$1"
+  local trusted_proxies="$2"
   local port="${STATUS_PAGE_ONBOARDING_TEST_PORT:-8787}"
-  docker run -d --name "$onboarding" "${hardening[@]}" \
+  local -a options=("${hardening[@]}")
+  if [[ -n "$trusted_proxies" ]]; then
+    options+=(--env "STATUS_PAGE_TRUSTED_PROXIES=$trusted_proxies")
+  fi
+  docker run -d --name "$target" "${options[@]}" \
     --sysctl 'net.ipv4.ping_group_range=65532 65532' --health-interval 1s \
     --publish "127.0.0.1:$port:8788" \
-    --mount "type=volume,source=$onboarding,target=/var/lib/status-page" \
+    --publish "127.0.0.1::8787" \
+    --mount "type=volume,source=$target,target=/var/lib/status-page" \
     "$image" >/dev/null
-  python3 "$scripts/test-image-onboarding.py" "$onboarding"
-  docker stop --time 10 "$onboarding" >/dev/null
-  [[ "$(docker inspect --format '{{.State.ExitCode}}' "$onboarding")" == "0" ]]
-  docker rm "$onboarding" >/dev/null
-  docker volume rm "$onboarding" >/dev/null
+  python3 "$scripts/test-image-onboarding.py" "$target" "$trusted_proxies"
+  docker stop --time 10 "$target" >/dev/null
+  [[ "$(docker inspect --format '{{.State.ExitCode}}' "$target")" == "0" ]]
+  docker rm "$target" >/dev/null
+  docker volume rm "$target" >/dev/null
+}
+
+test_onboarding_variants() {
+  test_onboarding "$onboarding" ""
+  test_onboarding "$onboarding_env" "192.0.2.10/32,2001:db8::10/128"
 }
 
 [[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == "65532:65532" ]]
 if [[ "$mode" == --onboarding-only ]]; then
-  test_onboarding
+  test_onboarding_variants
   exit
 fi
 
@@ -97,7 +112,7 @@ PY
 data_mount=(--mount "type=volume,source=$volume,target=/var/lib/status-page")
 settings_mount=(--mount "type=bind,source=$scripts/../../examples/settings.example.json,target=/etc/status-page/settings.json,readonly")
 docker run --rm "${hardening[@]}" "$image" check-settings
-test_onboarding
+test_onboarding_variants
 
 gateway="$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' bridge)"
 python3 - "$gateway" > "$work/http-port" <<'PY' &
