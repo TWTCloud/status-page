@@ -1,8 +1,8 @@
-use super::session::{setup_origin, SetupTls};
+use super::session::{is_https, setup_origin, SetupTls};
 use crate::http::admin::{admin_headers, asset_handler, Locale, Shell, Zone};
 use askama::Template;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{middleware, Extension, Router};
@@ -108,8 +108,13 @@ pub fn collector_status_routes(
         })
 }
 
-async fn show_status(State(status): State<Status>, tls: Option<Extension<SetupTls>>, headers: HeaderMap) -> Response {
-    if tls.is_none() || setup_origin(&headers).is_err() {
+async fn show_status(
+    State(status): State<Status>,
+    tls: Option<Extension<SetupTls>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if !is_https(tls.is_some(), &headers) || setup_origin(&uri, &headers).is_err() {
         return StatusCode::NOT_FOUND.into_response();
     }
     let locale = status.locale.unwrap_or_else(|| Locale::from_accept_language(&headers));

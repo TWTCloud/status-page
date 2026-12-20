@@ -2,7 +2,7 @@ use crate::crypto::Secret;
 use crate::error::{Error, Result};
 use crate::http::admin::credential_digest;
 use aws_lc_rs::{constant_time::verify_slices_are_equal, hmac, rand};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue};
+use axum::http::{header, uri::Authority, HeaderMap, HeaderName, HeaderValue, Uri};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use url::Url;
 use zeroize::Zeroizing;
 
 const CODE_FILE: &str = "setup.code";
@@ -20,25 +21,38 @@ const MAX_ATTEMPTS: u8 = 5;
 const ATTEMPT_WINDOW: i64 = 60;
 const COOKIE_NAME: &str = "__Host-sp_setup";
 
-/// Insert this only on requests received on the local TLS listener.
+pub const HTTPS_PORT: u16 = 8788;
+
+/// Insert this only on requests received on the TLS listener.
 #[derive(Clone, Copy)]
 pub struct SetupTls;
 
-pub fn setup_origin(headers: &HeaderMap) -> std::result::Result<String, SessionError> {
-    let authority = single_header(headers, header::HOST).ok_or(SessionError::Origin)?;
-    let (host, port) = authority
-        .split_once(':')
-        .map_or((authority, None), |(host, port)| (host, Some(port)));
-    if !matches!(host, "127.0.0.1" | "localhost") {
-        return Err(SessionError::Origin);
-    }
-    if let Some(port_text) = port {
-        let port = port_text.parse::<u16>().map_err(|_| SessionError::Origin)?;
-        if matches!(port, 0 | 443) || port_text != port.to_string() {
+pub(super) fn is_https(direct_tls: bool, headers: &HeaderMap) -> bool {
+    direct_tls || single_header(headers, HeaderName::from_static("x-forwarded-proto")) == Some("https")
+}
+
+pub(super) fn setup_origin(uri: &Uri, headers: &HeaderMap) -> SessionResult<Url> {
+    let authority = if headers.contains_key(header::HOST) {
+        let host = single_header(headers, header::HOST).ok_or(SessionError::Origin)?;
+        if uri
+            .authority()
+            .is_some_and(|authority| !authority.as_str().eq_ignore_ascii_case(host))
+        {
             return Err(SessionError::Origin);
         }
+        host
+    } else {
+        uri.authority().ok_or(SessionError::Origin)?.as_str()
+    };
+    let authority: Authority = authority.parse().map_err(|_| SessionError::Origin)?;
+    if authority.as_str().contains('@') {
+        return Err(SessionError::Origin);
     }
-    Ok(format!("https://{authority}"))
+    let url = Url::parse(&format!("https://{authority}")).map_err(|_| SessionError::Origin)?;
+    if url.port() == Some(0) || url.path() != "/" {
+        return Err(SessionError::Origin);
+    }
+    Ok(url)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +80,6 @@ struct Inner {
 
 enum Phase {
     Code {
-        browser: Option<BrowserKey>,
         digest: [u8; 32],
         deadline: i64,
         window_end: i64,
@@ -103,14 +116,7 @@ pub struct Browser {
 impl Phase {
     fn browser_access(&self, key: &BrowserKey) -> SessionResult<(BrowserAccess, i64)> {
         match self {
-            Self::Code { browser, deadline, .. } => {
-                let access = if browser.as_ref().is_none_or(|browser| browser == key) {
-                    BrowserAccess::Code
-                } else {
-                    BrowserAccess::Other
-                };
-                Ok((access, *deadline))
-            }
+            Self::Code { deadline, .. } => Ok((BrowserAccess::Code, *deadline)),
             Self::Browser { owner, deadline } => {
                 let access = if owner == key {
                     BrowserAccess::Owner
@@ -135,7 +141,7 @@ impl SetupSession {
             _lock: lock,
             code_path,
             signing: hmac::Key::new(hmac::HMAC_SHA256, &*signing_key),
-            phase: Mutex::new(code_phase(&code, None, now, deadline)),
+            phase: Mutex::new(code_phase(&code, now, deadline)),
         }));
         session.expire_after(CODE_LIFETIME, deadline);
         log_code(&code);
@@ -165,28 +171,6 @@ impl SetupSession {
             return Err(SessionError::Forbidden);
         }
         Ok(browser)
-    }
-
-    /// Rotate the code before giving this browser the opportunity to redeem it.
-    pub(super) fn restart(&self, browser: &Browser, now: i64) -> SessionResult<HeaderValue> {
-        let mut phase = self.phase(now)?;
-        if phase.browser_access(&browser.key)?.0 != BrowserAccess::Other {
-            return Err(SessionError::Forbidden);
-        }
-        let key = BrowserKey {
-            nonce: random::<32>()?,
-            origin: browser.key.origin.clone(),
-        };
-        let cookie = self.set_cookie(&key.origin, &key.nonce);
-        let code = issue_code(&self.0.code_path).map_err(|error| {
-            tracing::warn!(%error, "cannot restart setup session");
-            SessionError::Unavailable
-        })?;
-        let deadline = now.saturating_add(CODE_LIFETIME);
-        *phase = code_phase(&code, Some(key), now, deadline);
-        self.expire_after(CODE_LIFETIME, deadline);
-        log_code(&code);
-        Ok(cookie)
     }
 
     pub fn redeem(&self, browser: &Browser, code: &str, now: i64) -> SessionResult<()> {
@@ -354,9 +338,8 @@ fn issue_code(path: &Path) -> Result<Secret> {
     Ok(code)
 }
 
-fn code_phase(code: &Secret, browser: Option<BrowserKey>, now: i64, deadline: i64) -> Phase {
+fn code_phase(code: &Secret, now: i64, deadline: i64) -> Phase {
     Phase::Code {
-        browser,
         digest: credential_digest(code.expose()),
         deadline,
         window_end: now.saturating_add(ATTEMPT_WINDOW),
@@ -518,7 +501,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let session = SetupSession::start(directory.path(), NOW).unwrap();
         let (browser, mut headers) = visit(&session, NOW);
-        assert_eq!(setup_origin(&headers).unwrap(), ORIGIN);
         assert_eq!(
             session.check_form(&headers, ORIGIN, "wrong", NOW).err(),
             Some(SessionError::Forbidden)
@@ -533,7 +515,36 @@ mod tests {
             session.check_form(&headers, ORIGIN, browser.csrf.expose(), NOW).err(),
             Some(SessionError::Origin)
         );
-        headers.insert(header::HOST, "example.com".parse().unwrap());
-        assert_eq!(setup_origin(&headers), Err(SessionError::Origin));
+    }
+
+    #[test]
+    fn canonicalizes_web_authorities_and_refuses_ambiguous_origins() {
+        let path = "/setup".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        for (host, expected) in [
+            ("192.0.2.10:8787", "https://192.0.2.10:8787/"),
+            ("STATUS.example.test:443", "https://status.example.test/"),
+            ("[2001:db8::10]:8443", "https://[2001:db8::10]:8443/"),
+        ] {
+            headers.insert(header::HOST, host.parse().unwrap());
+            assert_eq!(setup_origin(&path, &headers).unwrap().as_str(), expected);
+        }
+        for host in [
+            "admin@status.example.test",
+            "status.example.test:0",
+            "status.example.test/path",
+        ] {
+            headers.insert(header::HOST, host.parse().unwrap());
+            assert_eq!(setup_origin(&path, &headers), Err(SessionError::Origin));
+        }
+        headers.append(header::HOST, "status.example.test".parse().unwrap());
+        assert_eq!(setup_origin(&path, &headers), Err(SessionError::Origin));
+        let uri = "https://status.example.test/setup".parse().unwrap();
+        assert_eq!(setup_origin(&uri, &headers), Err(SessionError::Origin));
+        headers.clear();
+        assert_eq!(
+            setup_origin(&uri, &headers).unwrap().as_str(),
+            "https://status.example.test/"
+        );
     }
 }

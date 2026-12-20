@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use status_page::error::{Error, Result};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ pub async fn bind(data_dir: &Path, listen: SocketAddr) -> Result<impl Listener<A
     let tcp = TcpListener::bind(listen)
         .await
         .map_err(|_| Error::Code("cannot bind local HTTPS listener"))?;
-    let material = load_or_generate(data_dir)?;
+    let material = load_or_generate(data_dir, listen.ip())?;
     let fingerprint = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &material.certificate);
     let acceptor = TlsAcceptor::from(Arc::new(server_config(material)?));
     let fingerprint = fingerprint
@@ -90,10 +90,10 @@ impl Drop for TlsMaterial {
     }
 }
 
-fn load_or_generate(data_dir: &Path) -> Result<TlsMaterial> {
+fn load_or_generate(data_dir: &Path, listen: IpAddr) -> Result<TlsMaterial> {
     let path = data_dir.join(PRIVATE_FILE);
     let material = match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => generate(data_dir)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => generate(data_dir, listen)?,
         _ => load(&path)?,
     };
     let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
@@ -109,10 +109,14 @@ fn load_or_generate(data_dir: &Path) -> Result<TlsMaterial> {
     Ok(material)
 }
 
-fn generate(data_dir: &Path) -> Result<TlsMaterial> {
-    let rcgen::CertifiedKey { cert, signing_key } =
-        rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "localhost".into()])
-            .map_err(|_| Error::Code("cannot generate local HTTPS certificate"))?;
+fn generate(data_dir: &Path, listen: IpAddr) -> Result<TlsMaterial> {
+    let mut names = vec!["127.0.0.1".to_owned(), "::1".to_owned(), "localhost".to_owned()];
+    let address = listen.to_string();
+    if !listen.is_unspecified() && !names.contains(&address) {
+        names.push(address);
+    }
+    let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(names)
+        .map_err(|_| Error::Code("cannot generate local HTTPS certificate"))?;
     let material = TlsMaterial {
         certificate: cert.der().to_vec(),
         private_key: signing_key.serialize_der(),
@@ -182,17 +186,18 @@ mod tests {
     #[test]
     fn persists_private_material_and_recreates_the_public_copy() {
         let directory = tempfile::tempdir().unwrap();
-        let first = load_or_generate(directory.path()).unwrap();
+        let listen = "192.0.2.10".parse().unwrap();
+        let first = load_or_generate(directory.path(), listen).unwrap();
         let key = directory.path().join(PRIVATE_FILE);
         let certificate = directory.path().join(CERTIFICATE_FILE);
         assert_eq!(fs::metadata(&key).unwrap().mode() & 0o777, 0o600);
         let pem = fs::read(&certificate).unwrap();
         fs::remove_file(&certificate).unwrap();
-        let next = load_or_generate(directory.path()).unwrap();
+        let next = load_or_generate(directory.path(), "::".parse().unwrap()).unwrap();
         assert_eq!(first.certificate, next.certificate);
         assert_eq!(fs::read(certificate).unwrap(), pem);
         fs::set_permissions(key, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(load_or_generate(directory.path()).is_err());
+        assert!(load_or_generate(directory.path(), listen).is_err());
     }
 
     #[tokio::test]
@@ -225,7 +230,7 @@ mod tests {
                     .with_no_client_auth();
             TlsConnector::from(Arc::new(config))
         };
-        for host in ["127.0.0.1", "localhost"] {
+        for host in ["127.0.0.1", "::1", "localhost"] {
             tokio::time::timeout(Duration::from_secs(3), async {
                 let stream = TcpStream::connect(listen).await.unwrap();
                 let local = stream.local_addr().unwrap();

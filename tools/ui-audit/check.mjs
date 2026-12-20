@@ -246,12 +246,18 @@ async function setupReview(page, width, origin) {
       edits: [...review.querySelectorAll('button[aria-label]')].map(button => button.getAttribute('aria-label')) });
   }`);
   assert.equal(summary.groups, 3);
-  assert.equal(summary.values.length, 5);
+  assert.equal(summary.values.length, 4);
   assert.ok(summary.values.includes('Example Operations'));
   assert.ok(summary.values.includes(origin));
   assert.deepEqual(summary.edits, [
-    'Modifier : Administrateur', 'Modifier : Organisation', 'Modifier : Adresse d’accès',
+    'Modifier : Administrateur', 'Modifier : Organisation',
   ], 'Group edit buttons are named with context');
+  const proxy = '#trusted_proxies';
+  const detected = '192.0.2.20/32';
+  assert.deepEqual(await page.evaluate(`{
+    const field = document.querySelector(${quoted(proxy)});
+    ({ value: field.value, required: field.required, description: field.getAttribute('aria-describedby') });
+  }`), { value: detected, required: false, description: 'trusted_proxies-help' });
 
   if (width === 1440) {
     const pageHeight = await page.evaluate('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)');
@@ -263,7 +269,7 @@ async function setupReview(page, width, origin) {
   const back = '.setup-actions button[value="back"]';
   const submit = '.setup-actions button.primary';
   const actions = width === 1440 ? [back, submit] : [submit, back];
-  for (const selector of [...otherEdits.map(label => `.setup-review button[aria-label=${quoted(label)}]`), ...actions]) {
+  for (const selector of [...otherEdits.map(label => `.setup-review button[aria-label=${quoted(label)}]`), proxy, ...actions]) {
     await key(page, 'Tab', 9);
     assert.ok(await page.evaluate(`document.activeElement.matches(${quoted(`${selector}:focus-visible`)})`), `Review tabs next to ${selector}`);
   }
@@ -276,23 +282,20 @@ async function setupReview(page, width, origin) {
   await setupStep(page, 'review', width);
   assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".setup-review dd")].map(value => value.textContent.trim())'), summary.values);
 
-  await activate(page, '.setup-review button[aria-label="Modifier : Adresse d’accès"]');
-  await setupStep(page, 'connection', width);
-  await setupProgress(page, 4, width);
-  assert.equal(await page.evaluate('document.querySelector("#public_url").value'), origin);
-  assert.equal(await page.evaluate('document.querySelector("#trusted_proxies").value'), '');
-  await type(page, '#trusted_proxies', '192.0.2.1');
-  await activate(page, 'form[action="/setup"] button[type="submit"].primary');
+  await tabTo(page, proxy);
+  const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
+  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyDown', commands: ['SelectAll'] });
+  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyUp' });
+  await page.send('Input.insertText', { text: '192.0.2.1' });
+  await key(page, 'Enter', 13);
   await page.waitFor('document.activeElement?.id === "trusted_proxies" && document.activeElement.matches("[aria-invalid=true]")');
+  await setupProgress(page, 4, width);
   assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.1');
   assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /trusted_proxies-error/);
-  const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
   await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyDown', commands: ['SelectAll'] });
   await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyUp' });
   await page.send('Input.insertText', { text: '192.0.2.0/24' });
   assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.0/24');
-  await setupNext(page, 'review', width);
-  assert.ok(await page.evaluate('[...document.querySelectorAll(".setup-review dd")].some(row => row.textContent.trim() === "192.0.2.0/24")'));
 }
 
 async function setupNext(page, step, width) {

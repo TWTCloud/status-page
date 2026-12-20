@@ -5,6 +5,7 @@
   "platform.settings.public_url_help": "The HTTPS address people use to open this instance. Changing the address can require signing in again.",
   "platform.settings.trusted_proxies": "Trusted proxies",
   "platform.settings.trusted_proxies_help": "Enter the CIDR ranges of the proxies that connect directly to status-page, such as 192.0.2.0/24. Separate ranges with commas or new lines. Each proxy must append the connecting address to X-Forwarded-For.",
+  "platform.settings.source_env_trusted_proxies": "Set by STATUS_PAGE_TRUSTED_PROXIES at startup.",
   "platform.settings.telegram_api": "Telegram Bot API address",
   "platform.settings.telegram_api_help": "Leave empty to turn off Telegram delivery. Manage bot tokens and recipients in the organisation's notification channels.",
   "platform.settings.save_connection": "Save address and network",

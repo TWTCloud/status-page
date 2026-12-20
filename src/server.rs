@@ -1,5 +1,5 @@
 use crate::agent::installation::Installation;
-use crate::collector::{start_worker as start_collector, stopping, HTTPS_PORT};
+use crate::collector::{start_worker as start_collector, stopping};
 use axum::extract::{Request, State};
 use axum::response::Response;
 use axum::serve::ListenerExt;
@@ -8,7 +8,7 @@ use status_page::backup::BackupJob;
 use status_page::crypto::Key;
 use status_page::error::{Error, FieldError, Result};
 use status_page::http::admin::runtime::Runtime;
-use status_page::http::setup::session::{SetupSession, SetupTls};
+use status_page::http::setup::session::{SetupSession, SetupTls, HTTPS_PORT};
 use status_page::http::setup::{CollectorSetupError, Wizard};
 use status_page::http::ProjectionHealth;
 use status_page::phase3::Phase3;
@@ -92,6 +92,10 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
         tokio::spawn(async move { job.run_scheduled(&store, &key, backup_requested).await })
     });
     let app = Router::new().fallback(dispatch).with_state(requests);
+    let app = match wizard {
+        Some(wizard) => wizard.guide(app.merge(wizard.routes())),
+        None => app,
+    };
     let mut servers = JoinSet::new();
     let http_app = app.clone();
     let http_stop = requested.clone();
@@ -101,10 +105,7 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
             .await
     });
     if let Some(tls_listener) = tls_listener {
-        let app = match wizard {
-            Some(wizard) => wizard.guide(app.merge(wizard.routes())).layer(Extension(SetupTls)),
-            None => app,
-        };
+        let app = app.layer(Extension(SetupTls));
         let tls_stop = requested.clone();
         servers.spawn(async move {
             axum::serve(

@@ -13,7 +13,6 @@ pub(super) enum Intent {
     Continue,
     Back,
     Edit,
-    Restart,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -35,7 +34,6 @@ pub(super) struct SetupForm {
     pub server_url: String,
     pub pairing_code: Option<Secret>,
     pub lang: String,
-    pub public_url: String,
     pub trusted_proxies: String,
     pub email: String,
     pub password: Option<Secret>,
@@ -44,8 +42,7 @@ pub(super) struct SetupForm {
 }
 
 impl SetupForm {
-    pub fn connection(&self) -> Result<(Url, Vec<IpNet>)> {
-        let url = Url::parse(self.public_url.trim()).map_err(|_| invalid("public_url"))?;
+    pub fn proxies(&self) -> Result<Vec<IpNet>> {
         let proxies = self
             .trusted_proxies
             .split(|c: char| c == ',' || c.is_whitespace())
@@ -55,17 +52,15 @@ impl SetupForm {
         if proxies.len() > 64 {
             return Err(invalid("trusted_proxies"));
         }
-        Ok((url, proxies))
+        Ok(proxies)
     }
 
     /// Redisplay submitted values after a validation error. Credentials are excluded.
     pub fn visible_values(&self) -> BTreeMap<&'static str, String> {
-        let public_url = display_url(&self.public_url);
         let server_url = display_url(&self.server_url);
         let values: &[(&'static str, &str)] = match self.step {
             Step::Code => &[("lang", &self.lang)],
             Step::Collector => &[("server_url", &server_url)],
-            Step::Connection => &[("public_url", &public_url), ("trusted_proxies", &self.trusted_proxies)],
             Step::Account => &[("email", &self.email), ("time_zone", &self.time_zone)],
             Step::Organisation => &[("organisation", &self.organisation)],
             Step::Role | Step::Review => &[],

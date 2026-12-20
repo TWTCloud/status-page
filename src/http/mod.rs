@@ -2,8 +2,9 @@ use crate::error::{Context, Error, Result};
 use crate::probe::{restricted_client, tls};
 use crate::store::Store;
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde::Serialize;
@@ -68,7 +69,18 @@ pub(crate) fn router_with_collectors(
             reply
         }
     }));
-    Ok(phase3_router(state, admin, phase3, agents::openapi()).merge(agent_routes))
+    Ok(phase3_router(state, admin, phase3, agents::openapi())
+        .merge(agent_routes)
+        .layer(middleware::from_fn(server_home)))
+}
+
+async fn server_home(request: Request, next: Next) -> Response {
+    let root = request.uri().path() == "/" && matches!(*request.method(), Method::GET | Method::HEAD);
+    let response = next.run(request).await;
+    if root && response.status() == StatusCode::NOT_FOUND {
+        return Redirect::to("/app").into_response();
+    }
+    response
 }
 
 fn phase3_router(

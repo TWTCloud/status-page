@@ -25,7 +25,7 @@
       {% call ui::field_error("{}-error"|format(id), message) %}{% endcall %}
     {% endif %}{% endif %}
     {% if let Some(help) = row.help %}{% call ui::field_help("{}-help"|format(id), self.text(help)) %}{% endcall %}{% endif %}
-    {% if let Some(source) = row.source %}{% call ui::field_help("{}-source"|format(id), self.source(source)) %}{% endcall %}{% endif %}
+    {% if let Some(source) = row.source %}{% call ui::field_help("{}-source"|format(id), self.input_source(row, source)) %}{% endcall %}{% endif %}
   {% endcall %}
 {%- endmacro %}
 

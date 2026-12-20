@@ -51,13 +51,8 @@
     {% if let Some(alert) = alert %}<p class="callout" role="alert" tabindex="-1" autofocus>{{ alert }}</p>{% endif %}
     {% if let Some(href) = sign_in %}
       {% call ui::link_button(href, shell.text("setup.sign_in"), "primary") %}{% endcall %}
-    {% else if let Some(href) = local_setup %}
+    {% else if let Some(href) = https_setup %}
       {% call ui::link_button(href, href, "primary") %}{% endcall %}
-    {% else if step == "restart" %}
-      <form method="post" action="/setup">
-        {% call ui::csrf(shell) %}{% endcall %}
-        <button type="submit" class="{% call ui::button_class("primary") %}{% endcall %}" name="intent" value="restart">{{ shell.text("setup.restart") }}</button>
-      </form>
     {% else if shell.csrf_token.is_some() %}
       {% if step == "code" %}
         <p class="setup-fields">{{ shell.text("setup.code.logs") }} <code>docker logs status-page</code></p>
@@ -79,11 +74,13 @@
       {% if !summary.is_empty() %}
         <div class="setup-review">
           {% for group in summary %}
-            {% let heading_id = "setup-review-{}"|format(group.edit_step) %}
+            {% let heading_id = "setup-review-{}"|format(loop.index) %}
             {% call ui::section("setup-review-group stack", heading_id) %}
               <div class="cluster spread">
                 <h2 id="{{ heading_id }}">{{ group.title }}</h2>
-                {% call edit_form(group.edit_step, shell.text("setup.edit"), group.edit_label) %}{% endcall %}
+                {% if let Some(edit) = group.edit %}
+                  {% call edit_form(edit.step, shell.text("setup.edit"), edit.label) %}{% endcall %}
+                {% endif %}
               </div>
               <dl class="list-detail">
                 {% for row in group.rows %}
@@ -101,9 +98,7 @@
           <div class="setup-fields stack">
             {% for field in fields %}
               {% call ui::field(field.name, field.label) %}
-                {% if field.kind == "textarea" %}
-                  <textarea {% call attributes(field) %}{% endcall %} rows="3" spellcheck="false">{{ field.value }}</textarea>
-                {% else if field.kind == "select" %}
+                {% if field.kind == "select" %}
                   <select {% call attributes(field) %}{% endcall %}>
                     {% for choice in field.choices %}
                       <option value="{{ choice.value }}"{% if choice.value == field.value %} selected{% endif %}{% if let Some(lang) = choice.lang %} lang="{{ lang }}"{% endif %}>{{ choice.label }}</option>
@@ -114,7 +109,7 @@
                     {%- if field.kind != "password" %} value="{{ field.value }}"{% endif %}
                     {%- if let Some(min_length) = field.min_length %} minlength="{{ min_length }}"{% endif %}
                     {%- if let Some(max_length) = field.max_length %} maxlength="{{ max_length }}"{% endif %}
-                    {%- if field.kind == "url" || field.kind == "password" %} autocapitalize="off" spellcheck="false"{% endif %}>
+                    {%- if field.kind == "url" || field.kind == "password" || field.name == "trusted_proxies" %} autocapitalize="off" spellcheck="false"{% endif %}>
                 {% endif %}
                 {% if let Some(help) = field.help %}
                   {% let help_id = "{}-help"|format(field.name) %}

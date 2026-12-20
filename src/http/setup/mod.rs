@@ -1,4 +1,4 @@
-//! Browser-only initialization on the local TLS listener.
+//! Browser-only initialization over direct or proxied HTTPS.
 
 mod collector;
 mod forms;
@@ -8,26 +8,30 @@ mod view;
 pub use collector::{collector_status_routes, CollectorSetupError, Contact, ContactIssue};
 
 use self::forms::{take_secret, Intent, SetupForm};
-use self::session::{setup_origin, Browser, BrowserAccess, SessionError, SetupSession, SetupTls};
+use self::session::{is_https, setup_origin, Browser, BrowserAccess, SessionError, SetupSession, SetupTls, HTTPS_PORT};
 use self::view::{render, ReviewGroup, ReviewRow, View};
 use super::admin::access::{prepare_initial_organisation, rename_initial_organisation};
 use super::admin::identity::PreparedAdmin;
-use super::admin::{admin_headers, Locale, Zone};
+use super::admin::{admin_headers, ApiProblem, Locale, Zone};
+use super::HEALTH_PATH;
 use crate::clock;
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::platform_control::PlatformControl;
 use crate::platform_settings::{setup_available, PlatformSettings};
 use crate::store::Store;
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::body::Body;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{middleware, Extension, Form, Router};
+use ipnet::IpNet;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,7 +50,6 @@ enum Step {
     Account,
     Organisation,
     Review,
-    Connection,
 }
 
 const STEPS: [Step; 4] = [Step::Code, Step::Account, Step::Organisation, Step::Review];
@@ -60,13 +63,11 @@ impl Step {
             Self::Account => "account",
             Self::Organisation => "organisation",
             Self::Review => "review",
-            Self::Connection => "connection",
         }
     }
 
     fn progress_step(self) -> Self {
         match self {
-            Self::Connection => Self::Review,
             Self::Role | Self::Collector => Self::Code,
             step => step,
         }
@@ -99,7 +100,7 @@ enum Feedback {
     RateLimited(u64),
     Expired,
     Forbidden,
-    OpenLocal,
+    OpenHttps,
     OtherBrowser,
     Unavailable,
     FinishFailed,
@@ -118,6 +119,8 @@ struct Draft {
     email: String,
     time_zone: Option<Zone>,
     organisation: String,
+    detected_proxy: Option<IpNet>,
+    startup_proxies: Vec<IpNet>,
 }
 
 #[derive(Clone)]
@@ -172,11 +175,11 @@ impl Wizard {
         self
     }
 
-    /// Install this router only on the TLS listener that supplies `SetupTls`.
     pub fn routes(&self) -> Router {
         Router::new()
             .route("/setup", get(show).post(submit))
             .layer(DefaultBodyLimit::max(16 * 1024))
+            .route_layer(middleware::from_fn(require_https))
             .route_layer(middleware::from_fn(admin_headers))
             .with_state(self.clone())
     }
@@ -215,10 +218,6 @@ impl Wizard {
         });
     }
 
-    fn local_origin_error(&self, locale: Locale, error: SessionError) -> Response {
-        session_error(locale, self.0.control.source().base().public_url.as_str(), error, None)
-    }
-
     fn destination(&self) -> &'static str {
         if self.0.collector_ready.load(Ordering::Acquire) {
             "/collector"
@@ -230,23 +229,89 @@ impl Wizard {
 
 async fn guide(State(wizard): State<Wizard>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    if matches!(*request.method(), Method::GET | Method::HEAD)
-        && (path == "/" || path == "/app" || path.starts_with("/app/"))
-        && request.extensions().get::<SetupTls>().is_some()
-        && setup_origin(request.headers()).is_ok()
-        && wizard.pending().await.unwrap_or(false)
-    {
-        return Redirect::to("/setup").into_response();
+    let api = path == "/api" || path.starts_with("/api/");
+    let head = request.method() == Method::HEAD;
+    let page = (request.method() == Method::GET || head)
+        && !matches!(path, "/setup" | HEALTH_PATH)
+        && !path.starts_with("/assets/admin/");
+    if !(page || api) || !wizard.pending().await.unwrap_or(false) {
+        return next.run(request).await;
     }
+    let mut response = if api {
+        ApiProblem::new(StatusCode::SERVICE_UNAVAILABLE, "setup_required").into_response()
+    } else {
+        match setup_request(&request) {
+            Ok(_) => Redirect::to("/setup").into_response(),
+            Err(error) => error.render(Locale::from_accept_language(request.headers())),
+        }
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if head {
+        *response.body_mut() = Body::empty();
+    }
+    response
+}
+
+#[derive(Clone)]
+struct SetupRequest {
+    url: Url,
+    proxy: Option<IpNet>,
+}
+
+enum SetupAccessError {
+    Origin,
+    Http(Url),
+}
+
+impl SetupAccessError {
+    fn render(self, locale: Locale) -> Response {
+        match self {
+            Self::Origin => session_error(locale, "", SessionError::Origin, None),
+            Self::Http(mut url) => {
+                url.set_port(Some(HTTPS_PORT)).expect("HTTPS origin accepts a port");
+                render_feedback(
+                    locale,
+                    &url_origin(&url),
+                    StatusCode::FORBIDDEN,
+                    Feedback::OpenHttps,
+                    None,
+                )
+            }
+        }
+    }
+}
+
+fn setup_request(request: &Request) -> std::result::Result<SetupRequest, SetupAccessError> {
+    let url = setup_origin(request.uri(), request.headers()).map_err(|_| SetupAccessError::Origin)?;
+    let direct_tls = request.extensions().get::<SetupTls>().is_some();
+    if !is_https(direct_tls, request.headers()) {
+        return Err(SetupAccessError::Http(url));
+    }
+    let proxy = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .filter(|_| !direct_tls)
+        .map(|ConnectInfo(peer)| IpNet::from(peer.ip().to_canonical()));
+    Ok(SetupRequest { url, proxy })
+}
+
+async fn require_https(mut request: Request, next: Next) -> Response {
+    match setup_request(&request) {
+        Ok(setup) => request.extensions_mut().insert(setup),
+        Err(error) => return error.render(Locale::from_accept_language(request.headers())),
+    };
     next.run(request).await
 }
 
-async fn show(State(wizard): State<Wizard>, tls: Option<Extension<SetupTls>>, headers: HeaderMap) -> Response {
+async fn show(
+    State(wizard): State<Wizard>,
+    Extension(request): Extension<SetupRequest>,
+    headers: HeaderMap,
+) -> Response {
     let locale = Locale::from_accept_language(&headers);
-    let origin = match checked_origin(tls, &headers) {
-        Ok(origin) => origin,
-        Err(error) => return wizard.local_origin_error(locale, error),
-    };
+    let origin = url_origin(&request.url);
     match wizard.pending().await {
         Ok(true) => {}
         Ok(false) => return Redirect::to(wizard.destination()).into_response(),
@@ -258,7 +323,7 @@ async fn show(State(wizard): State<Wizard>, tls: Option<Extension<SetupTls>>, he
         Err(error) => return session_error(locale, &origin, error, None),
     };
     if browser.access == BrowserAccess::Other {
-        return show_recovery(locale, &origin, &browser);
+        return show_recovery(locale, &origin);
     }
     with_browser_cookie(
         show_step(&draft, locale, &origin, &browser, StatusCode::OK, None, None),
@@ -268,15 +333,12 @@ async fn show(State(wizard): State<Wizard>, tls: Option<Extension<SetupTls>>, he
 
 async fn submit(
     State(wizard): State<Wizard>,
-    tls: Option<Extension<SetupTls>>,
+    Extension(request): Extension<SetupRequest>,
     headers: HeaderMap,
     form: std::result::Result<Form<SetupForm>, axum::extract::rejection::FormRejection>,
 ) -> Response {
     let locale = Locale::from_accept_language(&headers);
-    let origin = match checked_origin(tls, &headers) {
-        Ok(origin) => origin,
-        Err(error) => return wizard.local_origin_error(locale, error),
-    };
+    let origin = url_origin(&request.url);
     match wizard.pending().await {
         Ok(true) => {}
         Ok(false) => return Redirect::to(wizard.destination()).into_response(),
@@ -291,7 +353,7 @@ async fn submit(
         Ok(browser) => browser,
         Err(SessionError::MissingCookie) => {
             return match wizard.0.session.visit(&headers, &origin, now) {
-                Ok(browser) if browser.access == BrowserAccess::Other => show_recovery(locale, &origin, &browser),
+                Ok(browser) if browser.access == BrowserAccess::Other => show_recovery(locale, &origin),
                 Ok(_) => session_error(locale, &origin, SessionError::Forbidden, None),
                 Err(error) => session_error(locale, &origin, error, None),
             };
@@ -299,17 +361,7 @@ async fn submit(
         Err(error) => return session_error(locale, &origin, error, None),
     };
     if browser.access == BrowserAccess::Other {
-        if form.intent != Intent::Restart {
-            return show_recovery(locale, &origin, &browser);
-        }
-        let cookie = match wizard.0.session.restart(&browser, now) {
-            Ok(cookie) => cookie,
-            Err(error) => return session_error(locale, &origin, error, None),
-        };
-        *draft = Draft::default();
-        let mut response = Redirect::to("/setup").into_response();
-        response.headers_mut().append(header::SET_COOKIE, cookie);
-        return response;
+        return show_recovery(locale, &origin);
     }
     if browser.access == BrowserAccess::Code {
         let chosen = match form.lang.as_str() {
@@ -328,14 +380,15 @@ async fn submit(
             return session_error(chosen, &origin, SessionError::Unavailable, None);
         };
         draft.locale = Some(chosen);
-        draft.settings.public_url = Some(Url::parse(&origin).expect("validated setup origin"));
-        draft.settings.trusted_proxies = Some(Vec::new());
+        draft.settings.public_url = Some(request.url);
+        if let Some(proxies) = wizard.0.control.source().environment_trusted_proxies() {
+            draft.startup_proxies = proxies.to_vec();
+        } else {
+            draft.detected_proxy = request.proxy;
+        }
         draft.move_forward(Step::Role);
         wizard.expire_draft(&mut draft, now, owner.expires_at);
         return Redirect::to("/setup").into_response();
-    }
-    if form.intent == Intent::Restart {
-        return session_error(locale, &origin, SessionError::Forbidden, None);
     }
     if form.step != draft.step {
         return Redirect::to("/setup").into_response();
@@ -343,7 +396,7 @@ async fn submit(
     if form.intent == Intent::Edit {
         let Some(target) = form
             .edit_step
-            .filter(|step| matches!(step, Step::Account | Step::Organisation | Step::Connection))
+            .filter(|step| matches!(step, Step::Account | Step::Organisation))
         else {
             return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
         };
@@ -399,11 +452,11 @@ async fn submit(
             .append(header::SET_COOKIE, SetupSession::clear_cookie());
         return response;
     }
-    if draft.step == Step::Review && form.intent == Intent::Continue {
-        return finish(&wizard, &mut draft, &browser, locale, &origin, now).await;
-    }
-    match advance(&wizard.0.control, &mut draft, &mut form).await {
+    match advance(&mut draft, &mut form).await {
         Ok(()) => {
+            if draft.step == Step::Review {
+                return finish(&wizard, &mut draft, &browser, locale, &origin, now, &form).await;
+            }
             let next_step = if std::mem::take(&mut draft.editing) {
                 Step::Review
             } else {
@@ -424,26 +477,13 @@ async fn submit(
     }
 }
 
-fn checked_origin(tls: Option<Extension<SetupTls>>, headers: &HeaderMap) -> std::result::Result<String, SessionError> {
-    let Some(Extension(SetupTls)) = tls else {
-        return Err(SessionError::Origin);
-    };
-    setup_origin(headers)
-}
-
-async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupForm) -> Result<()> {
+async fn advance(draft: &mut Draft, form: &mut SetupForm) -> Result<()> {
     let locale = draft.locale.unwrap_or(Locale::En);
     match (draft.step, form.intent) {
-        (Step::Connection, Intent::Continue) => {
-            let (url, proxies) = form.connection()?;
-            let candidate = PlatformSettings {
-                public_url: Some(url),
-                trusted_proxies: Some(proxies),
-                ..draft.settings.clone()
-            };
-            control.source().resolve(&candidate)?;
-            draft.settings = candidate;
+        (Step::Review, Intent::Continue) if draft.detected_proxy.is_some() => {
+            draft.settings.trusted_proxies = Some(form.proxies()?);
         }
+        (Step::Review, Intent::Continue) => {}
         (Step::Account, Intent::Continue) => {
             let zone = form.time_zone.parse().map_err(|_| invalid("time_zone"))?;
             let admin =
@@ -474,6 +514,7 @@ async fn finish(
     locale: Locale,
     origin: &str,
     now: i64,
+    form: &SetupForm,
 ) -> Response {
     let result = async {
         let admin = draft.admin.clone().ok_or_else(|| invalid("email"))?;
@@ -518,6 +559,7 @@ async fn finish(
                 has_password: false,
                 editing: false,
                 sign_in: Some(sign_in.as_str()),
+                detected_proxy: None,
             });
             response
                 .headers_mut()
@@ -533,7 +575,7 @@ async fn finish(
                 browser,
                 StatusCode::CONFLICT,
                 Some(Feedback::FinishFailed),
-                None,
+                Some(form),
             )
         }
     }
@@ -542,8 +584,9 @@ async fn finish(
 fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Option<&Browser>) -> Response {
     let (status, notice) = match error {
         SessionError::InvalidCode => (StatusCode::FORBIDDEN, Feedback::InvalidCode),
-        SessionError::Forbidden | SessionError::MissingCookie => (StatusCode::FORBIDDEN, Feedback::Forbidden),
-        SessionError::Origin => (StatusCode::FORBIDDEN, Feedback::OpenLocal),
+        SessionError::Forbidden | SessionError::MissingCookie | SessionError::Origin => {
+            (StatusCode::FORBIDDEN, Feedback::Forbidden)
+        }
         SessionError::Expired => (StatusCode::GONE, Feedback::Expired),
         SessionError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, Feedback::Unavailable),
         SessionError::RateLimited(wait) => (StatusCode::TOO_MANY_REQUESTS, Feedback::RateLimited(wait)),
@@ -557,17 +600,8 @@ fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Opt
     response
 }
 
-fn show_recovery(locale: Locale, origin: &str, browser: &Browser) -> Response {
-    with_browser_cookie(
-        render_feedback(
-            locale,
-            origin,
-            StatusCode::FORBIDDEN,
-            Feedback::OtherBrowser,
-            Some(browser),
-        ),
-        browser,
-    )
+fn show_recovery(locale: Locale, origin: &str) -> Response {
+    render_feedback(locale, origin, StatusCode::FORBIDDEN, Feedback::OtherBrowser, None)
 }
 
 fn with_browser_cookie(mut response: Response, browser: &Browser) -> Response {
@@ -597,6 +631,7 @@ fn render_feedback(
         has_password: false,
         editing: false,
         sign_in: None,
+        detected_proxy: None,
     })
 }
 
@@ -610,7 +645,7 @@ fn show_step(
     submitted: Option<&SetupForm>,
 ) -> Response {
     let locale = draft.locale.unwrap_or(locale);
-    let mut values = draft.values(origin);
+    let mut values = draft.values();
     if let Some(form) = submitted {
         values.extend(form.visible_values());
     }
@@ -619,6 +654,10 @@ fn show_step(
     } else {
         vec![]
     };
+    let detected_proxy = draft
+        .detected_proxy
+        .filter(|_| draft.step == Step::Review)
+        .map(|ip| ip.to_string());
     render(View {
         locale,
         step: draft.step,
@@ -632,6 +671,9 @@ fn show_step(
         has_password: draft.admin.is_some(),
         editing: draft.editing,
         sign_in: None,
+        detected_proxy: detected_proxy
+            .as_deref()
+            .map(|proxy| submitted.map_or(proxy, |form| form.trusted_proxies.as_str())),
     })
 }
 
@@ -643,19 +685,9 @@ impl Draft {
         }
     }
 
-    fn values(&self, origin: &str) -> BTreeMap<&'static str, String> {
+    fn values(&self) -> BTreeMap<&'static str, String> {
         let mut values = BTreeMap::new();
         match self.step {
-            Step::Connection => values.extend([
-                (
-                    "public_url",
-                    self.settings
-                        .public_url
-                        .as_ref()
-                        .map_or_else(|| origin.to_owned(), url_origin),
-                ),
-                ("trusted_proxies", self.proxies("\n")),
-            ]),
             Step::Account => values.extend([
                 ("email", self.email.clone()),
                 ("time_zone", self.time_zone.unwrap_or(Zone::UTC).to_string()),
@@ -668,21 +700,33 @@ impl Draft {
         values
     }
 
-    fn proxies(&self, separator: &str) -> String {
-        self.settings
-            .trusted_proxies
+    fn proxies(&self) -> String {
+        self.startup_proxies
             .iter()
-            .flatten()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
-            .join(separator)
+            .join(", ")
     }
 
     fn summary(&self, locale: Locale) -> Vec<ReviewGroup> {
         let text = |key| locale.text(key);
         let row = |key, value| ReviewRow::new(text(key), value);
         let group = |key, step, rows| ReviewGroup::new(locale, text(key), step, rows);
-        let proxies = self.proxies(", ");
+        let mut access = vec![row(
+            "setup.summary.public_url",
+            self.settings.public_url.as_ref().map_or_else(String::new, url_origin),
+        )];
+        if self.detected_proxy.is_none() {
+            let proxies = self.proxies();
+            access.push(row(
+                "setup.summary.trusted_proxies",
+                if proxies.is_empty() {
+                    text("setup.summary.no_proxies").into()
+                } else {
+                    proxies
+                },
+            ));
+        }
         vec![
             group(
                 "setup.group.account",
@@ -700,24 +744,7 @@ impl Draft {
                 Step::Organisation,
                 vec![row("setup.summary.organisation", self.organisation.clone())],
             ),
-            group(
-                "setup.group.access",
-                Step::Connection,
-                vec![
-                    row(
-                        "setup.summary.public_url",
-                        self.settings.public_url.as_ref().map_or_else(String::new, url_origin),
-                    ),
-                    row(
-                        "setup.summary.trusted_proxies",
-                        if proxies.is_empty() {
-                            text("setup.summary.no_proxies").into()
-                        } else {
-                            proxies
-                        },
-                    ),
-                ],
-            ),
+            ReviewGroup::read_only(text("setup.group.access"), access),
         ]
     }
 }

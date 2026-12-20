@@ -1,9 +1,12 @@
 """Exercise the onboarding and sign-in forms against the candidate image."""
 
+from contextlib import closing
 from hashlib import sha256
 from html.parser import HTMLParser
+from http.client import HTTPConnection
 from http.cookiejar import CookieJar
 from io import BytesIO
+from ipaddress import ip_network
 import json
 import re
 import ssl
@@ -24,7 +27,7 @@ from urllib.request import (
 
 
 DATA_DIR = "/var/lib/status-page"
-EMAIL = "admin@example.com"
+EMAIL = "admin@example.test"
 PASSWORD = "example-1234"
 ORGANISATION = "Example operations"
 CONNECTION_FORM = "/platform/settings/connection"
@@ -50,6 +53,12 @@ def wait_healthy(container):
             break
         time.sleep(0.25)
     raise AssertionError("The onboarding container did not become healthy")
+
+
+def published_address(container, port):
+    address = docker("port", container, f"{port}/tcp").stdout.decode().strip()
+    assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), f"Expected a loopback-only port for {port}"
+    return address
 
 
 def read_volume_file(container, filename):
@@ -79,6 +88,7 @@ class Forms(HTMLParser):
         self.links = []
         self.forms = {}
         self.id_text = {}
+        self.disabled = set()
         self.current = None
         self.textarea = None
         self.text_element = None
@@ -87,6 +97,8 @@ class Forms(HTMLParser):
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if "id" in attrs and "disabled" in attrs:
+            self.disabled.add(attrs["id"])
         if tag == "html":
             self.lang = attrs.get("lang")
         if tag == "a" and "href" in attrs:
@@ -123,13 +135,29 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class ForwardedHTTPSHandler(HTTPSHandler):
+    """Deliver the browser request to the backend as a TLS-terminating proxy would."""
+
+    def __init__(self, backend):
+        super().__init__()
+        self.backend = backend
+
+    def https_open(self, request):
+        request.add_unredirected_header("Host", request.host)
+        request.add_unredirected_header("X-Forwarded-Proto", "https")
+        return self.do_open(self.connection, request)
+
+    def connection(self, _host, timeout):
+        return HTTPConnection(self.backend, timeout=timeout)
+
+
 class Browser:
-    def __init__(self, origin, context, language):
+    def __init__(self, origin, transport, language):
         self.origin = origin
         self.language = language
         self.cookies = CookieJar()
         self.opener = build_opener(
-            ProxyHandler({}), HTTPSHandler(context=context), HTTPCookieProcessor(self.cookies), NoRedirect()
+            ProxyHandler({}), transport, HTTPCookieProcessor(self.cookies), NoRedirect()
         )
 
     def request(self, path, status=200, data=None):
@@ -161,15 +189,9 @@ class Browser:
             assert headers["Location"] == "/setup"
         return Forms(body)
 
-    def recovery(self):
-        body = self.request("/setup", status=403)[1]
-        assert b'Recommencer ici' in body
-        return Forms(body).forms["/setup"]
-
-    def restart(self):
-        fields = self.recovery()
-        headers, _ = self.request("/setup", status=303, data={**fields, "intent": "restart"})
-        assert headers["Location"] == "/setup"
+    def server_details(self, email=EMAIL, organisation=ORGANISATION):
+        self.step("account", email=email, password=PASSWORD, time_zone="Europe/Paris")
+        self.step("organisation", organisation=organisation)
 
     def sign_in(self, destination):
         form = Forms(self.request(destination)[1]).forms["/app/sign-in"]
@@ -202,10 +224,17 @@ class Browser:
 
 def main(container):
     wait_healthy(container)
-    address = docker("port", container, "8788/tcp").stdout.decode().strip()
-    assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "Expected a loopback-only published TLS port"
-    origin = f"https://{address}"
+    address = published_address(container, 8788)
     localhost = f"https://localhost:{address.split(':')[1]}"
+    backend = published_address(container, 8787)
+    proxy_host = "status.example.test"
+    origin = f"https://{proxy_host}:9443"
+    with closing(HTTPConnection(backend, timeout=10)) as connection:
+        connection.request("GET", "/setup", headers={"Host": proxy_host})
+        response = connection.getresponse()
+        assert response.status == 403
+        assert f"https://{proxy_host}:8788/setup" in Forms(response.read()).links
+
     events = startup_fields(container)
     assert len(events.get("setup_code", [])) == 1, "Expected one first-start code in the container logs"
     code = events["setup_code"][0]["code"]
@@ -219,18 +248,23 @@ def main(container):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tls.load_verify_locations(cadata=certificate)
 
-    first = Browser(localhost, tls, "fr-FR,fr;q=0.9")
+    first = Browser(localhost, HTTPSHandler(context=tls), "fr-FR,fr;q=0.9")
     assert first.request("/", status=303)[0]["Location"] == "/setup"
     first.step("code", lang="fr", code=code)
     first.step("role", role="server")
-    first.step("account", email="discarded@example.com", password=PASSWORD, time_zone="Europe/Paris")
-    first.step("organisation", organisation="Discarded organisation")
+    first.server_details(email="discarded@example.test", organisation="Discarded organisation")
 
-    browser = Browser(origin, tls, "fr-FR,fr;q=0.9")
-    browser.restart()
-    first.recovery()
+    browser = Browser(origin, ForwardedHTTPSHandler(backend), "fr-FR,fr;q=0.9")
+    assert "/setup" not in Forms(browser.request("/setup", status=403)[1]).forms
+    assert Forms(first.request("/setup")[1]).forms["/setup"]["step"] == "review"
+    docker("restart", "--time", "10", container)
+    wait_healthy(container)
+    browser = Browser(origin, ForwardedHTTPSHandler(published_address(container, 8787)), "fr-FR,fr;q=0.9")
+    assert browser.request("/operations/overview", status=303)[0]["Location"] == "/setup"
+    assert json.loads(browser.request("/api/v1/account", status=503)[1])["code"] == "setup_required"
+    assert json.loads(browser.request("/healthz")[1])["database"] == "ok"
     codes = startup_fields(container).get("setup_code", [])
-    assert len(codes) == 2, "Starting over must write one new setup code to the logs"
+    assert len(codes) == 2, "Restarting the container must write one new setup code to the logs"
     fresh_code = codes[-1]["code"]
     assert fresh_code != code and read_volume_file(container, "setup.code")[1].decode().strip() == fresh_code
     browser.step("code", status=403, lang="fr", code=code)
@@ -238,23 +272,26 @@ def main(container):
     browser.step("role", role="server")
     account = Forms(browser.request("/setup")[1]).forms["/setup"]
     assert account["email"] == "", "The old draft must be cleared"
-    first.recovery()
-
-    browser.step("account", email=EMAIL, password=PASSWORD, time_zone="Europe/Paris")
-    browser.step("organisation", organisation=ORGANISATION)
-    browser.step("review", intent="edit", edit_step="connection")
-    connection = Forms(browser.request("/setup")[1]).forms["/setup"]
-    assert connection["public_url"] == origin, "The public URL must start at the browser origin"
-    assert not connection["trusted_proxies"].strip(), "The proxy list must start empty"
-    browser.step("connection", public_url=localhost, trusted_proxies="")
-    done = browser.step("review", status=200)
-    sign_in = f"{localhost}/app/sign-in?lang=fr"
+    browser.server_details()
+    review = Forms(browser.request("/setup")[1]).forms["/setup"]
+    detected = review["trusted_proxies"]
+    proxy_network = ip_network(detected)
+    assert proxy_network.prefixlen == proxy_network.max_prefixlen
+    done = browser.step("review", status=200, trusted_proxies=detected)
+    sign_in = f"{origin}/app/sign-in?lang=fr"
     assert sign_in in done.links
-    browser = Browser(localhost, tls, "fr-FR,fr;q=0.9")
+    assert browser.request("/", status=303)[0]["Location"] == "/app"
     browser.sign_in(sign_in)
     browser.getting_started()
     settings = browser.connection_settings()
-    browser.request(CONNECTION_FORM, data={**settings, "trusted_proxies": PROXY_RANGE})
+    assert settings["trusted_proxies"].strip() == detected
+    new_origin = "https://admin.example.test"
+    _, updated = browser.request(
+        CONNECTION_FORM, data={**settings, "trusted_proxies": PROXY_RANGE, "public_url": new_origin}
+    )
+    assert f"{new_origin}/platform/settings" in Forms(updated).links
+    browser = Browser(new_origin, ForwardedHTTPSHandler(published_address(container, 8787)), "fr-FR,fr;q=0.9")
+    browser.sign_in("/app/sign-in")
     saved = browser.connection_settings()
     assert saved["trusted_proxies"].strip() == PROXY_RANGE
     assert int(saved["revision"]) > int(settings["revision"])
@@ -264,13 +301,40 @@ def main(container):
     docker("restart", "--time", "10", container)
     wait_healthy(container)
     assert len(startup_fields(container)["setup_code"]) == 2, "The completed instance issued another setup code"
-    browser = Browser(localhost, tls, "en")
+    browser = Browser(new_origin, ForwardedHTTPSHandler(published_address(container, 8787)), "en")
     browser.request("/setup", status=404)
     browser.sign_in("/app/sign-in")
     assert browser.connection_settings()["trusted_proxies"].strip() == PROXY_RANGE
     browser.getting_started()
-    print("The image completed four-step setup over HTTPS after rotating the code. Sign-in, settings and Getting started survived a restart.")
+    print("The image completed four-step setup through the HTTP backend after starting on native TLS. Sign-in, settings and Getting started survived a restart.")
+
+
+def check_environment(container, configured_proxies):
+    wait_healthy(container)
+    backend = published_address(container, 8787)
+    browser = Browser("https://status.example.test", ForwardedHTTPSHandler(backend), "fr-FR,fr;q=0.9")
+    code = startup_fields(container)["setup_code"][0]["code"]
+    browser.step("code", lang="fr", code=code)
+    browser.step("role", role="server")
+    browser.server_details()
+
+    _, review = browser.request("/setup")
+    networks = ", ".join(str(ip_network(value)) for value in configured_proxies.split(","))
+    assert networks.encode() in review
+    assert "trusted_proxies" not in Forms(review).forms["/setup"]
+    browser.step("review", status=200)
+    browser.sign_in("/app/sign-in")
+
+    settings = Forms(browser.request("/platform/settings")[1])
+    assert "STATUS_PAGE_TRUSTED_PROXIES" in settings.id_text["platform-trusted-proxies-source"]
+    assert "platform-trusted-proxies" in settings.disabled
+    assert settings.forms[CONNECTION_FORM]["trusted_proxies"].strip() == networks
+    print("The image applied STATUS_PAGE_TRUSTED_PROXIES during setup and reported its source in Platform settings.")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    container, configured_proxies = sys.argv[1:]
+    if configured_proxies:
+        check_environment(container, configured_proxies)
+    else:
+        main(container)

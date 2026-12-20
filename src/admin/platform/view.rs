@@ -284,6 +284,14 @@ impl Screen<'_> {
         })
     }
 
+    fn input_source(&self, input: &Input, source: &SettingSource) -> &str {
+        if input.field == "trusted_proxies" && *source == SettingSource::Environment {
+            self.text("platform.settings.source_env_trusted_proxies")
+        } else {
+            self.source(source)
+        }
+    }
+
     fn writable(&self, source: &SettingSource) -> bool {
         writable(*source)
     }

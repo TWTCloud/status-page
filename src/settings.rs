@@ -112,6 +112,9 @@ fn configured_auth_environment(names: impl IntoIterator<Item = String>) -> bool 
 }
 
 const DEFAULT_FILE: &str = "/etc/status-page/settings.json";
+const TRUSTED_PROXIES_ENV: &str = "STATUS_PAGE_TRUSTED_PROXIES";
+const INVALID_TRUSTED_PROXIES_ENV: Error =
+    Error::Code("invalid STATUS_PAGE_TRUSTED_PROXIES (expected comma-separated CIDR ranges)");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingSource {
@@ -143,19 +146,26 @@ pub struct EffectiveSettings {
     pub sources: SettingSources,
 }
 
-/// Static configuration and the exact keys supplied in the file, including explicit nulls.
+/// Startup configuration and the exact keys supplied in the file, including explicit nulls.
 #[derive(Clone, Default)]
 pub struct SettingsSource {
     settings: Settings,
     file_keys: Option<BTreeSet<String>>,
+    trusted_proxies_from_environment: bool,
 }
 
 impl SettingsSource {
     pub fn load(explicit_path: Option<&Path>) -> Result<Self> {
-        Self::load_path(
+        let mut source = Self::load_path(
             explicit_path.unwrap_or(Path::new(DEFAULT_FILE)),
             explicit_path.is_some(),
-        )
+        )?;
+        match std::env::var(TRUSTED_PROXIES_ENV) {
+            Ok(value) => source.set_environment_trusted_proxies(&value)?,
+            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => return Err(INVALID_TRUSTED_PROXIES_ENV),
+        }
+        Ok(source)
     }
 
     fn load_path(path: &Path, explicit: bool) -> Result<Self> {
@@ -167,6 +177,7 @@ impl SettingsSource {
                 Ok(Self {
                     settings,
                     file_keys: Some(keys.into_keys().collect()),
+                    trusted_proxies_from_environment: false,
                 })
             }
             Err(error)
@@ -182,6 +193,26 @@ impl SettingsSource {
 
     pub fn base(&self) -> &Settings {
         &self.settings
+    }
+
+    /// The launch override, including an explicitly empty list.
+    pub fn environment_trusted_proxies(&self) -> Option<&[IpNet]> {
+        self.trusted_proxies_from_environment
+            .then_some(self.settings.trusted_proxies.as_slice())
+    }
+
+    fn set_environment_trusted_proxies(&mut self, value: &str) -> Result<()> {
+        self.settings.trusted_proxies = if value.trim().is_empty() {
+            Vec::new()
+        } else {
+            value
+                .split(',')
+                .map(|range| range.trim().parse())
+                .collect::<std::result::Result<_, _>>()
+                .map_err(|_| INVALID_TRUSTED_PROXIES_ENV)?
+        };
+        self.trusted_proxies_from_environment = true;
+        Ok(())
     }
 
     pub fn file_present(&self) -> bool {
@@ -218,7 +249,11 @@ impl SettingsSource {
         };
         let sources = SettingSources {
             public_url: self.source("public_url", database.public_url.is_some()),
-            trusted_proxies: self.source("trusted_proxies", database.trusted_proxies.is_some()),
+            trusted_proxies: if self.trusted_proxies_from_environment {
+                SettingSource::Environment
+            } else {
+                self.source("trusted_proxies", database.trusted_proxies.is_some())
+            },
             smtp: self.source("smtp", database.smtp.is_some()),
             oidc: oidc_source,
             telegram_api: self.source("telegram_api", database.telegram_api.is_some()),
@@ -480,7 +515,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("settings.json");
         std::fs::write(&path, br#"{"trusted_proxies": [], "smtp": null, "auth": null}"#).unwrap();
-        let source = SettingsSource::load(Some(&path)).unwrap();
+        let source = SettingsSource::load_path(&path, true).unwrap();
         assert!(source.file_present());
         let database = PlatformSettings {
             public_url: Some("https://status.example.com".parse().unwrap()),
@@ -522,7 +557,7 @@ mod tests {
         );
 
         std::fs::write(&path, br#"{"public_url": "https://fixed.example.com"}"#).unwrap();
-        let source = SettingsSource::load(Some(&path)).unwrap();
+        let source = SettingsSource::load_path(&path, true).unwrap();
         let (var, names) = variables(&[]);
         let active = source.resolve_with(&database, var, names).unwrap();
         assert_eq!(active.settings.public_url.as_str(), "https://fixed.example.com/");
@@ -539,5 +574,36 @@ mod tests {
         assert_eq!(active.sources.oidc, SettingSource::Environment);
         assert!(active.auth.oidc.providers.is_empty());
         assert!(!active.auth.local.enabled);
+    }
+
+    #[test]
+    fn startup_trusted_proxies_override_file_and_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        std::fs::write(&path, br#"{"trusted_proxies": ["192.0.2.0/24"]}"#).unwrap();
+        let mut source = SettingsSource::load_path(&path, true).unwrap();
+        let database = PlatformSettings {
+            trusted_proxies: Some(vec!["192.0.2.25/32".parse().unwrap()]),
+            ..PlatformSettings::default()
+        };
+        let networks: [IpNet; 2] = ["192.0.2.10/32".parse().unwrap(), "2001:db8::/32".parse().unwrap()];
+        assert!(source.environment_trusted_proxies().is_none());
+        source
+            .set_environment_trusted_proxies(" 192.0.2.10/32 , 2001:db8::/32 ")
+            .unwrap();
+        assert_eq!(source.environment_trusted_proxies(), Some(networks.as_slice()));
+        assert_eq!(source.base().trusted_proxies, networks);
+        let (var, names) = variables(&[]);
+        let active = source.resolve_with(&database, var, names).unwrap();
+        assert_eq!(active.settings.trusted_proxies, networks);
+        assert_eq!(active.sources.trusted_proxies, SettingSource::Environment);
+
+        assert!(source.set_environment_trusted_proxies("192.0.2.10").is_err());
+        source.set_environment_trusted_proxies("").unwrap();
+        assert_eq!(source.environment_trusted_proxies(), Some([].as_slice()));
+        let (var, names) = variables(&[]);
+        let active = source.resolve_with(&database, var, names).unwrap();
+        assert!(active.settings.trusted_proxies.is_empty());
+        assert_eq!(active.sources.trusted_proxies, SettingSource::Environment);
     }
 }

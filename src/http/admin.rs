@@ -849,10 +849,18 @@ pub(super) fn router_with_operations(state: AdminState, additional: Vec<OpenApiO
             get(move || async move { Json((*document).clone()) }),
         )
         .route("/assets/admin/{*asset}", get(asset_handler))
-        .route("/app", get(|| async { Redirect::to("/app/organisations") }))
+        .route("/app", get(app_home))
         .route("/app/{*path}", any(|| async { ApiProblem::not_found() }))
         .route_layer(middleware::from_fn(admin_headers))
         .with_state(state)
+}
+
+async fn app_home(session: Result<SessionRequest, ApiProblem>) -> Result<Redirect, ApiProblem> {
+    match session {
+        Ok(_) => Ok(Redirect::to("/app/organisations")),
+        Err(error) if error.status() == StatusCode::UNAUTHORIZED => Ok(Redirect::to("/app/sign-in")),
+        Err(error) => Err(error),
+    }
 }
 
 fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {

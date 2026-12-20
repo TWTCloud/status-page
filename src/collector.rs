@@ -4,7 +4,7 @@ use axum::{Extension, Router};
 use status_page::crypto::Secret;
 use status_page::error::{Error, Result};
 use status_page::http::admin::Locale;
-use status_page::http::setup::session::SetupTls;
+use status_page::http::setup::session::{SetupTls, HTTPS_PORT};
 use status_page::http::setup::{collector_status_routes, CollectorSetupError, Contact};
 use status_page::settings::Settings;
 use std::future::Future;
@@ -13,7 +13,6 @@ use std::path::Path;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-pub const HTTPS_PORT: u16 = 8788;
 pub const PAIRING_CODE_ENV: &str = "STATUS_PAGE_AGENT_PAIRING_CODE";
 
 pub async fn pair_command(directory: &Path, server: &str, shutdown: impl Future<Output = ()>) -> Result<()> {

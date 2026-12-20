@@ -10,13 +10,15 @@ Sur l’hôte Docker, lancez l’image `main` avec un volume nommé neuf.
 docker run -d --pull always --name status-page --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
-  --publish 127.0.0.1:8787:8788 \
+  --publish 8787:8788 \
   --mount type=volume,source=status-page-data,target=/var/lib/status-page \
   ghcr.io/twtcloud/status-page:main
 ```
 
-Depuis un checkout du dépôt, l’[exemple Compose](../../examples/compose.yaml)
-utilise la même image et la même adresse.
+Cette commande publie HTTPS sur toutes les interfaces. Pour limiter l’accès
+à l’hôte Docker, utilisez `--publish 127.0.0.1:8787:8788`.
+L’[exemple Compose](../../examples/compose.yaml) utilise cette publication
+sur la boucle locale.
 
 ```bash
 docker compose -f examples/compose.yaml up -d --wait --pull always
@@ -25,31 +27,93 @@ docker compose -f examples/compose.yaml logs status-page
 
 ## Ouvrir l’assistant
 
+Sur une instance neuve, la page d’accueil et les autres pages ouvertes en
+HTTPS redirigent vers `/setup`. Une fois le serveur configuré, la page
+d’accueil redirige vers `/app`.
+
 1. Avec `docker run`, lisez `docker logs status-page`. Dans les journaux,
    repérez l’événement `setup_code` et gardez la valeur `code` privée.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
-2. Sur l’hôte Docker, ouvrez [https://127.0.0.1:8787](https://127.0.0.1:8787/setup)
-   ou [https://localhost:8787](https://localhost:8787/setup).
-   Le navigateur signale le certificat auto-signé. Dans les détails du
-   certificat, comparez son empreinte SHA-256 avec celle des journaux.
-   Acceptez l’exception locale si elles correspondent.
+2. Ouvrez `https://192.0.2.10:8787/setup` en utilisant l’adresse IP ou le nom
+   DNS de l’hôte Docker et le port HTTPS publié. Sur l’hôte Docker, vous pouvez
+   aussi ouvrir [https://127.0.0.1:8787/setup](https://127.0.0.1:8787/setup).
+   En HTTPS direct, vérifiez le certificat auto-signé comme indiqué ci-dessous.
+   Derrière un proxy ou un tunnel, ouvrez son adresse HTTPS publique.
 3. Saisissez le code, choisissez la langue, puis sélectionnez **Serveur**.
    Indiquez l’adresse e-mail du premier administrateur, un mot de passe d’au
    moins 12 caractères et un fuseau horaire. Nommez ensuite l’organisation.
-4. Vérifiez le récapitulatif et terminez. L’adresse d’accès reprend l’origine
-   ouverte dans le navigateur, avec une liste de proxys de confiance vide.
-   Utilisez **Modifier** à côté d’**Adresse d’accès** si vous connaissez déjà
-   l’adresse publique ou les plages des proxys de confiance. Connectez-vous
+4. Vérifiez le récapitulatif et terminez. L’assistant reprend l’origine
+   ouverte dans le navigateur comme adresse d’administration par défaut.
+   Si un proxy est détecté, le champ **Proxys de confiance** contient son
+   adresse au format CIDR. Gardez cette valeur pour lui faire confiance,
+   modifiez-la ou effacez-la pour laisser le champ vide. Connectez-vous
    ensuite avec le compte créé.
 
 Revenez dans le même navigateur et à la même adresse pour poursuivre la
-configuration. Si vous avez perdu cette session, choisissez **Recommencer ici**.
-Le brouillon est effacé et un nouvel événement `setup_code` apparaît dans les
-journaux. Saisissez le dernier code. Chaque code sert une seule fois et expire
-au bout de 30 minutes. Si un code inutilisé expire, relancez le conteneur avec
-`docker restart status-page` et lisez le dernier code. Avec Compose, utilisez
-`docker compose -f examples/compose.yaml restart status-page`.
+configuration. Chaque code sert une seule fois et expire au bout de 30 minutes.
+Si vous perdez la session ou que le code expire, relancez le conteneur avec
+`docker restart status-page` et lisez le dernier événement `setup_code`.
+Avec Compose, utilisez `docker compose -f examples/compose.yaml restart status-page`.
+
+### Vérifier le certificat depuis une autre machine
+
+Récupérez le champ `sha256` de l’événement `setup_certificate` dans les
+journaux de l’hôte Docker via une connexion de confiance, par exemple SSH.
+Depuis la machine où vous ouvrez l’assistant, lisez l’empreinte du certificat
+présenté par le serveur.
+[Empreintes de certificat OpenSSL](https://docs.openssl.org/3.5/man1/openssl-x509/#fingerprint)
+
+```bash
+host=192.0.2.10
+port=8787
+openssl s_client -connect "$host:$port" </dev/null 2>/dev/null \
+  | openssl x509 -noout -sha256 -fingerprint
+```
+
+Adaptez l’adresse et le port publié. Dans la page d’avertissement du
+navigateur, ouvrez les détails du certificat. Vérifiez que son empreinte
+SHA-256 correspond aux journaux et à la commande avant d’accepter
+l’exception ou de saisir le code. Le certificat est auto-signé et le
+navigateur peut aussi signaler que son nom diffère de l’adresse ouverte.
+
+### Démarrer derrière un proxy inverse ou Cloudflare Tunnel
+
+Si le proxy ou `cloudflared` tourne sur l’hôte Docker, remplacez la publication
+de la commande Docker par `--publish 127.0.0.1:8786:8787`. Le navigateur
+accède au proxy en HTTPS et le proxy rejoint le port HTTP privé. Conservez
+le `Host` public, y compris son port éventuel, et réécrivez
+`X-Forwarded-Proto` avec le protocole de la connexion entrante. L’assistant
+accepte la valeur `https` sur ce point d’entrée HTTP. Une requête en HTTP
+simple reçoit un message qui indique une adresse HTTPS. Si le port HTTPS
+direct est remappé, utilisez le port publié pour cet accès.
+
+Dans un hôte virtuel HTTPS Nginx déjà configuré pour `status.example.test`,
+utilisez ce bloc. [Directives de proxy Nginx](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8786;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Pour Cloudflare Tunnel, ajoutez une route **Published application** avec le
+nom d’hôte `status.example.test` et l’URL de service `http://127.0.0.1:8786`.
+Laissez **HTTP Host Header** vide pour conserver le nom public. Cloudflare
+renseigne `X-Forwarded-Proto` d’après la connexion du navigateur. Dans les deux
+exemples, ouvrez `https://status.example.test/setup`.
+[Routes d’application](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Paramètres d’origine](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader) · [En-têtes HTTP Cloudflare](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
+
+Pour définir les proxys de confiance dès le lancement, ajoutez
+`--env STATUS_PAGE_TRUSTED_PROXIES=192.0.2.20/32,192.0.2.21/32` à `docker run`,
+avec les adresses sources des proxys qui se connectent au conteneur. Un proxy
+sur l’hôte Docker arrive généralement depuis la passerelle du réseau Docker.
+La variable s’applique pendant l’assistant et prévaut sur les réglages
+enregistrés et ceux du fichier. **Plateforme → Réglages** affiche son nom
+comme source et la valeur en lecture seule tant que la variable est définie.
 
 ## Installer un collecteur sur une autre machine
 
@@ -62,7 +126,7 @@ action.
 
 Copiez la commande Docker affichée et exécutez-la sur la machine du collecteur.
 Si vous avez déjà lancé un conteneur avec un volume vide, ouvrez son assistant
-local, saisissez son code de configuration et sélectionnez **Collecteur pour
+en HTTPS, saisissez son code de configuration et sélectionnez **Collecteur pour
 un serveur existant**. Saisissez l’adresse HTTPS publique du serveur et le
 code d’appairage qu’il affiche.
 

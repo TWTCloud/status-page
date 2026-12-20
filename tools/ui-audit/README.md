@@ -32,11 +32,12 @@ push monitor and an incident draft, creates a status page draft and navigates
 to the public history. It checks focus visibility and horizontal overflow at
 both widths.
 
-The setup captures render the real wizard forms with fictitious data and a
-fixed loopback origin. The setup keyboard check opens a fresh HTTPS instance
-at each width and follows the forms through sign-in in French. Chromium
-trusts the public key of that temporary fixture certificate for the run. The
-setup test keeps background workers stopped and uses no external services.
+The setup captures render the wizard forms with fictitious data, including
+Review over direct HTTPS and through a proxy. The setup keyboard check opens
+a fresh HTTPS fixture at each width, simulates a TLS-terminating proxy, and
+follows the forms through sign-in in French. Chromium trusts the public key
+of the temporary fixture certificate for the run. The setup test keeps
+background workers stopped and uses no external services.
 
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).
