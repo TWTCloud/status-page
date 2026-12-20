@@ -44,15 +44,14 @@ async fn request(app: &Router, path: &str, data: Option<Value>, expected: Status
         .header(header::HOST, "status.example.com")
         .header(header::COOKIE, format!("{SESSION_COOKIE}={COOKIE}"));
     let body = if let Some(data) = data {
-        request = request
-            .method(Method::POST)
-            .header(header::ORIGIN, ORIGIN)
-            .header(CSRF_HEADER, csrf_token(COOKIE).expose());
+        request = request.method(Method::POST).header(header::ORIGIN, ORIGIN);
+        let token = csrf_token(COOKIE);
         if path == DISMISS {
             request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-            Body::empty()
+            Body::from(format!("csrf_token={}", token.expose()))
         } else {
             request = request
+                .header(CSRF_HEADER, token.expose())
                 .header(ORGANISATION_HEADER, "default")
                 .header(header::CONTENT_TYPE, "application/json");
             if data.is_null() {
