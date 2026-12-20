@@ -1,7 +1,7 @@
 //! Phase 5 form fields use the same typed wire settings as API writes.
 
 use super::super::model::{MonitorType, SecretWrite};
-use super::form::{value, Form};
+use super::form::{displayed_url, value, websocket_url, Form};
 use crate::error::{invalid, Result};
 use crate::monitor::wire::WireKind;
 use crate::monitor::Kind;
@@ -114,9 +114,7 @@ impl Field {
         let input = value(form, self.name);
         if self.control == "flag" && !form.contains_key(self.name) { return Some(String::new()); }
         if self.name == "websocket_url" {
-            return Some(url::Url::parse(input).ok().filter(|url| {
-                url.username().is_empty() && url.password().is_none()
-            }).map_or_else(String::new, |mut url| { url.set_query(None); url.to_string() }));
+            return Some(displayed_url(input, websocket_url));
         }
         if self.name == "sip_uri" && (input.contains(['?', '#']) || input.split_once('@').is_some_and(|(user, _)| user.matches(':').count() > 1)) {
             return Some(String::new());
@@ -145,6 +143,8 @@ pub(super) fn input(kind: MonitorType, form: &Form, previous: Option<&Kind>) -> 
             json!(form.contains_key(field.name))
         } else if field.name == "payload" && !value(form, "topic").is_empty() {
             json!(text)
+        } else if field.name == "websocket_url" {
+            json!(websocket_url(text).ok_or_else(|| invalid(field.name))?)
         } else if text.is_empty() {
             continue;
         } else {

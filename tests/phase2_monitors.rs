@@ -72,6 +72,27 @@ async fn record_beat(store: &Store, monitor: &Monitor, time: i64, tls: Option<Tl
         .unwrap();
 }
 
+async fn record_maintenance(store: &Store, monitor: &Monitor, time: i64) {
+    StoreSink::new(store.clone())
+        .record(
+            Beat {
+                uuid: Uuid::new_v4(),
+                org_id: monitor.org_id,
+                monitor_id: monitor.id,
+                time,
+                status: Status::Maintenance,
+                msg: "Maintenance".into(),
+                ping_ms: None,
+                important: false,
+                duration_s: 0,
+                retries: 0,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+}
+
 async fn read_certificate(store: &Store, scope: OrgScope, id: i64) -> Option<(TlsInfo, i64)> {
     store
         .latest_certificate(&scope, id)
@@ -697,6 +718,15 @@ async fn test_now_enforces_monitor_and_organisation_limits() {
 async fn detail_uses_phase_one_uptime() {
     let fixture = Fixture::new().await;
     let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let id = monitor.id;
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute("UPDATE monitor SET created_at = ?1 WHERE id = ?2", [NOW - 600, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     for (index, (status, latency)) in [
         (Status::Up, Some(40)),
         (Status::Pending, None),
@@ -751,6 +781,123 @@ async fn detail_uses_phase_one_uptime() {
     assert!(page.contains("33,33"));
     assert!(page.contains("CN=example.com"));
     assert!(!page.contains("fixture-beat-message"));
+}
+
+#[tokio::test]
+async fn detail_displays_only_periods_the_monitor_has_existed_for() {
+    let fixture = Fixture::new().await;
+    for (name, age) in [("Young probe", 600), ("Older probe", 8 * 86_400)] {
+        fixture.now.store(NOW - age, Ordering::Relaxed);
+        let response = fixture
+            .json(
+                Method::POST,
+                API,
+                json!({
+                    "name": name, "kind": {"type": "http", "spec": {"url": "https://example.com"}},
+                }),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let id = response_json(response).await["id"].as_i64().unwrap();
+        let monitor = repo::get(&DEFAULT, &fixture.store, &key(), id).await.unwrap();
+        record_beat(&fixture.store, &monitor, NOW - 120, None).await;
+        fixture.now.store(NOW, Ordering::Relaxed);
+
+        let page = body_text(fixture.page(&format!("{WEB}/{id}?period=1y")).await).await;
+        let (_, tables) = page.split_once("Résumé des mesures par période").unwrap();
+        let (summary, _) = tables.split_once("</table>").unwrap();
+        assert!(!page.contains(">30 j<") && !page.contains(">1 an<"));
+        if age == 600 {
+            assert_eq!(summary.matches("scope=\"row\"").count(), 1);
+            assert!(summary.contains(">Depuis la création</th><td>1</td>"));
+            assert!(!page.contains(">24 h<") && !page.contains(">7 j<"));
+        } else {
+            assert_eq!(summary.matches("scope=\"row\"").count(), 2);
+            assert!(summary.contains(">24 h</th>") && summary.contains(">7 j</th>"));
+            assert!(!summary.contains("Depuis la création"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn detail_counts_retained_checks_when_the_creation_date_is_unknown() {
+    let fixture = Fixture::new().await;
+    let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let id = monitor.id;
+    record_beat(&fixture.store, &monitor, NOW - 120, None).await;
+    record_maintenance(&fixture.store, &monitor, NOW - 8 * 86_400).await;
+    record_maintenance(&fixture.store, &monitor, NOW - 60).await;
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute("UPDATE monitor SET created_at = NULL WHERE id = ?1", [id])?;
+            tx.execute(
+                "DELETE FROM heartbeat WHERE monitor_id = ?1 AND status <> ?2",
+                rusqlite::params![id, Status::Maintenance as u8],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let page = body_text(fixture.page(&format!("{WEB}/{id}")).await).await;
+    assert!(page.contains(">Mesures disponibles</th><td>1</td>"));
+    assert!(!page.contains("Depuis la création"));
+}
+
+#[tokio::test]
+async fn detail_paginates_only_intervals_with_measurements() {
+    let fixture = Fixture::new().await;
+    let monitor = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let id = monitor.id;
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE monitor SET created_at = ?1 WHERE id = ?2",
+                [NOW - 2 * 86_400, id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = format!("{WEB}/{id}?period=24h&table=true");
+    let empty = body_text(fixture.page(&path).await).await;
+    assert!(empty.contains("open id=\"series-table\""));
+    assert!(empty.contains("Aucune mesure enregistrée pour cette période."));
+
+    record_maintenance(&fixture.store, &monitor, NOW - 60).await;
+    let maintenance = body_text(fixture.page(&path).await).await;
+    assert!(maintenance.contains("Aucune mesure enregistrée pour cette période."));
+
+    for interval in 0..52 {
+        record_beat(&fixture.store, &monitor, NOW - 120 * interval, None).await;
+    }
+    let times = |page: &str| {
+        let (_, table) = page.split_once("<caption>Mesures par intervalle").unwrap();
+        let (rows, _) = table.split_once("</table>").unwrap();
+        rows.split("datetime=\"")
+            .skip(1)
+            .map(|row| row.split_once('"').unwrap().0.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = (0..52)
+        .map(|interval| status_page::clock::stamp(NOW - 120 * interval).replace('Z', "+00:00"))
+        .collect();
+    let first = body_text(fixture.page(&path).await).await;
+    assert_eq!(times(&first), expected[..50]);
+    let before = format!("&before={}", NOW - 120 * 49);
+    assert!(first
+        .replace("&#38;", "&")
+        .contains(&format!("{path}{before}#series-table")));
+
+    let second = body_text(fixture.page(&format!("{path}{before}")).await).await;
+    assert_eq!(times(&second), expected[50..]);
+    let after = format!("&after={}", NOW - 120 * 50);
+    assert!(second
+        .replace("&#38;", "&")
+        .contains(&format!("{path}{after}#series-table")));
+    let previous = body_text(fixture.page(&format!("{path}{after}")).await).await;
+    assert_eq!(times(&previous), expected[..50]);
 }
 
 #[tokio::test]
@@ -812,6 +959,85 @@ async fn stream_stops_after_membership_is_revoked() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn monitor_forms_default_to_secure_urls_and_keep_explicit_schemes() {
+    let fixture = Fixture::new().await;
+    let path = format!("{WEB}/new");
+    for (kind, field, secure, explicit) in [
+        ("http", "url", "https", "http"),
+        ("keyword", "url", "https", "http"),
+        ("json-query", "url", "https", "http"),
+        ("websocket-upgrade", "websocket_url", "wss", "ws"),
+    ] {
+        let default_name = format!("{kind} default");
+        let explicit_name = format!("{kind} explicit");
+        let mut fields = [
+            ("kind", kind),
+            ("name", ""),
+            ("keyword", "Available"),
+            ("json_path", "$.status"),
+            ("expected", "true"),
+            (field, ""),
+        ];
+        let explicit_url = format!("{explicit}://example.com");
+
+        for (name, entered, expected) in [
+            (default_name.as_str(), "example.com", format!("{secure}://example.com/")),
+            (
+                explicit_name.as_str(),
+                explicit_url.as_str(),
+                format!("{explicit_url}/"),
+            ),
+        ] {
+            fields[1].1 = name;
+            fields[5].1 = entered;
+            let saved = fixture.browser_request(&path, COOKIE, Some(&fields)).await;
+            assert_eq!(saved.status(), StatusCode::SEE_OTHER, "{kind}, {entered}");
+            let detail_path = saved.headers()[header::LOCATION].to_str().unwrap();
+            let detail = fixture.page(detail_path).await;
+            assert_eq!(detail.status(), StatusCode::OK);
+            assert!(body_text(detail).await.contains(&expected), "{kind}, {expected}");
+            let edit = fixture.page(&format!("{detail_path}/edit")).await;
+            assert_eq!(edit.status(), StatusCode::OK);
+            let edit = body_text(edit).await;
+            let (_, input) = edit.split_once(&format!("name=\"{field}\"")).unwrap();
+            let (attributes, _) = input.split_once('>').unwrap();
+            assert!(attributes.contains("type=\"text\" inputmode=\"url\""));
+            assert!(
+                attributes.contains(&format!("value=\"{expected}\"")),
+                "{kind}, {expected}"
+            );
+        }
+
+        let credentials = format!("{secure}://fixture-user:fixture-password@example.com");
+        for invalid in [
+            "not an address",
+            "ftp://example.com",
+            "javascript:123",
+            "/example.com",
+            "\\example.com",
+            "example.com#fixture-fragment",
+            credentials.as_str(),
+        ] {
+            fields[5].1 = invalid;
+            let refused = fixture.browser_request(&path, COOKIE, Some(&fields)).await;
+            assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{kind}, {invalid}");
+            let page = body_text(refused).await;
+            assert!(page.contains(&format!("id=\"{field}-error\"")));
+            assert!(!page.contains("fixture-password") && !page.contains("fixture-fragment"));
+        }
+
+        // Return the address selected by the server even when another field fails validation.
+        fields[1].1 = "";
+        fields[5].1 = "example.com:8443/health?fixture-query";
+        let refused = fixture.browser_request(&path, COOKIE, Some(&fields)).await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{kind}");
+        let page = body_text(refused).await;
+        assert!(page.contains(&format!("value=\"{secure}://example.com:8443/health\"")));
+        assert!(!page.contains("fixture-query"));
+    }
 }
 
 #[tokio::test]

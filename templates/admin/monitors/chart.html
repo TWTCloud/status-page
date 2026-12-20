@@ -10,7 +10,7 @@
   {% else %}
   <nav class="periods" aria-label="{{ shell.page.text("monitors.chart_period") }}">
     {% for period in chart.periods %}
-    <a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ period.href }}"{% if period.pressed %} aria-current="true" aria-pressed="true"{% endif %}>{{ period.label }}</a>
+    <a class="{% call ui::button_class("", true) %}{% endcall %}" href="{{ period.href }}"{% if period.pressed %} aria-current="true"{% endif %}>{{ period.label }}</a>
     {% endfor %}
   </nav>
   {% endif %}
@@ -24,26 +24,41 @@
   {% call ui::empty_state(shell.page.text("monitors.no_samples"), "muted") %}{% endcall %}
   {% endif %}
 </figure>
-{% if !chart.periods.is_empty() %}
-<details class="inline-rule"{% if !chart.details.is_empty() %} open id="series-table"{% endif %}>
+{% if let Some(table_href) = chart.table_href %}
+<details class="inline-rule"{% if chart.details.is_some() %} open id="series-table"{% endif %}>
   <summary>{{ shell.page.text("monitors.view_table") }}</summary>
   {% call ui::table(scroll = false) %}
     <caption class="sr-only">{{ shell.page.text("monitors.measurement_summary") }}</caption>
+    {% if let Some(count) = chart.short_check_count %}
+    <thead><tr><th scope="col">{{ shell.page.text("monitors.chart_period") }}</th><th scope="col">{{ shell.page.text("monitors.check_count") }}</th></tr></thead>
+    <tbody><tr><th scope="row">{{ chart.label }}</th><td>{{ count }}</td></tr></tbody>
+    {% else %}
     <thead><tr><th scope="col">{{ shell.page.text("monitors.chart_period") }}</th><th scope="col">{{ shell.page.text("monitors.average") }}</th><th scope="col">{{ shell.page.text("monitors.peak") }}</th></tr></thead>
     <tbody>{% for row in chart.summary %}
       <tr><th scope="row">{{ row.label }}</th><td>{{ row.average }}</td><td>{{ row.peak }}</td></tr>
     {% endfor %}</tbody>
+    {% endif %}
   {% endcall %}
-  {% if chart.details.is_empty() %}
-  <p><a href="{{ chart.table_href }}">{{ shell.page.text("monitors.view_buckets") }}</a></p>
+  {% if let Some(details) = chart.details %}
+  {% if details.rows.is_empty() %}
+  {% call ui::empty_state(shell.page.text("monitors.no_interval_measurements"), "muted") %}{% endcall %}
   {% else %}
-  {% call ui::table(scroll = false) %}
+  {% call ui::table("data-table measurement-intervals", scroll = false) %}
     <caption>{{ shell.page.text("monitors.bucket_table") }} · {{ chart.label }}</caption>
     <thead><tr><th scope="col">{{ shell.page.text("monitors.date") }}</th><th scope="col">{{ shell.page.text("monitors.average") }}</th><th scope="col">{{ shell.page.text("monitors.uptime") }}</th></tr></thead>
-    <tbody>{% for row in chart.details %}
+    <tbody>{% for row in details.rows %}
       <tr><th scope="row">{% call ui::date(row.time.iso, row.time.label) %}{% endcall %}</th><td>{{ row.latency }}</td><td>{{ row.uptime }}</td></tr>
     {% endfor %}</tbody>
   {% endcall %}
+  {% if details.previous.is_some() || details.next.is_some() %}
+  <nav class="cluster" aria-label="{{ shell.page.text("monitors.interval_pagination") }}">
+    {% if let Some(previous) = details.previous %}{% call ui::link_button(previous, shell.page.text("monitors.newer_intervals")) %}{% endcall %}{% endif %}
+    {% if let Some(next) = details.next %}{% call ui::link_button(next, shell.page.text("monitors.older_intervals")) %}{% endcall %}{% endif %}
+  </nav>
+  {% endif %}
+  {% endif %}
+  {% else %}
+  <p><a href="{{ table_href }}">{{ shell.page.text("monitors.view_buckets") }}</a></p>
   {% endif %}
 </details>
 {% endif %}

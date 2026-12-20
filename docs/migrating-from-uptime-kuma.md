@@ -2,7 +2,7 @@
 
 Use the Kuma monitor editor or a legacy JSON export as a reference and build a
 status-page import file. Kuma 2 removed the legacy JSON backup feature. Keep the
-Kuma data directory to retain access to old heartbeats, incidents, maintenance
+Kuma data directory to retain access to old check results, incidents, maintenance
 windows and status pages. The status-page import loads monitor and notification
 configuration into SQLite.
 
@@ -24,7 +24,7 @@ a `spec`. The other fields below go on the monitor itself.
 | `active` | `active` | Use a JSON boolean. Omit for an active monitor. |
 | `interval`, `retryInterval` | `interval`, `retry_interval` | Use 20 to 86,400 seconds. `interval` defaults to 60 and `retry_interval` defaults to `interval`. |
 | `maxretries`, `timeout` | `max_retries`, `timeout` | Use 0 to 10 retries. Use whole seconds for `timeout`, from 1 through 80% of `interval` rounded down. The default is 48 seconds capped to that limit. |
-| `resendInterval` | `resend_interval` | Use 0 to 1,000 consecutive DOWN beats between reminders. Zero disables reminders. |
+| `resendInterval` | `resend_interval` | Use 0 to 1,000 consecutive DOWN checks between reminders. Zero disables reminders. |
 | `upsideDown`, `expiryNotification` | `upside_down`, `expiry_notification` | Use booleans. Use expiry notifications for probes that [record certificate dates](operations/phase5-monitors.md#certificate-expiry). |
 | `parent` | `parent` | Replace the Kuma group ID with its converted group name. Omit for a top-level monitor. |
 | `notificationIDList` | `notifications` | Replace enabled channel IDs with channel names. At the top level, each channel supplies `name`, `type` (`webhook` or `discord`), `url` and optional `default`. |
@@ -59,8 +59,8 @@ For push monitors, each sender posts JSON to
 `/api/v1/monitors/<monitor-id>/heartbeats` with its monitor's token in the
 `Authorization: Bearer` header. Use the new numeric monitor ID from the
 `monitor` table in a private SQLite backup. A payload such as `{"status":"up"}`
-records a successful beat. `status` also accepts `down`, and `ping_ms` is
-optional. Send a beat within the configured monitor interval to keep it UP.
+records a successful check. `status` also accepts `down`, and `ping_ms` is
+optional. Send a signal within the configured monitor interval to keep it UP.
 
 ## Phase 5 import fields
 

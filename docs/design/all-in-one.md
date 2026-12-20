@@ -404,9 +404,14 @@ endpoints.
 **Organisation (`/app`)**, modelled on Kuma's screens:
 - dashboard: live list (server-sent events) with filters, tags, search,
   status counts, bulk pause/resume;
-- monitor detail: heartbeat bar, response-time chart (24 h, 7 d, 30 d,
-  1 y), uptime 24 h / 30 d / 1 y, certificate, important events, clone;
-- monitor form adapted to each type, with a "test now" button;
+- monitor detail: recent checks, response-time chart (24 h, 7 d, 30 d,
+  1 y), certificate, important events, clone. The measurement table shows
+  periods covered by the monitor's age, or the measurements since creation
+  for monitors under 24 hours old. Its interval view shows recorded checks,
+  newest interval first, with 50 intervals per page;
+- monitor form adapted to each type, with a "test now" button. Addresses
+  entered without a scheme use HTTPS for HTTP, keyword and JSONPath probes
+  and WSS for WebSocket probes;
 - notifications, maintenances (calendar view), collectors (pairing,
   status, version), pages (editor with live preview), incidents (timeline
   editor, templates), members and invitations, tokens, audit log, settings,

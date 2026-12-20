@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::str::FromStr;
-use url::{Host, Url};
+use url::{Host, ParseError, Url};
 
 pub(super) type Form = BTreeMap<String, Secret>;
 
@@ -162,11 +162,7 @@ impl Draft {
             if let Some(submitted) = form.get(field) {
                 let value = submitted.expose();
                 let safe = if field == "url" {
-                    // The configuration form never echoes submitted credentials, including URL userinfo.
-                    Url::parse(value).ok().filter(crate::monitor::valid_web_url).map(|mut url| {
-                        url.set_query(None);
-                        url.to_string()
-                    }).unwrap_or_default()
+                    displayed_url(value, http_url)
                 } else {
                     value.to_owned()
                 };
@@ -253,8 +249,55 @@ fn write_secret(form: &Form, field: &str, retain: bool) -> Option<SecretWrite> {
         .cloned().map(SecretWrite::Plain).or_else(|| retain.then(SecretWrite::keep))
 }
 
+fn with_default_scheme(address: &str, scheme: &str) -> Option<Url> {
+    let address = address.trim();
+    if address.starts_with(['/', '\\']) {
+        return None;
+    }
+
+    match Url::parse(address) {
+        // A qualified host followed by a port can look like an opaque URL.
+        // Leave single labels other than localhost to the explicit scheme validator.
+        Ok(url) if url.cannot_be_a_base() && address.split_once(':').is_some_and(|(host, rest)| {
+            let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            (host.contains('.') || host.eq_ignore_ascii_case("localhost"))
+                && !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+        }) => {}
+        Ok(url) => return Some(url),
+        Err(ParseError::RelativeUrlWithoutBase) => {}
+        Err(_) => return None,
+    }
+    Url::parse(&format!("{scheme}://{address}")).ok()
+}
+
+fn http_url(address: &str) -> Option<Url> {
+    with_default_scheme(address, "https").filter(crate::monitor::valid_web_url)
+}
+
+pub(super) fn websocket_url(address: &str) -> Option<Url> {
+    with_default_scheme(address, "wss").filter(|url| {
+        matches!(url.scheme(), "ws" | "wss")
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+    })
+}
+
+pub(super) fn displayed_url(address: &str, parse: impl FnOnce(&str) -> Option<Url>) -> String {
+    if let Some(mut url) = parse(address) {
+        url.set_query(None);
+        url.to_string()
+    } else if address.contains([':', '@', '?', '#']) {
+        // A malformed URL can also contain secrets.
+        String::new()
+    } else {
+        address.to_owned()
+    }
+}
+
 fn http(form: &Form, previous: Option<&Monitor>) -> Result<HttpSpec<SecretWrite>> {
-    let url = Url::parse(value(form, "url")).map_err(|_| invalid("url"))?;
+    let url = http_url(value(form, "url")).ok_or_else(|| invalid("url"))?;
     let keep = previous.and_then(|monitor| http_spec(&monitor.kind)).filter(|_| !check(form, "clear_credentials"));
     let mut headers = BTreeMap::new();
     if !value(form, "headers").trim().is_empty() {

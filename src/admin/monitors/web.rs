@@ -196,6 +196,59 @@ struct SummaryRow {
     peak: String,
 }
 
+#[derive(Clone, Copy)]
+enum IntervalPage {
+    First,
+    Before(i64),
+    After(i64),
+}
+
+struct IntervalDetails {
+    rows: Vec<SeriesRow>,
+    previous: Option<String>,
+    next: Option<String>,
+}
+
+impl IntervalDetails {
+    fn new(ws: &Workspace<'_>, href: &str, buckets: &[super::model::Point], page: IntervalPage) -> Self {
+        const PAGE_SIZE: usize = 50;
+        let measured: Vec<_> = buckets
+            .iter()
+            .rev()
+            .filter(|point| point.up > 0 || point.down > 0)
+            .collect();
+        let (start, end) = match page {
+            IntervalPage::First => (0, PAGE_SIZE.min(measured.len())),
+            IntervalPage::Before(cursor) => {
+                let start = measured.partition_point(|point| point.timestamp >= cursor);
+                let start = if start == measured.len() {
+                    start.saturating_sub(PAGE_SIZE)
+                } else {
+                    start
+                };
+                (start, (start + PAGE_SIZE).min(measured.len()))
+            }
+            IntervalPage::After(cursor) => {
+                let end = measured.partition_point(|point| point.timestamp > cursor);
+                let end = if end == 0 { PAGE_SIZE.min(measured.len()) } else { end };
+                (end.saturating_sub(PAGE_SIZE), end)
+            }
+        };
+        Self {
+            rows: measured[start..end]
+                .iter()
+                .map(|point| SeriesRow {
+                    time: ws.time(point.timestamp),
+                    latency: ws.latency(point.ping_avg),
+                    uptime: ws.uptime(point.uptime),
+                })
+                .collect(),
+            previous: (start > 0).then(|| format!("{href}&after={}#series-table", measured[start].timestamp)),
+            next: (end < measured.len()).then(|| format!("{href}&before={}#series-table", measured[end - 1].timestamp)),
+        }
+    }
+}
+
 struct PeriodLink {
     href: String,
     label: String,
@@ -211,58 +264,89 @@ struct ChartView {
     label: String,
     metrics: Vec<(String, String)>,
     summary: Vec<SummaryRow>,
+    short_check_count: Option<String>,
     periods: Vec<PeriodLink>,
-    table_href: String,
-    details: Vec<SeriesRow>,
+    table_href: Option<String>,
+    details: Option<IntervalDetails>,
 }
 
 impl ChartView {
     fn new(
-        ws: &Workspace<'_>, href: &str, selected: Period, report: &repo::Report, compact: bool, show_table: bool,
+        ws: &Workspace<'_>,
+        href: &str,
+        chart: repo::ChartReport,
+        options: &DetailOptions,
     ) -> Result<Self, ApiProblem> {
+        let repo::ChartReport {
+            report,
+            selected,
+            periods,
+            short_history,
+        } = chart;
         let timestamps: Vec<_> = report.buckets.iter().map(|point| point.timestamp).collect();
         let values: Vec<_> = report.buckets.iter().map(|point| point.ping_avg).collect();
         let data = serde_json::to_string(&(timestamps, &values)).map_err(|_| ApiProblem::internal())?;
         let has_data = values.iter().any(Option::is_some);
-        let metrics = Period::UPTIME.iter().map(|period| {
-            (ws.label("period", period.code()), ws.uptime(report.uptime.get(period.code()).copied().flatten()))
-        }).collect();
-        let summary = report.summaries.iter().map(|summary| SummaryRow {
-            label: ws.label("period", summary.period),
-            average: ws.latency(summary.average),
-            peak: ws.latency(summary.peak.map(f64::from)),
-        }).collect();
-        let peak = report.summaries.iter().find(|row| row.period == selected.code())
-            .and_then(|row| row.peak).map(f64::from);
-        let periods = if compact {
-            Vec::new()
-        } else {
-            Period::ALL.iter().map(|period| PeriodLink {
+        let label = match &short_history {
+            Some(history) if history.since_creation => ws.text("monitors.since_creation").to_owned(),
+            Some(_) => ws.text("monitors.available_measurements").to_owned(),
+            None => ws.label("period", selected.code()),
+        };
+        let metrics = Period::UPTIME
+            .iter()
+            .filter(|period| {
+                options.compact || periods.contains(period) || (**period == selected && short_history.is_some())
+            })
+            .map(|period| {
+                let label = if short_history.is_some() {
+                    label.clone()
+                } else {
+                    ws.label("period", period.code())
+                };
+                (label, ws.uptime(report.uptime.get(period.code()).copied().flatten()))
+            })
+            .collect();
+        let summary = report
+            .summaries
+            .iter()
+            .filter(|summary| periods.iter().any(|period| period.code() == summary.period))
+            .map(|summary| SummaryRow {
+                label: ws.label("period", summary.period),
+                average: ws.latency(summary.average),
+                peak: ws.latency(summary.peak.map(f64::from)),
+            })
+            .collect();
+        let peak = report
+            .summaries
+            .iter()
+            .find(|row| row.period == selected.code())
+            .and_then(|row| row.peak)
+            .map(f64::from);
+        let periods = periods
+            .iter()
+            .map(|period| PeriodLink {
                 href: format!("{href}?period={}", period.code()),
                 label: ws.label("period", period.code()),
                 pressed: *period == selected,
-            }).collect()
-        };
-        let details = if show_table {
-            report.buckets.iter().map(|point| SeriesRow {
-                time: ws.time(point.timestamp),
-                latency: ws.latency(point.ping_avg),
-                uptime: ws.uptime(point.uptime),
-            }).collect()
-        } else {
-            Vec::new()
-        };
+            })
+            .collect();
+        let table_path = format!("{href}?period={}&table=true", selected.code());
+        let table_href = (!options.compact).then(|| format!("{table_path}#series-table"));
+        let details = options
+            .table
+            .map(|page| IntervalDetails::new(ws, &table_path, &report.buckets, page));
         Ok(Self {
             data,
             has_data,
             zone: ws.zone,
-            height: if compact { 166 } else { 218 },
+            height: if options.compact { 166 } else { 218 },
             peak: ws.latency(peak),
-            label: ws.label("period", selected.code()),
+            label,
             metrics,
             summary,
+            short_check_count: short_history.map(|history| ws.locale.format_count(history.checks)),
             periods,
-            table_href: format!("{href}?period={}&table=true#series-table", selected.code()),
+            table_href,
             details,
         })
     }
@@ -297,7 +381,7 @@ struct ProbeView {
 
 impl ProbeView {
     fn new(
-        ws: &Workspace<'_>, detail: repo::Detail, report: &repo::Report, options: DetailOptions,
+        ws: &Workspace<'_>, detail: repo::Detail, report: repo::ChartReport, options: DetailOptions,
     ) -> Result<Self, ApiProblem> {
         let monitor = detail.monitor;
         let remote = !detail.placement.is_local();
@@ -313,7 +397,7 @@ impl ProbeView {
             latency: ws.latency(beat.ping_ms.map(f64::from)),
         };
         let href = ws.path(monitor.id);
-        let chart = ChartView::new(ws, &href, options.period, report, options.compact, options.table)?;
+        let chart = ChartView::new(ws, &href, report, &options)?;
         let certificate = detail.certificate.map(|certificate| Certificate {
             subject: certificate.info.subject,
             issuer: certificate.info.issuer,
@@ -324,6 +408,7 @@ impl ProbeView {
             crate::monitor::Kind::Http(http)
             | crate::monitor::Kind::Keyword(http, _)
             | crate::monitor::Kind::JsonQuery(http, _) => (http.url.to_string(), http.url.scheme() == "https"),
+            crate::monitor::Kind::WebSocketUpgrade(spec) if !options.compact => (spec.url.to_string(), false),
             crate::monitor::Kind::Dns(spec) => (spec.host.clone(), false),
             crate::monitor::Kind::Port(spec) => (format!("{} · {}", spec.host, spec.port), spec.tls),
             crate::monitor::Kind::Ping(spec) => (spec.host.clone(), false),
@@ -359,19 +444,22 @@ impl ProbeView {
 struct DetailOptions {
     period: Period,
     compact: bool,
-    table: bool,
+    table: Option<IntervalPage>,
     now: i64,
 }
 
 async fn probe(
-    state: &AdminState, ws: &Workspace<'_>, id: i64, options: DetailOptions,
+    state: &AdminState,
+    ws: &Workspace<'_>,
+    id: i64,
+    options: DetailOptions,
 ) -> Result<ProbeView, ApiProblem> {
     let scope = ws.actor().scope();
     repo::exists(&state.store, scope, id).await?;
     ws.actor().require(Permission::Read)?;
     let detail = repo::detail(&state.store, scope, state.instance_key()?, id).await?;
-    let report = repo::report(&state.store, scope, id, options.period, options.now).await?;
-    ProbeView::new(ws, detail, &report, options)
+    let chart = repo::chart_report(&state.store, scope, id, options.period, options.now, options.compact).await?;
+    ProbeView::new(ws, detail, chart, options)
 }
 
 #[derive(Template)]
@@ -447,7 +535,7 @@ async fn dashboard(
 
     let selected = selection.preview.or_else(|| page.items.first().map(|first| first.id));
     let preview = if let Some(id) = selected {
-        let options = DetailOptions { period: Period::Day, compact: true, table: false, now: state.now() };
+        let options = DetailOptions { period: Period::Day, compact: true, table: None, now: state.now() };
         Some(probe(&state, &ws, id, options).await?)
     } else {
         None
@@ -548,33 +636,67 @@ struct Detail<'a> {
 struct DetailQuery {
     period: Option<String>,
     table: bool,
+    before: Option<i64>,
+    after: Option<i64>,
 }
 
 async fn detail(
-    State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, OriginalUri(uri): OriginalUri,
+    State(state): State<AdminState>,
+    org: OrgRequest,
+    MonitorId(id): MonitorId,
+    OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
     let input: DetailQuery = query(&uri)?;
     let period = StatsQuery { period: input.period }.period()?;
-    render_detail(&state, &org, id, period, input.table, (StatusCode::OK, String::new())).await
+    let table = input.table.then_some(match (input.before, input.after) {
+        (Some(cursor), _) => IntervalPage::Before(cursor),
+        (_, Some(cursor)) => IntervalPage::After(cursor),
+        _ => IntervalPage::First,
+    });
+    render_detail(&state, &org, id, period, table, (StatusCode::OK, String::new())).await
 }
 
 async fn render_detail(
-    state: &AdminState, org: &OrgRequest, id: i64, period: Period, table: bool, feedback: (StatusCode, String),
+    state: &AdminState,
+    org: &OrgRequest,
+    id: i64,
+    period: Period,
+    table: Option<IntervalPage>,
+    feedback: (StatusCode, String),
 ) -> Result<Response, ApiProblem> {
     let ws = Workspace::new(state, org)?;
-    let view = probe(state, &ws, id, DetailOptions { period, compact: false, table, now: state.now() }).await?;
+    let view = probe(
+        state,
+        &ws,
+        id,
+        DetailOptions {
+            period,
+            compact: false,
+            table,
+            now: state.now(),
+        },
+    )
+    .await?;
     let title = view.name.clone();
     let nav = ws.status_navigation.links();
     let breadcrumbs = ws.breadcrumbs(&title);
     let token = org.csrf_token();
-    render(Detail {
-        shell: ws.shell(&title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &breadcrumbs),
-        base: &ws.base,
-        view,
-        can_manage: ws.can_manage,
-        can_operate: ws.can_operate,
-        feedback: feedback.1,
-    }, feedback.0)
+    render(
+        Detail {
+            shell: ws.shell(
+                &title,
+                token.as_ref().map(crate::crypto::Secret::expose),
+                &nav,
+                &breadcrumbs,
+            ),
+            base: &ws.base,
+            view,
+            can_manage: ws.can_manage,
+            can_operate: ws.can_operate,
+            feedback: feedback.1,
+        },
+        feedback.0,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -970,6 +1092,6 @@ async fn test_now(
     if headers.get("hx-request").is_some_and(|header| header == "true") {
         render(TestResult { feedback: &feedback }, status)
     } else {
-        render_detail(&state, &guard, id, Period::Day, false, (status, feedback)).await
+        render_detail(&state, &guard, id, Period::Day, None, (status, feedback)).await
     }
 }

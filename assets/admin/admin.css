@@ -271,7 +271,7 @@ small, .small { font-size: var(--text-caption); }
 .btn.danger:not(:disabled):hover { background: var(--outage-wash); }
 .btn:disabled { border-color: var(--line); color: var(--muted); }
 .btn.compact { min-block-size: 30px; padding: var(--space-compact) var(--space-inline); }
-.btn[aria-pressed="true"] {
+.btn[aria-pressed="true"], .periods .btn[aria-current] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   color: var(--ink);
@@ -417,6 +417,7 @@ small, .small { font-size: var(--text-caption); }
   border-block: 1px solid var(--line);
 }
 .metric-line div { min-inline-size: 0; padding-block: var(--space-inline); }
+.metric-line div:only-child { grid-column: 1 / -1; }
 .metric-line div + div { padding-inline-start: var(--space-control); border-inline-start: 1px solid var(--line); }
 .metric-line dt { color: var(--muted); font-size: var(--text-caption); }
 .metric-line dd { margin: var(--space-compact) 0 0; font-size: var(--text-subheading); font-weight: 600; white-space: nowrap; }
@@ -488,6 +489,7 @@ details[open] > summary { margin-block-end: var(--space-control); }
 .table-scroll .data-table { min-inline-size: 500px; }
 .mobile-label { display: none; }
 .data-table .protocol { white-space: nowrap; }
+.measurement-intervals td:last-child { white-space: nowrap; }
 .data-table .status { overflow-wrap: normal; }
 .data-table thead th:first-child { padding-inline-start: var(--panel-inset); }
 .data-table tbody td:first-child { padding-inline-start: var(--panel-inset); font-weight: 600; }
@@ -663,7 +665,7 @@ details[open] > summary { margin-block-end: var(--space-control); }
   .metric-line dd { font-size: var(--text-body); }
 }
 @media (forced-colors: active) {
-  .rail nav a[aria-current], .btn[aria-pressed="true"], .monitor-link[aria-current] { outline: 1px solid Highlight; }
+  .rail nav a[aria-current], .btn[aria-pressed="true"], .periods .btn[aria-current], .monitor-link[aria-current] { outline: 1px solid Highlight; }
   .setup-steps li[aria-current="step"] { outline: 1px solid Highlight; }
   .dot, .status::before, .beat-strip span, .monitor-mini span { border: 1px solid CanvasText; }
 }

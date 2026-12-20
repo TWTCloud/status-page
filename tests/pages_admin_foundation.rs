@@ -366,6 +366,28 @@ async fn scope_probe(
 }
 
 #[test]
+fn check_and_collector_labels_use_everyday_terms() {
+    for (key, french, english) in [
+        ("monitors.recent", "Vérifications récentes", "Recent checks"),
+        ("monitors.beat_history", "Historique des vérifications", "Check history"),
+        (
+            "monitors.no_beats",
+            "Aucune vérification enregistrée.",
+            "No checks recorded.",
+        ),
+        ("monitors.push_check", "Réception de signaux", "Incoming signals"),
+        ("collectors.last_beat", "Dernier contact", "Last contact"),
+    ] {
+        assert_eq!(Locale::Fr.text(key), french);
+        assert_eq!(Locale::En.text(key), english);
+    }
+    assert!(Locale::Fr
+        .messages()
+        .values()
+        .all(|message| !message.to_lowercase().contains("battement")));
+}
+
+#[test]
 fn shared_paths_catalogues_and_public_text_have_stable_contracts() {
     assert!(status_admin::openapi().is_empty());
     assert_eq!(paths::pages("example"), "/app/o/example/pages");
