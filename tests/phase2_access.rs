@@ -1144,9 +1144,11 @@ async fn browsers_read_errors_as_pages_and_api_clients_as_problems() {
     }
     let api = open(None, "/api/v1/tokens", html).await;
     assert_eq!(api.headers()[header::CONTENT_TYPE], "application/problem+json");
-    let home = open(None, "/app", html).await;
-    assert_eq!(home.status(), StatusCode::SEE_OTHER);
-    assert_eq!(home.headers()[header::LOCATION], "/app/organisations");
+    for (account, destination) in [(None, "/app/sign-in"), (Some(1), "/app/organisations")] {
+        let home = open(account, "/app", html).await;
+        assert_eq!(home.status(), StatusCode::SEE_OTHER);
+        assert_eq!(home.headers()[header::LOCATION], destination);
+    }
 }
 
 #[tokio::test]
