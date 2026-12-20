@@ -10,6 +10,27 @@
   {% if can_manage %}{% call ui::link_button(new_monitor, shell.page.text("monitors.new"), "primary") %}{% endcall %}{% endif %}
 {% endcall %}
 <div id="monitor-dashboard" data-monitor-dashboard data-events="{{ events_href }}">
+  {% if let Some(items) = getting_started %}
+  {% call ui::section("panel pad stack getting-started", "getting-started-heading", "getting-started") %}
+    <header class="cluster spread">
+      <h2 id="getting-started-heading">{{ shell.page.text("monitors.getting_started.title") }}</h2>
+      <form method="post" action="{{ base }}/getting-started/dismiss">
+        {% call ui::csrf(shell.page) %}{% endcall %}
+        {% call ui::button(shell.page.text("monitors.getting_started.dismiss"), "", true) %}{% endcall %}
+      </form>
+    </header>
+    <ul class="stack" role="list">
+      {% for item in items %}
+      <li class="cluster spread">
+        <a href="{{ item.href }}">{{ shell.page.text(item.label) }}</a>
+        {% let tone = item.tone() %}
+        {% let status = shell.page.text(item.status()) %}
+        {% call ui::badge(tone, status) %}{% endcall %}
+      </li>
+      {% endfor %}
+    </ul>
+  {% endcall %}
+  {% endif %}
   {% call ui::section("overview", "monitor-overview") %}
     <h2 id="monitor-overview">{{ shell.page.text("monitors.overview") }}</h2>
     <ul>
@@ -66,7 +87,9 @@
         <p>{{ shell.page.text("monitors.first_use") }}</p>
         {% if can_manage %}
         <p class="muted">{{ shell.page.text("monitors.first_use.help") }}</p>
+        {% if getting_started.is_none() %}
         <div>{% call ui::link_button(new_monitor, shell.page.text("monitors.first_use.create"), "primary") %}{% endcall %}</div>
+        {% endif %}
         {% endif %}
       </div>
       {% else if rows.is_empty() %}

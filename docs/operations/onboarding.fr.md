@@ -29,27 +29,37 @@ docker compose -f examples/compose.yaml logs status-page
    repérez l’événement `setup_code` et gardez la valeur `code` privée.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
-2. Sur l’hôte Docker, ouvrez [https://127.0.0.1:8787](https://127.0.0.1:8787).
+2. Sur l’hôte Docker, ouvrez [https://127.0.0.1:8787](https://127.0.0.1:8787/setup)
+   ou [https://localhost:8787](https://localhost:8787/setup).
    Le navigateur signale le certificat auto-signé. Dans les détails du
    certificat, comparez son empreinte SHA-256 avec celle des journaux.
    Acceptez l’exception locale si elles correspondent.
-3. Saisissez le code, choisissez la langue et vérifiez l’adresse publique
-   proposée. Pour un accès local, conservez cette adresse et laissez la
-   liste des proxys vide. Indiquez l’adresse e-mail du premier administrateur,
-   un mot de passe d’au moins 15 caractères, un fuseau horaire et le nom de
-   l’organisation.
-4. Selon vos besoins, configurez SMTP, Telegram, un fournisseur OpenID
-   Connect, un premier moniteur ou une page publique. Le relais SMTP peut
-   envoyer un message de test. Vérifiez le récapitulatif, terminez et
-   connectez-vous avec le compte créé.
+3. Saisissez le code et choisissez la langue. Indiquez l’adresse e-mail du
+   premier administrateur, un mot de passe d’au moins 12 caractères et un
+   fuseau horaire. Nommez ensuite l’organisation.
+4. Vérifiez le récapitulatif et terminez. L’adresse d’accès reprend l’origine
+   ouverte dans le navigateur, avec une liste de proxys de confiance vide.
+   Utilisez **Modifier** à côté d’**Adresse d’accès** si vous connaissez déjà
+   l’adresse publique ou les plages des proxys de confiance. Connectez-vous
+   ensuite avec le compte créé.
 
-Le code expire au bout de 30 minutes et sert une seule fois. S’il expire ou
-si vous perdez la session du navigateur avant de terminer, relancez le
-conteneur avec `docker restart status-page` et lisez le dernier code dans
-les journaux. Avec Compose, utilisez
+Revenez dans le même navigateur et à la même adresse pour poursuivre la
+configuration. Si vous avez perdu cette session, choisissez **Recommencer ici**.
+Le brouillon est effacé et un nouvel événement `setup_code` apparaît dans les
+journaux. Saisissez le dernier code. Chaque code sert une seule fois et expire
+au bout de 30 minutes. Si un code inutilisé expire, relancez le conteneur avec
+`docker restart status-page` et lisez le dernier code. Avec Compose, utilisez
 `docker compose -f examples/compose.yaml restart status-page`.
 
 ## Modifier les réglages
+
+Après connexion, ouvrez le tableau de bord de l’organisation. Le bloc
+**Premiers pas** mène aux écrans pour créer un moniteur, publier une page d’état,
+configurer l’envoi d’e-mails, ajouter Telegram, connecter un fournisseur
+OpenID Connect et installer une sonde sur une autre machine. Le dernier
+élément mène à **Collecteurs** et se coche au premier contact du collecteur
+distant appairé. Le bloc disparaît une fois les six éléments terminés ou si
+vous choisissez **Masquer les premiers pas**.
 
 Depuis le sélecteur d’organisations, ouvrez **Réglages de la plateforme**
 pour l’adresse publique, les proxys de confiance, SMTP, l’API Telegram et

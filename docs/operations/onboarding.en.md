@@ -28,24 +28,34 @@ docker compose -f examples/compose.yaml logs status-page
 1. For `docker run`, read `docker logs status-page`. In either set of logs,
    find the `setup_code` event and keep the `code` value private. The
    `setup_certificate` event holds the certificate fingerprint in `sha256`.
-2. On the Docker host, open [https://127.0.0.1:8787](https://127.0.0.1:8787).
+2. On the Docker host, open [https://127.0.0.1:8787](https://127.0.0.1:8787/setup)
+   or [https://localhost:8787](https://localhost:8787/setup).
    The browser shows a warning for the self-signed certificate. In the
    certificate details, compare its SHA-256 fingerprint with the one in
    the container logs. Accept the local exception when they match.
-3. Enter the code, choose a language, and check the suggested public address.
-   For local access, keep the suggested address and leave trusted proxies
-   empty. Enter the first administrator's email, a password of at least
-   15 characters, a time zone and the organisation name.
-4. Configure SMTP, Telegram, an OpenID Connect provider, a first monitor or a
-   public page as needed. SMTP has a test message action. Review your choices,
-   finish setup and sign in with the account you created.
+3. Enter the code and choose a language. Enter the first administrator's email,
+   a password of at least 12 characters and a time zone. Then name the organisation.
+4. Review the details and finish setup. The access address defaults to the
+   origin you opened in your browser, with an empty list of trusted proxies.
+   Use **Edit** beside **Access address** if you already know the public URL or
+   trusted proxy ranges. Then sign in with the account you created.
 
-The code expires after 30 minutes and can be used once. If it expires or you
-lose access to the browser session before finishing, run
-`docker restart status-page` and read the newest code in the logs. With Compose, use
-`docker compose -f examples/compose.yaml restart status-page`.
+Use the same browser and address to continue an existing setup. If you have lost
+that session, choose **Start over here**. This clears your draft and writes a new
+`setup_code` event. Enter the latest code from the container logs. Each code can
+be used once and expires after 30 minutes. If an unused code expires, restart
+the container with `docker restart status-page` and read the latest code. With
+Compose, use `docker compose -f examples/compose.yaml restart status-page`.
 
 ## Change the configuration later
+
+Open the organisation dashboard after signing in. **Getting started** links to
+the screens for creating a monitor, publishing a status page, setting up email,
+adding Telegram, connecting an OpenID Connect provider and installing a probe
+on another machine. The remote collector item completes after a collector
+paired from **Collectors** first contacts the instance. The checklist
+disappears when all six items are complete or when you choose
+**Hide getting started**.
 
 Open **Platform settings** from the organisation chooser for the public
 address, trusted proxies, SMTP, the Telegram API and OIDC. Manage the account

@@ -54,7 +54,7 @@
   "identity.not_reauthenticated": "The identity provider did not confirm a recent sign-in.",
   "identity.one_factor": "Enter either an authenticator code or a recovery code.",
   "identity.password": "Password",
-  "identity.password_length": "Use at least 15 characters.",
+  "identity.password_length": "Use at least 12 characters.",
   "identity.password_reset": "Password reset",
   "identity.password_reset_description": "You can now sign in with your new password.",
   "identity.preferences": "Personal preferences",

@@ -25,18 +25,18 @@ const COOKIE_NAME: &str = "__Host-sp_setup";
 pub struct SetupTls;
 
 pub fn setup_origin(headers: &HeaderMap) -> std::result::Result<String, SessionError> {
-    let authority = single_header(headers, header::HOST).ok_or(SessionError::Forbidden)?;
-    if authority == "127.0.0.1" {
-        return Ok("https://127.0.0.1".into());
+    let authority = single_header(headers, header::HOST).ok_or(SessionError::Origin)?;
+    let (host, port) = authority
+        .split_once(':')
+        .map_or((authority, None), |(host, port)| (host, Some(port)));
+    if !matches!(host, "127.0.0.1" | "localhost") {
+        return Err(SessionError::Origin);
     }
-    let port = authority
-        .strip_prefix("127.0.0.1:")
-        .and_then(|value| value.parse::<u16>().ok());
-    let port = port
-        .filter(|port| !matches!(port, 0 | 443))
-        .ok_or(SessionError::Forbidden)?;
-    if authority != format!("127.0.0.1:{port}") {
-        return Err(SessionError::Forbidden);
+    if let Some(port_text) = port {
+        let port = port_text.parse::<u16>().map_err(|_| SessionError::Origin)?;
+        if matches!(port, 0 | 443) || port_text != port.to_string() {
+            return Err(SessionError::Origin);
+        }
     }
     Ok(format!("https://{authority}"))
 }
@@ -44,6 +44,8 @@ pub fn setup_origin(headers: &HeaderMap) -> std::result::Result<String, SessionE
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionError {
     Forbidden,
+    Origin,
+    MissingCookie,
     InvalidCode,
     RateLimited(u64),
     Expired,
@@ -64,63 +66,79 @@ struct Inner {
 
 enum Phase {
     Code {
+        browser: Option<BrowserKey>,
         digest: [u8; 32],
         deadline: i64,
         window_end: i64,
         attempts: u8,
     },
     Browser {
-        nonce: [u8; 32],
-        origin: String,
+        owner: BrowserKey,
         deadline: i64,
     },
     Closed,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct BrowserKey {
+    nonce: [u8; 32],
+    origin: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BrowserAccess {
+    Code,
+    Owner,
+    Other,
+}
+
 pub struct Browser {
     pub csrf: Secret,
     pub cookie: Option<HeaderValue>,
-    pub authorized: bool,
+    pub(super) access: BrowserAccess,
     pub expires_at: i64,
-    nonce: [u8; 32],
-    origin: String,
+    key: BrowserKey,
+}
+
+impl Phase {
+    fn browser_access(&self, key: &BrowserKey) -> SessionResult<(BrowserAccess, i64)> {
+        match self {
+            Self::Code { browser, deadline, .. } => {
+                let access = if browser.as_ref().is_none_or(|browser| browser == key) {
+                    BrowserAccess::Code
+                } else {
+                    BrowserAccess::Other
+                };
+                Ok((access, *deadline))
+            }
+            Self::Browser { owner, deadline } => {
+                let access = if owner == key {
+                    BrowserAccess::Owner
+                } else {
+                    BrowserAccess::Other
+                };
+                Ok((access, *deadline))
+            }
+            Self::Closed => Err(SessionError::Expired),
+        }
+    }
 }
 
 impl SetupSession {
     pub fn start(data_dir: &Path, now: i64) -> Result<Self> {
         let lock = setup_lock(data_dir)?;
-        let code = Zeroizing::new(random::<24>().map_err(|_| Error::Code("cannot generate setup code"))?);
-        let code = Secret::new(URL_SAFE_NO_PAD.encode(code.as_slice()));
         let signing_key = Zeroizing::new(random::<32>().map_err(|_| Error::Code("cannot generate setup session key"))?);
         let code_path = data_dir.join(CODE_FILE);
-        let mut file =
-            tempfile::NamedTempFile::new_in(data_dir).map_err(|_| Error::Code("cannot create setup code"))?;
-        file.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .and_then(|()| writeln!(file, "{}", code.expose()))
-            .and_then(|()| file.as_file().sync_all())
-            .map_err(|_| Error::Code("cannot write setup code"))?;
-        file.persist(&code_path)
-            .map_err(|_| Error::Code("cannot publish setup code"))?;
+        let code = issue_code(&code_path)?;
         let deadline = now.saturating_add(CODE_LIFETIME);
         let session = Self(Arc::new(Inner {
             _lock: lock,
             code_path,
             signing: hmac::Key::new(hmac::HMAC_SHA256, &*signing_key),
-            phase: Mutex::new(Phase::Code {
-                digest: credential_digest(code.expose()),
-                deadline,
-                window_end: now.saturating_add(ATTEMPT_WINDOW),
-                attempts: 0,
-            }),
+            phase: Mutex::new(code_phase(&code, None, now, deadline)),
         }));
         session.expire_after(CODE_LIFETIME, deadline);
-        tracing::info!(
-            event = "setup_code",
-            code = code.expose(),
-            expires_in_seconds = CODE_LIFETIME,
-            "First setup code"
-        );
+        log_code(&code);
         Ok(session)
     }
 
@@ -139,9 +157,9 @@ impl SetupSession {
     /// Accept only a same-origin form with the CSRF token for its existing cookie.
     pub fn check_form(&self, headers: &HeaderMap, origin: &str, csrf: &str, now: i64) -> SessionResult<Browser> {
         if single_header(headers, header::ORIGIN) != Some(origin) {
-            return Err(SessionError::Forbidden);
+            return Err(SessionError::Origin);
         }
-        let nonce = self.read_cookie(headers, origin)?.ok_or(SessionError::Forbidden)?;
+        let nonce = self.read_cookie(headers, origin)?.ok_or(SessionError::MissingCookie)?;
         let browser = self.browser(nonce, origin, now, None)?;
         if verify_slices_are_equal(browser.csrf.expose().as_bytes(), csrf.as_bytes()).is_err() {
             return Err(SessionError::Forbidden);
@@ -149,8 +167,33 @@ impl SetupSession {
         Ok(browser)
     }
 
+    /// Rotate the code before giving this browser the opportunity to redeem it.
+    pub(super) fn restart(&self, browser: &Browser, now: i64) -> SessionResult<HeaderValue> {
+        let mut phase = self.phase(now)?;
+        if phase.browser_access(&browser.key)?.0 != BrowserAccess::Other {
+            return Err(SessionError::Forbidden);
+        }
+        let key = BrowserKey {
+            nonce: random::<32>()?,
+            origin: browser.key.origin.clone(),
+        };
+        let cookie = self.set_cookie(&key.origin, &key.nonce);
+        let code = issue_code(&self.0.code_path).map_err(|error| {
+            tracing::warn!(%error, "cannot restart setup session");
+            SessionError::Unavailable
+        })?;
+        let deadline = now.saturating_add(CODE_LIFETIME);
+        *phase = code_phase(&code, Some(key), now, deadline);
+        self.expire_after(CODE_LIFETIME, deadline);
+        log_code(&code);
+        Ok(cookie)
+    }
+
     pub fn redeem(&self, browser: &Browser, code: &str, now: i64) -> SessionResult<()> {
         let mut phase = self.phase(now)?;
+        if phase.browser_access(&browser.key)?.0 != BrowserAccess::Code {
+            return Err(SessionError::InvalidCode);
+        }
         let Phase::Code {
             digest,
             window_end,
@@ -158,10 +201,7 @@ impl SetupSession {
             ..
         } = &mut *phase
         else {
-            return Err(match *phase {
-                Phase::Closed => SessionError::Expired,
-                _ => SessionError::InvalidCode,
-            });
+            unreachable!("only the code phase can grant access to the code form")
         };
         if *window_end <= now {
             *window_end = now.saturating_add(ATTEMPT_WINDOW);
@@ -176,8 +216,7 @@ impl SetupSession {
         }
         let deadline = now.saturating_add(SESSION_LIFETIME);
         *phase = Phase::Browser {
-            nonce: browser.nonce,
-            origin: browser.origin.clone(),
+            owner: browser.key.clone(),
             deadline,
         };
         remove_code(&self.0.code_path);
@@ -189,7 +228,7 @@ impl SetupSession {
     pub fn complete(&self, browser: &Browser, now: i64) -> SessionResult<()> {
         let mut phase = self.phase(now)?;
         match &*phase {
-            Phase::Browser { nonce, origin, .. } if nonce == &browser.nonce && origin == &browser.origin => {
+            Phase::Browser { owner, .. } if owner == &browser.key => {
                 *phase = Phase::Closed;
                 remove_code(&self.0.code_path);
                 Ok(())
@@ -221,28 +260,18 @@ impl SetupSession {
 
     fn browser(&self, nonce: [u8; 32], origin: &str, now: i64, cookie: Option<HeaderValue>) -> SessionResult<Browser> {
         let phase = self.phase(now)?;
-        let (authorized, expires_at) = match &*phase {
-            Phase::Code { deadline, .. } => (false, *deadline),
-            Phase::Browser {
-                nonce: owner,
-                origin: owner_origin,
-                deadline,
-            } => {
-                if owner != &nonce || owner_origin != origin {
-                    return Err(SessionError::Forbidden);
-                }
-                (true, *deadline)
-            }
-            Phase::Closed => return Err(SessionError::Expired),
+        let key = BrowserKey {
+            nonce,
+            origin: origin.into(),
         };
+        let (access, expires_at) = phase.browser_access(&key)?;
         let csrf = Secret::new(URL_SAFE_NO_PAD.encode(self.tag(b"csrf", origin, &nonce).as_ref()));
         Ok(Browser {
             csrf,
             cookie,
-            authorized,
+            access,
             expires_at,
-            nonce,
-            origin: origin.into(),
+            key,
         })
     }
 
@@ -308,6 +337,40 @@ impl SetupSession {
             }
         });
     }
+}
+
+fn issue_code(path: &Path) -> Result<Secret> {
+    let code = Zeroizing::new(random::<24>().map_err(|_| Error::Code("cannot generate setup code"))?);
+    let code = Secret::new(URL_SAFE_NO_PAD.encode(code.as_slice()));
+    let directory = path.parent().expect("setup code is in data directory");
+    let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| Error::Code("cannot create setup code"))?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .and_then(|()| writeln!(file, "{}", code.expose()))
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|_| Error::Code("cannot write setup code"))?;
+    file.persist(path)
+        .map_err(|_| Error::Code("cannot publish setup code"))?;
+    Ok(code)
+}
+
+fn code_phase(code: &Secret, browser: Option<BrowserKey>, now: i64, deadline: i64) -> Phase {
+    Phase::Code {
+        browser,
+        digest: credential_digest(code.expose()),
+        deadline,
+        window_end: now.saturating_add(ATTEMPT_WINDOW),
+        attempts: 0,
+    }
+}
+
+fn log_code(code: &Secret) {
+    tracing::info!(
+        event = "setup_code",
+        code = code.expose(),
+        expires_in_seconds = CODE_LIFETIME,
+        "First setup code"
+    );
 }
 
 impl Inner {
@@ -378,21 +441,22 @@ mod tests {
         let (first, headers) = visit(&session, NOW);
         let (second, other) = visit(&session, NOW);
         let submitted = session.check_form(&headers, ORIGIN, first.csrf.expose(), NOW).unwrap();
-        assert!(!submitted.authorized);
+        assert_eq!(submitted.access, BrowserAccess::Code);
         assert_eq!(submitted.expires_at, NOW + CODE_LIFETIME);
         assert_eq!(session.redeem(&submitted, "bad", NOW), Err(SessionError::InvalidCode));
         session.redeem(&submitted, &code, NOW).unwrap();
         assert!(!path.exists());
         assert_eq!(session.redeem(&submitted, &code, NOW), Err(SessionError::InvalidCode));
         assert_eq!(session.redeem(&second, &code, NOW), Err(SessionError::InvalidCode));
-        assert_eq!(
-            session.check_form(&other, ORIGIN, second.csrf.expose(), NOW).err(),
-            Some(SessionError::Forbidden)
-        );
+        let other_browser = session.check_form(&other, ORIGIN, second.csrf.expose(), NOW).unwrap();
+        assert_eq!(other_browser.access, BrowserAccess::Other);
         let authorized = session.check_form(&headers, ORIGIN, first.csrf.expose(), NOW).unwrap();
-        assert!(authorized.authorized);
+        assert_eq!(authorized.access, BrowserAccess::Owner);
         assert_eq!(authorized.expires_at, NOW + SESSION_LIFETIME);
-        assert!(session.visit(&headers, ORIGIN, NOW).unwrap().authorized);
+        assert_eq!(
+            session.visit(&headers, ORIGIN, NOW).unwrap().access,
+            BrowserAccess::Owner
+        );
         assert_eq!(session.complete(&second, NOW), Err(SessionError::Forbidden));
         session.complete(&authorized, NOW).unwrap();
         assert_eq!(session.visit(&headers, ORIGIN, NOW).err(), Some(SessionError::Expired));
@@ -462,14 +526,14 @@ mod tests {
         headers.insert(header::ORIGIN, "https://example.com".parse().unwrap());
         assert_eq!(
             session.check_form(&headers, ORIGIN, browser.csrf.expose(), NOW).err(),
-            Some(SessionError::Forbidden)
+            Some(SessionError::Origin)
         );
         headers.append(header::ORIGIN, ORIGIN.parse().unwrap());
         assert_eq!(
             session.check_form(&headers, ORIGIN, browser.csrf.expose(), NOW).err(),
-            Some(SessionError::Forbidden)
+            Some(SessionError::Origin)
         );
         headers.insert(header::HOST, "example.com".parse().unwrap());
-        assert_eq!(setup_origin(&headers), Err(SessionError::Forbidden));
+        assert_eq!(setup_origin(&headers), Err(SessionError::Origin));
     }
 }

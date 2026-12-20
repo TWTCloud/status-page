@@ -110,8 +110,9 @@ fn load_or_generate(data_dir: &Path) -> Result<TlsMaterial> {
 }
 
 fn generate(data_dir: &Path) -> Result<TlsMaterial> {
-    let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
-        .map_err(|_| Error::Code("cannot generate local HTTPS certificate"))?;
+    let rcgen::CertifiedKey { cert, signing_key } =
+        rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "localhost".into()])
+            .map_err(|_| Error::Code("cannot generate local HTTPS certificate"))?;
     let material = TlsMaterial {
         certificate: cert.der().to_vec(),
         private_key: signing_key.serialize_der(),
@@ -224,23 +225,20 @@ mod tests {
                     .with_no_client_auth();
             TlsConnector::from(Arc::new(config))
         };
-        tokio::time::timeout(Duration::from_secs(3), async {
-            let stream = TcpStream::connect(listen).await.unwrap();
-            let local = stream.local_addr().unwrap();
-            let mut stream = connector
-                .connect("127.0.0.1".try_into().unwrap(), stream)
-                .await
-                .unwrap();
-            stream
-                .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-                .await
-                .unwrap();
-            let mut response = Vec::new();
-            stream.read_to_end(&mut response).await.unwrap();
-            assert!(String::from_utf8(response).unwrap().ends_with(&local.to_string()));
-        })
-        .await
-        .unwrap();
+        for host in ["127.0.0.1", "localhost"] {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                let stream = TcpStream::connect(listen).await.unwrap();
+                let local = stream.local_addr().unwrap();
+                let mut stream = connector.connect(host.try_into().unwrap(), stream).await.unwrap();
+                let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response).await.unwrap();
+                assert!(String::from_utf8(response).unwrap().ends_with(&local.to_string()));
+            })
+            .await
+            .unwrap();
+        }
         server.abort();
         let _ = server.await;
     }

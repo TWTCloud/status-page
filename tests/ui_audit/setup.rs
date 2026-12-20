@@ -1,4 +1,4 @@
-use super::{publish_endpoint, stdin_closed, Cookie, Fixture, NOW, NOW_ISO};
+use super::{publish_endpoint, stdin_closed, Cookie, Fixture, ADMIN, NOW, NOW_ISO};
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{header, Method, StatusCode};
@@ -7,9 +7,12 @@ use axum::serve::{Listener, ListenerExt};
 use axum::{Extension, Router};
 use serde_json::json;
 use status_page::crypto::Key;
+use status_page::http::admin::csrf_token;
 use status_page::http::admin::runtime::Runtime;
 use status_page::http::setup::{session::SetupTls, Wizard};
+use status_page::phase3::Phase3;
 use status_page::platform_control::PlatformControl;
+use status_page::public_snapshot::Clock;
 use status_page::settings::SettingsSource;
 use status_page::store::Store;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -25,9 +28,6 @@ const ORIGIN: &str = "https://127.0.0.1:8787";
 const SETUP_COOKIE: &str = "__Host-sp_setup";
 const EMAIL: &str = "owner@example.com";
 const PASSWORD: &str = "An example onboarding passphrase";
-const BOT_TOKEN: &str = "123:example-bot";
-const CHAT_ID: &str = "192001";
-const OIDC_SECRET: &str = "fictitious-oidc-secret";
 
 struct Setup {
     wizard: Wizard,
@@ -66,11 +66,17 @@ impl Setup {
     }
 }
 
-async fn request(app: &Router, method: Method, cookie: Option<&Cookie>, form: Option<String>) -> Response {
+async fn request(
+    app: &Router,
+    method: Method,
+    authority: &str,
+    cookie: Option<&Cookie>,
+    form: Option<String>,
+) -> Response {
     let mut request = Request::builder()
         .method(method)
         .uri("/setup")
-        .header(header::HOST, AUTHORITY)
+        .header(header::HOST, authority)
         .header(header::ACCEPT, "text/html")
         .header(header::ACCEPT_LANGUAGE, "fr");
     if let Some(cookie) = cookie {
@@ -102,15 +108,63 @@ fn check_screen(html: &str, step: &str, code: &str) {
         "expected setup step {step}"
     );
     assert!(html.contains("lang=\"fr\""));
-    for secret in [code, PASSWORD, BOT_TOKEN, CHAT_ID, OIDC_SECRET] {
+    for secret in [code, PASSWORD] {
         assert!(!html.contains(secret), "a setup secret appeared in snapshot HTML");
     }
+}
+
+async fn capture_dashboard(fixture: &mut Fixture, setup: &Setup) {
+    let persisted = setup.control.current().await.unwrap();
+    let mut config = setup.control.source().resolve(&persisted).unwrap();
+    config.settings.public_url = fixture.origin.parse().unwrap();
+    let clock: Clock = Arc::new(|| NOW);
+    let runtime = Runtime::new_with_clock(
+        setup.store.clone(),
+        setup.key.clone(),
+        &config.settings,
+        config.smtp,
+        clock.clone(),
+    )
+    .await
+    .unwrap();
+    let phase3 = Phase3::new(
+        setup.store.clone(),
+        &setup.key,
+        config.settings.public_url,
+        vec![],
+        None,
+        clock,
+    )
+    .unwrap();
+    let app = runtime
+        .router_with_phase3(&phase3)
+        .unwrap()
+        .layer(Extension(setup.control.clone()));
+    let mut dashboard = Fixture {
+        app,
+        origin: fixture.origin.clone(),
+        sessions: Default::default(),
+        screens: Vec::new(),
+        prepared: Router::new(),
+    };
+    dashboard.sign_in("owner", EMAIL, PASSWORD).await;
+    let owner = &dashboard.sessions["owner"];
+    let response = dashboard.get(&format!("{ADMIN}/monitors"), Some(owner)).await;
+    let token = csrf_token(&owner.value);
+    fixture
+        .prepared("setup-dashboard", response, StatusCode::OK, |html| {
+            assert!(html.contains("id=\"getting-started-heading\">Premiers pas</h2>"));
+            assert!(html.contains("Installer une sonde sur une autre machine"));
+            assert_eq!(html.matches("class=\"status paused\"").count(), 6);
+            html.replace(token.expose(), "fixture-proof")
+        })
+        .await;
 }
 
 pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
     let setup = Setup::new(&root.join("capture-setup")).await;
     let app = setup.wizard.routes().layer(Extension(SetupTls));
-    let entry = request(&app, Method::GET, None, None).await;
+    let entry = request(&app, Method::GET, AUTHORITY, None, None).await;
     let cookie = Cookie::from_response(&entry, SETUP_COOKIE);
     let mut proof = String::new();
     fixture
@@ -120,17 +174,19 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
             html.replace(&proof, "fixture-proof")
         })
         .await;
+    let local_address = request(&app, Method::GET, "status.example.com", None, None).await;
+    fixture
+        .prepared("setup-local", local_address, StatusCode::FORBIDDEN, |html| {
+            check_screen(&html, "local", &setup.code);
+            assert!(html.contains(&format!("href=\"{ORIGIN}/setup\"")));
+            html
+        })
+        .await;
     type Transition<'a> = (&'static str, &'a [(&'a str, &'a str)], &'static str, &'static str);
     let transitions: &[Transition<'_>] = &[
         (
             "code",
             &[("code", &setup.code), ("lang", "fr")],
-            "setup-connection",
-            "connection",
-        ),
-        (
-            "connection",
-            &[("public_url", ORIGIN), ("trusted_proxies", "192.0.2.0/24")],
             "setup-account",
             "account",
         ),
@@ -143,52 +199,16 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
         (
             "organisation",
             &[("organisation", "Example Operations")],
-            "setup-smtp",
-            "smtp",
-        ),
-        (
-            "smtp",
-            &[("smtp_host", "smtp.example.com"), ("smtp_from", "status@example.com")],
-            "setup-telegram",
-            "telegram",
-        ),
-        (
-            "telegram",
-            &[("telegram_token", BOT_TOKEN), ("telegram_chat", CHAT_ID)],
-            "setup-oidc",
-            "oidc",
-        ),
-        (
-            "oidc",
-            &[
-                ("oidc_name", "workspace"),
-                ("oidc_issuer", "https://identity.example.com/"),
-                ("oidc_client_id", "example-workspace"),
-                ("oidc_client_secret", OIDC_SECRET),
-                ("oidc_label", "Example Workspace"),
-            ],
-            "setup-monitor",
-            "monitor",
-        ),
-        (
-            "monitor",
-            &[
-                ("monitor_name", "Example Portal"),
-                ("monitor_url", "https://example.com/health"),
-            ],
-            "setup-page",
-            "page",
-        ),
-        (
-            "page",
-            &[
-                ("page_title", "Example Services"),
-                ("page_slug", "example-status"),
-                ("publish_page", "true"),
-            ],
             "setup-review",
             "review",
         ),
+        (
+            "review",
+            &[("intent", "edit"), ("edit_step", "connection")],
+            "setup-connection",
+            "connection",
+        ),
+        ("connection", &[("public_url", ORIGIN)], "", "review"),
         ("review", &[], "setup-completed", "completed"),
     ];
     for &(previous, fields, id, step) in transitions {
@@ -196,20 +216,35 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
         form.extend_pairs([("step", previous), ("csrf_token", proof.as_str())])
             .extend_pairs(fields.iter().copied());
         let encoded = form.finish();
-        let response = request(&app, Method::POST, Some(&cookie), Some(encoded)).await;
+        let response = request(&app, Method::POST, AUTHORITY, Some(&cookie), Some(encoded)).await;
         let response = if step == "completed" {
             response
         } else {
             assert_eq!(response.status(), StatusCode::SEE_OTHER, "submit {previous}");
-            request(&app, Method::GET, Some(&cookie), None).await
+            request(&app, Method::GET, AUTHORITY, Some(&cookie), None).await
         };
-        fixture
-            .prepared(id, response, StatusCode::OK, |html| {
-                check_screen(&html, step, &setup.code);
-                html.replace(&proof, "fixture-proof")
-            })
-            .await;
+        if id.is_empty() {
+            assert_eq!(response.status(), StatusCode::OK);
+        } else {
+            fixture
+                .prepared(id, response, StatusCode::OK, |html| {
+                    check_screen(&html, step, &setup.code);
+                    html.replace(&proof, "fixture-proof")
+                })
+                .await;
+        }
+        if step == "account" {
+            let other_browser = request(&app, Method::GET, AUTHORITY, None, None).await;
+            fixture
+                .prepared("setup-restart", other_browser, StatusCode::FORBIDDEN, |html| {
+                    check_screen(&html, "restart", &setup.code);
+                    assert!(html.contains("Recommencer ici</button>"));
+                    html.replace(csrf(&html), "fixture-proof")
+                })
+                .await;
+        }
     }
+    capture_dashboard(fixture, &setup).await;
 }
 
 #[tokio::test]
@@ -232,7 +267,8 @@ async fn serve_setup_audit() {
         .wizard
         .guide(runtime.router())
         .merge(setup.wizard.routes())
-        .layer(Extension(SetupTls));
+        .layer(Extension(SetupTls))
+        .layer(Extension(setup.control));
     publish_endpoint(
         &endpoint,
         json!({

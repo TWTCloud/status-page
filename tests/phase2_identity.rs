@@ -26,7 +26,8 @@ const START: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.com";
 const EMAIL: &str = "admin@example.com";
 const PASSWORD: &str = "fixture password one";
-const NEW_PASSWORD: &str = "fixture password two";
+const SHORT_PASSWORD: &str = "example-123";
+const NEW_PASSWORD: &str = "example-1234";
 const AUTH: &str = "/api/v1/auth/";
 const ACCOUNT: &str = "/api/v1/account";
 
@@ -181,6 +182,24 @@ impl Fixture {
 
     async fn post(&self, path: &str, cookie: &Cookie, payload: Value) -> Response {
         self.send(post(path, cookie, payload)).await
+    }
+
+    async fn web_form(&self, path: &str, cookie: &Cookie, values: &[(&str, &str)]) -> Response {
+        let csrf = cookie.csrf();
+        let fields = values
+            .iter()
+            .copied()
+            .chain([("csrf_token", csrf.expose())])
+            .collect::<Vec<_>>();
+        self.send(
+            request("POST", path)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::COOKIE, cookie.header())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(serde_urlencoded::to_string(fields).unwrap()))
+                .unwrap(),
+        )
+        .await
     }
 
     async fn sign_in(&self, pre: &Cookie, email: &str, password: &str) -> Response {
@@ -607,9 +626,21 @@ async fn reset_is_generic_and_revokes_sessions() {
     let code = f.mailed(MailKind::ResetPassword).await;
     let finish = format!("{path}/confirm");
     let response = f
-        .post(&finish, &pre, json!({"code": code.expose(), "password": NEW_PASSWORD}))
+        .web_form(
+            "/app/recover/confirm",
+            &pre,
+            &[("code", code.expose()), ("password", SHORT_PASSWORD)],
+        )
         .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let response = f
+        .web_form(
+            "/app/recover/confirm",
+            &pre,
+            &[("code", code.expose()), ("password", NEW_PASSWORD)],
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert!(cookie_value(response.headers(), SESSION_COOKIE).is_none());
     assert_eq!(f.account(&session).await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -994,16 +1025,32 @@ async fn invitation_adapter_accepts_in_the_account_transaction() {
         )
         .await;
     assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
-    let accepted = f
-        .post(
-            &path,
+    let short = f
+        .web_form(
+            "/app/invitations/accept",
             &pre,
-            json!({"email": "guest@example.com", "password": PASSWORD, "code": invite_code}),
+            &[
+                ("email", "guest@example.com"),
+                ("password", SHORT_PASSWORD),
+                ("code", invite_code),
+            ],
         )
         .await;
-    assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(short.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let accepted = f
+        .web_form(
+            "/app/invitations/accept",
+            &pre,
+            &[
+                ("email", "guest@example.com"),
+                ("password", NEW_PASSWORD),
+                ("code", invite_code),
+            ],
+        )
+        .await;
+    assert_eq!(accepted.status(), StatusCode::SEE_OTHER);
     assert!(cookie_value(accepted.headers(), SESSION_COOKIE).is_none());
-    let guest = f.sign_in(&f.pre().await, "guest@example.com", PASSWORD).await;
+    let guest = f.sign_in(&f.pre().await, "guest@example.com", NEW_PASSWORD).await;
     assert_eq!(guest.status(), StatusCode::OK);
     let guest = Cookie::from_response(guest.headers(), SESSION_COOKIE);
     let accept = format!("{ACCOUNT}/invitations/accept");

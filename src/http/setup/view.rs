@@ -1,5 +1,5 @@
 use super::{Feedback, Step, STEPS};
-use crate::http::admin::{time_zone_names, Locale, Shell};
+use crate::http::admin::{identity::PASSWORD_MIN_CHARS, time_zone_names, Locale, Shell};
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
@@ -15,7 +15,7 @@ pub(super) struct View<'a> {
     pub values: BTreeMap<&'static str, String>,
     pub summary: Vec<ReviewGroup>,
     pub furthest_step: Step,
-    pub skipped: Vec<Step>,
+    pub has_password: bool,
     pub editing: bool,
     pub sign_in: Option<&'a str>,
 }
@@ -25,7 +25,6 @@ pub(super) struct ReviewGroup {
     edit_label: String,
     edit_step: &'static str,
     rows: Vec<ReviewRow>,
-    secondary_edit: Option<ReviewAction>,
 }
 
 impl ReviewGroup {
@@ -35,26 +34,12 @@ impl ReviewGroup {
             edit_label: edit_label(locale, title),
             edit_step: step.name(),
             rows,
-            secondary_edit: None,
         }
-    }
-
-    pub(super) fn with_secondary_edit(mut self, locale: Locale, label: &'static str, step: Step) -> Self {
-        self.secondary_edit = Some(ReviewAction {
-            label: edit_label(locale, label),
-            step: step.name(),
-        });
-        self
     }
 }
 
 fn edit_label(locale: Locale, title: &str) -> String {
     locale.text("setup.edit_label").replace("{section}", title)
-}
-
-struct ReviewAction {
-    label: String,
-    step: &'static str,
 }
 
 pub(super) struct ReviewRow {
@@ -74,9 +59,7 @@ impl ReviewRow {
 struct StepItem {
     title: &'static str,
     current: bool,
-    optional: bool,
     done: bool,
-    skipped: bool,
 }
 
 struct Choice {
@@ -137,7 +120,7 @@ impl Field {
     }
 
     fn validation(&mut self, field: Option<&str>, message: &'static str) {
-        if field == Some(self.name) && self.kind != "checkbox" {
+        if field == Some(self.name) {
             self.error = Some(message);
         }
         let mut descriptions = Vec::new();
@@ -162,12 +145,9 @@ struct SetupPage<'a> {
     summary: Vec<ReviewGroup>,
     steps: Vec<StepItem>,
     alert: Option<String>,
-    confirmation: Option<&'static str>,
     sign_in: Option<&'a str>,
-    smtp: bool,
-    can_skip: bool,
-    can_go_back: bool,
-    callback: Option<String>,
+    local_setup: Option<String>,
+    back: Option<&'static str>,
     submit: &'static str,
 }
 
@@ -175,11 +155,10 @@ pub(super) fn render(view: View<'_>) -> Response {
     let locale = view.locale;
     let step = view.step;
     let is_completed = view.sign_in.is_some();
-    let mut fields = if view.csrf.is_some() && !is_completed {
-        fields(&view)
-    } else {
-        Vec::new()
-    };
+    let is_recovery = matches!(view.notice, Some(Feedback::OtherBrowser));
+    let open_local = matches!(view.notice, Some(Feedback::OpenLocal));
+    let has_step = !is_completed && !is_recovery && view.csrf.is_some();
+    let mut fields = if has_step { fields(&view) } else { Vec::new() };
     let invalid = match &view.notice {
         Some(Feedback::Invalid(name)) => Some(*name),
         Some(Feedback::InvalidCode) => Some("code"),
@@ -189,19 +168,19 @@ pub(super) fn render(view: View<'_>) -> Response {
         field.validation(invalid, validation_message(locale, field.name));
     }
     let field_error = fields.iter().any(|field| field.error.is_some());
-    let (alert, confirmation) = feedback(locale, view.notice.as_ref(), field_error);
-    let callback = (step == Step::Oidc).then(|| {
-        let public_url = view.values.get("public_url").map_or(view.origin, String::as_str);
-        let provider = view.values.get("oidc_name").map_or("oidc", String::as_str);
-        format!(
-            "{}/app/sign-in/oidc/{provider}/callback",
-            public_url.trim_end_matches('/')
-        )
-    });
-    let step_name = if is_completed { "completed" } else { step.name() };
+    let alert = feedback(locale, view.notice.as_ref(), field_error);
+    let step_name = if is_completed {
+        "completed"
+    } else if is_recovery {
+        "restart"
+    } else if open_local {
+        "local"
+    } else {
+        step.name()
+    };
     let title = text(locale, &format!("setup.step.{step_name}.title"), "Set up Status Page");
     let detail = text(locale, &format!("setup.step.{step_name}.detail"), "");
-    let progress = (!is_completed && view.csrf.is_some()).then(|| {
+    let progress = has_step.then(|| {
         locale
             .text("setup.progress")
             .replace("{step}", &step.index().to_string())
@@ -211,14 +190,15 @@ pub(super) fn render(view: View<'_>) -> Response {
         STEPS
             .into_iter()
             .map(|item| {
-                let current = item == step;
-                let skipped = !current && view.skipped.contains(&item);
+                let current = item == step.progress_step();
                 StepItem {
-                    title: text(locale, &format!("setup.step.{}.title", item.name()), item.name()),
+                    title: if item == Step::Code {
+                        locale.text("setup.field.code")
+                    } else {
+                        text(locale, &format!("setup.step.{}.title", item.name()), item.name())
+                    },
                     current,
-                    optional: item.is_optional(),
-                    done: !current && !skipped && item.index() < view.furthest_step.index(),
-                    skipped,
+                    done: !current && item.index() < view.furthest_step.index(),
                 }
             })
             .collect()
@@ -239,15 +219,19 @@ pub(super) fn render(view: View<'_>) -> Response {
         summary: view.summary,
         steps,
         alert,
-        confirmation,
         sign_in: view.sign_in,
-        smtp: step == Step::Smtp,
-        can_skip: step.is_optional(),
-        can_go_back: view.editing || !matches!(step, Step::Code | Step::Connection),
-        callback,
+        local_setup: open_local.then(|| format!("{}/setup", view.origin.trim_end_matches('/'))),
+        back: if view.editing {
+            Some(locale.text("setup.cancel_edit"))
+        } else if matches!(step, Step::Organisation | Step::Review) {
+            Some(locale.text("setup.back"))
+        } else {
+            None
+        },
         submit: locale.text(match step {
             Step::Code => "setup.unlock",
             Step::Review => "setup.apply",
+            _ if view.editing => "setup.save_edit",
             _ => "setup.next",
         }),
     };
@@ -285,7 +269,6 @@ fn fields(view: &View<'_>) -> Vec<Field> {
             choices: Vec::new(),
         }
     };
-    let has_saved = |name| view.values.get(name).is_some_and(|value| value == "true");
     let language = |lang, label| Choice {
         value: lang,
         label,
@@ -295,12 +278,12 @@ fn fields(view: &View<'_>) -> Vec<Field> {
         let password = field("password", "password", "")
             .autocomplete("new-password")
             .limited(1024);
-        let mut password = if view.editing {
+        let mut password = if view.has_password {
             password.help(view.locale.text("setup.help.password_saved"))
         } else {
             password.required()
         };
-        password.min_length = Some(15);
+        password.min_length = Some(PASSWORD_MIN_CHARS);
         password
     };
     match view.step {
@@ -331,80 +314,28 @@ fn fields(view: &View<'_>) -> Vec<Field> {
             ),
         ],
         Step::Organisation => vec![field("organisation", "text", "").required().limited(128)],
-        Step::Smtp => {
-            let mut password = field("smtp_password", "password", "").autocomplete("off").limited(4096);
-            if has_saved("smtp_saved") {
-                password = password.help(view.locale.text("setup.help.smtp_saved"));
-            }
-            vec![
-                field("smtp_host", "text", "").required(),
-                field("smtp_port", "number", ""),
-                field("smtp_tls", "select", "starttls").required().choices(vec![
-                    Choice::new("starttls", view.locale.text("setup.smtp.starttls")),
-                    Choice::new("implicit", view.locale.text("setup.smtp.implicit")),
-                ]),
-                field("smtp_from", "email", "").required().limited(254),
-                field("smtp_username", "text", "").autocomplete("off"),
-                password,
-            ]
-        }
-        Step::Telegram => {
-            let token = field("telegram_token", "password", "").autocomplete("off");
-            let chat = field("telegram_chat", "password", "").autocomplete("off");
-            if has_saved("telegram_saved") {
-                vec![token.help(view.locale.text("setup.help.telegram_saved")), chat]
-            } else {
-                vec![token.required(), chat.required()]
-            }
-        }
-        Step::Oidc => {
-            let mut secret = field("oidc_client_secret", "password", "").autocomplete("off");
-            if has_saved("oidc_saved") {
-                secret = secret.help(view.locale.text("setup.help.oidc_saved"));
-            } else {
-                secret = secret.required();
-            }
-            vec![
-                field("oidc_name", "text", "oidc").required().limited(32),
-                field("oidc_issuer", "url", "").required(),
-                field("oidc_client_id", "text", "").required(),
-                secret,
-                field("oidc_label", "text", ""),
-            ]
-        }
-        Step::Monitor => vec![
-            field("monitor_name", "text", "").required(),
-            field("monitor_url", "url", "").required(),
-        ],
-        Step::Page => vec![
-            field("page_title", "text", "").required(),
-            field("page_slug", "text", "status").required(),
-            field("publish_page", "checkbox", ""),
-        ],
         Step::Review => Vec::new(),
     }
 }
 
-fn feedback(locale: Locale, feedback: Option<&Feedback>, field_error: bool) -> (Option<String>, Option<&'static str>) {
+fn feedback(locale: Locale, feedback: Option<&Feedback>, field_error: bool) -> Option<String> {
     let key = match feedback {
-        None => return (None, None),
-        Some(Feedback::Invalid(_) | Feedback::InvalidCode) if field_error => return (None, None),
-        Some(Feedback::SmtpSent) => return (None, Some(locale.text("setup.smtp.sent"))),
+        None | Some(Feedback::OtherBrowser | Feedback::OpenLocal) => return None,
+        Some(Feedback::Invalid(_) | Feedback::InvalidCode) if field_error => return None,
         Some(Feedback::Invalid(_)) => "setup.error.invalid",
         Some(Feedback::InvalidCode) => "setup.error.code",
         Some(Feedback::Expired) => "setup.error.expired",
         Some(Feedback::Forbidden) => "setup.error.forbidden",
         Some(Feedback::Unavailable) => "setup.error.unavailable",
-        Some(Feedback::SmtpFailed) => "setup.smtp.failed",
         Some(Feedback::FinishFailed) => "setup.error.finish",
         Some(Feedback::RateLimited(seconds)) => {
             let message = locale
                 .text("setup.error.rate_limited")
                 .replace("{seconds}", &locale.format_count(*seconds));
-            return (Some(message), None);
+            return Some(message);
         }
     };
-    (Some(locale.text(key).to_owned()), None)
+    Some(locale.text(key).to_owned())
 }
 
 fn validation_message(locale: Locale, field: &str) -> &'static str {

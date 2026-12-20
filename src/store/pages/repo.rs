@@ -64,11 +64,6 @@ impl PageRepo {
         page_in(scope, tx, id)
     }
 
-    pub(crate) fn validate_initial_page(fields: &PageFields) -> Result<()> {
-        require_name("title", &fields.title)?;
-        validate_page_fields(fields)
-    }
-
     pub async fn update(&self, scope: &OrgScope, actor: AuditActor, id: i64, fields: PageFields) -> Result<Page> {
         self.write(scope, actor, "page.update", move |_, scope, tx| {
             let page = page_in(scope, tx, id)?;

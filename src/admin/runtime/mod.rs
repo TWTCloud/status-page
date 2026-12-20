@@ -114,6 +114,7 @@ impl Runtime {
                 .with_server_placement_source(placements.clone()),
         );
         let access = Arc::new(Access::new(store.clone()));
+        let oidc_configured = providers.has_oidc();
         let identity = Arc::new(instance_identity(store.clone(), key.clone(), settings).with_providers(providers));
         let monitors = Arc::new(Monitors::new(
             store.clone(),
@@ -134,6 +135,8 @@ impl Runtime {
         admin.mail_queue = Arc::new(AccountMailQueue::new(key.clone()));
         admin.channel_delivery = Arc::new(OutboxDelivery);
         admin.collectors = collectors.clone();
+        admin.smtp_configured = smtp.is_some();
+        admin.oidc_configured = oidc_configured;
 
         let mail = MailWorker::new(store.clone(), key.clone(), settings.public_url.clone(), smtp.clone())?;
         let mut notifications = Worker::new(store, key.clone())?;

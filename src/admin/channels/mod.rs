@@ -5,7 +5,6 @@ mod repo;
 mod web;
 
 pub use repo::OutboxDelivery;
-pub(crate) use repo::create_initial_telegram;
 
 use crate::http::admin::{embedded_asset, AdminState, ApiProblem, OpenApiOperation};
 use axum::extract::{rejection::PathRejection, Path};

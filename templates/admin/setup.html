@@ -12,8 +12,8 @@
   {%- else if !field.description.is_empty() %} aria-describedby="{{ field.description }}"{% endif %}
 {%- endmacro %}
 
-{% macro action(intent, label, skip_validation = true) -%}
-  <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="intent" value="{{ intent }}"{% if skip_validation %} formnovalidate{% endif %}>{{ label }}</button>
+{% macro back_button(label) -%}
+  <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="intent" value="back" formnovalidate>{{ label }}</button>
 {%- endmacro %}
 
 {% macro edit_form(edit_step, label, accessible_label) -%}
@@ -35,9 +35,6 @@
           <div>
             <span>{{ item.title }}</span>
             {% if item.done %}<span class="sr-only">{{ shell.text("setup.done") }}</span>{% endif %}
-            {% if item.optional %}
-              <small>{{ shell.text("setup.optional") }}{% if item.skipped %} · {{ shell.text("setup.skipped") }}{% endif %}</small>
-            {% endif %}
           </div>
         </li>
       {% endfor %}
@@ -52,9 +49,15 @@
       {% if !detail.is_empty() %}<p class="muted">{{ detail }}</p>{% endif %}
     {% endcall %}
     {% if let Some(alert) = alert %}<p class="callout" role="alert" tabindex="-1" autofocus>{{ alert }}</p>{% endif %}
-    {% call ui::notice(confirmation) %}{% endcall %}
     {% if let Some(href) = sign_in %}
       {% call ui::link_button(href, shell.text("setup.sign_in"), "primary") %}{% endcall %}
+    {% else if let Some(href) = local_setup %}
+      {% call ui::link_button(href, href, "primary") %}{% endcall %}
+    {% else if step == "restart" %}
+      <form method="post" action="/setup">
+        {% call ui::csrf(shell) %}{% endcall %}
+        <button type="submit" class="{% call ui::button_class("primary") %}{% endcall %}" name="intent" value="restart">{{ shell.text("setup.restart") }}</button>
+      </form>
     {% else if shell.csrf_token.is_some() %}
       {% if step == "code" %}
         <p class="setup-fields">{{ shell.text("setup.code.logs") }} <code>docker logs status-page</code></p>
@@ -73,11 +76,6 @@
                   <div><dt>{{ row.title }}</dt><dd>{{ row.value }}</dd></div>
                 {% endfor %}
               </dl>
-              {% if let Some(edit) = group.secondary_edit %}
-                <div class="setup-review-secondary">
-                  {% call edit_form(edit.step, edit.label, edit.label) %}{% endcall %}
-                </div>
-              {% endif %}
             {% endcall %}
           {% endfor %}
         </div>
@@ -88,68 +86,41 @@
         {% if !fields.is_empty() %}
           <div class="setup-fields stack">
             {% for field in fields %}
-              {% if field.kind == "checkbox" %}
-                {% call ui::checkbox(field.name, field.label, field.value == "true", "", "true") %}{% endcall %}
-              {% else %}
-                {% call ui::field(field.name, field.label) %}
-                  {% if field.kind == "textarea" %}
-                    <textarea {% call attributes(field) %}{% endcall %} rows="3" spellcheck="false">{{ field.value }}</textarea>
-                  {% else if field.kind == "select" %}
-                    <select {% call attributes(field) %}{% endcall %}>
-                      {% for choice in field.choices %}
-                        <option value="{{ choice.value }}"{% if choice.value == field.value %} selected{% endif %}{% if let Some(lang) = choice.lang %} lang="{{ lang }}"{% endif %}>{{ choice.label }}</option>
-                      {% endfor %}
-                    </select>
-                  {% else %}
-                    <input type="{{ field.kind }}" {% call attributes(field) %}{% endcall %}
-                      {%- if field.kind != "password" %} value="{{ field.value }}"{% endif %}
-                      {%- if let Some(min_length) = field.min_length %} minlength="{{ min_length }}"{% endif %}
-                      {%- if let Some(max_length) = field.max_length %} maxlength="{{ max_length }}"{% endif %}
-                      {%- if field.kind == "number" %} min="1" max="65535"{% endif %}
-                      {%- if field.kind == "url" || field.kind == "password" %} autocapitalize="off" spellcheck="false"{% endif %}>
-                  {% endif %}
-                  {% if let Some(help) = field.help %}
-                    {% let help_id = "{}-help"|format(field.name) %}
-                    {% call ui::field_help(help_id, help) %}{% endcall %}
-                  {% endif %}
-                  {% if let Some(error) = field.error %}
-                    {% let error_id = "{}-error"|format(field.name) %}
-                    {% call ui::field_error(error_id, error) %}{% endcall %}
-                  {% endif %}
-                {% endcall %}
-              {% endif %}
+              {% call ui::field(field.name, field.label) %}
+                {% if field.kind == "textarea" %}
+                  <textarea {% call attributes(field) %}{% endcall %} rows="3" spellcheck="false">{{ field.value }}</textarea>
+                {% else if field.kind == "select" %}
+                  <select {% call attributes(field) %}{% endcall %}>
+                    {% for choice in field.choices %}
+                      <option value="{{ choice.value }}"{% if choice.value == field.value %} selected{% endif %}{% if let Some(lang) = choice.lang %} lang="{{ lang }}"{% endif %}>{{ choice.label }}</option>
+                    {% endfor %}
+                  </select>
+                {% else %}
+                  <input type="{{ field.kind }}" {% call attributes(field) %}{% endcall %}
+                    {%- if field.kind != "password" %} value="{{ field.value }}"{% endif %}
+                    {%- if let Some(min_length) = field.min_length %} minlength="{{ min_length }}"{% endif %}
+                    {%- if let Some(max_length) = field.max_length %} maxlength="{{ max_length }}"{% endif %}
+                    {%- if field.kind == "url" || field.kind == "password" %} autocapitalize="off" spellcheck="false"{% endif %}>
+                {% endif %}
+                {% if let Some(help) = field.help %}
+                  {% let help_id = "{}-help"|format(field.name) %}
+                  {% call ui::field_help(help_id, help) %}{% endcall %}
+                {% endif %}
+                {% if let Some(error) = field.error %}
+                  {% let error_id = "{}-error"|format(field.name) %}
+                  {% call ui::field_error(error_id, error) %}{% endcall %}
+                {% endif %}
+              {% endcall %}
             {% endfor %}
-            {% if let Some(callback) = callback %}
-              <dl class="list-detail stacked">
-                <div><dt>{{ shell.text("setup.oidc.callback") }}</dt><dd><code>{{ callback }}</code></dd></div>
-              </dl>
-              <p class="small muted">{{ shell.text("setup.oidc.callback_help") }}</p>
-            {% endif %}
           </div>
         {% endif %}
         {# Keep the mobile primary first for implicit submission with Enter at either width. #}
         <div class="form-actions setup-actions setup-actions-mobile">
           {% call ui::button(submit, "primary") %}{% endcall %}
-          {% if can_go_back %}
-            {% call action("back", shell.text("setup.back")) %}{% endcall %}
-          {% endif %}
-          {% if can_skip %}
-            {% call action("skip", shell.text("setup.skip")) %}{% endcall %}
-          {% endif %}
-          {% if smtp %}
-            {% call action("test_smtp", shell.text("setup.smtp.test"), false) %}{% endcall %}
-          {% endif %}
+          {% if let Some(back) = back %}{% call back_button(back) %}{% endcall %}{% endif %}
         </div>
         <div class="form-actions setup-actions setup-actions-wide">
-          {% if can_skip %}
-            {% call action("skip", shell.text("setup.skip")) %}{% endcall %}
-          {% endif %}
-          {% if smtp %}
-            {% call action("test_smtp", shell.text("setup.smtp.test"), false) %}{% endcall %}
-          {% endif %}
-          {% if can_go_back %}
-            {% call action("back", shell.text("setup.back")) %}{% endcall %}
-          {% endif %}
+          {% if let Some(back) = back %}{% call back_button(back) %}{% endcall %}{% endif %}
           {% call ui::button(submit, "primary") %}{% endcall %}
         </div>
       </form>

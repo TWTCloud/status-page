@@ -131,7 +131,8 @@ status-page create-admin --email admin@example.com --password-file ./admin-passw
 ```
 
 The password file must be private and owned by the service user. The password
-must have at least 15 characters. Sign in at `/app/sign-in` and open the
+must have at least 12 characters, which also applies to passwords set through
+an invitation or a password reset. Sign in at `/app/sign-in` and open the
 default organisation. Enrol a second factor in the account security settings
 to enable reauthentication for token creation and organisation deletion.
 

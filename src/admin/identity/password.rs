@@ -7,7 +7,7 @@ use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 const MAX_BYTES: usize = 1024;
-const MIN_CHARS: usize = 15;
+pub(crate) const MIN_CHARS: usize = 12;
 const MEMORY_KIB: u32 = 19 * 1024;
 const ITERATIONS: u32 = 2;
 const LANES: u32 = 1;
