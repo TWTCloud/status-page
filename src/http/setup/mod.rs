@@ -8,13 +8,13 @@ mod view;
 use self::forms::{smtp_tls, take_secret, Intent, SetupForm};
 use self::resources::{InitialMonitor, InitialPage, InitialResources, InitialTelegram, PreparedAdmin};
 use self::session::{setup_origin, Browser, SessionError, SetupSession, SetupTls};
-use self::view::{render, SummaryRow, View};
+use self::view::{render, ReviewGroup, ReviewRow, View};
 use super::admin::{admin_headers, Locale, Zone};
 use crate::clock;
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::platform_control::PlatformControl;
-use crate::platform_settings::{setup_available, PlatformSettings};
+use crate::platform_settings::{setup_available, PlatformSettings, PlatformSmtp};
 use crate::store::Store;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -87,6 +87,13 @@ impl Step {
     fn next(self) -> Self {
         STEPS[(self.index()).min(STEPS.len() - 1)]
     }
+
+    fn is_optional(self) -> bool {
+        matches!(
+            self,
+            Self::Smtp | Self::Telegram | Self::Oidc | Self::Monitor | Self::Page
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -105,6 +112,8 @@ enum Feedback {
 #[derive(Default)]
 struct Draft {
     step: Step,
+    furthest_step: Step,
+    review_edit: Option<ReviewEdit>,
     locale: Option<Locale>,
     settings: PlatformSettings,
     admin: Option<PreparedAdmin>,
@@ -114,6 +123,11 @@ struct Draft {
     telegram: Option<InitialTelegram>,
     monitor: Option<InitialMonitor>,
     page: Option<InitialPage>,
+}
+
+#[derive(Default)]
+struct ReviewEdit {
+    tested_smtp: Option<PlatformSmtp>,
 }
 
 #[derive(Clone)]
@@ -266,15 +280,30 @@ async fn submit(
             return session_error(chosen, &origin, SessionError::Unavailable, None);
         };
         draft.locale = Some(chosen);
-        draft.step = Step::Connection;
+        draft.move_forward(Step::Connection);
         wizard.expire_draft(now, owner.expires_at);
         return Redirect::to("/setup").into_response();
     }
     if form.step != draft.step {
         return Redirect::to("/setup").into_response();
     }
+    if form.intent == Intent::Edit {
+        let Some(target) = form.edit_step.filter(|step| !matches!(step, Step::Code | Step::Review)) else {
+            return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
+        };
+        if draft.step != Step::Review {
+            return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
+        }
+        draft.review_edit = Some(ReviewEdit::default());
+        draft.step = target;
+        return Redirect::to("/setup").into_response();
+    }
     if form.intent == Intent::Back {
-        draft.step = draft.step.previous();
+        draft.step = if draft.review_edit.take().is_some() {
+            Step::Review
+        } else {
+            draft.step.previous()
+        };
         return Redirect::to("/setup").into_response();
     }
     if draft.step == Step::Review && form.intent == Intent::Continue {
@@ -283,7 +312,12 @@ async fn submit(
     match advance(&wizard.0.control, &mut draft, &mut form).await {
         Ok(Some(notice)) => show_step(&draft, locale, &origin, &browser, StatusCode::OK, Some(notice), None),
         Ok(None) => {
-            draft.step = draft.step.next();
+            let next_step = if draft.review_edit.take().is_some() {
+                Step::Review
+            } else {
+                draft.step.next()
+            };
+            draft.move_forward(next_step);
             Redirect::to("/setup").into_response()
         }
         Err(error) => show_step(
@@ -320,8 +354,15 @@ async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupF
         }
         (Step::Account, Intent::Continue) => {
             let zone = form.time_zone.parse().map_err(|_| invalid("time_zone"))?;
-            let password = take_secret(&mut form.password).ok_or_else(|| invalid("password"))?;
-            let admin = PreparedAdmin::new(&form.email, password, locale, zone).await?;
+            let admin = match take_secret(&mut form.password) {
+                Some(password) => PreparedAdmin::new(&form.email, password, locale, zone).await?,
+                None if draft.review_edit.is_some() => draft
+                    .admin
+                    .as_ref()
+                    .ok_or_else(|| invalid("password"))?
+                    .with_profile(&form.email, locale, zone)?,
+                None => return Err(invalid("password")),
+            };
             draft.email = form.email.trim().into();
             draft.time_zone = Some(zone);
             draft.admin = Some(admin);
@@ -331,10 +372,14 @@ async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupF
         }
         (Step::Smtp, Intent::Skip) => draft.settings.smtp = None,
         (Step::Smtp, Intent::Continue | Intent::TestSmtp) => {
-            let smtp = form.smtp(draft.settings.smtp.as_ref())?;
+            let smtp = form.smtp(draft.smtp_input())?;
             let transport = smtp.transport()?;
-            draft.settings.smtp = Some(smtp);
             if form.intent == Intent::TestSmtp {
+                if let Some(edit) = draft.review_edit.as_mut() {
+                    edit.tested_smtp = Some(smtp);
+                } else {
+                    draft.settings.smtp = Some(smtp);
+                }
                 let result = transport
                     .send(
                         &Secret::new(&draft.email),
@@ -348,6 +393,7 @@ async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupF
                     Feedback::SmtpFailed
                 }));
             }
+            draft.settings.smtp = Some(smtp);
         }
         (Step::Telegram, Intent::Skip) => {
             draft.telegram = None;
@@ -447,6 +493,9 @@ async fn finish(
                 status: StatusCode::OK,
                 values: BTreeMap::new(),
                 summary: vec![],
+                furthest_step: Step::Review,
+                skipped: vec![],
+                editing: false,
                 sign_in: Some(sign_in.as_str()),
             });
             response
@@ -486,6 +535,9 @@ fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Opt
         status,
         values: BTreeMap::new(),
         summary: vec![],
+        furthest_step: Step::Code,
+        skipped: vec![],
+        editing: false,
         sign_in: None,
     });
     if let Feedback::RateLimited(wait) = notice {
@@ -524,11 +576,41 @@ fn show_step(
         status,
         values,
         summary,
+        furthest_step: draft.furthest_step,
+        skipped: draft.skipped_steps(),
+        editing: draft.review_edit.is_some(),
         sign_in: None,
     })
 }
 
 impl Draft {
+    fn move_forward(&mut self, step: Step) {
+        self.step = step;
+        if step.index() > self.furthest_step.index() {
+            self.furthest_step = step;
+        }
+    }
+
+    fn skipped_steps(&self) -> Vec<Step> {
+        [
+            (Step::Smtp, self.settings.smtp.is_none()),
+            (Step::Telegram, self.telegram.is_none()),
+            (Step::Oidc, self.settings.oidc.is_none()),
+            (Step::Monitor, self.monitor.is_none()),
+            (Step::Page, self.page.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(step, empty)| (empty && step.index() < self.furthest_step.index()).then_some(step))
+        .collect()
+    }
+
+    fn smtp_input(&self) -> Option<&PlatformSmtp> {
+        self.review_edit
+            .as_ref()
+            .and_then(|edit| edit.tested_smtp.as_ref())
+            .or(self.settings.smtp.as_ref())
+    }
+
     fn values(&self, origin: &str) -> BTreeMap<&'static str, String> {
         let mut values = BTreeMap::new();
         match self.step {
@@ -550,7 +632,7 @@ impl Draft {
                 values.insert("organisation", self.organisation.clone());
             }
             Step::Smtp => {
-                if let Some(smtp) = &self.settings.smtp {
+                if let Some(smtp) = self.smtp_input() {
                     values.extend([
                         ("smtp_host", smtp.host.clone()),
                         ("smtp_port", smtp.port.map_or_else(String::new, |port| port.to_string())),
@@ -610,49 +692,110 @@ impl Draft {
             .join(separator)
     }
 
-    fn summary(&self, locale: Locale) -> Vec<SummaryRow> {
-        let mut summary = Vec::new();
-        let mut add = |label, value: String| summary.push(SummaryRow { label, value });
-        if let Some(url) = &self.settings.public_url {
-            add("public_url", url_origin(url));
-        }
-        if self
-            .settings
-            .trusted_proxies
-            .as_ref()
-            .is_some_and(|proxies| !proxies.is_empty())
-        {
-            add("trusted_proxies", self.proxies(", "));
-        }
-        add("email", self.email.clone());
-        add("time_zone", self.time_zone.unwrap_or(Zone::UTC).to_string());
-        add("organisation", self.organisation.clone());
-        if let Some(smtp) = &self.settings.smtp {
-            add("smtp", smtp.host.clone());
-        }
-        if self.telegram.is_some() {
-            add("telegram", "Telegram".into());
-        }
-        if let Some(oidc) = &self.settings.oidc {
-            add("oidc", oidc.label.clone().unwrap_or_else(|| oidc.name.clone()));
-        }
-        if let Some(monitor) = &self.monitor {
-            add("monitor", monitor.name().into());
-        }
-        if let Some(page) = &self.page {
-            add("page", page.title().into());
-            add(
-                "publication",
-                locale
-                    .text(if page.publish() {
-                        "setup.page.public"
-                    } else {
-                        "setup.page.draft"
-                    })
-                    .into(),
-            );
-        }
-        summary
+    fn summary(&self, locale: Locale) -> Vec<ReviewGroup> {
+        let text = |key| locale.text(key);
+        let row = |key, value| ReviewRow::new(text(key), value);
+        let group = |key, step, rows| ReviewGroup::new(locale, text(key), step, rows);
+        let not_configured = text("setup.summary.not_configured");
+        let proxies = self.proxies(", ");
+        let publication = self.page.as_ref().map_or(not_configured, |page| {
+            text(if page.publish() {
+                "setup.page.public"
+            } else {
+                "setup.page.draft"
+            })
+        });
+        vec![
+            group(
+                "setup.group.access",
+                Step::Connection,
+                vec![
+                    row(
+                        "setup.summary.public_url",
+                        self.settings.public_url.as_ref().map_or_else(String::new, url_origin),
+                    ),
+                    row(
+                        "setup.summary.trusted_proxies",
+                        if proxies.is_empty() {
+                            text("setup.summary.no_proxies").into()
+                        } else {
+                            proxies
+                        },
+                    ),
+                ],
+            ),
+            group(
+                "setup.group.account",
+                Step::Account,
+                vec![
+                    row("setup.summary.email", self.email.clone()),
+                    row(
+                        "setup.summary.time_zone",
+                        self.time_zone.unwrap_or(Zone::UTC).to_string(),
+                    ),
+                ],
+            ),
+            group(
+                "setup.group.organisation",
+                Step::Organisation,
+                vec![row("setup.summary.organisation", self.organisation.clone())],
+            ),
+            group(
+                "setup.group.notifications",
+                Step::Smtp,
+                vec![
+                    row(
+                        "setup.summary.smtp",
+                        self.settings
+                            .smtp
+                            .as_ref()
+                            .map_or(not_configured, |smtp| smtp.host.as_str())
+                            .into(),
+                    ),
+                    row(
+                        "setup.summary.telegram",
+                        if self.telegram.is_some() {
+                            text("setup.summary.enabled")
+                        } else {
+                            not_configured
+                        }
+                        .into(),
+                    ),
+                ],
+            )
+            .with_secondary_edit(locale, text("setup.group.telegram"), Step::Telegram),
+            group(
+                "setup.group.sign_in",
+                Step::Oidc,
+                vec![row(
+                    "setup.summary.oidc",
+                    self.settings
+                        .oidc
+                        .as_ref()
+                        .map_or(not_configured, |oidc| oidc.label.as_deref().unwrap_or(&oidc.name))
+                        .into(),
+                )],
+            ),
+            group(
+                "setup.group.monitoring",
+                Step::Monitor,
+                vec![
+                    row(
+                        "setup.summary.monitor",
+                        self.monitor
+                            .as_ref()
+                            .map_or(not_configured, InitialMonitor::name)
+                            .into(),
+                    ),
+                    row(
+                        "setup.summary.page",
+                        self.page.as_ref().map_or(not_configured, InitialPage::title).into(),
+                    ),
+                    row("setup.summary.publication", publication.into()),
+                ],
+            )
+            .with_secondary_edit(locale, text("setup.group.page"), Step::Page),
+        ]
     }
 }
 

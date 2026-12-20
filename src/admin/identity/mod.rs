@@ -80,6 +80,16 @@ impl PreparedAdmin {
         Ok(Self { email, hash, locale, zone })
     }
 
+    pub(crate) fn with_profile(&self, email: &str, locale: Locale, zone: Zone) -> Result<Self> {
+        let email = valid_email(email).ok_or_else(|| invalid("email"))?;
+        Ok(Self {
+            email,
+            hash: self.hash.clone(),
+            locale,
+            zone,
+        })
+    }
+
     pub(crate) fn create_in(self, tx: &Transaction<'_>, now: i64) -> Result<(i64, OrgScope)> {
         repository::bootstrap_in(tx, &self.email, &self.hash, self.locale, self.zone, now)
     }

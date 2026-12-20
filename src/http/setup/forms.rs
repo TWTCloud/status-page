@@ -16,6 +16,7 @@ pub(super) enum Intent {
     Back,
     Skip,
     TestSmtp,
+    Edit,
 }
 
 #[derive(Default, Deserialize)]
@@ -23,6 +24,7 @@ pub(super) enum Intent {
 pub(super) struct SetupForm {
     pub step: Step,
     pub intent: Intent,
+    pub edit_step: Option<Step>,
     pub csrf_token: String,
     pub code: Option<Secret>,
     pub lang: String,

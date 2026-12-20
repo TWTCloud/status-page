@@ -147,6 +147,72 @@ async function setupStep(page, step, width) {
   assert.deepEqual(unlabelled, [], `Every control is named in setup step ${step}`);
 }
 
+async function setupProgress(page, step, width) {
+  const progress = await page.evaluate(`{
+    const nav = document.querySelector('.setup-steps');
+    const steps = [...nav.querySelectorAll('ol > li')];
+    ({ name: nav.getAttribute('aria-label'), visible: !!nav.getClientRects().length,
+      count: steps.length, current: steps.findIndex(item => item.matches('[aria-current="step"]')) + 1,
+      currentCount: steps.filter(item => item.matches('[aria-current="step"]')).length,
+      interactive: !!nav.querySelector('a, button, [tabindex]') });
+  }`);
+  assert.ok(progress.name, 'The setup navigation landmark is named');
+  assert.equal(progress.visible, width === 1440, 'Setup progress appears at desktop width');
+  assert.equal(progress.count, 10, 'Setup progress lists all ten steps');
+  assert.equal(progress.current, step, 'Setup progress marks the current step');
+  assert.equal(progress.currentCount, 1, 'Only one step is current');
+  assert.equal(progress.interactive, false, 'Setup progress has no tab stops');
+
+  const { nodes } = await page.send('Accessibility.getFullAXTree');
+  const landmark = nodes.find(node => !node.ignored && node.role?.value === 'navigation' && node.name?.value === progress.name);
+  if (width === 390) {
+    assert.equal(landmark, undefined, 'The desktop landmark is hidden from the mobile accessibility tree');
+    assert.ok(nodes.some(node => !node.ignored && node.name?.value === `Étape ${step} sur 10`), 'Mobile exposes the step number');
+    return;
+  }
+  assert.ok(landmark, 'Assistive technology can find the named navigation landmark');
+  const list = nodes.find(node => landmark.childIds.includes(node.nodeId) && node.role?.value === 'list');
+  assert.ok(list, 'The landmark exposes the ordered list');
+  assert.equal(nodes.filter(node => list.childIds.includes(node.nodeId) && node.role?.value === 'listitem').length, 10);
+}
+
+async function setupReview(page, width) {
+  const summary = await page.evaluate(`{
+    const review = document.querySelector('.setup-review');
+    ({ groups: review.querySelectorAll('h2').length,
+      values: [...review.querySelectorAll('dd')].map(value => value.textContent.trim()),
+      edits: [...review.querySelectorAll('button[aria-label]')].map(button => button.getAttribute('aria-label')) });
+  }`);
+  assert.equal(summary.groups, 6);
+  assert.equal(summary.values.length, 11);
+  assert.ok(summary.values.includes('Example Services'));
+  assert.ok(summary.values.every(value => value && value !== 'Non configuré'));
+  assert.ok(summary.edits.includes('Modifier : Accès'), 'Group edit buttons are named with context');
+
+  if (width === 1440) {
+    const pageHeight = await page.evaluate('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)');
+    assert.ok(pageHeight <= 900, `The complete desktop setup review fits without scrolling (${pageHeight}px)`);
+  }
+
+  const [first, ...otherEdits] = summary.edits;
+  await tabTo(page, `.setup-review button[aria-label=${quoted(first)}]`);
+  const back = '.setup-actions button[value="back"]';
+  const submit = '.setup-actions button.primary';
+  const actions = width === 1440 ? [back, submit] : [submit, back];
+  for (const selector of [...otherEdits.map(label => `.setup-review button[aria-label=${quoted(label)}]`), ...actions]) {
+    await key(page, 'Tab', 9);
+    assert.ok(await page.evaluate(`document.activeElement.matches(${quoted(`${selector}:focus-visible`)})`), `Review tabs next to ${selector}`);
+  }
+
+  await activate(page, '.setup-review button[aria-label="Modifier : Organisation"]');
+  await setupStep(page, 'organisation', width);
+  assert.equal(await page.evaluate('document.querySelector("#organisation").value'), 'Example Operations');
+  await tabTo(page, '#organisation');
+  await key(page, 'Enter', 13);
+  await setupStep(page, 'review', width);
+  assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".setup-review dd")].map(value => value.textContent.trim())'), summary.values);
+}
+
 async function setupNext(page, step, width) {
   await activate(page, 'form[action="/setup"] button[type="submit"].primary');
   await setupStep(page, step, width);
@@ -156,6 +222,7 @@ async function setup(page, fixture, width) {
   await page.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': 'fr-FR,fr;q=0.9' } });
   await page.visit('/setup', 200, '[data-setup-step=code]');
   await setupStep(page, 'code', width);
+  await setupProgress(page, 1, width);
   await type(page, '#code', fixture.code);
   await tabTo(page, '#lang');
   assert.equal(await page.evaluate('document.activeElement.value'), 'fr', 'Locale follows the browser');
@@ -198,7 +265,8 @@ async function setup(page, fixture, width) {
   await key(page, ' ', 32);
   assert.ok(await page.evaluate('document.activeElement.checked'), 'Publication can be selected with the keyboard');
   await setupNext(page, 'review', width);
-  assert.ok(await page.evaluate('document.querySelector("dl").textContent.includes("Example Services")'));
+  await setupProgress(page, 10, width);
+  await setupReview(page, width);
   await setupNext(page, 'completed', width);
 
   await activate(page, 'a[href$="/app/sign-in?lang=fr"]');

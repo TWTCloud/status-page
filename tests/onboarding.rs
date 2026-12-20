@@ -35,6 +35,8 @@ const TELEGRAM_CHAT: &str = "-1000123456789";
 const OIDC_SECRET: &str = "fixture OIDC client secret";
 const SETUP_COOKIE: &str = "__Host-sp_setup";
 
+type StepSubmission<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+
 struct Fixture {
     directory: TempDir,
     store: Store,
@@ -121,6 +123,95 @@ impl Fixture {
         html
     }
 
+    async fn review(&self, browser: &Browser, skip_optional: bool) -> String {
+        let code = self.code();
+        self.advance(
+            browser,
+            "code",
+            &[("code", code.expose()), ("lang", "fr")],
+            "connection",
+        )
+        .await;
+        self.advance(
+            browser,
+            "connection",
+            &[("public_url", PUBLIC), ("trusted_proxies", "192.0.2.10/32")],
+            "account",
+        )
+        .await;
+        self.advance(
+            browser,
+            "account",
+            &[("email", EMAIL), ("password", PASSWORD), ("time_zone", "Europe/Paris")],
+            "organisation",
+        )
+        .await;
+        self.advance(
+            browser,
+            "organisation",
+            &[("organisation", "Example organisation")],
+            "smtp",
+        )
+        .await;
+        let optional: &[StepSubmission<'_>] = &[
+            (
+                "smtp",
+                &[
+                    ("smtp_host", "smtp.example.com"),
+                    ("smtp_port", "465"),
+                    ("smtp_tls", "implicit"),
+                    ("smtp_from", "status@example.com"),
+                    ("smtp_username", "fixture"),
+                    ("smtp_password", SMTP_PASSWORD),
+                ],
+                "telegram",
+            ),
+            (
+                "telegram",
+                &[("telegram_token", TELEGRAM_TOKEN), ("telegram_chat", TELEGRAM_CHAT)],
+                "oidc",
+            ),
+            (
+                "oidc",
+                &[
+                    ("oidc_name", "example-id"),
+                    ("oidc_issuer", "https://sso.example.com/realm"),
+                    ("oidc_client_id", "status-page"),
+                    ("oidc_client_secret", OIDC_SECRET),
+                    ("oidc_label", "Example identity"),
+                ],
+                "monitor",
+            ),
+            (
+                "monitor",
+                &[
+                    ("monitor_name", "Example monitor"),
+                    ("monitor_url", "https://up.example.com/"),
+                ],
+                "page",
+            ),
+            (
+                "page",
+                &[
+                    ("page_title", "Example status"),
+                    ("page_slug", "example-status"),
+                    ("publish_page", "true"),
+                ],
+                "review",
+            ),
+        ];
+        let mut html = String::new();
+        for (step, values, next) in optional {
+            let values = if skip_optional {
+                &[("intent", "skip")][..]
+            } else {
+                values
+            };
+            html = self.advance(browser, step, values, next).await;
+        }
+        html
+    }
+
     async fn assert_not_configured(&self) {
         assert!(setup_available(&self.store).await.unwrap());
         assert_eq!(
@@ -202,9 +293,23 @@ async fn post(
     browser: &Browser,
     values: &[(&str, &str)],
 ) -> Response {
+    post_with_csrf(app, authority, origin, path, browser, values, Some(&browser.csrf)).await
+}
+
+async fn post_with_csrf(
+    app: &Router,
+    authority: &str,
+    origin: &str,
+    path: &str,
+    browser: &Browser,
+    values: &[(&str, &str)],
+    csrf: Option<&str>,
+) -> Response {
     let body = {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
-        form.append_pair("csrf_token", &browser.csrf);
+        if let Some(csrf) = csrf {
+            form.append_pair("csrf_token", csrf);
+        }
         form.extend_pairs(values.iter().copied());
         form.finish()
     };
@@ -678,4 +783,280 @@ async fn stops_setup_when_an_administrator_already_exists() {
         PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap(),
         PlatformSettings::default()
     );
+}
+
+#[tokio::test]
+async fn edits_every_review_group_and_preserves_other_values_and_credentials() {
+    let fixture = Fixture::new().await;
+    let browser = fixture.open().await;
+    let review = fixture.review(&browser, false).await;
+    for group in [
+        "Accès",
+        "Administrateur",
+        "Organisation",
+        "Notifications",
+        "Connexion",
+        "Supervision",
+    ] {
+        assert!(
+            review.contains(&format!("Modifier : {group}")),
+            "missing edit action for {group}"
+        );
+    }
+
+    let edits: &[StepSubmission<'_>] = &[
+        (
+            "connection",
+            &[
+                ("public_url", "https://updated.example.com"),
+                ("trusted_proxies", "192.0.2.20/32"),
+            ],
+            "https://updated.example.com",
+        ),
+        (
+            "account",
+            &[("email", "updated@example.com"), ("time_zone", "UTC"), ("password", "")],
+            "updated@example.com",
+        ),
+        (
+            "organisation",
+            &[("organisation", "Updated organisation")],
+            "Updated organisation",
+        ),
+        (
+            "smtp",
+            &[
+                ("smtp_host", "smtp.example.com"),
+                ("smtp_port", "587"),
+                ("smtp_tls", "starttls"),
+                ("smtp_from", "updated@example.com"),
+                ("smtp_username", "fixture"),
+                ("smtp_password", ""),
+            ],
+            "smtp.example.com",
+        ),
+        (
+            "telegram",
+            &[("telegram_token", ""), ("telegram_chat", "")],
+            "smtp.example.com",
+        ),
+        (
+            "oidc",
+            &[
+                ("oidc_name", "example-id"),
+                ("oidc_issuer", "https://sso.example.com/realm"),
+                ("oidc_client_id", "status-page"),
+                ("oidc_client_secret", ""),
+                ("oidc_label", "Updated identity"),
+            ],
+            "Updated identity",
+        ),
+        (
+            "monitor",
+            &[
+                ("monitor_name", "Updated monitor"),
+                ("monitor_url", "https://up.example.com/"),
+            ],
+            "Updated monitor",
+        ),
+        (
+            "page",
+            &[
+                ("page_title", "Updated status"),
+                ("page_slug", "example-status"),
+                ("publish_page", "true"),
+            ],
+            "Updated status",
+        ),
+    ];
+    for (step, values, expected) in edits {
+        let form = fixture
+            .advance(&browser, "review", &[("intent", "edit"), ("edit_step", step)], step)
+            .await;
+        for secret in [PASSWORD, SMTP_PASSWORD, TELEGRAM_TOKEN, TELEGRAM_CHAT, OIDC_SECRET] {
+            assert!(!form.contains(secret), "credential exposed when editing {step}");
+        }
+        let review = fixture.advance(&browser, step, values, "review").await;
+        assert!(review.contains(expected), "missing updated {step} value");
+        // These values were set by earlier edits and must survive every later edit.
+        for preserved in ["https://updated.example.com", "192.0.2.20/32", "Example status"] {
+            if preserved != "Example status" || *step != "page" {
+                assert!(review.contains(preserved), "lost {preserved} after editing {step}");
+            }
+        }
+    }
+    fixture.assert_not_configured().await;
+    assert_status(fixture.submit(&browser, "review", &[]).await, StatusCode::OK).await;
+    let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
+    assert_eq!(
+        settings.public_url.as_ref().unwrap().as_str(),
+        "https://updated.example.com/"
+    );
+    assert_eq!(settings.smtp.as_ref().unwrap().port, Some(587));
+    assert_eq!(
+        settings.smtp.as_ref().unwrap().password.as_ref().unwrap().expose(),
+        SMTP_PASSWORD
+    );
+    assert_eq!(settings.oidc.as_ref().unwrap().client_secret.expose(), OIDC_SECRET);
+    fixture
+        .store
+        .read(|conn| {
+            let administrator: (String, String, String) = conn.query_row(
+                "SELECT a.email, a.time_zone, o.name FROM account a JOIN membership m ON m.account_id = a.id
+                 JOIN organization o ON o.id = m.org_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(
+                administrator,
+                (
+                    "updated@example.com".into(),
+                    "UTC".into(),
+                    "Updated organisation".into()
+                )
+            );
+            let notifications: i64 =
+                conn.query_row("SELECT count(*) FROM notification WHERE kind = 'telegram'", [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(notifications, 1);
+            let supervision: (String, String, bool) = conn.query_row(
+                "SELECT m.name, p.title, c.published FROM monitor m JOIN page_component c ON c.monitor_id = m.id
+                 JOIN status_page p ON p.id = c.page_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(supervision, ("Updated monitor".into(), "Updated status".into(), true));
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let active = fixture.source.resolve(&settings).unwrap();
+    let app = Runtime::new_with_auth(
+        fixture.store.clone(),
+        fixture.key.clone(),
+        &active.settings,
+        active.smtp,
+        &active.auth,
+    )
+    .await
+    .unwrap()
+    .router();
+    let pre = Browser::from_page(
+        get(&app, "https://updated.example.com", "/app/sign-in", None).await,
+        PRE_SESSION_COOKIE,
+    )
+    .await;
+    let signed_in = post(
+        &app,
+        "https://updated.example.com",
+        "https://updated.example.com",
+        "/app/sign-in",
+        &pre,
+        &[("email", "updated@example.com"), ("password", PASSWORD)],
+    )
+    .await;
+    let _ = cookie(&signed_in, SESSION_COOKIE);
+    redirect(signed_in, "/app/organisations");
+}
+
+#[tokio::test]
+async fn review_edits_reject_missing_or_wrong_csrf_and_invalid_targets() {
+    let fixture = Fixture::new().await;
+    let browser = fixture.open().await;
+    fixture.review(&browser, false).await;
+    for csrf in [None, Some("invalid-csrf-token")] {
+        let response = post_with_csrf(
+            &fixture.app,
+            LOCAL,
+            LOCAL,
+            "/setup",
+            &browser,
+            &[("step", "review"), ("intent", "edit"), ("edit_step", "connection")],
+            csrf,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let review = body(get(&fixture.app, LOCAL, "/setup", Some(&browser.cookie)).await).await;
+        assert!(review.contains("data-setup-step=\"review\""));
+        assert!(review.contains(PUBLIC));
+    }
+    for target in ["code", "review"] {
+        let response = fixture
+            .submit(&browser, "review", &[("intent", "edit"), ("edit_step", target)])
+            .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let review = body(get(&fixture.app, LOCAL, "/setup", Some(&browser.cookie)).await).await;
+        assert!(review.contains("data-setup-step=\"review\""));
+    }
+    fixture.assert_not_configured().await;
+}
+
+#[tokio::test]
+async fn skipped_optional_steps_are_named_in_review_and_edit_can_be_cancelled() {
+    let fixture = Fixture::new().await;
+    let browser = fixture.open().await;
+    let review = fixture.review(&browser, true).await;
+    assert_eq!(review.matches("Non configuré").count(), 6);
+    assert_eq!(review.matches("Ignorée").count(), 5);
+    fixture
+        .advance(
+            &browser,
+            "review",
+            &[("intent", "edit"), ("edit_step", "organisation")],
+            "organisation",
+        )
+        .await;
+    let review = fixture
+        .advance(
+            &browser,
+            "organisation",
+            &[("intent", "back"), ("organisation", "Unsaved organisation")],
+            "review",
+        )
+        .await;
+    assert!(review.contains("Example organisation"));
+    assert!(!review.contains("Unsaved organisation"));
+    fixture
+        .advance(
+            &browser,
+            "review",
+            &[("intent", "edit"), ("edit_step", "monitor")],
+            "monitor",
+        )
+        .await;
+    let rejected = fixture
+        .submit(&browser, "monitor", &[("monitor_name", ""), ("monitor_url", "invalid")])
+        .await;
+    let rejected = assert_status(rejected, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert!(rejected.contains("data-setup-step=\"monitor\""));
+    let review = fixture
+        .advance(
+            &browser,
+            "monitor",
+            &[
+                ("monitor_name", "Temporary monitor"),
+                ("monitor_url", "https://up.example.com/"),
+            ],
+            "review",
+        )
+        .await;
+    assert!(review.contains("Temporary monitor"));
+    assert_eq!(review.matches("Non configuré").count(), 5);
+    fixture
+        .advance(
+            &browser,
+            "review",
+            &[("intent", "edit"), ("edit_step", "monitor")],
+            "monitor",
+        )
+        .await;
+    let review = fixture
+        .advance(&browser, "monitor", &[("intent", "skip")], "review")
+        .await;
+    assert!(!review.contains("Temporary monitor"));
+    assert_eq!(review.matches("Non configuré").count(), 6);
+    assert!(review.contains(EMAIL));
+    fixture.assert_not_configured().await;
 }
