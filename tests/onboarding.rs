@@ -35,6 +35,8 @@ const TELEGRAM_CHAT: &str = "-1000123456789";
 const OIDC_SECRET: &str = "fixture OIDC client secret";
 const SETUP_COOKIE: &str = "__Host-sp_setup";
 
+type StepSubmission<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+
 struct Fixture {
     directory: TempDir,
     store: Store,
@@ -151,7 +153,7 @@ impl Fixture {
             "smtp",
         )
         .await;
-        let optional: &[(&str, &[(&str, &str)], &str)] = &[
+        let optional: &[StepSubmission<'_>] = &[
             (
                 "smtp",
                 &[
@@ -802,7 +804,7 @@ async fn edits_every_review_group_and_preserves_other_values_and_credentials() {
         );
     }
 
-    let edits: &[(&str, &[(&str, &str)], &str)] = &[
+    let edits: &[StepSubmission<'_>] = &[
         (
             "connection",
             &[
