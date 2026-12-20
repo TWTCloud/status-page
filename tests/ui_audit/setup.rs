@@ -154,7 +154,8 @@ async fn capture_dashboard(fixture: &mut Fixture, setup: &Setup) {
     fixture
         .prepared("setup-dashboard", response, StatusCode::OK, |html| {
             assert!(html.contains("id=\"getting-started-heading\">Premiers pas</h2>"));
-            assert_eq!(html.matches("class=\"status paused\"").count(), 5);
+            assert!(html.contains("Installer une sonde sur une autre machine"));
+            assert_eq!(html.matches("class=\"status paused\"").count(), 6);
             html.replace(token.expose(), "fixture-proof")
         })
         .await;

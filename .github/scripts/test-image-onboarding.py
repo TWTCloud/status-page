@@ -194,8 +194,9 @@ class Browser:
     def getting_started(self):
         dashboard = self.request(GETTING_STARTED)[1]
         assert b'id="getting-started"' in dashboard and b"Premiers pas" in dashboard
+        assert b"Installer une sonde sur une autre machine" in dashboard
         links = Forms(dashboard).links
-        for path in ("/monitors/new", "/pages", "/notifications"):
+        for path in ("/monitors/new", "/pages", "/notifications", "/collectors"):
             assert any(link.startswith(f"/app/o/default{path}") for link in links), f"Missing checklist link to {path}"
 
 

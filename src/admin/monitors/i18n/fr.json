@@ -128,6 +128,7 @@
   "monitors.getting_started.title": "Premiers pas",
   "monitors.getting_started.dismiss": "Masquer les premiers pas",
   "monitors.getting_started.monitor": "Créer une première sonde",
+  "monitors.getting_started.collector": "Installer une sonde sur une autre machine",
   "monitors.getting_started.page": "Publier une page d’état",
   "monitors.getting_started.smtp": "Configurer l’envoi d’e-mails",
   "monitors.getting_started.telegram": "Ajouter Telegram",

@@ -51,9 +51,11 @@ Compose, use `docker compose -f examples/compose.yaml restart status-page`.
 
 Open the organisation dashboard after signing in. **Getting started** links to
 the screens for creating a monitor, publishing a status page, setting up email,
-adding Telegram and connecting an OpenID Connect provider. The checklist updates
-as you configure the instance. It disappears when all five items are complete
-or when you choose **Hide getting started**.
+adding Telegram, connecting an OpenID Connect provider and installing a probe
+on another machine. The remote collector item completes after a collector
+paired from **Collectors** first contacts the instance. The checklist
+disappears when all six items are complete or when you choose
+**Hide getting started**.
 
 Open **Platform settings** from the organisation chooser for the public
 address, trusted proxies, SMTP, the Telegram API and OIDC. Manage the account

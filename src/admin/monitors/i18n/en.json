@@ -128,6 +128,7 @@
   "monitors.getting_started.title": "Getting started",
   "monitors.getting_started.dismiss": "Hide getting started",
   "monitors.getting_started.monitor": "Create a first monitor",
+  "monitors.getting_started.collector": "Install a monitor on another machine",
   "monitors.getting_started.page": "Publish a status page",
   "monitors.getting_started.smtp": "Set up email delivery",
   "monitors.getting_started.telegram": "Add Telegram",

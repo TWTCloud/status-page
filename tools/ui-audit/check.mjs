@@ -271,6 +271,9 @@ async function setup(page, fixture, width) {
 
   await page.visit(`${workspace}/monitors`, 200, '#getting-started');
   await fits(page, width, 'Getting started');
+  const checklist = await page.evaluate('[...document.querySelectorAll("#getting-started li a")].map(link => link.textContent.trim())');
+  assert.equal(checklist.length, 6);
+  assert.ok(checklist.includes('Installer une sonde sur une autre machine'));
   const { nodes } = await page.send('Accessibility.getFullAXTree');
   assert.ok(nodes.some(node => !node.ignored && node.role?.value === 'region' && node.name?.value === 'Premiers pas'));
   await activate(page, '#getting-started button');

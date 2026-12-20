@@ -22,12 +22,13 @@ pub(super) async fn items(
     state: &AdminState,
     actor: &Actor,
     has_monitor: bool,
-) -> Result<Option<[Item; 5]>, ApiProblem> {
+) -> Result<Option<[Item; 6]>, ApiProblem> {
     if !eligible(actor) {
         return Ok(None);
     }
 
     let org_id = actor.scope().org_id;
+    let now = state.now();
     let progress = state
         .store
         .read(move |conn| {
@@ -37,20 +38,27 @@ pub(super) async fn items(
             conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM setting WHERE key = ?2),
                         EXISTS(SELECT 1 FROM status_page WHERE org_id = ?1 AND lifecycle = 'published'),
-                        EXISTS(SELECT 1 FROM notification WHERE org_id = ?1 AND kind = 'telegram' AND enabled = 1)",
-                (org_id, DISMISSED),
+                        EXISTS(SELECT 1 FROM notification WHERE org_id = ?1 AND kind = 'telegram' AND enabled = 1),
+                        EXISTS(SELECT 1 FROM location l
+                               JOIN collector_contact c ON c.collector_id = l.id
+                               JOIN api_token t ON t.agent_id = l.id AND t.org_id = l.org_id
+                               WHERE l.org_id = ?1 AND l.kind = 'agent'
+                                 AND t.scope = 'agent' AND t.monitor_id IS NULL AND t.revoked_at IS NULL
+                                 AND (t.expires_at IS NULL OR t.expires_at > ?3)
+                                 AND (t.created_at IS NULL OR c.last_contact_at >= t.created_at))",
+                (org_id, DISMISSED, now),
                 |row| {
                     if row.get(0)? {
                         Ok(None)
                     } else {
-                        Ok(Some((row.get(1)?, row.get(2)?)))
+                        Ok(Some((row.get(1)?, row.get(2)?, row.get(3)?)))
                     }
                 },
             )
             .map_err(Into::into)
         })
         .await?;
-    let Some((has_page, has_telegram)) = progress else {
+    let Some((has_page, has_telegram, has_collector)) = progress else {
         return Ok(None);
     };
 
@@ -60,6 +68,11 @@ pub(super) async fn items(
             label: "monitors.getting_started.monitor",
             href: format!("{root}/monitors/new"),
             done: has_monitor,
+        },
+        Item {
+            label: "monitors.getting_started.collector",
+            href: format!("{root}/collectors"),
+            done: has_collector,
         },
         Item {
             label: "monitors.getting_started.page",

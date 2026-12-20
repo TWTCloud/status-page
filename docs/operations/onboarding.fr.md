@@ -55,10 +55,11 @@ au bout de 30 minutes. Si un code inutilisé expire, relancez le conteneur avec
 
 Après connexion, ouvrez le tableau de bord de l’organisation. Le bloc
 **Premiers pas** mène aux écrans pour créer un moniteur, publier une page d’état,
-configurer l’envoi d’e-mails, ajouter Telegram et connecter un fournisseur
-OpenID Connect. Les éléments se cochent au fil de la configuration. Le bloc
-disparaît une fois les cinq éléments terminés ou si vous choisissez
-**Masquer les premiers pas**.
+configurer l’envoi d’e-mails, ajouter Telegram, connecter un fournisseur
+OpenID Connect et installer une sonde sur une autre machine. Le dernier
+élément mène à **Collecteurs** et se coche au premier contact du collecteur
+distant appairé. Le bloc disparaît une fois les six éléments terminés ou si
+vous choisissez **Masquer les premiers pas**.
 
 Depuis le sélecteur d’organisations, ouvrez **Réglages de la plateforme**
 pour l’adresse publique, les proxys de confiance, SMTP, l’API Telegram et

@@ -17,9 +17,11 @@ et devient la préférence du compte initial, y compris lors des connexions suiv
    enregistre les données et présente le lien de connexion sur l’origine retenue.
 
 Le tableau de bord propose un bloc **Premiers pas** avec les liens vers les
-moniteurs, les pages d’état, les réglages SMTP, les canaux Telegram et les
-fournisseurs OpenID Connect. Il indique l’état de chaque réglage et se masque
-une fois les cinq éléments terminés ou à la demande de l’administrateur.
+moniteurs, les pages d’état, les réglages SMTP, les canaux Telegram, les
+fournisseurs OpenID Connect et les collecteurs de l’organisation. Le dernier
+élément se coche dès qu’un collecteur distant est appairé. Le bloc indique
+l’état de chaque réglage et se masque une fois les six éléments terminés ou à
+la demande de l’administrateur.
 
 ## Accès et sécurité
 
