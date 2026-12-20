@@ -1,6 +1,7 @@
 //! Outbound collector runner. The command adapter supplies only its three
 //! inputs and a shutdown signal; the server's settings and store stay closed.
 mod client;
+pub mod installation;
 pub(crate) mod spool;
 
 use async_trait::async_trait;
@@ -44,6 +45,18 @@ pub async fn run(
     queue_dir: &Path,
     shutdown: impl Future<Output = ()>,
 ) -> Result<()> {
+    run_with_config(
+        server_url,
+        token_file,
+        queue_dir,
+        shutdown,
+        Arc::new(clock::now),
+        client_tls()?,
+    )
+    .await
+}
+
+pub(super) fn client_tls() -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -61,12 +74,13 @@ pub async fn run(
             return Err(invalid_ca);
         }
     }
-    let tls = rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
-        .with_safe_default_protocol_versions()
-        .map_err(|_| Error::Code("cannot configure agent TLS"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    run_with_config(server_url, token_file, queue_dir, shutdown, Arc::new(clock::now), tls).await
+    Ok(
+        rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| Error::Code("cannot configure agent TLS"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
 }
 
 pub(crate) async fn run_with_config(
@@ -77,11 +91,25 @@ pub(crate) async fn run_with_config(
     now: Clock,
     tls: rustls::ClientConfig,
 ) -> Result<()> {
-    let offer = ProtocolOffer {
+    let offer = offer();
+    let client = Client::new(server_url, token_file, tls, &offer, now.clone())?;
+    run_client(client, offer, queue_dir, shutdown, now).await
+}
+
+fn offer() -> ProtocolOffer {
+    ProtocolOffer {
         versions: vec![ProtocolVersion::V1],
         capabilities: Capabilities::compiled(),
-    };
-    let client = Client::new(server_url, token_file, tls, &offer, now.clone())?;
+    }
+}
+
+async fn run_client(
+    client: Client,
+    offer: ProtocolOffer,
+    queue_dir: &Path,
+    shutdown: impl Future<Output = ()>,
+    now: Clock,
+) -> Result<()> {
     let queue = Queue::open(queue_dir, now).await?;
     let origin = client.origin();
     let expected_origin = origin.clone();

@@ -19,9 +19,10 @@ use crate::error::{Context, Result};
 use crate::http::{router_with_admin, router_with_collectors, AppState};
 use crate::notify::Worker;
 use crate::phase3::Phase3;
+use crate::platform_control::PlatformControl;
 use crate::probe::{ProbeCtx, TlsInfo};
 use crate::public_snapshot::Clock;
-use crate::settings::Settings;
+use crate::settings::{SettingSource, Settings};
 use crate::store::collectors::{assignment_in, remote_observation_in, CollectorStore};
 use crate::store::{monitors::list_active_local_in, OrgScope, Store, StoreSink};
 use async_trait::async_trait;
@@ -37,6 +38,7 @@ use tokio::time::{self, MissedTickBehavior};
 
 pub struct Runtime {
     admin: AdminState,
+    platform_control: Option<PlatformControl>,
     identity: Arc<Identity>,
     access: Arc<Access>,
     monitors: Arc<Monitors>,
@@ -149,6 +151,7 @@ impl Runtime {
 
         Ok(Self {
             admin,
+            platform_control: None,
             identity,
             access,
             monitors,
@@ -171,23 +174,42 @@ impl Runtime {
         self
     }
 
+    pub fn with_public_url_source(mut self, source: SettingSource) -> Self {
+        self.admin.public_url_configured = source != SettingSource::Default;
+        self
+    }
+
     pub fn registry(&self) -> &Arc<Registry<StoreSink>> {
         &self.registry
     }
 
+    pub fn with_platform_control(mut self, control: PlatformControl) -> Self {
+        self.admin.platform_settings_available = true;
+        self.platform_control = Some(control);
+        self
+    }
+
+    fn router_extensions(&self, router: Router) -> Router {
+        let router = router
+            .layer(Extension(self.identity.clone()))
+            .layer(Extension(self.registry.clone()));
+        match &self.platform_control {
+            Some(control) => router.layer(Extension(control.clone())),
+            None => router,
+        }
+    }
+
     pub fn router(&self) -> Router {
-        router_with_admin(
+        self.router_extensions(router_with_admin(
             AppState {
                 store: self.admin.store.clone(),
             },
             self.admin.clone(),
-        )
-        .layer(Extension(self.identity.clone()))
-        .layer(Extension(self.registry.clone()))
+        ))
     }
 
     pub fn router_with_phase3(&self, phase3: &Phase3) -> Result<Router> {
-        Ok(router_with_collectors(
+        Ok(self.router_extensions(router_with_collectors(
             AppState {
                 store: self.admin.store.clone(),
             },
@@ -195,9 +217,7 @@ impl Runtime {
             phase3,
             self.collectors.clone(),
             self.collector_changed.clone(),
-        )?
-        .layer(Extension(self.identity.clone()))
-        .layer(Extension(self.registry.clone())))
+        )?))
     }
 
     pub async fn start_checks(&self) -> Result<()> {

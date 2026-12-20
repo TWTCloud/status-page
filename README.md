@@ -14,14 +14,14 @@ Rust and shipped as one container image.
 - **Status pages:** public pages, components, incidents and maintenance
   announcements, served as a static page and cacheable public JSON, with
   badges, an embeddable widget and RSS and Atom feeds.
-- **Collectors:** probes can run from private or shared collectors, agents
+- **Collectors:** monitors can run from private or shared collectors, agents
   that use the same image and connect outbound over HTTPS.
 - **Operations:** import from an Uptime Kuma export, scheduled backups to
   S3-compatible storage and a frozen copy of public pages for outages.
 
 ## Start with Docker
 
-The image runs `status-page server` and is available for Linux amd64 and arm64
+The image is available for Linux amd64 and arm64
 on Docker Hub (`twtcloud/status-page`) and GHCR (`ghcr.io/twtcloud/status-page`).
 No build step is needed on the host. Choose a tag:
 
@@ -31,6 +31,7 @@ No build step is needed on the host. Choose a tag:
 | `1.2`, `1.2.0` | one minor line, or one exact release |
 | `latest` | the newest release |
 | `main` | the main branch, including browser setup for a fresh instance |
+| `sha-<commit>` | a specific build from the main branch |
 
 Use the `main` image and an empty volume for the browser setup.
 
@@ -48,8 +49,11 @@ Run `docker logs status-page` and find the first setup code in the `setup_code`
 event. Open [https://127.0.0.1:8787](https://127.0.0.1:8787) on the Docker host.
 Compare the browser's certificate fingerprint with the SHA-256 fingerprint in
 the `setup_certificate` event before accepting the local exception. Enter the
-code and follow the assistant to create the account and organisation. Docker
-checks `/healthz` on the container's internal HTTP port `8787`.
+code and choose **Server** to create the account and organisation. Choose
+**Collector for an existing server** to enter its public HTTPS address and a
+pairing code from that server. The volume preserves the chosen role. Once paired,
+the collector's local page shows the server, last contact and assigned monitor
+count. Docker checks `/healthz` on the container's internal HTTP port `8787`.
 
 [English setup guide](docs/operations/onboarding.en.md) · [Guide de démarrage en français](docs/operations/onboarding.fr.md)
 
@@ -81,7 +85,7 @@ contains `status-page.sqlite3` and the `instance.key` that the server generates
 on first startup to encrypt configuration secrets. Back up the database and
 retain the instance key to restore the web settings and their secrets.
 
-Use **Platform settings** on the organisation chooser for changes to the
+Use **Platform → Settings** in the administration menu for changes to the
 address, proxies, mail, Telegram API and OIDC. A value supplied by a mounted
 `settings.json` takes priority and shows its source in the interface. Set
 `listen`, `data_dir` and `secret_key_file` in the file when customising the
@@ -379,31 +383,39 @@ data is unavailable.
 
 ## Remote collectors
 
-Create a private collector in the organisation's **Collectors** screen, or a
-shared collector in **Platform → Collectors** as a platform administrator.
-Pair it after reauthentication and save the one-time credential to a file
-readable only by the agent's user. Select the collector when configuring each
-probe. Push and group monitors run on the built-in collector.
+Set the server's public HTTPS address under **Platform → Settings**. Use
+an address the remote machine can reach. Create a private collector under
+the organisation's **Collectors**, or a shared collector under
+**Platform → Shared collectors** as a platform administrator. Confirm your
+identity when prompted. Local password accounts need two-factor authentication
+for this action.
 
-The same image runs the agent. Give each agent its own persistent queue volume
-and mount the credential file read-only. The file must be readable by UID
-`65532`. The agent initiates HTTPS connections to the server, so it needs no
-published port. Disable the image's server health check for this role.
+Open the pairing screen, then copy and run its complete Docker command on
+the remote machine. It uses the configured HTTPS address and the published
+server build, supplies the pairing code through `STATUS_PAGE_AGENT_PAIRING_CODE`
+and mounts a private named volume. The code can be used once within one hour.
+Generating a new code invalidates any unused code. The collector stores the
+key it uses for subsequent requests and its queue in the volume. Keep the
+volume across restarts and upgrades.
 
-```bash
-docker run -d --name status-page-agent --restart unless-stopped \
-  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --no-healthcheck \
-  --mount type=volume,source=status-page-agent-data,target=/var/lib/status-page \
-  --mount "type=bind,source=$PWD/agent-token,target=/run/secrets/agent-token,readonly" \
-  "$image" agent --server-url https://status.example.com \
-  --token-file /run/secrets/agent-token --data-dir /var/lib/status-page
-```
+You can also start the image with an empty volume, open the local setup assistant
+and choose **Collector for an existing server**. Enter the same HTTPS address
+and pairing code there. The server's pairing screen updates to **Online** on the
+first contact. Choose the collector when creating or editing a monitor. Push
+and group monitors run on the local collector.
 
-The binary also runs as `status-page agent --server-url https://status.example.com
---token-file ./agent-token --data-dir ./agent-data`. Use a private queue directory
-owned by the agent's user. Keep it across disconnects and restarts so the agent
-can replay pending results for the same collector.
+The generated command publishes the local collector status page on a
+loopback-only HTTPS port. On the collector machine, find the port with the
+`docker port` command shown on the pairing screen.
+
+Previously paired collectors can continue to use
+`status-page agent --server-url https://status.example.com --token-file ./agent-token --data-dir ./agent-data`.
+If running this legacy command in Docker, mount the token file read-only for
+UID `65532` and use `--no-healthcheck` as before. Collectors initiate outbound
+HTTPS connections to the server.
+
+For a custom Docker build, set the build argument `STATUS_PAGE_COLLECTOR_IMAGE`
+to the published image reference collectors should use.
 
 For a private CA or local qualification, terminate HTTPS at a reverse proxy
 using a certificate whose subject alternative name matches the agent's URL.

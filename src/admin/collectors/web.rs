@@ -4,21 +4,23 @@ use crate::crypto::Secret;
 use crate::engine::Status;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{
-    embedded_asset, expiry_midnight, time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink,
-    OrgRequest, Permission, SessionRequest, Shell, Zone, REGISTERED_FEATURES,
+    embedded_asset, time_iso, AdminState, ApiProblem, AppShell, BrowserForm, Locale, NavigationLink, OrgRequest,
+    Permission, SessionRequest, Shell, Zone, REGISTERED_FEATURES,
 };
 use crate::store::collectors::{CollectorEvent, CollectorEventKind};
 use askama::Template;
 use axum::extract::{FromRequest, OriginalUri, Request, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
-use axum::Router;
-use serde::Deserialize;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use url::{Host, Url};
 use uuid::Uuid;
 
 const REAUTH: &str = "/app/account/reauthenticate";
-const CHOOSER: &str = "/app/organisations";
+const COLLECTOR_IMAGE: Option<&str> = option_env!("STATUS_PAGE_COLLECTOR_IMAGE");
 
 pub(super) fn routes() -> Router<AdminState> {
     [
@@ -41,7 +43,7 @@ pub(super) fn routes() -> Router<AdminState> {
             .route(root, get(list))
             .route(new, get(create_form).post(create))
             .route(detail, get(show))
-            .route(action, post(change))
+            .route(action, get(pairing_status).post(change))
     })
     .route(
         "/assets/admin/collectors.js",
@@ -72,10 +74,20 @@ impl Page {
             .map_or_else(|| PLATFORM_WEB.into(), |org| format!("/app/o/{}/collectors", org.slug));
         let csrf = caller.csrf()?;
         let status_navigation = match &caller {
-            Caller::Organisation(org) => StatusNavigation::new(state, org.actor(), locale, Some(StatusSection::Collectors)),
-            Caller::Platform(session) => super::super::access::account_status_navigation(
-                state, identity.account_id, session.credential_digest(), locale,
-            ).await?,
+            Caller::Organisation(org) => {
+                StatusNavigation::new(state, org.actor(), locale, Some(StatusSection::Collectors))
+            }
+            Caller::Platform(session) => {
+                super::super::access::workspace_navigation(
+                    state,
+                    identity.account_id,
+                    session.credential_digest(),
+                    identity.platform_admin,
+                    locale,
+                    Some(StatusSection::PlatformCollectors),
+                )
+                .await?
+            }
         };
         Ok(Self {
             caller,
@@ -115,15 +127,6 @@ impl Page {
     ) -> Result<Response, ApiProblem> {
         let org = self.caller.organisation();
         let org_root = org.map(|org| format!("/app/o/{}", org.slug));
-        let mut links = self.status_navigation.links();
-        if org.is_none() {
-            let collectors = NavigationLink {
-                href: &self.base,
-                label: self.text("nav.collectors"),
-                current: true,
-            };
-            links.insert(0, collectors);
-        }
         let mut breadcrumbs = vec![NavigationLink {
             href: &self.base,
             label: self.text("nav.collectors"),
@@ -154,12 +157,7 @@ impl Page {
                 home_href: org_root.as_deref().unwrap_or(&self.base),
                 csrf_token: Some(self.csrf.expose()),
             },
-            organisation: org.map(|org| NavigationLink {
-                href: CHOOSER,
-                label: &org.name,
-                current: false,
-            }),
-            navigation: &links,
+            navigation: &self.status_navigation,
             breadcrumbs: &breadcrumbs,
             account: identity.then(|| NavigationLink {
                 href: "/app/account",
@@ -173,6 +171,7 @@ impl Page {
     }
 }
 
+#[derive(Serialize)]
 struct Time {
     label: String,
     iso: String,
@@ -344,6 +343,7 @@ struct Detail<'a> {
     probes: Vec<Probe>,
     show_details: bool,
     paired: bool,
+    can_revoke: bool,
     can_manage: bool,
     can_remove: bool,
     fresh: bool,
@@ -361,11 +361,12 @@ async fn show(State(state): State<AdminState>, caller: Caller, resource: Resourc
         _ => None,
     };
     let show_details = page.caller.can_see_telemetry(&summary);
-    let (paired, probes) = if show_details {
+    let (paired, can_revoke, probes) = if show_details {
         let detail = repo::details(&state.store, page.caller.scope(), resource.id).await?;
         let status = StateCode::remote(&summary, now);
         (
             detail.paired,
+            detail.paired || detail.pairing_pending,
             detail
                 .assignments
                 .into_iter()
@@ -373,7 +374,7 @@ async fn show(State(state): State<AdminState>, caller: Caller, resource: Resourc
                 .collect(),
         )
     } else {
-        (false, Vec::new())
+        (false, false, Vec::new())
     };
     let can_manage = show_details && page.caller.allows(Permission::ManageOrganisation);
     let create_probe = page
@@ -399,6 +400,7 @@ async fn show(State(state): State<AdminState>, caller: Caller, resource: Resourc
             probes,
             show_details,
             paired,
+            can_revoke,
             can_manage,
             can_remove: can_manage && summary.assignment_count == 0,
             fresh: page.fresh(now),
@@ -409,12 +411,65 @@ async fn show(State(state): State<AdminState>, caller: Caller, resource: Resourc
     })
 }
 
+async fn pairing_status(
+    State(state): State<AdminState>,
+    caller: Caller,
+    resource: Resource,
+    OriginalUri(uri): OriginalUri,
+) -> Result<Json<Value>, ApiProblem> {
+    if resource.action.as_deref() != Some("pairing-status") {
+        return Err(ApiProblem::not_found());
+    }
+    let summary = caller.get(&state, resource.id).await?;
+    if !caller.can_see_telemetry(&summary) {
+        return Err(ApiProblem::not_found());
+    }
+    let identity = caller.identity()?;
+    let now = state.now();
+    let query: PairingStatus = serde_urlencoded::from_str(uri.query().unwrap_or_default())
+        .map_err(|_| ApiProblem::bad_request("invalid_pairing_status"))?;
+    let status = if let Some(installation) = query.installation {
+        match repo::pairing_contacted(&state.store, resource.id, installation, now).await? {
+            Some(false) => StateCode::Waiting,
+            Some(true) => StateCode::Online,
+            None => {
+                return Ok(Json(json!({
+                    "state": "invalid",
+                    "tone": "down",
+                    "label": identity.locale.text("collectors.state.invalid_code"),
+                })));
+            }
+        }
+    } else {
+        StateCode::remote(&summary, now)
+    };
+    let contact = summary.last_contact_at.and_then(|timestamp| {
+        Some(Time {
+            label: identity
+                .locale
+                .format_datetime(timestamp, identity.time_zone.parse().unwrap_or(Zone::UTC))?,
+            iso: time_iso(timestamp)?,
+        })
+    });
+    Ok(Json(json!({
+        "state": status.code(),
+        "tone": status.class(),
+        "label": status.label(&identity.locale),
+        "contact": contact,
+        "version": summary.binary_version,
+    })))
+}
+
+#[derive(Deserialize)]
+struct PairingStatus {
+    installation: Option<Uuid>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Form {
     name: String,
     region: String,
-    expires_on: String,
     request_key: String,
 }
 
@@ -448,7 +503,6 @@ struct Create<'a> {
     request_key: Uuid,
     name: &'a str,
     region: &'a str,
-    expires_on: &'a str,
     invalid: bool,
 }
 
@@ -468,7 +522,6 @@ fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Resu
             request_key: Uuid::new_v4(),
             name: &form.name,
             region: &form.region,
-            expires_on: &form.expires_on,
             invalid: status == StatusCode::UNPROCESSABLE_ENTITY,
         }
         .render()
@@ -493,20 +546,24 @@ async fn create(
     }
     let now = state.now();
     let result = async {
+        let origin = public_origin(state.public_url()?, state.public_url_configured)?;
         let command = CollectorCommand::CreateAndPair {
             name: form.name.clone(),
             region: (!form.region.is_empty()).then(|| form.region.clone()),
-            expires_at: expiry_midnight(&form.expires_on)?,
         };
         let key = credential_request(uri.path(), &form.request_key, &command)?;
         match page.caller.apply(&state, command, Some(key)).await? {
-            CollectorChange::CreatedAndPaired { collector_id, secret } => paired(&page, collector_id, &secret),
+            CollectorChange::PairingCodeIssued {
+                collector_id,
+                installation,
+                secret,
+            } => render_pairing(&page, collector_id, installation, &secret, &origin),
             _ => Err(ApiProblem::internal()),
         }
     }
     .await;
     match result {
-        Err(err) if err.status() == StatusCode::UNPROCESSABLE_ENTITY => render_create(&page, now, &form, err.status()),
+        Err(err) if err.code() == "validation_failed" => render_create(&page, now, &form, err.status()),
         Err(err) => feedback(&page, &page.base, err),
         Ok(response) => Ok(response),
     }
@@ -526,14 +583,7 @@ async fn change(
             return Err(ApiProblem::not_found());
         }
         let command = match resource.action.as_deref() {
-            Some("pair") => CollectorCommand::Pair {
-                id,
-                expires_at: expiry_midnight(&form.expires_on)?,
-            },
-            Some("rotate") => CollectorCommand::IssueCredential {
-                id,
-                expires_at: expiry_midnight(&form.expires_on)?,
-            },
+            Some("pair" | "rotate") => CollectorCommand::IssuePairingCode { id },
             Some("revoke") => {
                 page.caller
                     .apply(&state, CollectorCommand::RevokeCredential { id }, None)
@@ -546,9 +596,14 @@ async fn change(
             }
             _ => return Err(ApiProblem::not_found()),
         };
+        let origin = public_origin(state.public_url()?, state.public_url_configured)?;
         let key = credential_request(uri.path(), &form.request_key, &command)?;
         match page.caller.apply(&state, command, Some(key)).await? {
-            CollectorChange::Credential { secret, .. } => paired(&page, id, &secret),
+            CollectorChange::PairingCodeIssued {
+                collector_id,
+                installation,
+                secret,
+            } => render_pairing(&page, collector_id, installation, &secret, &origin),
             _ => Err(ApiProblem::internal()),
         }
     }
@@ -562,11 +617,76 @@ struct Pairing<'a> {
     shell: AppShell<'a>,
     done: &'a str,
     base: &'a str,
-    token: &'a str,
+    code: &'a str,
+    origin: &'a str,
+    status_href: &'a str,
+    command: &'a str,
+    port_command: &'a str,
 }
 
-fn paired(page: &Page, id: i64, token: &Secret) -> Result<Response, ApiProblem> {
+fn public_origin(url: &Url, configured: bool) -> Result<String, ApiProblem> {
+    if url.scheme() != "https" {
+        return Err(ApiProblem::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "collector_https_required",
+        ));
+    }
+    let remote_host = match url.host() {
+        Some(Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.');
+            domain != "*" && domain != "localhost" && !domain.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => !ip.is_loopback() && !ip.is_unspecified(),
+        Some(Host::Ipv6(ip)) => {
+            !ip.is_loopback()
+                && !ip.is_unspecified()
+                && ip
+                    .to_ipv4_mapped()
+                    .is_none_or(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        }
+        None => false,
+    };
+    if !configured || !remote_host {
+        return Err(ApiProblem::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "collector_remote_origin_required",
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+fn shell_arg(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn render_pairing(
+    page: &Page,
+    id: i64,
+    installation: Uuid,
+    code: &Secret,
+    origin: &str,
+) -> Result<Response, ApiProblem> {
     let done = format!("{}/{id}", page.base);
+    let status_href = format!("{done}/pairing-status?installation={installation}");
+    let name = format!("status-page-collector-{id}");
+    let image = COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/status-page:main");
+    let command = Secret::new(
+        [
+            "docker run -d --restart unless-stopped".into(),
+            format!("  --name {name}"),
+            "  --read-only --cap-drop ALL --security-opt no-new-privileges:true".into(),
+            "  --sysctl 'net.ipv4.ping_group_range=65532 65532'".into(),
+            format!("  -p 127.0.0.1::8788 -v {name}:/var/lib/status-page"),
+            format!(
+                "  -e {}",
+                shell_arg(&format!("STATUS_PAGE_AGENT_PAIRING_CODE={}", code.expose()))
+            ),
+            format!("  {} agent", shell_arg(image)),
+            format!("  --server-url {} --data-dir /var/lib/status-page", shell_arg(origin)),
+        ]
+        .join(" \\\n"),
+    );
+    let port_command = format!("docker port {name} 8788/tcp");
     page.render(
         page.text("collectors.pairing_title"),
         false,
@@ -576,7 +696,11 @@ fn paired(page: &Page, id: i64, token: &Secret) -> Result<Response, ApiProblem> 
                 shell,
                 done: &done,
                 base: &page.base,
-                token: token.expose(),
+                code: code.expose(),
+                origin,
+                status_href: &status_href,
+                command: command.expose(),
+                port_command: &port_command,
             }
             .render()
         },
@@ -597,8 +721,8 @@ fn feedback(page: &Page, back: &str, problem: ApiProblem) -> Result<Response, Ap
         "reauthentication_required" => "collectors.error.reauthenticate",
         "collector_assigned" => "collectors.error.assigned",
         "already_issued" | "idempotency_conflict" => "collectors.error.already_issued",
-        "collector_already_paired" => "collectors.error.already_paired",
-        "validation_failed" => "collectors.error.expiry",
+        "collector_https_required" => "collectors.error.https_required",
+        "collector_remote_origin_required" => "collectors.error.remote_origin_required",
         _ => return Err(problem),
     };
     page.render(page.text("nav.collectors"), false, problem.status(), |shell| {
@@ -610,4 +734,34 @@ fn feedback(page: &Page, back: &str, problem: ApiProblem) -> Result<Response, Ap
         }
         .render()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_command_requires_a_server_on_a_remote_reachable_https_address() {
+        for origin in [
+            "http://status.example.com",
+            "https://127.0.0.1:8788",
+            "https://0.0.0.0",
+            "https://[::]",
+            "https://[::1]",
+            "https://[::ffff:127.0.0.2]",
+            "https://LOCALHOST.",
+            "https://status.localhost",
+        ] {
+            assert!(public_origin(&Url::parse(origin).unwrap(), true).is_err(), "{origin}");
+        }
+        for origin in [
+            "https://status.example.com",
+            "https://192.0.2.15:8788",
+            "https://192.168.10.1",
+        ] {
+            assert_eq!(public_origin(&Url::parse(origin).unwrap(), true).unwrap(), origin);
+        }
+        let legacy_default = Url::parse("https://status.example.com").unwrap();
+        assert!(public_origin(&legacy_default, false).is_err());
+    }
 }

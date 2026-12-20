@@ -21,30 +21,48 @@
       {% endif %}
     </header>
     <aside class="rail" id="app-sidebar" aria-label="{{ shell.page.text("shell.workspace") }}">
-      <a class="brand" href="{{ shell.page.home_href }}"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>{{ shell.page.text("shell.administration") }}</a>
-      {% if let Some(org) = shell.organisation %}
-      <a class="org-link" href="{{ org.href }}">
-        <span><small>{{ shell.page.text("shell.switch_organisation") }}</small><strong>{{ org.label }}</strong></span>
-        <span class="org-arrow" aria-hidden="true"></span>
-      </a>
-      {% endif %}
-      {% if !shell.navigation.is_empty() %}
-      <nav aria-label="{{ shell.page.text("shell.administration") }}">
-        {% for link in shell.navigation %}
-        <a href="{{ link.href }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a>
-        {% endfor %}
-      </nav>
-      {% endif %}
-      {% if let Some(action) = shell.sign_out %}
-      {% if let Some(token) = shell.page.csrf_token %}
-      <footer class="rail-footer">
-        <form method="post" action="{{ action }}">
-          <input type="hidden" name="csrf_token" value="{{ token }}">
-          <button type="submit" class="btn compact">{{ shell.page.text("shell.sign_out") }}</button>
-        </form>
-      </footer>
-      {% endif %}
-      {% endif %}
+      <div class="rail-inner">
+        <a class="brand" href="{{ shell.page.home_href }}"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>{{ shell.page.text("shell.administration") }}</a>
+        {% if let Some(org) = shell.navigation.organisation() %}
+        <a class="org-link" href="/app/organisations">
+          <span><small>{{ shell.page.text("shell.organisation") }}</small><strong>{{ org }}</strong></span>
+          <span class="org-arrow" aria-hidden="true"></span>
+        </a>
+        {% endif %}
+        {% if !shell.navigation.is_empty() %}
+        <nav aria-label="{{ shell.page.text("shell.administration") }}">
+          {% let links = shell.navigation.links() %}
+          {% if !links.is_empty() %}
+          <div class="nav-links">
+            {% for link in links %}
+            <a href="{{ link.href }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a>
+            {% endfor %}
+          </div>
+          {% endif %}
+          {% let platform = shell.navigation.platform_links() %}
+          {% if !platform.is_empty() %}
+          <section aria-labelledby="nav-platform-heading">
+            <h2 id="nav-platform-heading">{{ shell.page.text("nav.platform") }}</h2>
+            <div class="nav-links">
+              {% for link in platform %}
+              <a href="{{ link.href }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a>
+              {% endfor %}
+            </div>
+          </section>
+          {% endif %}
+        </nav>
+        {% endif %}
+        {% if let Some(action) = shell.sign_out %}
+        {% if let Some(token) = shell.page.csrf_token %}
+        <footer class="rail-footer">
+          <form method="post" action="{{ action }}">
+            <input type="hidden" name="csrf_token" value="{{ token }}">
+            <button type="submit" class="btn compact">{{ shell.page.text("shell.sign_out") }}</button>
+          </form>
+        </footer>
+        {% endif %}
+        {% endif %}
+      </div>
     </aside>
     <main id="content" class="main" tabindex="-1">
       {% block content %}{% endblock %}

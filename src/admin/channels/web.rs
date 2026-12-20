@@ -283,9 +283,8 @@ async fn render(
     let csrf = guard.csrf_token().ok_or_else(ApiProblem::unauthorized)?;
     let shell = AppShell {
         page: Shell { title, locale, home_href: &base, csrf_token: Some(csrf.expose()) },
-        navigation: &navigation.links(),
+        navigation: &navigation,
         breadcrumbs: &crumbs,
-        organisation: has_account.then(|| NavigationLink { href: "/app/organisations", label: org_name, current: false }),
         account: has_account.then(|| link("/app/account", "nav.account", false)),
         sign_out: has_account.then_some("/app/sign-out"),
     };

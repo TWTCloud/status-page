@@ -103,9 +103,19 @@ async function monitor(page, width) {
 }
 
 async function platformSettings(page, width) {
+  const menu = () => page.evaluate('[...document.querySelectorAll("#app-sidebar nav a")].map(link => link.pathname)');
+  await activate(page, 'form[action="/app/organisations"]:has(input[value="default"]) button');
+  await page.waitFor(`location.pathname.startsWith(${quoted(workspace)}) && document.readyState === "complete"`);
+  await page.visit(`${workspace}/monitors`, 200, '#app-sidebar nav');
+  const workspaceMenu = await menu();
+  if (width === 390) await activate(page, '[data-nav-toggle]');
   await activate(page, 'a[href="/platform/settings"]');
   await heading(page, 'Platform settings');
   await fits(page, width, 'Platform settings');
+  assert.deepEqual(await menu(), workspaceMenu, 'Platform settings uses the organisation menu');
+  await page.visit('/platform/collectors', 200, '#app-sidebar nav');
+  assert.deepEqual(await menu(), workspaceMenu, 'Shared collectors uses the organisation menu');
+  await page.visit('/platform/settings', 200, '#platform-public-url');
   assert.ok(await page.evaluate(`{
     const url = document.querySelector('#platform-public-url');
     url.matches(':disabled') && url.labels.length &&
@@ -116,6 +126,42 @@ async function platformSettings(page, width) {
   await page.waitFor('document.activeElement?.id === "platform-trusted-proxies" && document.activeElement.matches("[aria-invalid=true]")');
   assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.1');
   assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /-error/);
+}
+
+async function collectorPairing(page, fixture, width) {
+  const { path } = fixture.screens.find(screen => screen.id === 'collector-pair');
+  const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    if (location.pathname === ${quoted(path)}) {
+      const request = window.fetch;
+      window.fetch = (url, ...args) => {
+        if (!new URL(url, location.href).pathname.endsWith('/pairing-status')) return request(url, ...args);
+        const status = window.uiAuditCollectorConnected
+          ? { state: 'online', tone: 'up', label: 'Online' }
+          : { state: 'waiting', tone: 'pending', label: 'Waiting for pairing' };
+        return Promise.resolve(Response.json(status));
+      };
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async text => { window.uiAuditCopiedCommand = text; },
+      } });
+    }
+  ` });
+  try {
+    await page.visit(path, 201, '[data-copy-command]');
+    await fits(page, width, 'Collector pairing');
+    await activate(page, '[data-copy-command]');
+    assert.ok(await page.evaluate(`({
+      command: window.uiAuditCopiedCommand,
+      visible: document.querySelector('#pairing-docker').textContent,
+    })`).then(({ command, visible }) =>
+      command === visible && command.includes('STATUS_PAGE_AGENT_PAIRING_CODE=fixture-collector-pairing-code')
+    ), 'Copy uses the complete Docker command displayed on the pairing screen');
+    const navigation = await page.evaluate('performance.timeOrigin');
+    await page.evaluate('window.uiAuditCollectorConnected = true');
+    await page.waitFor('document.querySelector("[data-pairing-online]")?.textContent === "Online"');
+    assert.equal(await page.evaluate('performance.timeOrigin'), navigation, 'First contact updates without navigation');
+  } finally {
+    await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  }
 }
 
 async function incident(page, width) {
@@ -262,7 +308,14 @@ async function setup(page, fixture, width) {
   await type(page, '#code', fixture.code);
   await tabTo(page, '#lang');
   assert.equal(await page.evaluate('document.activeElement.value'), 'fr', 'Locale follows the browser');
-  await setupNext(page, 'account', width);
+  await setupNext(page, 'role', width);
+  await setupProgress(page, 1, width);
+  await activate(page, 'button[name="role"][value="collector"]');
+  await setupStep(page, 'collector', width);
+  await activate(page, '.setup-actions button[value="back"]');
+  await setupStep(page, 'role', width);
+  await activate(page, 'button[name="role"][value="server"]');
+  await setupStep(page, 'account', width);
   await page.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': 'en' } });
   await setupProgress(page, 2, width);
   await type(page, '#email', fixture.account.email);
@@ -289,7 +342,7 @@ async function setup(page, fixture, width) {
   await fits(page, width, 'Getting started');
   const checklist = await page.evaluate('[...document.querySelectorAll("#getting-started li a")].map(link => link.textContent.trim())');
   assert.equal(checklist.length, 6);
-  assert.ok(checklist.includes('Installer une sonde sur une autre machine'));
+  assert.ok(checklist.includes('Installer un collecteur sur une autre machine'));
   const { nodes } = await page.send('Accessibility.getFullAXTree');
   assert.ok(nodes.some(node => !node.ignored && node.role?.value === 'region' && node.name?.value === 'Premiers pas'));
   await activate(page, '#getting-started button');
@@ -305,10 +358,16 @@ await withFixture(binary, async fixture => {
       try {
         await signIn(page, fixture.account, width);
         await platformSettings(page, width);
+        await collectorPairing(page, fixture, width);
         await monitor(page, width);
         const results = fixture.screens.find(screen => screen.id === 'monitor-results');
         await page.visit(results.path, 200, '.measurement-intervals');
         await fits(page, width, 'Monitor measurements');
+        if (width === 1440) {
+          assert.ok(await page.evaluate(
+            'document.querySelector("#app-sidebar").getBoundingClientRect().bottom + scrollY >= document.body.scrollHeight - 1'
+          ), 'The desktop menu background covers the length of the page');
+        }
         await incident(page, width);
         await statusPage(page, width);
         console.log(`Keyboard, focus and overflow checks passed at ${width}px (${theme}).`);

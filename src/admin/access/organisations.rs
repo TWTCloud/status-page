@@ -2,7 +2,7 @@ use super::super::contract::{Membership, Role};
 use super::super::{append_audit, append_audit_for, AuditAction, AuditResource};
 use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
 use crate::error::{invalid, Error, Result};
-use crate::http::admin::status_admin::{StatusFeature, StatusNavigation};
+use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{Zone, Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest};
 use crate::store::{OrgScope, Store};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -242,26 +242,30 @@ async fn live_choices(store: &Store, id: i64, digest: [u8; 32]) -> Result<Vec<Ch
         .await
 }
 
-pub(super) fn selected_status_navigation(state: &AdminState, choices: &[Choice], locale: Locale) -> StatusNavigation {
-    let Some(choice) = choices.first().filter(|choice| choice.preferred || choices.len() == 1) else {
-        return StatusNavigation::default();
-    };
-    StatusNavigation::communications(
-        state,
-        &choice.membership.organisation.slug,
-        choice.membership.role.allows(Permission::Read),
-        locale,
-    )
+pub(super) fn selected_navigation(
+    state: &AdminState,
+    choices: &[Choice],
+    platform_admin: bool,
+    locale: Locale,
+    current: Option<StatusSection>,
+) -> StatusNavigation {
+    let membership = choices
+        .first()
+        .filter(|choice| choice.preferred || choices.len() == 1)
+        .map(|choice| &choice.membership);
+    StatusNavigation::for_account(state, membership, platform_admin, locale, current)
 }
 
-pub(in super::super) async fn account_status_navigation(
-    state: &AdminState, account_id: i64, digest: [u8; 32], locale: Locale,
+pub(in super::super) async fn workspace_navigation(
+    state: &AdminState,
+    account_id: i64,
+    digest: [u8; 32],
+    platform_admin: bool,
+    locale: Locale,
+    current: Option<StatusSection>,
 ) -> Result<StatusNavigation> {
-    if !StatusFeature::Pages.is_available(state) && !StatusFeature::Incidents.is_available(state) {
-        return Ok(StatusNavigation::default());
-    }
     let choices = live_choices(&state.store, account_id, digest).await?;
-    Ok(selected_status_navigation(state, &choices, locale))
+    Ok(selected_navigation(state, &choices, platform_admin, locale, current))
 }
 
 pub(super) async fn select(store: &Store, session: &SessionRequest, slug: String) -> Result<()> {

@@ -3,12 +3,16 @@
 use crate::collector_contract::{
     AgentAuthority, AgentAuthorization, AgentConfiguration, AgentGrant, HeartbeatBatch, HeartbeatIngestion,
     ProtocolError, ProtocolOffer, ProtocolResult, ProtocolVersion, ReceiveClock, AGENT_ORGANISATION_HEADER,
-    HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER,
-    VERSION_HEADER,
+    AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT,
+    PROTOCOL_HEADER, VERSION_HEADER,
 };
+use crate::crypto::Secret;
+use crate::error::Error;
 use crate::http::admin::{
-    admin_headers, agent_bearer_digest, enforce_token_quota, AdminState, ApiProblem, OpenApiOperation,
+    admin_headers, agent_bearer_digest, credential_digest, enforce_token_quota, AdminState, ApiProblem,
+    OpenApiOperation,
 };
+use crate::store::collectors::CollectorStore;
 use aws_lc_rs::{hmac, rand::SystemRandom};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
@@ -18,12 +22,55 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use tokio::time::{timeout_at, Instant};
 
 const MAX_STALE_CONFIG_ATTEMPTS: u8 = 3;
+
+/// Installation exchange kept separate from the versioned collector protocol.
+pub fn pairing_router(store: Arc<CollectorStore>) -> Router {
+    Router::new()
+        .route(AGENT_PAIR_PATH, post(exchange_pairing_code))
+        .route_layer(middleware::from_fn(admin_headers))
+        .layer(DefaultBodyLimit::max(1024))
+        .with_state(store)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairingKey {
+    key: String,
+}
+
+async fn exchange_pairing_code(
+    State(store): State<Arc<CollectorStore>>,
+    request: Request,
+) -> Result<StatusCode, ApiProblem> {
+    let (parts, body) = request.into_parts();
+    let code = agent_bearer_digest(&parts)?;
+    let Json(PairingKey { key }) = Json::from_request(Request::from_parts(parts, body), &())
+        .await
+        .map_err(|error| ApiProblem::new(error.into_response().status(), "invalid_json"))?;
+    let key = Secret::new(key);
+    let valid_key = key.expose().len() == 43
+        && URL_SAFE_NO_PAD
+            .decode_slice(key.expose(), &mut [0; 32])
+            .is_ok_and(|size| size == 32);
+    if !valid_key {
+        return Err(ApiProblem::bad_request("invalid_pairing_key"));
+    }
+    store
+        .exchange_pairing_code(code, credential_digest(key.expose()))
+        .await
+        .map_err(|error| match error {
+            Error::NotFound => ApiProblem::unauthorized(),
+            _ => ApiProblem::internal(),
+        })?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
 /// Operation fragments for the OpenAPI 3.1 document mounted by C7.
 pub fn openapi() -> Vec<OpenApiOperation> {

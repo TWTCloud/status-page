@@ -19,10 +19,6 @@
     <input id="collector-region" name="region" type="text" required maxlength="120" value="{{ region }}">
   {% endcall %}
   {% endif %}
-  {% call ui::field("collector-expiry", shell.page.text("collectors.expiry")) %}
-    <input id="collector-expiry" name="expires_on" type="date" value="{{ expires_on }}" aria-describedby="expiry-help">
-    {% call ui::field_help("expiry-help", shell.page.text("collectors.expiry_help")) %}{% endcall %}
-  {% endcall %}
   {% if !fresh %}
   <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate?return_to={{ base }}/new">{{ shell.page.text("access.reauthenticate") }}</a></p>
   {% else %}

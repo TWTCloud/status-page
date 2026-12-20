@@ -1,4 +1,5 @@
 mod agent;
+mod collector;
 mod local_tls;
 mod server;
 
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page <server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH> [--settings PATH]\n       status-page agent --server-url URL --token-file PATH --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR";
+const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent --server-url URL [--token-file PATH] --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR";
 
 enum Command {
     Server,
@@ -43,7 +44,7 @@ enum Command {
 enum Args {
     Agent {
         server_url: String,
-        token_file: PathBuf,
+        token_file: Option<PathBuf>,
         data_dir: PathBuf,
     },
     Server {
@@ -71,7 +72,7 @@ fn parse_agent(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     }
     Some(Args::Agent {
         server_url: server_url?,
-        token_file: token_file?,
+        token_file,
         data_dir: data_dir?,
     })
 }
@@ -96,7 +97,8 @@ fn parse_export_shell(mut args: impl Iterator<Item = OsString>) -> Option<Args> 
 }
 
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
-    let mut command = match args.next()?.to_str()? {
+    let first = args.next().unwrap_or_else(|| OsString::from("server"));
+    let mut command = match first.to_str()? {
         "agent" => return parse_agent(args),
         "export-shell" => return parse_export_shell(args),
         "server" => Command::Server,
@@ -187,7 +189,12 @@ async fn run(args: Args) -> Result<()> {
             data_dir,
         } => {
             init_tracing("info");
-            agent::run(&server_url, &token_file, &data_dir, shutdown_signal()?).await
+            let shutdown = shutdown_signal()?;
+            if let Some(token_file) = token_file {
+                agent::run(&server_url, &token_file, &data_dir, shutdown).await
+            } else {
+                collector::pair_command(&data_dir, &server_url, shutdown).await
+            }
         }
         Args::ExportShell { api, page, out } => {
             init_tracing("info");
@@ -239,10 +246,30 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
     }
 
     let _database_guard = backup::lock_database(&settings.data_dir)?;
+    let _role_guard = if matches!(command, Command::Server) {
+        let directory = &settings.data_dir;
+        let guard = agent::installation::lock(directory)?;
+        if let Some(installation) =
+            agent::installation::Installation::resume(directory, false, agent::client_tls).await?
+        {
+            return collector::serve(settings, Ok(installation), agent::client_tls()?, shutdown_signal()?).await;
+        }
+        Some(guard)
+    } else {
+        None
+    };
     let store = Store::open(&settings.data_dir).await?;
     match command {
         Command::Server => {
             let signal = shutdown_signal()?;
+            if !source.file_present() && status_page::platform_settings::setup_available(&store).await? {
+                if let Some(installation) =
+                    agent::installation::Installation::resume(&settings.data_dir, true, agent::client_tls).await?
+                {
+                    drop(store);
+                    return collector::serve(settings, Ok(installation), agent::client_tls()?, signal).await;
+                }
+            }
             status_page::probe::ping::warn_if_icmp_not_permitted();
             let key = engine_key(&store, &settings.secret_key_file).await?;
             server::run(store, key, source, signal).await
@@ -375,4 +402,35 @@ async fn engine_key(store: &Store, path: &Path) -> Result<Key> {
         }
     }
     Key::load(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_still_accepts_an_existing_token_file() {
+        let parse = |arguments: &[&str]| parse_args(arguments.iter().map(OsString::from));
+        assert!(matches!(
+            parse(&["agent", "--server-url", "https://example.com", "--token-file", "/tmp/collector.key", "--data-dir", "/tmp/collector"]),
+            Some(Args::Agent { token_file: Some(path), .. }) if path == Path::new("/tmp/collector.key")
+        ));
+        assert!(matches!(
+            parse(&[
+                "agent",
+                "--server-url",
+                "https://example.com",
+                "--data-dir",
+                "/tmp/collector"
+            ]),
+            Some(Args::Agent { token_file: None, .. })
+        ));
+        assert!(matches!(
+            parse(&[]),
+            Some(Args::Server {
+                command: Command::Server,
+                ..
+            })
+        ));
+    }
 }

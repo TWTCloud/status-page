@@ -101,7 +101,7 @@
           {% if can_operate %}<label class="monitor-check"><input type="checkbox" class="monitor-select" form="monitor-bulk" name="monitor.{{ row.id }}" aria-label="{{ shell.page.text("monitors.select") }} {{ row.name }}"></label>{% else %}<span></span>{% endif %}
           <a class="monitor-link" href="{{ row.href }}#monitor-preview" hx-get="{{ row.href }}" hx-target="#monitor-dashboard" hx-select="#monitor-dashboard" hx-swap="outerHTML" hx-push-url="{{ row.href }}" data-preview-link{% if row.selected %} aria-current="true"{% endif %}>
             <span class="dot {{ row.class }}" aria-hidden="true"></span>
-            <span class="monitor-label"><b>{{ row.name }}</b><span class="monitor-meta">{{ row.label }} · {{ row.status }}{% if !row.tags.is_empty() %} · {{ row.tags }}{% endif %}</span></span>
+            <span class="monitor-label"><b>{{ row.name }}</b><span class="monitor-meta">{{ row.label }} · {{ row.status }}{% if !row.tags.is_empty() %} · {{ row.tags }}{% endif %}</span><span class="monitor-meta" data-monitor-collector>{{ row.collector }}</span></span>
             <span class="monitor-samples">
               <span class="monitor-uptime"><span class="sr-only">{{ shell.page.text("monitors.uptime") }} · {{ shell.page.text("monitors.period.24h") }} </span>{{ row.uptime }}</span>
               <span class="monitor-mini" aria-hidden="true">{% for state in row.history %}<span class="{{ state }}"></span>{% endfor %}</span>
@@ -119,7 +119,7 @@
     {% call ui::section("panel pad stack", "preview-name", "monitor-preview") %}
       <header class="probe-heading">
         <div><h2 id="preview-name" tabindex="-1">{{ view.name }}</h2>
-          <p class="muted small">{{ view.kind }}{% if !view.location_target.is_empty() %} · {{ view.location_target }}{% endif %}</p>
+          <p class="muted small">{{ view.kind }}{% if !view.location_target.is_empty() %} · {{ view.location_target }}{% endif %} · <span data-monitor-collector>{{ view.collector }}</span></p>
         </div>
         {% call ui::badge(view.class, view.status) %}{% endcall %}
       </header>

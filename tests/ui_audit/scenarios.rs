@@ -129,7 +129,7 @@ async fn incident(fixture: &Fixture, page: i64, component: i64, name: &str, copy
         .await)
 }
 
-pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, password: &str) {
+pub(super) async fn install(fixture: &mut Fixture, pairing: &Fixture, store: &Store, key: &Key, password: &str) {
     let http = Kind::Http(serde_json::from_value(json!({"url": PROBE_PATH})).unwrap());
     let monitor = monitor(
         store,
@@ -149,7 +149,7 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
         true,
     )
     .await;
-    self::monitor(
+    let remote_monitor = self::monitor(
         store,
         key,
         "Example nightly job",
@@ -363,7 +363,17 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
         .await
         .unwrap();
 
-    let collector = prepare_collector(fixture, store, &fresh).await;
+    let collector = prepare_collector(fixture, pairing, store, &fresh).await;
+    store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE monitor SET location_id = ?1 WHERE org_id = ?2 AND id = ?3",
+                params![collector, SCOPE.org_id, remote_monitor],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let shared = id(&fixture
         .api(
             "/api/v1/platform/collectors",
@@ -420,6 +430,7 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
         Screen::admin("monitor-edit", format!("{ADMIN}/monitors/{monitor}/edit")),
         Screen::admin("monitor-clone", format!("{ADMIN}/monitors/{monitor}/clone")),
         Screen::admin("monitor-detail", monitor_href),
+        Screen::admin("monitor-detail-remote", format!("{ADMIN}/monitors/{remote_monitor}")),
         Screen::admin(
             "monitor-results",
             format!("{ADMIN}/monitors/{monitor}?period=7d&table=true"),
@@ -498,34 +509,36 @@ pub(super) async fn install(fixture: &mut Fixture, store: &Store, key: &Key, pas
     }));
 }
 
-async fn prepare_collector(fixture: &mut Fixture, store: &Store, fresh: &Cookie) -> i64 {
+async fn prepare_collector(fixture: &mut Fixture, pairing: &Fixture, store: &Store, fresh: &Cookie) -> i64 {
     let path = format!("{ADMIN}/collectors/new");
-    let response = fixture
+    let response = pairing
         .form(
             &path,
             fresh,
             &[
                 ("name", "Example regional collector"),
                 ("region", ""),
-                ("expires_on", ""),
                 ("request_key", "e5014599-e880-43b4-b78f-0d8c0bded8b2"),
             ],
         )
         .await;
     fixture
         .prepared("collector-pair", response, StatusCode::CREATED, |html| {
-            hide(&html, "<code id=\"pairing-token\">", "fixture-collector-token")
+            let (_, code) = html.split_once("<code id=\"pairing-token\">").unwrap();
+            let (code, _) = code.split_once("</code>").unwrap();
+            assert!(!code.is_empty());
+            assert!(html.contains("https://status.example.com"));
+            html.replace(code, "fixture-collector-pairing-code")
         })
         .await;
 
-    let response = fixture
+    let response = pairing
         .form(
             &path,
             fresh,
             &[
                 ("name", "Example regional collector"),
                 ("region", ""),
-                ("expires_on", ""),
                 ("request_key", "e5014599-e880-43b4-b78f-0d8c0bded8b2"),
             ],
         )

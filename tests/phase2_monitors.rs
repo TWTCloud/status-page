@@ -423,10 +423,54 @@ async fn response_json(response: Response) -> Value {
 }
 
 #[tokio::test]
+async fn read_views_show_the_collectors_without_changing_the_list_api() {
+    let fixture = Fixture::new().await;
+    let local = create_monitor(&fixture.store, DEFAULT, "Local monitor", http_kind()).await;
+    let remote = create_monitor(&fixture.store, DEFAULT, "Remote monitor", http_kind()).await;
+    let remote_id = remote.id;
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO location (id, org_id, name, kind) VALUES (10, 1, 'Example collector', 'agent')",
+                [],
+            )?;
+            tx.execute("UPDATE monitor SET location_id = 10 WHERE id = ?1", [remote_id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let list = fixture.page(WEB).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let html = body_text(list).await;
+    let list = html
+        .split_once("<ul class=\"monitor-list\">")
+        .unwrap()
+        .1
+        .split_once("</ul>")
+        .unwrap()
+        .0;
+    for (id, name) in [(local.id, "Collecteur local"), (remote.id, "Example collector")] {
+        let marker = format!("data-monitor-collector>{name}</span>");
+        assert!(list.contains(&marker));
+        let detail = fixture.page(&format!("{WEB}/{id}")).await;
+        assert_eq!(detail.status(), StatusCode::OK);
+        assert!(body_text(detail).await.contains(&marker));
+    }
+    let api = response_json(fixture.json(Method::GET, API, Value::Null).await).await;
+    assert!(!api["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item.get("remote_collector").is_some()));
+}
+
+#[tokio::test]
 async fn an_empty_organisation_is_told_how_to_start() {
     let fixture = Fixture::new().await;
-    let create = format!("href=\"{WEB}/new\">Créer la première sonde");
-    let empty = "Aucune sonde ne correspond aux filtres.";
+    let create = format!("href=\"{WEB}/new\">Créer le premier moniteur");
+    let empty = "Aucun moniteur ne correspond aux filtres.";
 
     let first = body_text(fixture.page(WEB).await).await;
     assert!(first.contains(&create) && !first.contains(empty) && !first.contains("data-monitor-filters"));
@@ -435,7 +479,7 @@ async fn an_empty_organisation_is_told_how_to_start() {
 
     *fixture.adapters.role.lock().unwrap() = Some(Role::Viewer);
     let reader = body_text(fixture.page(WEB).await).await;
-    assert!(reader.contains("Aucune sonde pour le moment.") && !reader.contains(&create));
+    assert!(reader.contains("Aucun moniteur pour le moment.") && !reader.contains(&create));
 }
 
 #[tokio::test]

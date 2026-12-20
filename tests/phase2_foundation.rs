@@ -1,6 +1,7 @@
 use askama::Template;
 use aws_lc_rs::digest::{digest, SHA256};
 use axum::body::{to_bytes, Body};
+use axum::extract::FromRequestParts;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode, Uri};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -12,10 +13,11 @@ use status_page::http::admin::contract::{
     AccessLookup, AdapterFuture, IdentityLookup, Membership, Organisation, Role, SessionIdentity, TokenIdentity,
     TokenScope,
 };
+use status_page::http::admin::status_admin::{StatusNavigation, StatusSection};
 use status_page::http::admin::{
     self, append_audit, list_audit, write_once, AdminState, ApiProblem, AppShell, AuditAction, AuditFilter,
     AuditResource, BrowserForm, CursorCodec, IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest,
-    PageSize, Shell, CSRF_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
+    PageSize, Shell, CSRF_HEADER, ORGANISATION_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
 };
 use status_page::http::{router, AppState};
 use status_page::import::{export, import};
@@ -233,7 +235,7 @@ fn organisation(slug: &str) -> Option<Organisation> {
     Some(Organisation {
         scope,
         slug: slug.into(),
-        name: slug.into(),
+        name: "<org>".into(),
     })
 }
 
@@ -406,8 +408,8 @@ struct AuthPage<'a> {
     shell: Shell<'a>,
 }
 
-#[test]
-fn catalogues_cover_the_same_keys() {
+#[tokio::test]
+async fn catalogues_cover_the_same_keys() {
     assert!(Locale::En.messages().keys().eq(Locale::Fr.messages().keys()));
     assert_eq!(Locale::from_language_tag("fr-CA"), Locale::Fr);
     assert_eq!(Locale::from_language_tag("es"), Locale::En);
@@ -422,6 +424,15 @@ fn catalogues_cover_the_same_keys() {
         Locale::En.format_datetime(0, zone).as_deref(),
         Some("Jan 01, 1970, 01:00 +01:00")
     );
+    let dir = private_dir();
+    let state = state(Store::open(dir.path()).await.unwrap());
+    let (mut parts, ()) = Request::get("/api/v1/monitors")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}=fixture-session"))
+        .header(ORGANISATION_HEADER, "default")
+        .body(())
+        .unwrap()
+        .into_parts();
+    let request = OrgRequest::from_request_parts(&mut parts, &state).await.unwrap();
     for locale in [Locale::En, Locale::Fr] {
         let shell = Shell {
             locale,
@@ -435,15 +446,11 @@ fn catalogues_cover_the_same_keys() {
             label: locale.text("nav.monitors"),
             current: true,
         };
+        let navigation = StatusNavigation::new(&state, request.actor(), locale, Some(StatusSection::Monitors));
         let app = AppPage {
             shell: AppShell {
                 page: shell,
-                organisation: Some(NavigationLink {
-                    href: "/app/organisations",
-                    label: "<org>",
-                    current: false,
-                }),
-                navigation: &[item],
+                navigation: &navigation,
                 breadcrumbs: &[item],
                 account: None,
                 sign_out: Some("/app/sign-out"),

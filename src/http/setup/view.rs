@@ -162,6 +162,8 @@ pub(super) fn render(view: View<'_>) -> Response {
     let invalid = match &view.notice {
         Some(Feedback::Invalid(name)) => Some(*name),
         Some(Feedback::InvalidCode) => Some("code"),
+        Some(Feedback::Collector(super::CollectorSetupError::Address)) => Some("server_url"),
+        Some(Feedback::Collector(super::CollectorSetupError::Code)) => Some("pairing_code"),
         _ => None,
     };
     for field in &mut fields {
@@ -223,13 +225,17 @@ pub(super) fn render(view: View<'_>) -> Response {
         local_setup: open_local.then(|| format!("{}/setup", view.origin.trim_end_matches('/'))),
         back: if view.editing {
             Some(locale.text("setup.cancel_edit"))
-        } else if matches!(step, Step::Organisation | Step::Review) {
+        } else if matches!(
+            step,
+            Step::Collector | Step::Account | Step::Organisation | Step::Review
+        ) {
             Some(locale.text("setup.back"))
         } else {
             None
         },
         submit: locale.text(match step {
             Step::Code => "setup.unlock",
+            Step::Collector => "setup.pair",
             Step::Review => "setup.apply",
             _ if view.editing => "setup.save_edit",
             _ => "setup.next",
@@ -296,6 +302,13 @@ fn fields(view: &View<'_>) -> Vec<Field> {
                 .required()
                 .choices(vec![language("en", "English"), language("fr", "Français")]),
         ],
+        Step::Collector => vec![
+            field("server_url", "url", "").required().limited(1024),
+            field("pairing_code", "password", "")
+                .required()
+                .autocomplete("one-time-code")
+                .limited(128),
+        ],
         Step::Connection => vec![
             field("public_url", "url", view.origin).required(),
             field("trusted_proxies", "textarea", ""),
@@ -314,20 +327,21 @@ fn fields(view: &View<'_>) -> Vec<Field> {
             ),
         ],
         Step::Organisation => vec![field("organisation", "text", "").required().limited(128)],
-        Step::Review => Vec::new(),
+        Step::Role | Step::Review => Vec::new(),
     }
 }
 
 fn feedback(locale: Locale, feedback: Option<&Feedback>, field_error: bool) -> Option<String> {
     let key = match feedback {
         None | Some(Feedback::OtherBrowser | Feedback::OpenLocal) => return None,
-        Some(Feedback::Invalid(_) | Feedback::InvalidCode) if field_error => return None,
+        Some(Feedback::Invalid(_) | Feedback::InvalidCode | Feedback::Collector(_)) if field_error => return None,
         Some(Feedback::Invalid(_)) => "setup.error.invalid",
         Some(Feedback::InvalidCode) => "setup.error.code",
         Some(Feedback::Expired) => "setup.error.expired",
         Some(Feedback::Forbidden) => "setup.error.forbidden",
         Some(Feedback::Unavailable) => "setup.error.unavailable",
         Some(Feedback::FinishFailed) => "setup.error.finish",
+        Some(Feedback::Collector(error)) => error.message(),
         Some(Feedback::RateLimited(seconds)) => {
             let message = locale
                 .text("setup.error.rate_limited")

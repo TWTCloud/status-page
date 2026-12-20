@@ -231,51 +231,77 @@ pub(super) struct AccountScreen {
 
 impl AccountScreen {
     pub(super) async fn load(
-        identity: &Identity, state: &AdminState, account: Account, digest: Digest,
+        identity: &Identity,
+        state: &AdminState,
+        account: Account,
+        digest: Digest,
     ) -> Result<Self, ApiProblem> {
-        let navigation = account_navigation(state, &account, digest).await?;
+        let navigation = super::super::super::access::workspace_navigation(
+            state,
+            account.id,
+            digest,
+            account.platform_admin,
+            account.locale,
+            None,
+        )
+        .await?;
         let linked = identity.linked_identities(account.id).await?;
-        Ok(Self { account, navigation, linked })
+        Ok(Self {
+            account,
+            navigation,
+            linked,
+        })
     }
 
     pub(super) fn render(
-        &self, providers: &Providers, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode,
+        &self,
+        providers: &Providers,
+        csrf: &Secret,
+        panel: AccountPanel<'_>,
+        status: StatusCode,
     ) -> Reply {
         let sources = Sources::new(providers, &self.linked, password::usable(&self.account.password));
         account(&self.account, csrf, panel, status, &self.navigation, sources)
     }
 }
 
-async fn account_navigation(
-    state: &AdminState, account: &Account, digest: [u8; 32],
-) -> Result<StatusNavigation, ApiProblem> {
-    Ok(super::super::super::access::account_status_navigation(state, account.id, digest, account.locale).await?)
-}
-
 fn account(
-    account: &Account, csrf: &Secret, panel: AccountPanel<'_>, status: StatusCode, status_navigation: &StatusNavigation,
+    account: &Account,
+    csrf: &Secret,
+    panel: AccountPanel<'_>,
+    status: StatusCode,
+    status_navigation: &StatusNavigation,
     sources: Sources<'_>,
 ) -> Reply {
     let locale = account.locale;
     let title = locale.text("identity.account");
-    let current = NavigationLink { href: ACCOUNT.web, label: title, current: true };
-    let mut navigation = vec![current];
-    navigation.extend(status_navigation.links());
-    render(status, &AccountView {
-        shell: AppShell {
-            page: Shell { locale, title, home_href: ACCOUNT.web, csrf_token: Some(csrf.expose()) },
-            organisation: None,
-            navigation: &navigation,
-            breadcrumbs: &[current],
-            account: None,
-            sign_out: Some(SIGN_OUT.web),
+    let current = NavigationLink {
+        href: ACCOUNT.web,
+        label: title,
+        current: true,
+    };
+    render(
+        status,
+        &AccountView {
+            shell: AppShell {
+                page: Shell {
+                    locale,
+                    title,
+                    home_href: ACCOUNT.web,
+                    csrf_token: Some(csrf.expose()),
+                },
+                navigation: status_navigation,
+                breadcrumbs: &[current],
+                account: None,
+                sign_out: Some(SIGN_OUT.web),
+            },
+            account,
+            enabled: account.seed.is_some(),
+            panel,
+            zones: time_zone_names(),
+            sources,
         },
-        account,
-        enabled: account.seed.is_some(),
-        panel,
-        zones: time_zone_names(),
-        sources,
-    })
+    )
 }
 
 fn render(status: StatusCode, template: &impl Template) -> Reply {

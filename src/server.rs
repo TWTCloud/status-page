@@ -1,3 +1,5 @@
+use crate::agent::installation::Installation;
+use crate::collector::{start_worker as start_collector, stopping, HTTPS_PORT};
 use axum::extract::{Request, State};
 use axum::response::Response;
 use axum::serve::ListenerExt;
@@ -7,7 +9,7 @@ use status_page::crypto::Key;
 use status_page::error::{Error, FieldError, Result};
 use status_page::http::admin::runtime::Runtime;
 use status_page::http::setup::session::{SetupSession, SetupTls};
-use status_page::http::setup::Wizard;
+use status_page::http::setup::{CollectorSetupError, Wizard};
 use status_page::http::ProjectionHealth;
 use status_page::phase3::Phase3;
 use status_page::platform_control::{PlatformChange, PlatformControl};
@@ -18,11 +20,9 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tower::ServiceExt;
-
-const LOCAL_HTTPS_PORT: u16 = 8788;
 
 pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: impl Future<Output = ()>) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(source.base().listen)
@@ -36,7 +36,7 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
     }
     let base = source.base();
     let tls_listener = if local_https {
-        let address = SocketAddr::new(base.listen.ip(), LOCAL_HTTPS_PORT);
+        let address = SocketAddr::new(base.listen.ip(), HTTPS_PORT);
         Some(super::local_tls::bind(&base.data_dir, address).await?)
     } else {
         None
@@ -55,12 +55,24 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
     };
     let prepared = instance.prepare(&persisted).await?;
     let directory = &instance.control.source().base().data_dir;
+    let (collector_tx, mut collector_rx) = mpsc::channel(1);
     let wizard = if onboarding {
-        Some(Wizard::start(
-            instance.control.clone(),
-            instance.store.clone(),
-            directory,
-        )?)
+        let wizard = Wizard::start(instance.control.clone(), instance.store.clone(), directory)?;
+        let data = directory.clone();
+        Some(wizard.with_collector_setup(move |server, code, locale| {
+            let tx = collector_tx.clone();
+            let data = data.clone();
+            Box::pin(async move {
+                let tls = crate::agent::client_tls().map_err(|_| CollectorSetupError::Connection)?;
+                let installation =
+                    Installation::pair(&data, &server, Some(code), Some(locale.code()), tls.clone()).await?;
+                let (ready, activated) = oneshot::channel();
+                tx.send((installation, tls, ready))
+                    .await
+                    .map_err(|_| CollectorSetupError::Storage)?;
+                activated.await.map_err(|_| CollectorSetupError::Storage)
+            })
+        }))
     } else {
         SetupSession::clear_code(directory);
         None
@@ -70,13 +82,14 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
         return Err(error);
     }
     let (active, requests) = watch::channel(prepared.app.clone());
-    let mut running = prepared.start(false);
+    let mut running = Some(prepared.start(false));
+    let mut collector = None;
     let (stop, requested) = watch::channel(false);
+    let (backup_stop, backup_requested) = watch::channel(false);
     let backup_worker = instance.backup.clone().map(|job| {
         let store = instance.store.clone();
         let key = instance.key.clone();
-        let requested = requested.clone();
-        tokio::spawn(async move { job.run_scheduled(&store, &key, requested).await })
+        tokio::spawn(async move { job.run_scheduled(&store, &key, backup_requested).await })
     });
     let app = Router::new().fallback(dispatch).with_state(requests);
     let mut servers = JoinSet::new();
@@ -92,12 +105,13 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
             Some(wizard) => wizard.guide(app.merge(wizard.routes())).layer(Extension(SetupTls)),
             None => app,
         };
+        let tls_stop = requested.clone();
         servers.spawn(async move {
             axum::serve(
                 tls_listener.tap_io(|_| {}),
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(stopping(requested))
+            .with_graceful_shutdown(stopping(tls_stop))
             .await
         });
     }
@@ -107,12 +121,33 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
         tokio::select! {
             _ = &mut shutdown => break None,
             result = servers.join_next() => break result,
-            Some(change) = changes.recv() => instance.apply(change, &active, &mut running).await,
+            Some(change) = changes.recv(), if running.is_some() => {
+                instance.apply(change, &active, running.as_mut().expect("server role")).await;
+            }
+            Some((installation, tls, ready)) = collector_rx.recv(), if running.is_some() => {
+                let (routes, worker) = start_collector(installation, directory, tls, requested.clone());
+                drop(active.send_replace(routes));
+                collector = Some(worker);
+                backup_stop.send_replace(true);
+                let _ = ready.send(());
+                if let Some(mut running) = running.take() {
+                    running.stop().await;
+                }
+            }
         }
     };
     stop.send_replace(true);
+    backup_stop.send_replace(true);
+    drop(collector_rx);
     drop(changes);
-    running.stop().await;
+    if let Some(mut running) = running {
+        running.stop().await;
+    }
+    if let Some(worker) = collector {
+        if worker.await.is_err() {
+            tracing::warn!("collector worker failed");
+        }
+    }
     if let Some(worker) = backup_worker {
         if worker.await.is_err() {
             tracing::warn!("backup worker failed");
@@ -135,10 +170,6 @@ async fn dispatch(State(active): State<watch::Receiver<Router>>, request: Reques
         Ok(response) => response,
         Err(never) => match never {},
     }
-}
-
-async fn stopping(mut stop: watch::Receiver<bool>) {
-    let _ = stop.wait_for(|requested| *requested).await;
 }
 
 struct Instance {
@@ -165,14 +196,13 @@ impl Instance {
             &config.auth,
         )
         .await?
-        .with_shutdown(requested);
-        let app = runtime
-            .router_with_phase3(&phase3)?
-            .layer(Extension(self.control.clone()))
-            .layer(Extension(ProjectionHealth {
-                phase3: phase3.clone(),
-                backup: self.backup.clone(),
-            }));
+        .with_public_url_source(config.sources.public_url)
+        .with_shutdown(requested)
+        .with_platform_control(self.control.clone());
+        let app = runtime.router_with_phase3(&phase3)?.layer(Extension(ProjectionHealth {
+            phase3: phase3.clone(),
+            backup: self.backup.clone(),
+        }));
         Ok(Prepared {
             app,
             runtime,

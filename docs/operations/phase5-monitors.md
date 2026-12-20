@@ -2,14 +2,14 @@
 
 Both roles run from the same binary. A server uses its own build flags for
 its built-in collector and the advertised capabilities for a paired agent.
-Pair and start the agent before assigning a phase 5 probe to it. An
+Pair and start the collector before assigning a Phase 5 monitor to it. An
 assignment already in storage is unavailable when its collector loses
 the required capability. It produces no target outage while unavailable.
-The shared collector is restricted to its original probe types and
+The shared collector is restricted to its original monitor types and
 direct transports. The agent learns its private organisation from the
 authenticated configuration response. An older server that omits this
 information leaves the agent under the shared collector policy. Upgrade
-the server and agent before assigning Phase 5 probes to an agent.
+the server and collector before assigning Phase 5 monitors to a collector.
 
 ## Cargo and image builds
 
@@ -47,7 +47,7 @@ Administration accepts civil dates from 0001-01-01 through 9999-12-31 in UTC.
 
 ## Certificate expiry
 
-| Phase 5 probe | Records a verified target leaf |
+| Phase 5 monitor | Records a verified target leaf |
 | --- | --- |
 | SNMP | No |
 | MySQL/MariaDB | No |

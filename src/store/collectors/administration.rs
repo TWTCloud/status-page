@@ -3,6 +3,7 @@ use crate::collector_contract::{
     CollectorAdminActor, CollectorAdministration, CollectorChange, CollectorCommand, CollectorRequestKey,
     CollectorSummary, QueueTelemetry,
 };
+use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::access::{random_secret, require_current};
 use crate::http::admin::identity::session_in;
@@ -13,6 +14,7 @@ use crate::http::admin::{
 use crate::store::OrgScope;
 use async_trait::async_trait;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use uuid::Uuid;
 
 #[derive(Clone)]
 enum Admin {
@@ -238,6 +240,7 @@ fn apply(
         CollectorCommand::Rename { id, .. }
         | CollectorCommand::SetSuspended { id, .. }
         | CollectorCommand::Pair { id, .. }
+        | CollectorCommand::IssuePairingCode { id }
         | CollectorCommand::IssueCredential { id, .. }
         | CollectorCommand::RevokeCredential { id }
         | CollectorCommand::Remove { id } => Some(*id),
@@ -257,6 +260,7 @@ fn apply(
     }
     let (permission, reauthenticate) = match command {
         CollectorCommand::CreateAndPair { .. }
+        | CollectorCommand::IssuePairingCode { .. }
         | CollectorCommand::Pair { .. }
         | CollectorCommand::IssueCredential { .. } => (Permission::IssueTokens, true),
         CollectorCommand::RevokeCredential { .. } => (Permission::RevokeTokens, true),
@@ -271,19 +275,29 @@ fn apply(
         CollectorCommand::Create { name, region } => {
             (create(tx, org, &name, region.as_deref())?, AuditAction::Created, None)
         }
-        CollectorCommand::CreateAndPair {
-            name,
-            region,
-            expires_at,
-        } => {
+        CollectorCommand::CreateAndPair { name, region } => {
             let id = create(tx, org, &name, region.as_deref())?;
             let account = account.ok_or_else(ApiProblem::forbidden)?;
-            let (_, secret) = issue(tx, org, id, account, expires_at, now)?;
+            let (installation, secret) = issue_pairing_code(tx, id, account, now)?;
             (
                 id,
                 AuditAction::Created,
-                Some(CollectorChange::CreatedAndPaired {
+                Some(CollectorChange::PairingCodeIssued {
                     collector_id: id,
+                    installation,
+                    secret,
+                }),
+            )
+        }
+        CollectorCommand::IssuePairingCode { id } => {
+            let account = account.ok_or_else(ApiProblem::forbidden)?;
+            let (installation, secret) = issue_pairing_code(tx, id, account, now)?;
+            (
+                id,
+                AuditAction::Updated,
+                Some(CollectorChange::PairingCodeIssued {
+                    collector_id: id,
+                    installation,
                     secret,
                 }),
             )
@@ -320,6 +334,7 @@ fn apply(
                 return Err(ApiProblem::conflict("collector_already_paired"));
             }
             let account = account.ok_or_else(ApiProblem::forbidden)?;
+            clear_pairing_code(tx, id)?;
             let (id_token, secret) = issue(tx, org, id, account, expires_at, now)?;
             (
                 id,
@@ -329,6 +344,7 @@ fn apply(
         }
         CollectorCommand::IssueCredential { id, expires_at } => {
             let account = account.ok_or_else(ApiProblem::forbidden)?;
+            clear_pairing_code(tx, id)?;
             revoke(tx, org, id, now)?;
             let (id_token, secret) = issue(tx, org, id, account, expires_at, now)?;
             (
@@ -338,6 +354,7 @@ fn apply(
             )
         }
         CollectorCommand::RevokeCredential { id } => {
+            clear_pairing_code(tx, id)?;
             revoke(tx, org, id, now)?;
             (id, AuditAction::Revoked, None)
         }
@@ -441,12 +458,32 @@ fn issue(
     account: i64,
     expires_at: Option<i64>,
     now: i64,
-) -> Result<(i64, crate::crypto::Secret)> {
+) -> Result<(i64, Secret)> {
     if expires_at.is_some_and(|at| at <= now || !valid_timestamp(at)) {
         return Err(invalid("expires_at"));
     }
     let secret = random_secret("sp_")?;
-    let digest = credential_digest(secret.expose());
+    let token_id = insert_credential(
+        tx,
+        org,
+        id,
+        account,
+        expires_at,
+        now,
+        credential_digest(secret.expose()),
+    )?;
+    Ok((token_id, secret))
+}
+
+fn insert_credential(
+    tx: &Transaction<'_>,
+    org: Option<i64>,
+    id: i64,
+    account: i64,
+    expires_at: Option<i64>,
+    now: i64,
+    digest: [u8; 32],
+) -> Result<i64> {
     let token_id = if let Some(org) = org {
         tx.query_row(
             "INSERT INTO api_token (org_id, hash, name, scope, agent_id, expires_at, issued_by, created_at)
@@ -463,7 +500,75 @@ fn issue(
             |r| r.get(0),
         )
     }?;
-    Ok((token_id, secret))
+    Ok(token_id)
+}
+
+fn issue_pairing_code(tx: &Transaction<'_>, id: i64, account: i64, now: i64) -> Result<(Uuid, Secret)> {
+    let installation = Uuid::new_v4();
+    let code = random_secret("sp_pair_")?;
+    let hash = credential_digest(code.expose());
+    tx.execute(
+        "INSERT INTO collector_pairing_code (collector_id, installation, hash, issued_by, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(collector_id) DO UPDATE SET installation = excluded.installation, hash = excluded.hash,
+            issued_by = excluded.issued_by, expires_at = excluded.expires_at, key_hash = NULL, connected = 0",
+        params![
+            id,
+            installation.to_string(),
+            hash.as_slice(),
+            account,
+            now.saturating_add(3600)
+        ],
+    )?;
+    Ok((installation, code))
+}
+
+fn clear_pairing_code(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    tx.execute("DELETE FROM collector_pairing_code WHERE collector_id = ?1", [id])?;
+    Ok(())
+}
+
+fn pairing_binding(conn: &Connection, hash: [u8; 32], now: i64) -> Result<(i64, Option<i64>, i64)> {
+    conn.query_row(
+        "SELECT l.id, l.org_id, c.issued_by
+         FROM collector_pairing_code c
+         JOIN location l ON l.id = c.collector_id AND l.kind = 'agent' AND l.suspended_at IS NULL
+         JOIN account a ON a.id = c.issued_by AND a.disabled_at IS NULL
+         WHERE c.hash = ?1 AND c.key_hash IS NULL AND c.expires_at > ?2 AND (
+            (l.org_id IS NULL AND a.platform_admin = 1) OR EXISTS (
+                SELECT 1 FROM organization o
+                JOIN membership m ON m.org_id = o.id AND m.account_id = a.id AND m.role IN ('owner', 'admin')
+                WHERE o.id = l.org_id AND o.suspended_at IS NULL
+            )
+         )",
+        params![hash.as_slice(), now],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()?
+    .ok_or(Error::NotFound)
+}
+
+impl CollectorStore {
+    pub(crate) async fn exchange_pairing_code(&self, code: [u8; 32], digest: [u8; 32]) -> Result<()> {
+        // Unknown codes never queue a writer transaction. The writer rechecks
+        // the code's lifetime and scope just before consuming it.
+        let now = (self.now)();
+        self.store.read(move |conn| pairing_binding(conn, code, now)).await?;
+        let clock = self.now.clone();
+        self.store
+            .write(move |tx| {
+                let now = clock();
+                let (id, org, account) = pairing_binding(tx, code, now)?;
+                revoke(tx, org, id, now)?;
+                insert_credential(tx, org, id, account, None, now, digest)?;
+                tx.execute(
+                    "UPDATE collector_pairing_code SET hash = NULL, key_hash = ?2 WHERE collector_id = ?1",
+                    (id, digest.as_slice()),
+                )?;
+                Ok(())
+            })
+            .await
+    }
 }
 
 fn revoke(tx: &Transaction<'_>, org: Option<i64>, id: i64, now: i64) -> Result<()> {

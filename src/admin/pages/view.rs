@@ -167,8 +167,7 @@ impl<'a> Screen<'a> {
         let identity = REGISTERED_FEATURES.contains(&"identity");
         let body = template(AppShell {
             page: Shell { locale: self.locale, title, home_href: &home, csrf_token: Some(self.actor.csrf_token().expose()) },
-            organisation: Some(NavigationLink { href: "/app/organisations", label: &org.name, current: false }),
-            navigation: &navigation.links(),
+            navigation: &navigation,
             breadcrumbs: &breadcrumbs,
             account: identity.then(|| NavigationLink { href: "/app/account", label: self.locale.text("identity.account"), current: false }),
             sign_out: identity.then_some("/app/sign-out"),

@@ -3,6 +3,7 @@ use super::{
 };
 use crate::error::Error;
 use crate::http::admin::mail::SmtpTls;
+use crate::http::admin::status_admin::StatusSection;
 use crate::http::admin::{AppShell, NavigationLink, Shell};
 use crate::settings::{EffectiveSettings, SettingSource};
 use askama::Template;
@@ -352,11 +353,13 @@ pub(super) async fn render(
 ) -> Reply {
     let locale = session.identity.locale;
     let csrf = session.csrf_token();
-    let navigation = super::super::access::account_status_navigation(
+    let navigation = super::super::access::workspace_navigation(
         state,
         session.identity.account_id,
         session.credential_digest(),
+        session.identity.platform_admin,
         locale,
+        Some(StatusSection::PlatformSettings),
     )
     .await?;
     let current_link = NavigationLink {
@@ -364,8 +367,6 @@ pub(super) async fn render(
         label: locale.text("platform.settings.title"),
         current: true,
     };
-    let mut links = navigation.links();
-    links.insert(0, current_link);
     let breadcrumbs = [current_link];
     let new_address = if matches!(feedback, Feedback::Saved { origin_changed: true }) {
         effective.settings.public_url.join(WEB).ok().map(|url| url.to_string())
@@ -387,8 +388,7 @@ pub(super) async fn render(
                 home_href: CHOOSER,
                 csrf_token: Some(csrf.expose()),
             },
-            organisation: None,
-            navigation: &links,
+            navigation: &navigation,
             breadcrumbs: &breadcrumbs,
             account: Some(NavigationLink {
                 href: "/app/account",

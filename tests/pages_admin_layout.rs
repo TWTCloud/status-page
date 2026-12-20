@@ -345,7 +345,7 @@ async fn scoped_source_crud_publication_confirmation_and_reader() {
     for text in [
         "lang=\"fr\"",
         "Public website · Push",
-        "Public probes · Groupe de sondes",
+        "Public probes · Groupe de moniteurs",
     ] {
         assert!(html.contains(text), "{text}");
     }

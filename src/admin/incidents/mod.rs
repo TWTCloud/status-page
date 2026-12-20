@@ -75,9 +75,7 @@ impl<'a> Screen<'a> {
         status: StatusCode,
         template: impl FnOnce(AppShell<'_>) -> askama::Result<String>,
     ) -> Result<Response, ApiProblem> {
-        let organisation = self.actor.actor().organisation();
         let navigation = StatusNavigation::new(self.state, self.actor.actor(), self.locale, Some(StatusSection::Incidents));
-        let navigation = navigation.links();
         let mut breadcrumbs = vec![NavigationLink {
             href: &self.list,
             label: self.text("incidents.title"),
@@ -93,11 +91,6 @@ impl<'a> Screen<'a> {
                 home_href: "/app",
                 csrf_token: Some(self.actor.csrf_token().expose()),
             },
-            organisation: Some(NavigationLink {
-                href: "/app/organisations",
-                label: &organisation.name,
-                current: false,
-            }),
             navigation: &navigation,
             breadcrumbs: &breadcrumbs,
             account: Some(NavigationLink { href: "/app/account", label: self.text("nav.account"), current: false }),

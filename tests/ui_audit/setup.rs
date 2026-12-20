@@ -9,7 +9,7 @@ use serde_json::json;
 use status_page::crypto::Key;
 use status_page::http::admin::csrf_token;
 use status_page::http::admin::runtime::Runtime;
-use status_page::http::setup::{session::SetupTls, Wizard};
+use status_page::http::setup::{collector_status_routes, session::SetupTls, Contact, Wizard};
 use status_page::phase3::Phase3;
 use status_page::platform_control::PlatformControl;
 use status_page::public_snapshot::Clock;
@@ -137,9 +137,9 @@ async fn capture_dashboard(fixture: &mut Fixture, setup: &Setup) {
     )
     .unwrap();
     let app = runtime
+        .with_platform_control(setup.control.clone())
         .router_with_phase3(&phase3)
-        .unwrap()
-        .layer(Extension(setup.control.clone()));
+        .unwrap();
     let mut dashboard = Fixture {
         app,
         origin: fixture.origin.clone(),
@@ -154,7 +154,7 @@ async fn capture_dashboard(fixture: &mut Fixture, setup: &Setup) {
     fixture
         .prepared("setup-dashboard", response, StatusCode::OK, |html| {
             assert!(html.contains("id=\"getting-started-heading\">Premiers pas</h2>"));
-            assert!(html.contains("Installer une sonde sur une autre machine"));
+            assert!(html.contains("Installer un collecteur sur une autre machine"));
             assert_eq!(html.matches("class=\"status paused\"").count(), 6);
             html.replace(token.expose(), "fixture-proof")
         })
@@ -184,12 +184,8 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
         .await;
     type Transition<'a> = (&'static str, &'a [(&'a str, &'a str)], &'static str, &'static str);
     let transitions: &[Transition<'_>] = &[
-        (
-            "code",
-            &[("code", &setup.code), ("lang", "fr")],
-            "setup-account",
-            "account",
-        ),
+        ("code", &[("code", &setup.code), ("lang", "fr")], "setup-role", "role"),
+        ("role", &[("role", "server")], "setup-account", "account"),
         (
             "account",
             &[("email", EMAIL), ("password", PASSWORD), ("time_zone", "Europe/Paris")],
@@ -245,6 +241,49 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
         }
     }
     capture_dashboard(fixture, &setup).await;
+
+    let setup = Setup::new(&root.join("capture-collector-setup")).await;
+    let app = setup.wizard.routes().layer(Extension(SetupTls));
+    let entry = request(&app, Method::GET, AUTHORITY, None, None).await;
+    let cookie = Cookie::from_response(&entry, SETUP_COOKIE);
+    let html = String::from_utf8(super::body(entry).await.to_vec()).unwrap();
+    let proof = csrf(&html);
+    for fields in [
+        [("step", "code"), ("code", setup.code.as_str()), ("lang", "fr")],
+        [("step", "role"), ("role", "collector"), ("lang", "fr")],
+    ] {
+        let encoded = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf_token", proof)
+            .extend_pairs(fields)
+            .finish();
+        let response = request(&app, Method::POST, AUTHORITY, Some(&cookie), Some(encoded)).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    }
+    let collector = request(&app, Method::GET, AUTHORITY, Some(&cookie), None).await;
+    fixture
+        .prepared("setup-collector", collector, StatusCode::OK, |html| {
+            check_screen(&html, "collector", &setup.code);
+            html.replace(proof, "fixture-proof")
+        })
+        .await;
+
+    let contact = Contact::default();
+    contact.received(NOW, Some(3));
+    let status = collector_status_routes(Some("https://status.example.com".into()), None, contact, None)
+        .layer(Extension(SetupTls))
+        .oneshot(
+            Request::builder()
+                .uri("/collector")
+                .header(header::HOST, AUTHORITY)
+                .header(header::ACCEPT_LANGUAGE, "fr")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    fixture
+        .prepared("collector-local-status", status, StatusCode::OK, |html| html)
+        .await;
 }
 
 #[tokio::test]

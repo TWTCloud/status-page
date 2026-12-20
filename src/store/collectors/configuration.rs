@@ -166,7 +166,7 @@ async fn record_config_contact(
             if auth.revision != revision {
                 return Ok(false);
             }
-            record_contact_in(tx, &key, &auth.location, now)?;
+            record_contact_in(tx, &key, &auth.location, grant.digest(), now)?;
             if let Some(caps) = caps {
                 let encoded = serde_json::to_string(&caps).or_code("cannot encode collector capabilities")?;
                 tx.execute(
