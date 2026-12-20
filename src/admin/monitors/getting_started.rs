@@ -71,7 +71,7 @@ pub(super) async fn items(
         },
         Item {
             label: "monitors.getting_started.collector",
-            href: format!("{root}/collectors"),
+            href: format!("{root}/collectors/new"),
             done: has_collector,
         },
         Item {

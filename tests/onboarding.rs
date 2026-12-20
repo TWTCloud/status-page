@@ -311,6 +311,7 @@ async fn completes_four_steps_and_signs_in_with_the_chosen_locale() {
         .await;
     assert!(account.contains("<html lang=\"fr\">"));
     assert!(account.contains("Étape 2 sur 4"));
+    assert_eq!(account.matches("class=\"setup-step-marker\"").count(), 4);
     assert!(account.contains("minlength=\"12\""));
     assert!(!fixture.code_path().exists());
     let rejected = fixture
@@ -880,6 +881,35 @@ async fn edits_profile_without_changing_the_prepared_password() {
 }
 
 #[tokio::test]
+async fn role_buttons_describe_both_choices_in_the_selected_language() {
+    for (lang, server, collector) in [
+        (
+            "en",
+            "Sets up administration and status pages.",
+            "Adds a machine that checks monitors from another network",
+        ),
+        (
+            "fr",
+            "Installe l’administration et les pages de statut.",
+            "Ajoute une machine qui vérifie des moniteurs depuis un autre réseau",
+        ),
+    ] {
+        let fixture = Fixture::new().await;
+        let browser = fixture.open().await;
+        let code = fixture.code();
+        let html = fixture
+            .advance(&browser, "code", &[("code", code.expose()), ("lang", lang)], "role")
+            .await;
+        assert!(html.contains(&format!("<html lang=\"{lang}\">")));
+        for (role, description) in [("server", server), ("collector", collector)] {
+            let id = format!("setup-role-{role}-detail");
+            assert!(html.contains(&format!("name=\"role\" value=\"{role}\" aria-describedby=\"{id}\"")));
+            assert!(html.contains(&format!("id=\"{id}\">{description}")));
+        }
+    }
+}
+
+#[tokio::test]
 async fn collector_role_only_asks_for_server_and_pairing_code() {
     let fixture = Fixture::new().await;
     let browser = fixture.open().await;
@@ -895,6 +925,8 @@ async fn collector_role_only_asks_for_server_and_pairing_code() {
     assert!(collector.contains("name=\"server_url\""));
     assert!(collector.contains("name=\"pairing_code\""));
     assert!(!collector.contains("name=\"email\""));
+    assert!(!collector.contains("class=\"setup-steps\""));
+    assert!(!collector.contains("class=\"setup-progress"));
 
     let refused = fixture
         .submit(
@@ -906,6 +938,7 @@ async fn collector_role_only_asks_for_server_and_pairing_code() {
     let refused = assert_status(refused, StatusCode::UNPROCESSABLE_ENTITY).await;
     assert!(refused.contains("id=\"pairing_code-error\""));
     assert!(!refused.contains("example-refused-code"));
+    assert!(!refused.contains("class=\"setup-steps\""));
 
     redirect(
         fixture
