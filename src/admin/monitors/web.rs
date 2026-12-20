@@ -82,7 +82,7 @@ impl<'a> Workspace<'a> {
     }
 
     fn shell<'b>(
-        &'b self, title: &'b str, token: Option<&'b str>, navigation: &'b [NavigationLink<'b>],
+        &'b self, title: &'b str, token: Option<&'b str>,
         breadcrumbs: &'b [NavigationLink<'b>],
     ) -> AppShell<'b> {
         AppShell {
@@ -92,12 +92,7 @@ impl<'a> Workspace<'a> {
                 home_href: &self.base,
                 csrf_token: token,
             },
-            organisation: Some(NavigationLink {
-                href: "/app/organisations",
-                label: &self.actor().organisation().name,
-                current: false,
-            }),
-            navigation,
+            navigation: &self.status_navigation,
             breadcrumbs,
             account: Some(NavigationLink {
                 href: "/app/account",
@@ -157,6 +152,7 @@ struct RowView {
     id: i64,
     name: String,
     label: String,
+    collector: String,
     status: String,
     class: &'static str,
     uptime: String,
@@ -363,7 +359,7 @@ struct ProbeView {
     name: String,
     description: String,
     location_target: String,
-    placement: String,
+    collector: String,
     remote: bool,
     kind: String,
     status: String,
@@ -422,7 +418,7 @@ impl ProbeView {
             name: monitor.name,
             description: monitor.description.unwrap_or_default(),
             location_target,
-            placement: detail.placement.label(ws.locale).into(),
+            collector: detail.placement.label(ws.locale).into(),
             remote,
             kind: ws.label("type", kind),
             status: reason.map_or_else(|| ws.label("status", health.code()), |code| ws.label("placement", code)),
@@ -544,6 +540,7 @@ async fn dashboard(
         id: item.id,
         name: item.name,
         label: ws.label("type", &item.kind),
+        collector: item.remote_collector.unwrap_or_else(|| ws.text("monitors.local").to_owned()),
         status: ws.label("status", item.status.code()),
         class: item.status.class(),
         uptime: ws.uptime(item.uptime_24h),
@@ -570,7 +567,6 @@ async fn dashboard(
         Some(if action == "delete" { label.to_owned() } else { format!("{count} / {count} · {label}") })
     });
     let token = org.csrf_token();
-    let nav = ws.status_navigation.links();
     let title = ws.text("nav.monitors");
     let can_reset = list.cursor.is_some() || !filters.search.is_empty() || !filters.status.is_empty()
         || !filters.kind.is_empty() || !filters.tag.is_empty();
@@ -580,7 +576,7 @@ async fn dashboard(
         None
     };
     let template = Dashboard {
-        shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &[]),
+        shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &[]),
         base: &ws.base,
         getting_started,
         events_href: format!("{}/events?since={since}", ws.base),
@@ -678,7 +674,6 @@ async fn render_detail(
     )
     .await?;
     let title = view.name.clone();
-    let nav = ws.status_navigation.links();
     let breadcrumbs = ws.breadcrumbs(&title);
     let token = org.csrf_token();
     render(
@@ -686,7 +681,6 @@ async fn render_detail(
             shell: ws.shell(
                 &title,
                 token.as_ref().map(crate::crypto::Secret::expose),
-                &nav,
                 &breadcrumbs,
             ),
             base: &ws.base,
@@ -875,7 +869,6 @@ fn render_form(
 ) -> Result<Response, ApiProblem> {
     let title = ws.text(mode.label());
     let breadcrumbs = ws.breadcrumbs(title);
-    let nav = ws.status_navigation.links();
     let token = ws.request.csrf_token();
     let variant = draft.kind.code();
     let http = matches!(draft.kind, MonitorType::Http | MonitorType::Keyword | MonitorType::JsonQuery);
@@ -933,7 +926,7 @@ fn render_form(
     };
     let status = if errors.is_empty() { StatusCode::OK } else { StatusCode::UNPROCESSABLE_ENTITY };
     render(EditForm {
-        shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &breadcrumbs),
+        shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &breadcrumbs),
         base: &ws.base,
         action: mode.path(ws),
         test, remote, remote_source, collectors: &ws.collectors, locations, location_reason, phase_fields,

@@ -194,7 +194,7 @@ class Browser:
     def getting_started(self):
         dashboard = self.request(GETTING_STARTED)[1]
         assert b'id="getting-started"' in dashboard and b"Premiers pas" in dashboard
-        assert b"Installer une sonde sur une autre machine" in dashboard
+        assert b"Installer un collecteur sur une autre machine" in dashboard
         links = Forms(dashboard).links
         for path in ("/monitors/new", "/pages", "/notifications", "/collectors"):
             assert any(link.startswith(f"/app/o/default{path}") for link in links), f"Missing checklist link to {path}"
@@ -222,6 +222,7 @@ def main(container):
     first = Browser(localhost, tls, "fr-FR,fr;q=0.9")
     assert first.request("/", status=303)[0]["Location"] == "/setup"
     first.step("code", lang="fr", code=code)
+    first.step("role", role="server")
     first.step("account", email="discarded@example.com", password=PASSWORD, time_zone="Europe/Paris")
     first.step("organisation", organisation="Discarded organisation")
 
@@ -234,6 +235,7 @@ def main(container):
     assert fresh_code != code and read_volume_file(container, "setup.code")[1].decode().strip() == fresh_code
     browser.step("code", status=403, lang="fr", code=code)
     browser.step("code", lang="fr", code=fresh_code)
+    browser.step("role", role="server")
     account = Forms(browser.request("/setup")[1]).forms["/setup"]
     assert account["email"] == "", "The old draft must be cleared"
     first.recovery()

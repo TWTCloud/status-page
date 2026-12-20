@@ -13,8 +13,10 @@ use status_page::http::admin::runtime::Runtime;
 use status_page::http::admin::{credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE};
 use status_page::monitor::{repo, Kind, Monitor, Timing};
 use status_page::phase3::Phase3;
+use status_page::platform_control::PlatformControl;
 use status_page::public_snapshot::Clock;
 use status_page::settings::Settings;
+use status_page::settings::SettingsSource;
 use status_page::store::{OrgScope, Store, StoreSink};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -173,6 +175,8 @@ impl Fixture {
         let runtime = Runtime::new_with_clock(store.clone(), key.clone(), &settings, None, clock.clone())
             .await
             .unwrap();
+        let (control, _changes) = PlatformControl::new(SettingsSource::default(), store.clone(), key.clone());
+        let runtime = runtime.with_platform_control(control);
         let phase3 = Phase3::new(store.clone(), &key, origin.parse().unwrap(), vec![], None, clock).unwrap();
         let app = runtime.router_with_phase3(&phase3).unwrap();
         let mut f = Self {
@@ -251,6 +255,23 @@ fn sidebar(html: &str) -> &str {
         .0
 }
 
+fn sidebar_navigation(html: &str) -> &str {
+    sidebar(html)
+        .split_once("<nav")
+        .unwrap()
+        .1
+        .split_once("</nav>")
+        .unwrap()
+        .0
+}
+
+fn sidebar_routes(nav: &str) -> Vec<&str> {
+    nav.split("<a href=\"")
+        .skip(1)
+        .map(|link| link.split_once('"').unwrap().0)
+        .collect()
+}
+
 #[tokio::test]
 async fn every_organisation_screen_shows_the_same_sidebar_for_a_role() {
     let f = Fixture::new("https://example.com").await;
@@ -276,20 +297,11 @@ async fn every_organisation_screen_shows_the_same_sidebar_for_a_role() {
             let reply = send(&f.app, f.request(Method::GET, &path, Some(role)), Body::empty()).await;
             assert_eq!(reply.status(), StatusCode::OK, "{path}");
             let html = body(reply).await;
-            let nav = sidebar(&html)
-                .split_once("<nav")
-                .unwrap()
-                .1
-                .split_once("</nav>")
-                .unwrap()
-                .0;
-            let links: Vec<String> = nav
-                .split("<a href=\"")
-                .skip(1)
-                .map(|link| link.split_once('"').unwrap().0.to_owned())
-                .collect();
+            let nav = sidebar_navigation(&html);
+            let links: Vec<String> = sidebar_routes(nav).into_iter().map(str::to_owned).collect();
             assert!(nav.contains(&format!(r#"href="{path}" aria-current="page""#)), "{path}");
             assert_eq!(nav.matches("aria-current").count(), 1, "{path}");
+            assert_eq!(nav.contains("nav-platform-heading"), role == OWNER, "{path}");
             assert_eq!(&links, expected.get_or_insert_with(|| links.clone()), "{path}");
             assert_eq!(
                 links.contains(&format!("{ADMIN}/members")),
@@ -303,7 +315,42 @@ async fn every_organisation_screen_shows_the_same_sidebar_for_a_role() {
                 "{path}"
             );
         }
+        let links = expected.unwrap();
+        for path in ["/platform/settings", "/platform/collectors"] {
+            let reply = send(&f.app, f.request(Method::GET, path, Some(role)), Body::empty()).await;
+            if role == VIEWER {
+                assert_eq!(reply.status(), StatusCode::FORBIDDEN, "{path}");
+                assert!(!links.contains(&path.to_owned()));
+                continue;
+            }
+            assert_eq!(reply.status(), StatusCode::OK, "{path}");
+            let html = body(reply).await;
+            let nav = sidebar_navigation(&html);
+            assert!(nav.contains(r#"id="nav-platform-heading">Platform</h2>"#));
+            assert!(nav.contains(&format!(r#"href="{path}" aria-current="page""#)));
+            assert_eq!(nav.matches("aria-current").count(), 1);
+            assert_eq!(sidebar_routes(nav), links);
+        }
     }
+
+    // An organisation owner can still lack platform administration rights.
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE account SET platform_admin = 0 WHERE email = ?1",
+                [ACCOUNTS[OWNER].0],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = format!("{ADMIN}/monitors");
+    let reply = send(&f.app, f.request(Method::GET, &path, Some(OWNER)), Body::empty()).await;
+    assert_eq!(reply.status(), StatusCode::OK);
+    let html = body(reply).await;
+    let nav = sidebar_navigation(&html);
+    assert!(!nav.contains("nav-platform-heading"));
+    assert!(sidebar_routes(nav).contains(&"/app/o/default/settings"));
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ use axum::extract::{DefaultBodyLimit, OriginalUri, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Extension, Router};
+use axum::Router;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -235,12 +235,7 @@ impl Context {
                 home_href: CHOOSER,
                 csrf_token: Some(self.csrf.expose()),
             },
-            organisation: Some(NavigationLink {
-                href: CHOOSER,
-                label: name,
-                current: false,
-            }),
-            navigation: &navigation.links(),
+            navigation: &navigation,
             breadcrumbs: if section == Section::Home {
                 &breadcrumbs[..1]
             } else {
@@ -296,7 +291,6 @@ struct Chooser<'a> {
     email: Option<&'a str>,
     choices: &'a [organisations::Choice],
     identity: bool,
-    platform_settings: bool,
 }
 
 impl Chooser<'_> {
@@ -305,14 +299,12 @@ impl Chooser<'_> {
     }
 }
 
-async fn chooser(
-    State(state): State<AdminState>, session: SessionRequest,
-    platform: Option<Extension<crate::platform_control::PlatformControl>>,
-) -> CommandResult<Response> {
+async fn chooser(State(state): State<AdminState>, session: SessionRequest) -> CommandResult<Response> {
     let choices = organisations::choices(&state.store, &session).await?;
     let token = session.csrf_token();
     let locale = session.identity.locale;
-    let status_navigation = organisations::selected_status_navigation(&state, &choices, locale);
+    let status_navigation =
+        organisations::selected_navigation(&state, &choices, session.identity.platform_admin, locale, None);
     let mut response = html(
         Chooser {
             shell: AppShell {
@@ -322,8 +314,7 @@ async fn chooser(
                     home_href: CHOOSER,
                     csrf_token: Some(token.expose()),
                 },
-                organisation: None,
-                navigation: &status_navigation.links(),
+                navigation: &status_navigation,
                 breadcrumbs: &[],
                 account: REGISTERED_FEATURES.contains(&"identity").then_some(NavigationLink {
                     href: "/app/account",
@@ -335,7 +326,6 @@ async fn chooser(
             email: session.identity.verified_email.as_ref().map(Secret::expose),
             choices: &choices,
             identity: REGISTERED_FEATURES.contains(&"identity"),
-            platform_settings: platform.is_some() && session.identity.platform_admin,
         }
         .render(),
     )?;

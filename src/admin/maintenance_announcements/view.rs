@@ -76,8 +76,7 @@ impl<'a> Workspace<'a> {
                 home_href: &self.calendar,
                 csrf_token: Some(self.actor.csrf_token().expose()),
             },
-            organisation: org_link,
-            navigation: &self.nav.links(),
+            navigation: &self.nav,
             breadcrumbs: &breadcrumbs,
             account: identity.then_some(NavigationLink {
                 href: "/app/account",

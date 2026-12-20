@@ -21,6 +21,7 @@ fi
 
 {
   echo "dockerhub=$dockerhub"
+  echo "ghcr=$ghcr"
   echo "names=$(IFS=,; echo "${names[*]}")"
   echo "images<<EOF_IMAGES"
   printf '%s\n' "${names[@]}"

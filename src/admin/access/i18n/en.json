@@ -139,7 +139,7 @@
   "access.role.viewer.detail": "Read authorised operational data.",
   "access.save": "Save",
   "access.scope.admin": "Administration",
-  "access.scope.agent": "Agent",
+  "access.scope.agent": "Collector",
   "access.scope.pages": "Pages",
   "access.scope.push": "Push",
   "access.scope.read": "Read",

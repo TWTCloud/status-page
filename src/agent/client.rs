@@ -2,13 +2,14 @@ use super::Clock;
 use async_trait::async_trait;
 use reqwest::header::{self, HeaderValue};
 use reqwest::{Response, StatusCode};
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Serialize};
 use status_page::collector_contract::{
     BatchAck, ExecutionSnapshot, HeartbeatBatch, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolResult,
-    ProtocolVersion, AGENT_ORGANISATION_HEADER, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
+    ProtocolVersion, AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
     MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, VERSION_HEADER,
 };
 use status_page::error::{Error, Result};
+use status_page::http::setup::{Contact, ContactIssue};
 use status_page::store::OrgScope;
 use std::fs::OpenOptions;
 use std::io::Read;
@@ -28,6 +29,7 @@ pub(super) struct Client {
     version: ProtocolVersion,
     authorization: HeaderValue,
     now: Clock,
+    contact: Contact,
 }
 
 pub(super) struct ConfigReply {
@@ -74,38 +76,42 @@ impl Client {
         offer: &ProtocolOffer,
         now: Clock,
     ) -> Result<Self> {
-        let server = Url::parse(server_url)
-            .ok()
-            .filter(|url| {
-                url.scheme() == "https"
-                    && url.has_host()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.path() == "/"
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-            })
-            .ok_or(Error::Code("invalid agent server URL"))?;
+        let server = server_url_from(server_url)?;
         let authorization = read_token(token_file)?;
+        Self::with_authorization(server, authorization, tls, offer, now, Contact::default())
+    }
+
+    pub(super) fn with_key(
+        server: Url,
+        key: &str,
+        tls: rustls::ClientConfig,
+        offer: &ProtocolOffer,
+        now: Clock,
+        contact: Contact,
+    ) -> Result<Self> {
+        let authorization = bearer(key).ok_or(Error::Code("invalid agent key"))?;
+        Self::with_authorization(server, authorization, tls, offer, now, contact)
+    }
+
+    fn with_authorization(
+        server: Url,
+        authorization: HeaderValue,
+        tls: rustls::ClientConfig,
+        offer: &ProtocolOffer,
+        now: Clock,
+        contact: Contact,
+    ) -> Result<Self> {
         let version = offer
             .negotiate()
             .map_err(|_| Error::Code("unsupported agent protocol"))?;
-        let https = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false)
-            .no_proxy()
-            .retry(reqwest::retry::never())
-            .connect_timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|_| Error::Code("cannot create agent HTTPS client"))?;
+        let https = https_client(tls)?;
         Ok(Self {
             https,
             server,
             version,
             authorization,
             now,
+            contact,
         })
     }
 
@@ -115,8 +121,36 @@ impl Client {
 
     pub(super) async fn poll(&self, offer: &ProtocolOffer, tag: Option<&HeaderValue>) -> ProtocolResult<ConfigReply> {
         match self.get_config(offer, tag).await {
-            Ok(reply) => Ok(reply),
-            Err(err) => Err(err.respect_retry_after().await),
+            Ok(reply) => {
+                self.contact.received(
+                    (self.now)(),
+                    reply
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.assignments.len() + snapshot.unavailable.len()),
+                );
+                Ok(reply)
+            }
+            Err(err) => {
+                self.failed(&err);
+                Err(err.respect_retry_after().await)
+            }
+        }
+    }
+
+    fn failed(&self, failure: &Failure) {
+        self.contact.failed(match failure.code {
+            ProtocolError::Unauthorized => ContactIssue::Refused,
+            ProtocolError::Unavailable => ContactIssue::Unreachable,
+            _ => ContactIssue::Failed,
+        });
+    }
+
+    pub(super) async fn recognizes_key(&self, offer: &ProtocolOffer) -> ProtocolResult<bool> {
+        match self.get_config(offer, None).await {
+            Ok(reply) => Ok(reply.snapshot.is_some()),
+            Err(error) if error.code == ProtocolError::Unauthorized => Ok(false),
+            Err(error) => Err(error.code),
         }
     }
 
@@ -226,6 +260,60 @@ impl Client {
     }
 }
 
+pub(super) fn server_url_from(input: &str) -> Result<Url> {
+    Url::parse(input)
+        .ok()
+        .filter(|url| {
+            url.scheme() == "https"
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+        .ok_or(Error::Code("invalid agent server URL"))
+}
+
+fn https_client(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .connect_timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|_| Error::Code("cannot create agent HTTPS client"))
+}
+
+pub(super) async fn pair(mut server: Url, code: &str, key: &str, tls: rustls::ClientConfig) -> ProtocolResult<()> {
+    #[derive(Serialize)]
+    struct Pairing<'a> {
+        key: &'a str,
+    }
+
+    let authorization = bearer(code.trim()).ok_or(ProtocolError::Unauthorized)?;
+    let body = Zeroizing::new(serde_json::to_vec(&Pairing { key }).map_err(|_| ProtocolError::InvalidBatch)?);
+    server.set_path(AGENT_PAIR_PATH);
+    let response = https_client(tls)
+        .map_err(|_| ProtocolError::Unavailable)?
+        .post(server)
+        .header(header::AUTHORIZATION, authorization)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.to_vec())
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|_| ProtocolError::Unavailable)?;
+    match response.status() {
+        StatusCode::NO_CONTENT => Ok(()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(ProtocolError::Unauthorized),
+        _ => Err(ProtocolError::Unavailable),
+    }
+}
+
 fn configuration_owner(headers: &header::HeaderMap) -> ProtocolResult<Option<OrgScope>> {
     let mut values = headers.get_all(AGENT_ORGANISATION_HEADER).iter();
     let Some(value) = values.next() else {
@@ -247,8 +335,14 @@ fn configuration_owner(headers: &header::HeaderMap) -> ProtocolResult<Option<Org
 impl HeartbeatDelivery for Client {
     async fn deliver(&self, batch: &HeartbeatBatch) -> ProtocolResult<BatchAck> {
         match self.post_batch(batch).await {
-            Ok(ack) => Ok(ack),
-            Err(err) => Err(err.respect_retry_after().await),
+            Ok(ack) => {
+                self.contact.received((self.now)(), None);
+                Ok(ack)
+            }
+            Err(err) => {
+                self.failed(&err);
+                Err(err.respect_retry_after().await)
+            }
         }
     }
 }
@@ -271,17 +365,23 @@ fn read_token(path: &Path) -> Result<HeaderValue> {
     let token = std::str::from_utf8(&bytes)
         .map_err(|_| invalid.clone())?
         .trim_end_matches(['\r', '\n']);
-    if bytes.len() > MAX_TOKEN_BYTES + 2
-        || token.is_empty()
+    if bytes.len() > MAX_TOKEN_BYTES + 2 {
+        return Err(invalid);
+    }
+    bearer(token).ok_or(invalid)
+}
+
+fn bearer(token: &str) -> Option<HeaderValue> {
+    if token.is_empty()
         || token.len() > MAX_TOKEN_BYTES
         || !token.bytes().all(|byte| byte.is_ascii_graphic() && byte != b',')
     {
-        return Err(invalid);
+        return None;
     }
     let bearer = Zeroizing::new(format!("Bearer {token}"));
-    let mut value = HeaderValue::from_str(&bearer).map_err(|_| invalid)?;
+    let mut value = HeaderValue::from_str(&bearer).ok()?;
     value.set_sensitive(true);
-    Ok(value)
+    Some(value)
 }
 
 fn valid_etag(tag: &HeaderValue) -> bool {

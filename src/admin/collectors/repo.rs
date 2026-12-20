@@ -7,6 +7,7 @@ use crate::store::{
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
+use uuid::Uuid;
 
 pub(crate) struct Placement {
     pub location: Location,
@@ -112,6 +113,7 @@ pub(super) struct AssignedProbe {
 
 pub(super) struct Details {
     pub paired: bool,
+    pub pairing_pending: bool,
     pub assignments: Vec<AssignedProbe>,
 }
 
@@ -129,6 +131,11 @@ pub(super) async fn details(store: &Store, scope: Option<OrgScope>, id: i64) -> 
             (id, org),
             |r| r.get(0),
         ).optional()?.ok_or(Error::NotFound)?;
+        let pairing_pending = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collector_pairing_code WHERE collector_id = ?1 AND key_hash IS NULL)",
+            [id],
+            |r| r.get(0),
+        )?;
         let mut query = tx.prepare(
             "SELECT m.id, m.name, m.kind, m.active, h.time, h.status
              FROM monitor m
@@ -150,8 +157,23 @@ pub(super) async fn details(store: &Store, scope: Option<OrgScope>, id: i64) -> 
                 last_status: r.get::<_, Option<u8>>(5)?.and_then(|code| Status::try_from(code).ok()),
             })
         })?.collect::<rusqlite::Result<_>>()?;
-        Ok(Details { paired, assignments })
+        Ok(Details { paired, pairing_pending, assignments })
     }).await
+}
+
+pub(super) async fn pairing_contacted(store: &Store, id: i64, installation: Uuid, now: i64) -> Result<Option<bool>> {
+    store
+        .read(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT connected FROM collector_pairing_code WHERE collector_id = ?1 AND installation = ?2
+                     AND (key_hash IS NOT NULL OR expires_at > ?3)",
+                    (id, installation.to_string(), now),
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?)
+        })
+        .await
 }
 
 pub(super) async fn recent_events(store: &Store, scope: Option<OrgScope>) -> Result<Vec<CollectorEvent>> {

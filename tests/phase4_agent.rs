@@ -1,7 +1,7 @@
 #[path = "../src/agent/mod.rs"]
 mod agent;
 
-use agent::spool::Spool;
+use agent::{installation, spool::Spool};
 use agent::{run, run_with_config};
 use axum::extract::{Json, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -10,13 +10,16 @@ use axum::routing::{get, post};
 use axum::Router;
 use status_page::collector_contract::fixtures::{self, NOW};
 use status_page::collector_contract::{
-    AckOutcome, BatchAck, BeatAck, BeatEnvelope, HeartbeatBatch, ReplayAck, HEARTBEATS_PATH, MAX_BATCH_BEATS,
-    MAX_BATCH_BYTES, MONITORS_PATH, PROTOCOL_HEADER, REPLAY_HORIZON_S,
+    AckOutcome, BatchAck, BeatAck, BeatEnvelope, HeartbeatBatch, ReplayAck, AGENT_PAIR_PATH, HEARTBEATS_PATH,
+    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, PROTOCOL_HEADER, REPLAY_HORIZON_S,
 };
+use status_page::crypto::Secret;
+use status_page::http::setup::{CollectorSetupError, Contact};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
@@ -254,11 +257,20 @@ struct Scenario {
     organisation: AtomicI64,
     now: Arc<AtomicI64>,
     redirect_requests: mpsc::UnboundedSender<()>,
+    expected_key: Mutex<Option<Secret>>,
+    exchanges: AtomicI64,
+    lose_pairing_reply: AtomicBool,
 }
 
 async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Response {
     assert_eq!(headers[PROTOCOL_HEADER], "1");
     assert!(headers.contains_key(header::AUTHORIZATION));
+    if let Some(key) = state.expected_key.lock().unwrap().as_ref() {
+        let received = headers[header::AUTHORIZATION].to_str().unwrap();
+        if received.strip_prefix("Bearer ") != Some(key.expose()) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    }
     let conditional = headers.contains_key(header::IF_NONE_MATCH);
     state.polled.send(conditional).unwrap();
     let mut reply = if conditional {
@@ -285,6 +297,25 @@ async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Respo
             .insert("status-page-agent-organisation", organisation.into());
     }
     reply
+}
+
+async fn pair(
+    State(state): State<Arc<Scenario>>,
+    headers: HeaderMap,
+    Json(payload): Json<serde_json::Value>,
+) -> StatusCode {
+    if headers[header::AUTHORIZATION] != "Bearer example-pairing-code" {
+        return StatusCode::UNAUTHORIZED;
+    }
+    let key = payload["key"].as_str().unwrap();
+    assert_eq!(key.len(), 43);
+    state.expected_key.lock().unwrap().replace(Secret::new(key));
+    state.exchanges.fetch_add(1, Relaxed);
+    if state.lose_pairing_reply.swap(false, Relaxed) {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::NO_CONTENT
+    }
 }
 
 async fn upload(State(state): State<Arc<Scenario>>, headers: HeaderMap, Json(batch): Json<HeartbeatBatch>) -> Response {
@@ -411,9 +442,13 @@ impl Server {
             organisation: AtomicI64::new(0),
             now: Arc::new(AtomicI64::new(NOW)),
             redirect_requests: redirect_tx,
+            expected_key: Mutex::default(),
+            exchanges: AtomicI64::new(0),
+            lose_pairing_reply: AtomicBool::new(false),
         });
         let app = Router::new()
             .route(MONITORS_PATH, get(config))
+            .route(AGENT_PAIR_PATH, post(pair))
             .route(HEARTBEATS_PATH, post(upload))
             .route(
                 "/redirected",
@@ -484,6 +519,106 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+#[tokio::test]
+async fn pairing_key_survives_restart_and_a_lost_exchange_reply() {
+    let mut server = Server::start([], COLLECTOR).await;
+    let directory = tempdir().unwrap();
+    let directory = directory.path();
+    let _guard = installation::lock(directory).unwrap();
+    assert!(installation::lock(directory).is_err());
+    server.state.lose_pairing_reply.store(true, Relaxed);
+
+    let installed = installation::Installation::pair(
+        directory,
+        &server.url,
+        Some(Secret::new("example-pairing-code")),
+        Some("fr"),
+        server.tls.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(installed.locale(), Some("fr"));
+    let record = fs::read_to_string(directory.join("collector.json")).unwrap();
+    assert!(!record.contains("example-pairing-code"));
+    drop(installed);
+
+    // Simulate process interruption after the server accepted the candidate
+    // and before the client published the installation.
+    fs::rename(directory.join("collector.json"), directory.join("collector.pending")).unwrap();
+    assert!(
+        installation::Installation::resume(directory, false, || Ok(server.tls.clone()))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    installation::Installation::resume(directory, true, || Ok(server.tls.clone()))
+        .await
+        .unwrap()
+        .expect("recoverable installation");
+
+    let installed = installation::Installation::load(directory).unwrap().unwrap();
+    let (stop, shutdown) = oneshot::channel();
+    let directory_owned = directory.to_owned();
+    let tls = server.tls.clone();
+    let task = tokio::spawn(async move {
+        installed
+            .run(&directory_owned, tls, Contact::default(), async {
+                let _ = shutdown.await;
+            })
+            .await
+    });
+    server.next_batch().await;
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(server.state.exchanges.load(Relaxed), 1);
+
+    // Replacing a revoked key with an invalid code preserves the last saved
+    // installation and its spool. A valid code then replaces only the key.
+    *server.state.expected_key.lock().unwrap() = Some(Secret::new("revoked-fixture"));
+    let refused = installation::Installation::pair(
+        directory,
+        &server.url,
+        Some(Secret::new("example-refused-code")),
+        None,
+        server.tls.clone(),
+    )
+    .await;
+    assert!(matches!(refused, Err(CollectorSetupError::Code)));
+    assert_eq!(fs::read_to_string(directory.join("collector.json")).unwrap(), record);
+    installation::Installation::pair(
+        directory,
+        &server.url,
+        Some(Secret::new("example-pairing-code")),
+        None,
+        server.tls.clone(),
+    )
+    .await
+    .unwrap();
+    let active = directory.join("collector.json");
+    let pending = directory.join("collector.pending");
+    let rotated = fs::read_to_string(&active).unwrap();
+    assert_ne!(rotated, record);
+    for implicit_role in [true, false] {
+        // The saved key may already be obsolete when a crash interrupts rotation.
+        fs::rename(&active, &pending).unwrap();
+        fs::write(&active, &record).unwrap();
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o600)).unwrap();
+        if implicit_role {
+            installation::Installation::resume(directory, false, || Ok(server.tls.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+        } else {
+            installation::Installation::pair(directory, &server.url, None, None, server.tls.clone())
+                .await
+                .unwrap();
+        }
+        assert_eq!(fs::read_to_string(&active).unwrap(), rotated);
+        assert!(!pending.exists());
+    }
+    assert_eq!(server.state.exchanges.load(Relaxed), 2);
 }
 
 #[tokio::test]

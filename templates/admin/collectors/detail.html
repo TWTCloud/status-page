@@ -7,18 +7,24 @@
     <h1>{{ row.label }}</h1>
     <p>{{ shell.page.text(row.kind) }}{% if show_details %}{% if let Some(region) = region %} · {{ region }}{% endif %}{% endif %}</p>
   </div>
-  {% if let Some(state) = row.state %}{% call ui::badge(state.class(), state.label(shell.page.locale)) %}{% endcall %}{% endif %}
+  {% if let Some(state) = row.state %}
+    {% if matches!(state, StateCode::Waiting) %}
+      <span class="status pending" role="status" data-pairing-status="{{ href }}/pairing-status">{{ state.label(shell.page.locale) }}</span>
+    {% else %}
+      {% call ui::badge(state.class(), state.label(shell.page.locale)) %}{% endcall %}
+    {% endif %}
+  {% endif %}
 {% endcall %}
 <div class="stack-lg">
   {% if show_details %}
   {% call ui::section("panel pad stack", "collector-contact") %}
     <h2 id="collector-contact">{{ shell.page.text("collectors.connection") }}</h2>
     <dl class="metric-line collector-metrics">
-      <div><dt>{{ shell.page.text("collectors.contact") }}</dt><dd>
+      <div><dt>{{ shell.page.text("collectors.contact") }}</dt><dd data-collector-contact>
         {% if let Some(contact) = row.contact %}{% call ui::date(contact.iso, contact.label) %}{% endcall %}
         {% else %}{{ shell.page.text("collectors.never") }}{% endif %}
       </dd></div>
-      <div><dt>{{ shell.page.text("collectors.version") }}</dt><dd>{{ version }}</dd></div>
+      <div><dt>{{ shell.page.text("collectors.version") }}</dt><dd data-collector-version>{{ version }}</dd></div>
       <div><dt>{{ shell.page.text("collectors.queue") }}</dt><dd>
         {% if let Some(queue) = queue %}{{ queue }}{% else %}—{% endif %}
       </dd>
@@ -64,18 +70,14 @@
     {% if !fresh %}
     <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate?return_to={{ href }}">{{ shell.page.text("access.reauthenticate") }}</a></p>
     {% else %}
-    <form class="stack" action="{{ href }}/{% if paired %}rotate{% else %}pair{% endif %}" method="post" autocomplete="off">
+    <form class="stack" action="{{ href }}/pair" method="post" autocomplete="off">
       {% call ui::csrf(shell.page) %}{% endcall %}
       <input type="hidden" name="request_key" value="{{ request_key }}">
-      {% call ui::field("collector-expiry", shell.page.text("collectors.expiry")) %}
-        <input id="collector-expiry" name="expires_on" type="date" aria-describedby="expiry-help">
-        {% call ui::field_help("expiry-help", shell.page.text("collectors.expiry_help")) %}{% endcall %}
-      {% endcall %}
       {% if paired %}<p class="small muted">{{ shell.page.text("collectors.rotate_help") }}</p>{% endif %}
       <noscript><p class="callout">{{ shell.page.text("collectors.enable_script") }}</p></noscript>
-      <div><button type="submit" class="{% call ui::button_class() %}{% endcall %}" disabled data-enable-pairing>{% if paired %}{{ shell.page.text("collectors.rotate") }}{% else %}{{ shell.page.text("collectors.pair") }}{% endif %}</button></div>
+      <div><button type="submit" class="{% call ui::button_class() %}{% endcall %}" disabled data-enable-pairing>{{ shell.page.text("collectors.pair") }}</button></div>
     </form>
-    {% if paired %}
+    {% if can_revoke %}
     <form action="{{ href }}/revoke" method="post">
       {% call ui::csrf(shell.page) %}{% endcall %}
       {% call ui::button(shell.page.text("collectors.revoke"), "danger") %}{% endcall %}

@@ -9,7 +9,7 @@ mod web;
 pub use lookup::Access;
 pub(crate) use lookup::require_current;
 pub use members::accept_invitation;
-pub(super) use organisations::account_status_navigation;
+pub(super) use organisations::workspace_navigation;
 pub(crate) use organisations::{prepare_initial_organisation, rename_initial_organisation};
 pub use web::{openapi, routes};
 

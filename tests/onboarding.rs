@@ -8,7 +8,7 @@ use status_page::http::admin::identity::Identity;
 use status_page::http::admin::runtime::Runtime;
 use status_page::http::admin::{PRE_SESSION_COOKIE, SESSION_COOKIE};
 use status_page::http::setup::session::SetupTls;
-use status_page::http::setup::Wizard;
+use status_page::http::setup::{CollectorSetupError, Wizard};
 use status_page::platform_control::PlatformControl;
 use status_page::platform_settings::{setup_available, PlatformSettings};
 use status_page::settings::SettingsSource;
@@ -58,7 +58,19 @@ impl Fixture {
         });
         let now = Arc::new(AtomicI64::new(START));
         let clock = now.clone();
-        let wizard = Wizard::with_clock(control, store.clone(), &data, move || clock.load(Ordering::SeqCst)).unwrap();
+        let wizard = Wizard::with_clock(control, store.clone(), &data, move || clock.load(Ordering::SeqCst))
+            .unwrap()
+            .with_collector_setup(|address, code, _locale| {
+                Box::pin(async move {
+                    if address != PUBLIC {
+                        return Err(CollectorSetupError::Address);
+                    }
+                    if code.expose() != "example-pairing-code" {
+                        return Err(CollectorSetupError::Code);
+                    }
+                    Ok(())
+                })
+            });
         let plain = wizard.guide(
             Router::new()
                 .fallback(|| async { "Public status" })
@@ -117,8 +129,9 @@ impl Fixture {
 
     async fn review(&self, browser: &Browser) -> String {
         let code = self.code();
-        self.advance(browser, "code", &[("code", code.expose()), ("lang", "fr")], "account")
+        self.advance(browser, "code", &[("code", code.expose()), ("lang", "fr")], "role")
             .await;
+        self.advance(browser, "role", &[("role", "server")], "account").await;
         self.advance(
             browser,
             "account",
@@ -290,8 +303,11 @@ async fn completes_four_steps_and_signs_in_with_the_chosen_locale() {
     assert_eq!(browser.html.matches("class=\"setup-step-marker\"").count(), 4);
     assert!(browser.html.contains("Step 1 of 4"));
 
+    fixture
+        .advance(&browser, "code", &[("code", code.expose()), ("lang", "fr")], "role")
+        .await;
     let account = fixture
-        .advance(&browser, "code", &[("code", code.expose()), ("lang", "fr")], "account")
+        .advance(&browser, "role", &[("role", "server")], "account")
         .await;
     assert!(account.contains("<html lang=\"fr\">"));
     assert!(account.contains("Étape 2 sur 4"));
@@ -467,7 +483,7 @@ async fn rejects_an_invalid_origin_code_and_second_browser() {
     let message = assert_status(wrong_code, StatusCode::FORBIDDEN).await;
     assert!(message.contains("aria-invalid=\"true\" aria-describedby=\"code-error\" autofocus"));
     assert!(!message.contains("example-wrong-code"));
-    fixture.advance(&first, "code", &settings, "account").await;
+    fixture.advance(&first, "code", &settings, "role").await;
     let replay = fixture.submit(&second, "code", &settings).await;
     assert_recovery(&assert_status(replay, StatusCode::FORBIDDEN).await);
     let replay = get(&fixture.app, LOCAL, "/setup", Some(&second.cookie)).await;
@@ -526,13 +542,11 @@ async fn restarting_without_the_owner_cookie_rotates_the_code_and_clears_the_dra
     let rejected = fixture.submit(&restarted, "code", &[("code", old_code.expose())]).await;
     let rejected = assert_status(rejected, StatusCode::FORBIDDEN).await;
     assert!(rejected.contains("id=\"code-error\""));
+    fixture
+        .advance(&restarted, "code", &[("code", code.expose()), ("lang", "en")], "role")
+        .await;
     let new_account = fixture
-        .advance(
-            &restarted,
-            "code",
-            &[("code", code.expose()), ("lang", "en")],
-            "account",
-        )
+        .advance(&restarted, "role", &[("role", "server")], "account")
         .await;
     assert!(!new_account.contains(EMAIL));
     assert!(new_account.contains("id=\"password\" name=\"password\" required"));
@@ -580,7 +594,7 @@ async fn accepts_localhost_and_keeps_loopback_origins_separate() {
     let own_page = get(&fixture.app, LOCALHOST, "/setup", Some(&browser.cookie)).await;
     assert!(assert_status(own_page, StatusCode::OK)
         .await
-        .contains("data-setup-step=\"account\""));
+        .contains("data-setup-step=\"role\""));
     let foreign_loopback = get(&fixture.app, LOCAL, "/setup", Some(&browser.cookie)).await;
     assert_recovery(&assert_status(foreign_loopback, StatusCode::FORBIDDEN).await);
 }
@@ -605,7 +619,10 @@ async fn expires_unused_codes_and_redeemed_sessions() {
     let browser = fixture.open().await;
     let code = fixture.code();
     fixture
-        .advance(&browser, "code", &[("code", code.expose())], "account")
+        .advance(&browser, "code", &[("code", code.expose())], "role")
+        .await;
+    fixture
+        .advance(&browser, "role", &[("role", "server")], "account")
         .await;
     fixture.now.fetch_add(60 * 60 + 1, Ordering::SeqCst);
     assert_eq!(
@@ -642,7 +659,7 @@ async fn limits_attempts_across_browsers_and_reopens_after_the_window() {
     assert!(seconds > 0);
     fixture.now.fetch_add(seconds, Ordering::SeqCst);
     fixture
-        .advance(&second, "code", &[("code", code.expose())], "account")
+        .advance(&second, "code", &[("code", code.expose())], "role")
         .await;
     fixture.assert_not_configured().await;
 }
@@ -860,4 +877,49 @@ async fn edits_profile_without_changing_the_prepared_password() {
     .await;
     let _ = cookie(&response, SESSION_COOKIE);
     redirect(response, "/app/organisations");
+}
+
+#[tokio::test]
+async fn collector_role_only_asks_for_server_and_pairing_code() {
+    let fixture = Fixture::new().await;
+    let browser = fixture.open().await;
+    let code = fixture.code();
+    let role = fixture
+        .advance(&browser, "code", &[("code", code.expose()), ("lang", "fr")], "role")
+        .await;
+    assert!(role.contains("Collecteur pour un serveur existant"));
+    assert!(role.contains("Étape 1 sur 4"));
+    let collector = fixture
+        .advance(&browser, "role", &[("role", "collector")], "collector")
+        .await;
+    assert!(collector.contains("name=\"server_url\""));
+    assert!(collector.contains("name=\"pairing_code\""));
+    assert!(!collector.contains("name=\"email\""));
+
+    let refused = fixture
+        .submit(
+            &browser,
+            "collector",
+            &[("server_url", PUBLIC), ("pairing_code", "example-refused-code")],
+        )
+        .await;
+    let refused = assert_status(refused, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert!(refused.contains("id=\"pairing_code-error\""));
+    assert!(!refused.contains("example-refused-code"));
+
+    redirect(
+        fixture
+            .submit(
+                &browser,
+                "collector",
+                &[("server_url", PUBLIC), ("pairing_code", "example-pairing-code")],
+            )
+            .await,
+        "/collector",
+    );
+    redirect(
+        get(&fixture.app, LOCAL, "/setup", Some(&browser.cookie)).await,
+        "/collector",
+    );
+    fixture.assert_not_configured().await;
 }

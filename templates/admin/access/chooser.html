@@ -8,9 +8,6 @@
   </div>
   {% if identity %}{% call ui::link_button("/app/invitations/accept", shell.page.text("access.members.accept")) %}{% endcall %}{% endif %}
 {% endcall %}
-{% if platform_settings %}
-<p>{% call ui::link_button("/platform/settings", shell.page.text("platform.settings.title")) %}{% endcall %}</p>
-{% endif %}
 {% call ui::section("panel") %}
   {% if choices.is_empty() %}
   <p class="pad">{{ shell.page.text("access.choose.empty") }}</p>

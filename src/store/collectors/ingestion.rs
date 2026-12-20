@@ -34,7 +34,7 @@ impl HeartbeatIngestion for CollectorStore {
             .write(move |tx| {
                 let auth = recheck(tx, &grant, now.max(clock()))?;
                 let collector = auth.location.id;
-                record_contact_in(tx, &key, &auth.location, now)?;
+                record_contact_in(tx, &key, &auth.location, grant.digest(), now)?;
                 if let crate::collector_contract::LocationKind::Private { owner } = auth.location.kind {
                     tx.execute(
                         "UPDATE api_token SET last_used_at = ?3

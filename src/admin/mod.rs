@@ -24,7 +24,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::Transaction;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use status_admin::StatusAdmin;
+use status_admin::{StatusAdmin, StatusNavigation};
 use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -172,6 +172,8 @@ pub struct AdminState {
     pub collectors: Arc<dyn CollectorAdministration>,
     smtp_configured: bool,
     oidc_configured: bool,
+    platform_settings_available: bool,
+    public_url_configured: bool,
     status_admin: Option<StatusAdmin>,
     security: Option<(Key, Url)>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -195,6 +197,8 @@ impl AdminState {
             collectors: disabled,
             smtp_configured: false,
             oidc_configured: false,
+            platform_settings_available: false,
+            public_url_configured: false,
             status_admin: None,
             security: None,
             clock: Arc::new(clock::now),
@@ -205,6 +209,7 @@ impl AdminState {
 
     pub fn with_security(mut self, key: Key, public_url: Url) -> Self {
         self.security = Some((key, public_url));
+        self.public_url_configured = true;
         self
     }
 
@@ -514,11 +519,10 @@ pub struct NavigationLink<'a> {
 }
 
 /// Supply a `shell: AppShell<'_>` field to an Askama template extending base.html.
-/// Pass only links enabled for this actor and installed on this router.
+/// Build navigation through the shared policy for the current actor or account.
 pub struct AppShell<'a> {
     pub page: Shell<'a>,
-    pub organisation: Option<NavigationLink<'a>>,
-    pub navigation: &'a [NavigationLink<'a>],
+    pub navigation: &'a StatusNavigation,
     pub breadcrumbs: &'a [NavigationLink<'a>],
     pub account: Option<NavigationLink<'a>>,
     pub sign_out: Option<&'a str>,

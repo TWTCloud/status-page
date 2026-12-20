@@ -33,8 +33,9 @@ docker compose -f examples/compose.yaml logs status-page
    The browser shows a warning for the self-signed certificate. In the
    certificate details, compare its SHA-256 fingerprint with the one in
    the container logs. Accept the local exception when they match.
-3. Enter the code and choose a language. Enter the first administrator's email,
-   a password of at least 12 characters and a time zone. Then name the organisation.
+3. Enter the code and choose a language. Choose **Server**, then enter the
+   first administrator's email, a password of at least 12 characters and a
+   time zone. Name the organisation.
 4. Review the details and finish setup. The access address defaults to the
    origin you opened in your browser, with an empty list of trusted proxies.
    Use **Edit** beside **Access address** if you already know the public URL or
@@ -47,17 +48,41 @@ be used once and expires after 30 minutes. If an unused code expires, restart
 the container with `docker restart status-page` and read the latest code. With
 Compose, use `docker compose -f examples/compose.yaml restart status-page`.
 
+## Install a collector on another machine
+
+Set the server's public HTTPS address under **Platform → Settings**. Under
+the organisation's **Collectors**, create a private collector and open its
+pairing screen. Platform administrators can also create a shared collector
+under **Platform → Shared collectors**. Confirm your identity when prompted.
+Local password accounts need two-factor authentication for this action.
+
+Copy the Docker command from the pairing screen and run it on the collector
+machine. If you have already started a container with an empty volume, open
+its local assistant, enter its setup code and choose **Collector for an
+existing server**. Enter the server's public HTTPS address and the pairing
+code shown by the server.
+
+The pairing code expires after one hour and can be used once. Generating a
+new code invalidates any unused code. On first contact, the server shows
+the collector as **Online**. Keep the collector's volume for its role,
+connection key and queued results. Its local page shows the server, last
+contact, assigned monitor count and any connection error.
+
+Choose the collector when creating or editing a monitor to run it from that
+machine. See [Remote collectors](../../README.md#remote-collectors) for
+existing file-based credentials and private certificate authorities.
+
 ## Change the configuration later
 
 Open the organisation dashboard after signing in. **Getting started** links to
 the screens for creating a monitor, publishing a status page, setting up email,
-adding Telegram, connecting an OpenID Connect provider and installing a probe
+adding Telegram, connecting an OpenID Connect provider and installing a collector
 on another machine. The remote collector item completes after a collector
 paired from **Collectors** first contacts the instance. The checklist
 disappears when all six items are complete or when you choose
 **Hide getting started**.
 
-Open **Platform settings** from the organisation chooser for the public
+Open **Platform → Settings** from the administration menu for the public
 address, trusted proxies, SMTP, the Telegram API and OIDC. Manage the account
 and its language from the account settings. The organisation's screens manage
 its details, notification channels, monitors and pages.

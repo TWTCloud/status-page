@@ -123,20 +123,27 @@ small, .small { font-size: var(--text-caption); }
   background: var(--surface);
 }
 
-/* The sidebar stays fixed while the workspace scrolls. */
-.shell { --sidebar-width: 216px; padding-inline-start: var(--sidebar-width); }
+/* Keep the rail background beside the entire workspace and its links in view. */
+.shell {
+  --sidebar-width: 216px;
+  display: grid;
+  grid-template: auto 1fr / var(--sidebar-width) minmax(0, 1fr);
+  min-block-size: 100dvh;
+}
 .rail {
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 2;
-  inline-size: var(--sidebar-width);
+  grid-area: 1 / 1 / span 2;
+  border-inline-end: 1px solid var(--line);
+  background: var(--surface);
+}
+.rail-inner {
+  position: sticky;
+  inset-block-start: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-panel);
   padding: var(--space-stack) var(--space-control);
+  block-size: 100dvh;
   overflow-y: auto;
-  border-inline-end: 1px solid var(--line);
-  background: var(--surface);
 }
 .brand {
   display: inline-flex;
@@ -183,7 +190,9 @@ small, .small { font-size: var(--text-caption); }
   border-width: 1px 1px 0 0;
   transform: rotate(45deg);
 }
-.rail nav { display: grid; gap: var(--space-compact); }
+.rail nav { display: grid; gap: var(--space-control); }
+.rail nav h2 { padding: var(--space-compact) var(--space-control); color: var(--muted); font-size: var(--text-caption); }
+.nav-links { display: grid; gap: var(--space-compact); }
 .rail nav a, .rail-footer a {
   display: flex;
   align-items: center;
@@ -201,6 +210,7 @@ small, .small { font-size: var(--text-caption); }
 }
 .rail-footer { margin-block-start: auto; padding-block-start: var(--space-inline); border-block-start: 1px solid var(--line); }
 .topbar {
+  grid-area: 1 / 2;
   position: sticky;
   inset-block-start: 0;
   z-index: 1;
@@ -224,7 +234,7 @@ small, .small { font-size: var(--text-caption); }
 .account-link { margin-inline-start: auto; flex: none; padding-block: var(--space-compact); }
 
 /* A common header and flat panels keep the reading order consistent. */
-.main { max-inline-size: 1320px; margin-inline: auto; padding: var(--space-panel) var(--space-panel) var(--space-layout); }
+.main { grid-area: 2 / 2; inline-size: 100%; max-inline-size: 1320px; margin-inline: auto; padding: var(--space-panel) var(--space-panel) var(--space-layout); }
 .page-head {
   display: flex;
   align-items: flex-start;
@@ -521,6 +531,7 @@ details[open] > summary { margin-block-end: var(--space-control); }
 /* Setup */
 .setup-steps, .setup-actions-wide { display: none; }
 .setup-actions-mobile { display: grid; gap: var(--space-inline); }
+.setup-roles { display: grid; gap: var(--space-inline); }
 .setup-review { display: grid; gap: var(--space-control); }
 .setup-review-group {
   min-inline-size: 0;
@@ -609,20 +620,20 @@ details[open] > summary { margin-block-end: var(--space-control); }
 }
 
 @media (max-width: 920px) {
-  .shell { padding-inline-start: 0; }
+  .shell { display: block; }
   .rail {
-    position: static;
-    inline-size: auto;
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: var(--space-control);
-    padding: var(--space-control) var(--space-stack);
     border-inline-end: 0;
     border-block-end: 1px solid var(--line);
   }
+  .rail-inner {
+    position: static;
+    block-size: auto;
+    gap: var(--space-control);
+    padding: var(--space-control) var(--space-stack);
+  }
   .rail[data-expanded="false"] { display: none; }
   .rail .brand { display: none; }
-  .rail nav { grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
+  .nav-links { grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
   .rail-footer { display: flex; flex-wrap: wrap; }
   .topbar { padding-inline: var(--space-stack); }
   .topbar .menu-toggle:not([hidden]) { display: inline-flex; }
@@ -671,7 +682,7 @@ details[open] > summary { margin-block-end: var(--space-control); }
 }
 
 /* Collectors */
-.pairing-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); }
+.pairing-columns { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: start; }
 .command-sample {
   margin: var(--space-inline) 0 0;
   padding: var(--space-control);

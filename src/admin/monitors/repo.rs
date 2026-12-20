@@ -412,6 +412,8 @@ pub(crate) struct Card {
     pub id: i64,
     pub name: String,
     pub kind: String,
+    #[serde(skip)]
+    pub remote_collector: Option<String>,
     pub status: Health,
     pub parent: Option<i64>,
     pub tags: Vec<String>,
@@ -429,7 +431,7 @@ pub(crate) struct Listing {
 }
 
 const OVERVIEW: &str = "WITH overview AS (
-    SELECT m.id, m.name, m.kind, m.parent, CASE WHEN NOT m.active THEN 'paused' ELSE
+    SELECT m.id, m.name, m.kind, m.parent, m.location_id, CASE WHEN NOT m.active THEN 'paused' ELSE
         coalesce((SELECT CASE h.status WHEN 0 THEN 'down' WHEN 1 THEN 'up' WHEN 2 THEN 'pending'
                   WHEN 3 THEN 'maintenance' END
                   FROM heartbeat h WHERE h.org_id = m.org_id AND h.monitor_id = m.id
@@ -453,8 +455,9 @@ pub(crate) async fn listing(
         .read(move |conn| {
             let db = conn.unchecked_transaction()?;
             let mut statement = db.prepare(&format!(
-                "{OVERVIEW} SELECT o.id, o.name, o.kind, o.parent, o.status
-                 FROM overview o {MATCHING} AND o.id > :after ORDER BY o.id LIMIT :limit"
+                "{OVERVIEW} SELECT o.id, o.name, o.kind, o.parent, o.status,
+                    CASE WHEN l.kind = 'agent' AND l.org_id IS NULL THEN l.region WHEN l.kind = 'agent' THEN l.name END
+                 FROM overview o JOIN location l ON l.id = o.location_id {MATCHING} AND o.id > :after ORDER BY o.id LIMIT :limit"
             ))?;
             let rows = statement
                 .query_map(
@@ -462,16 +465,16 @@ pub(crate) async fn listing(
                         ":org": scope.org_id, ":search": filters.search, ":status": filters.status,
                         ":kind": filters.kind, ":tag": filters.tag, ":after": after.unwrap_or(0), ":limit": size.get() + 1,
                     },
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, String>(4)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, String>(4)?, row.get(5)?)),
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let has_more = rows.len() > size.get() as usize;
             let mut items = Vec::with_capacity(rows.len().min(size.get() as usize));
-            for (id, name, kind, parent, status) in rows.into_iter().take(size.get() as usize) {
+            for (id, name, kind, parent, status, remote_collector) in rows.into_iter().take(size.get() as usize) {
                 let status = Health::parse(&status).ok_or(Error::Code("invalid monitor state"))?;
                 let recent = beats(&db, scope, id, None, 12, false)?.into_iter().rev().map(|beat| beat.status).collect();
                 items.push(Card {
-                    id, name, kind, status, parent, tags: tags(&db, scope, id)?, recent,
+                    id, name, kind, status, parent, remote_collector, tags: tags(&db, scope, id)?, recent,
                     uptime_24h: summary(&db, scope, id, Period::Day, now, None)?.uptime,
                 });
             }

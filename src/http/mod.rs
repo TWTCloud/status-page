@@ -50,18 +50,24 @@ pub(crate) fn router_with_collectors(
     collectors: Arc<crate::store::collectors::CollectorStore>,
     changed: Arc<Notify>,
 ) -> Result<Router> {
-    let agent_routes = agents::router(admin.clone(), collectors.clone(), collectors.clone(), collectors)
-        .or_code("cannot initialize agent routes")?
-        .layer(middleware::from_fn(move |request: Request, next: Next| {
-            let changed = changed.clone();
-            async move {
-                let reply = next.run(request).await;
-                if reply.status().is_success() || reply.status() == StatusCode::NOT_MODIFIED {
-                    changed.notify_one();
-                }
-                reply
+    let agent_routes = agents::router(
+        admin.clone(),
+        collectors.clone(),
+        collectors.clone(),
+        collectors.clone(),
+    )
+    .or_code("cannot initialize agent routes")?
+    .merge(agents::pairing_router(collectors))
+    .layer(middleware::from_fn(move |request: Request, next: Next| {
+        let changed = changed.clone();
+        async move {
+            let reply = next.run(request).await;
+            if reply.status().is_success() || reply.status() == StatusCode::NOT_MODIFIED {
+                changed.notify_one();
             }
-        }));
+            reply
+        }
+    }));
     Ok(phase3_router(state, admin, phase3, agents::openapi()).merge(agent_routes))
 }
 

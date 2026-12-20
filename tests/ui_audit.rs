@@ -6,7 +6,7 @@ use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Extension, Router};
+use axum::Router;
 use rusqlite::params;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -131,7 +131,7 @@ impl Fixture {
         let builder = Request::builder()
             .method(method)
             .uri(path)
-            .header(header::HOST, self.origin.trim_start_matches("http://"))
+            .header(header::HOST, self.origin.split_once("://").unwrap().1)
             .header(header::ACCEPT, "text/html")
             .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 42000))));
         if let Some(cookie) = cookie {
@@ -384,7 +384,26 @@ async fn serve_ui_audit() {
     .unwrap();
     let source = SettingsSource::load(Some(&platform_file)).unwrap();
     let (platform, _changes) = PlatformControl::new(source, store.clone(), key.clone());
-    let app = runtime.router_with_phase3(&phase3).unwrap().layer(Extension(platform));
+    let app = runtime
+        .with_platform_control(platform.clone())
+        .router_with_phase3(&phase3)
+        .unwrap();
+    // The browser fixture runs over loopback HTTP. Render the pairing form
+    // response using the configured HTTPS address and the same session store.
+    let mut pairing_settings = settings.clone();
+    pairing_settings.public_url = "https://status.example.com".parse().unwrap();
+    let pairing = Fixture {
+        app: Runtime::new_with_clock(store.clone(), key.clone(), &pairing_settings, None, Arc::new(|| NOW))
+            .await
+            .unwrap()
+            .with_platform_control(platform)
+            .router_with_phase3(&phase3)
+            .unwrap(),
+        origin: pairing_settings.public_url.origin().ascii_serialization(),
+        sessions: BTreeMap::new(),
+        screens: Vec::new(),
+        prepared: Router::new(),
+    };
     let mut fixture = Fixture {
         app,
         origin,
@@ -402,7 +421,7 @@ async fn serve_ui_audit() {
     }
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
-    scenarios::install(&mut fixture, &store, &key, &password).await;
+    scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
     prepare_provider_sign_in(&mut fixture, settings, &key).await;
     setup::prepare_captures(&mut fixture, temp.path()).await;
     phase3.publish_snapshots_once().await.unwrap();

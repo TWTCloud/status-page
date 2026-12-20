@@ -164,7 +164,6 @@ pub(super) async fn render(
     let locale = account.locale;
     let org = actor.actor().organisation();
     let navigation = StatusNavigation::new(state, actor.actor(), locale, Some(StatusSection::Pages));
-    let nav = navigation.links();
     let base = base(actor, page_id);
     let title = locale.text("page_layout.title");
     let page_title = if layout.page.fields.title.trim().is_empty() {
@@ -199,8 +198,7 @@ pub(super) async fn render(
             home_href: if has_pages { &pages } else { &base },
             csrf_token: Some(actor.csrf_token().expose()),
         },
-        organisation: has_account.then_some(organisation),
-        navigation: &nav,
+        navigation: &navigation,
         breadcrumbs: &breadcrumbs,
         account: has_account.then(|| NavigationLink {
             href: "/app/account",

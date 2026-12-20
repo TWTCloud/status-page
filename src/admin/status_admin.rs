@@ -1,5 +1,6 @@
 //! Shared browser contracts for managing status pages and communications.
 
+use super::contract::{Membership, Organisation};
 use super::{time_iso, AdminState, Locale, NavigationLink, Zone, REGISTERED_FEATURES};
 use crate::crypto::Secret;
 use crate::error::Error;
@@ -158,95 +159,152 @@ pub enum StatusSection {
     Tokens,
     Settings,
     Audit,
+    PlatformSettings,
+    PlatformCollectors,
 }
 
-/// Organisation sidebar for the shared AppShell. Page layout uses the Pages
-/// section, templates use Incidents and announcements use Maintenance.
-#[derive(Clone, Default)]
+/// Sidebar links shared by organisation, account, and platform screens.
 pub struct StatusNavigation {
+    organisation: Option<String>,
     entries: Vec<(String, &'static str, bool)>,
+    platform: Vec<NavigationLink<'static>>,
 }
 
 impl StatusNavigation {
     pub fn new(state: &AdminState, actor: &Actor, locale: Locale, current: Option<StatusSection>) -> Self {
-        let slug = &actor.organisation().slug;
+        Self::build(
+            state,
+            Some((actor.organisation(), |permission| actor.allows(permission))),
+            actor.session().is_some_and(|identity| identity.platform_admin),
+            locale,
+            current,
+        )
+    }
+
+    pub(crate) fn for_account(
+        state: &AdminState,
+        membership: Option<&Membership>,
+        platform_admin: bool,
+        locale: Locale,
+        current: Option<StatusSection>,
+    ) -> Self {
+        Self::build(
+            state,
+            membership.map(|member| (&member.organisation, move |permission| member.role.allows(permission))),
+            platform_admin,
+            locale,
+            current,
+        )
+    }
+
+    fn build(
+        state: &AdminState,
+        context: Option<(&Organisation, impl Fn(Permission) -> bool)>,
+        platform_admin: bool,
+        locale: Locale,
+        current: Option<StatusSection>,
+    ) -> Self {
         let installed = |name| REGISTERED_FEATURES.contains(&name);
-        let allows = |permission| actor.allows(permission);
-        let scoped = |path| format!("/app/o/{slug}/{path}");
         let collectors = installed("collectors") && state.collectors.is_available();
-        let platform = collectors && actor.session().is_some_and(|identity| identity.platform_admin);
-        let [pages, incidents] = communication_entries(state, slug);
-        let entries = [
+        let organisation = installed("access").then(|| {
+            context
+                .as_ref()
+                .map_or_else(|| locale.text("access.choose").to_owned(), |(org, _)| org.name.clone())
+        });
+        let entries = if let Some((org, allows)) = context.filter(|(_, allows)| allows(Permission::Read)) {
+            let slug = &org.slug;
+            let scoped = |path| format!("/app/o/{slug}/{path}");
+            let [pages, incidents] = communication_entries(state, slug);
+            [
+                (
+                    scoped("monitors"),
+                    "nav.monitors",
+                    installed("monitors"),
+                    StatusSection::Monitors,
+                ),
+                pages,
+                incidents,
+                (
+                    scoped("maintenances"),
+                    "nav.maintenance",
+                    installed("maintenance"),
+                    StatusSection::Maintenance,
+                ),
+                (
+                    scoped("notifications"),
+                    "nav.notifications",
+                    installed("channels"),
+                    StatusSection::Notifications,
+                ),
+                (
+                    scoped("collectors"),
+                    "nav.collectors",
+                    collectors,
+                    StatusSection::Collectors,
+                ),
+                (
+                    scoped("members"),
+                    "nav.members",
+                    installed("access") && allows(Permission::ManageMembers),
+                    StatusSection::Members,
+                ),
+                (
+                    scoped("tokens"),
+                    "nav.tokens",
+                    installed("access") && allows(Permission::ReadTokens),
+                    StatusSection::Tokens,
+                ),
+                (
+                    scoped("settings"),
+                    "nav.settings",
+                    installed("access") && allows(Permission::ManageOrganisation),
+                    StatusSection::Settings,
+                ),
+                (
+                    scoped("audit"),
+                    "nav.audit",
+                    installed("access") && allows(Permission::ReadAudit),
+                    StatusSection::Audit,
+                ),
+            ]
+            .into_iter()
+            .filter(|(_, _, available, _)| *available)
+            .map(|(href, label, _, section)| (href, locale.text(label), current == Some(section)))
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let platform = [
             (
-                scoped("monitors"),
-                "nav.monitors",
-                installed("monitors"),
-                StatusSection::Monitors,
+                "/platform/settings",
+                "nav.platform_settings",
+                installed("platform") && state.platform_settings_available,
+                StatusSection::PlatformSettings,
             ),
-            pages,
-            incidents,
             (
-                scoped("maintenances"),
-                "nav.maintenance",
-                installed("maintenance"),
-                StatusSection::Maintenance,
-            ),
-            (
-                scoped("notifications"),
-                "nav.notifications",
-                installed("channels"),
-                StatusSection::Notifications,
-            ),
-            (
-                scoped("collectors"),
-                "nav.collectors",
+                "/platform/collectors",
+                "nav.platform_collectors",
                 collectors,
-                StatusSection::Collectors,
-            ),
-            (
-                scoped("members"),
-                "nav.members",
-                installed("access") && allows(Permission::ManageMembers),
-                StatusSection::Members,
-            ),
-            (
-                scoped("tokens"),
-                "nav.tokens",
-                installed("access") && allows(Permission::ReadTokens),
-                StatusSection::Tokens,
-            ),
-            (
-                scoped("settings"),
-                "nav.settings",
-                installed("access") && allows(Permission::ManageOrganisation),
-                StatusSection::Settings,
-            ),
-            (
-                scoped("audit"),
-                "nav.audit",
-                installed("access") && allows(Permission::ReadAudit),
-                StatusSection::Audit,
+                StatusSection::PlatformCollectors,
             ),
         ]
         .into_iter()
-        .filter(|(_, _, available, _)| *available && allows(Permission::Read))
-        .map(|(href, label, _, section)| (href, locale.text(label), current == Some(section)))
-        .chain(platform.then(|| {
-            let label = locale.text("nav.platform_collectors");
-            ("/platform/collectors".to_owned(), label, false)
-        }))
+        .filter(|(_, _, available, _)| platform_admin && *available)
+        .map(|(href, label, _, section)| NavigationLink {
+            href,
+            label: locale.text(label),
+            current: current == Some(section),
+        })
         .collect();
-        Self { entries }
+        Self {
+            organisation,
+            entries,
+            platform,
+        }
     }
 
-    /// Status sections only, for account screens outside an organisation.
-    pub(crate) fn communications(state: &AdminState, slug: &str, can_read: bool, locale: Locale) -> Self {
-        let entries = communication_entries(state, slug)
-            .into_iter()
-            .filter(|(_, _, available, _)| can_read && *available)
-            .map(|(href, label, _, _)| (href, locale.text(label), false))
-            .collect();
-        Self { entries }
+    pub fn organisation(&self) -> Option<&str> {
+        self.organisation.as_deref()
     }
 
     pub fn links(&self) -> Vec<NavigationLink<'_>> {
@@ -258,6 +316,14 @@ impl StatusNavigation {
                 current: *current,
             })
             .collect()
+    }
+
+    pub fn platform_links(&self) -> &[NavigationLink<'_>] {
+        &self.platform
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.platform.is_empty()
     }
 }
 

@@ -1,0 +1,18 @@
+{% extends "admin/auth_base.html" %}
+{% import "admin/components.html" as ui %}
+
+{% block content %}
+<section class="panel auth-form stack" aria-labelledby="collector-status-title">
+  <h1 id="collector-status-title">{{ shell.title }}</h1>
+  {% if let Some(message) = error %}
+    <p class="callout" role="alert">{{ shell.text(message) }}</p>
+  {% endif %}
+  <dl class="list-detail">
+    <div><dt>{{ shell.text("setup.collector.server") }}</dt><dd>{{ server }}</dd></div>
+    <div><dt>{{ shell.text("setup.collector.contact") }}</dt><dd>
+      {% if let Some(contact) = last_contact %}{{ contact }} UTC{% else %}{{ shell.text("setup.collector.waiting") }}{% endif %}
+    </dd></div>
+    <div><dt>{{ shell.text("setup.collector.monitors") }}</dt><dd>{{ monitors }}</dd></div>
+  </dl>
+</section>
+{% endblock %}

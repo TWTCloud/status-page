@@ -908,7 +908,7 @@ pub fn embedded_asset(content_type: &'static str, bytes: &'static [u8]) -> Respo
     response
 }
 
-async fn asset_handler(Path(asset): Path<String>) -> Result<Response, ApiProblem> {
+pub(super) async fn asset_handler(Path(asset): Path<String>) -> Result<Response, ApiProblem> {
     const CSS: &str = "text/css; charset=utf-8";
     const JS: &str = "text/javascript; charset=utf-8";
     const TEXT: &str = "text/plain; charset=utf-8";

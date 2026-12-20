@@ -17,6 +17,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub const MONITORS_PATH: &str = "/api/v1/agents/self/monitors";
+pub const AGENT_PAIR_PATH: &str = "/agent/pair";
 pub const HEARTBEATS_PATH: &str = "/api/v1/agents/self/heartbeats";
 pub const PROTOCOL_HEADER: &str = "status-page-agent-protocol";
 pub const VERSION_HEADER: &str = "status-page-agent-version";
@@ -1125,7 +1126,9 @@ pub enum CollectorCommand {
     CreateAndPair {
         name: String,
         region: Option<String>,
-        expires_at: Option<i64>,
+    },
+    IssuePairingCode {
+        id: i64,
     },
     Pair {
         id: i64,
@@ -1161,8 +1164,9 @@ pub struct CollectorRequestKey {
 pub enum CollectorChange {
     Saved(CollectorSummary),
     Removed,
-    CreatedAndPaired {
+    PairingCodeIssued {
         collector_id: i64,
+        installation: Uuid,
         secret: Secret,
     },
     /// Use the administration one-time response path. Never serialize in a

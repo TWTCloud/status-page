@@ -1,6 +1,6 @@
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
-use axum::{Extension, Router};
+use axum::Router;
 use serde_json::{json, Value};
 use status_page::collector_contract::{KINDS_HEADER, MONITORS_PATH, PROTOCOL_HEADER, VERSION_HEADER};
 use status_page::crypto::{Key, Secret};
@@ -34,9 +34,9 @@ async fn app(store: &Store, key: &Key, platform: &PlatformControl) -> Router {
         .unwrap();
     let phase3 = Phase3::new(store.clone(), key, config.settings.public_url, vec![], None, clock).unwrap();
     runtime
+        .with_platform_control(platform.clone())
         .router_with_phase3(&phase3)
         .unwrap()
-        .layer(Extension(platform.clone()))
 }
 
 async fn request(app: &Router, path: &str, data: Option<Value>, expected: StatusCode) -> String {
@@ -93,7 +93,7 @@ async fn progress(app: &Router, completed: &[bool; 6]) {
     ];
     let rows = section.split("<li ").skip(1).collect::<Vec<_>>();
     assert_eq!(rows.len(), completed.len());
-    assert!(rows[1].contains("Install a monitor on another machine"));
+    assert!(rows[1].contains("Install a collector on another machine"));
     for ((row, href), done) in rows.into_iter().zip(links).zip(completed) {
         assert!(row.contains(&format!("href=\"{href}\"")));
         assert!(row.contains(if *done {

@@ -1,8 +1,11 @@
 //! Browser-only initialization on the local TLS listener.
 
+mod collector;
 mod forms;
 pub mod session;
 mod view;
+
+pub use collector::{collector_status_routes, CollectorSetupError, Contact, ContactIssue};
 
 use self::forms::{take_secret, Intent, SetupForm};
 use self::session::{setup_origin, Browser, BrowserAccess, SessionError, SetupSession, SetupTls};
@@ -11,6 +14,7 @@ use super::admin::access::{prepare_initial_organisation, rename_initial_organisa
 use super::admin::identity::PreparedAdmin;
 use super::admin::{admin_headers, Locale, Zone};
 use crate::clock;
+use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::platform_control::PlatformControl;
 use crate::platform_settings::{setup_available, PlatformSettings};
@@ -23,7 +27,9 @@ use axum::routing::get;
 use axum::{middleware, Extension, Form, Router};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +41,8 @@ use url::Url;
 enum Step {
     #[default]
     Code,
+    Role,
+    Collector,
     Account,
     Organisation,
     Review,
@@ -47,6 +55,8 @@ impl Step {
     fn name(self) -> &'static str {
         match self {
             Self::Code => "code",
+            Self::Role => "role",
+            Self::Collector => "collector",
             Self::Account => "account",
             Self::Organisation => "organisation",
             Self::Review => "review",
@@ -57,16 +67,24 @@ impl Step {
     fn progress_step(self) -> Self {
         match self {
             Self::Connection => Self::Review,
+            Self::Role | Self::Collector => Self::Code,
             step => step,
         }
     }
 
     fn index(self) -> usize {
-        self.progress_step() as usize + 1
+        STEPS
+            .iter()
+            .position(|step| *step == self.progress_step())
+            .expect("visible setup step")
+            + 1
     }
 
     fn previous(self) -> Self {
-        STEPS[self.index().saturating_sub(2).max(1)]
+        match self {
+            Self::Role | Self::Collector | Self::Account => Self::Role,
+            _ => STEPS[self.index().saturating_sub(2).max(1)],
+        }
     }
 
     fn next(self) -> Self {
@@ -85,6 +103,7 @@ enum Feedback {
     OtherBrowser,
     Unavailable,
     FinishFailed,
+    Collector(CollectorSetupError),
 }
 
 #[derive(Default)]
@@ -110,8 +129,14 @@ struct Inner {
     store: Store,
     draft: Mutex<Draft>,
     done: AtomicBool,
+    collector_ready: AtomicBool,
     now: Box<dyn Fn() -> i64 + Send + Sync>,
+    configure_collector: Option<Box<ConfigureCollector>>,
 }
+
+type CollectorResult = std::result::Result<(), CollectorSetupError>;
+type CollectorFuture = Pin<Box<dyn Future<Output = CollectorResult> + Send>>;
+type ConfigureCollector = dyn Fn(String, Secret, Locale) -> CollectorFuture + Send + Sync;
 
 impl Wizard {
     pub fn start(control: PlatformControl, store: Store, directory: &Path) -> Result<Self> {
@@ -131,8 +156,20 @@ impl Wizard {
             store,
             draft: Mutex::default(),
             done: AtomicBool::new(false),
+            collector_ready: AtomicBool::new(false),
             now: Box::new(now),
+            configure_collector: None,
         })))
+    }
+
+    pub fn with_collector_setup(
+        mut self,
+        configure: impl Fn(String, Secret, Locale) -> CollectorFuture + Send + Sync + 'static,
+    ) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("wizard configured before sharing")
+            .configure_collector = Some(Box::new(configure));
+        self
     }
 
     /// Install this router only on the TLS listener that supplies `SetupTls`.
@@ -181,6 +218,14 @@ impl Wizard {
     fn local_origin_error(&self, locale: Locale, error: SessionError) -> Response {
         session_error(locale, self.0.control.source().base().public_url.as_str(), error, None)
     }
+
+    fn destination(&self) -> &'static str {
+        if self.0.collector_ready.load(Ordering::Acquire) {
+            "/collector"
+        } else {
+            "/app/sign-in"
+        }
+    }
 }
 
 async fn guide(State(wizard): State<Wizard>, request: Request, next: Next) -> Response {
@@ -204,7 +249,7 @@ async fn show(State(wizard): State<Wizard>, tls: Option<Extension<SetupTls>>, he
     };
     match wizard.pending().await {
         Ok(true) => {}
-        Ok(false) => return Redirect::to("/app/sign-in").into_response(),
+        Ok(false) => return Redirect::to(wizard.destination()).into_response(),
         Err(_) => return session_error(locale, &origin, SessionError::Unavailable, None),
     }
     let draft = wizard.0.draft.lock().await;
@@ -234,7 +279,7 @@ async fn submit(
     };
     match wizard.pending().await {
         Ok(true) => {}
-        Ok(false) => return Redirect::to("/app/sign-in").into_response(),
+        Ok(false) => return Redirect::to(wizard.destination()).into_response(),
         Err(_) => return session_error(locale, &origin, SessionError::Unavailable, None),
     }
     let Ok(Form(mut form)) = form else {
@@ -285,7 +330,7 @@ async fn submit(
         draft.locale = Some(chosen);
         draft.settings.public_url = Some(Url::parse(&origin).expect("validated setup origin"));
         draft.settings.trusted_proxies = Some(Vec::new());
-        draft.move_forward(Step::Account);
+        draft.move_forward(Step::Role);
         wizard.expire_draft(&mut draft, now, owner.expires_at);
         return Redirect::to("/setup").into_response();
     }
@@ -296,7 +341,10 @@ async fn submit(
         return Redirect::to("/setup").into_response();
     }
     if form.intent == Intent::Edit {
-        let Some(target) = form.edit_step.filter(|step| !matches!(step, Step::Code | Step::Review)) else {
+        let Some(target) = form
+            .edit_step
+            .filter(|step| matches!(step, Step::Account | Step::Organisation | Step::Connection))
+        else {
             return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
         };
         if draft.step != Step::Review {
@@ -313,6 +361,43 @@ async fn submit(
             draft.step.previous()
         };
         return Redirect::to("/setup").into_response();
+    }
+    if draft.step == Step::Role {
+        match form.role {
+            Some(forms::Role::Server) => draft.move_forward(Step::Account),
+            Some(forms::Role::Collector) => draft.move_forward(Step::Collector),
+            None => return session_error(locale, &origin, SessionError::Forbidden, None),
+        }
+        return Redirect::to("/setup").into_response();
+    }
+    if draft.step == Step::Collector {
+        let result = match (&wizard.0.configure_collector, take_secret(&mut form.pairing_code)) {
+            (Some(configure), Some(code)) => {
+                configure(form.server_url.trim().into(), code, draft.locale.unwrap_or(locale)).await
+            }
+            (_, None) => Err(CollectorSetupError::Code),
+            (None, _) => Err(CollectorSetupError::Storage),
+        };
+        if let Err(error) = result {
+            return show_step(
+                &draft,
+                locale,
+                &origin,
+                &browser,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Some(Feedback::Collector(error)),
+                Some(&form),
+            );
+        }
+        wizard.0.collector_ready.store(true, Ordering::Release);
+        wizard.0.done.store(true, Ordering::Release);
+        let _ = wizard.0.session.complete(&browser, (wizard.0.now)());
+        *draft = Draft::default();
+        let mut response = Redirect::to("/collector").into_response();
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, SetupSession::clear_cookie());
+        return response;
     }
     if draft.step == Step::Review && form.intent == Intent::Continue {
         return finish(&wizard, &mut draft, &browser, locale, &origin, now).await;

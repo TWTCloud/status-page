@@ -521,12 +521,7 @@ fn render(
             home_href: &ws.base,
             csrf_token: csrf.as_ref().map(|token| token.expose()),
         },
-        organisation: orgs.then_some(NavigationLink {
-            href: "/app/organisations",
-            label: ws.organisation,
-            current: false,
-        }),
-        navigation: &ws.status_navigation.links(),
+        navigation: &ws.status_navigation,
         breadcrumbs: &crumbs,
         account: identity.then_some(NavigationLink {
             href: "/app/account",

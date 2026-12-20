@@ -15,6 +15,7 @@ COPY build.rs ./
 COPY templates/admin ./templates/admin
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
+ARG STATUS_PAGE_COLLECTOR_IMAGE=ghcr.io/twtcloud/status-page:main
 RUN touch src/main.rs src/lib.rs \
     && cargo build --release --locked --no-default-features --features "$PROBE_FEATURES" \
     && test -x ./target/release/status-page

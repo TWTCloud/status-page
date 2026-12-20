@@ -1,7 +1,8 @@
 name: image
 
 # Pull requests: build and test the image on both architectures, publish
-# nothing. main: publish the `main` tag. v* tags: semver tags and `latest`.
+# nothing. main: publish `main` and a commit-specific tag for collector pairing.
+# v* tags: semver tags and `latest`.
 # Registries: GHCR always, Docker Hub when DOCKERHUB_NAMESPACE and
 # DOCKERHUB_USERNAME (variables) and DOCKERHUB_TOKEN (secret) are all set.
 
@@ -59,6 +60,7 @@ jobs:
             VERSION=${{ steps.meta.outputs.version }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
+            STATUS_PAGE_COLLECTOR_IMAGE=status-page:candidate
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
@@ -202,6 +204,9 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: status-page
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
       - id: build
         name: Build and push by digest
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -215,6 +220,7 @@ jobs:
             VERSION=${{ steps.meta.outputs.version }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
+            STATUS_PAGE_COLLECTOR_IMAGE=${{ steps.registries.outputs.ghcr }}:${{ github.ref == 'refs/heads/main' && format('sha-{0}', github.sha) || steps.meta.outputs.version }}
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
       - name: Export the digest
@@ -273,6 +279,7 @@ jobs:
           flavor: latest=auto
           tags: |
             type=ref,event=branch,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=sha-${{ github.sha }},enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}

@@ -2,14 +2,19 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::collector_contract::AgentAuthorization;
+use status_page::collector_contract::{
+    AgentAuthorization, AGENT_PAIR_PATH, KINDS_HEADER, MONITORS_PATH, PROTOCOL_HEADER, VERSION_HEADER,
+};
 use status_page::crypto::Key;
 use status_page::http::admin::access::Access;
 use status_page::http::admin::identity::Identity;
 use status_page::http::admin::{self, credential_digest, csrf_token, AdminState, SESSION_COOKIE};
+use status_page::http::agents;
 use status_page::store::{collectors::CollectorStore, Store};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -33,6 +38,7 @@ struct Fixture {
     _dir: TempDir,
     store: Store,
     collectors: Arc<CollectorStore>,
+    clock: Arc<AtomicI64>,
     app: Router,
 }
 
@@ -83,18 +89,31 @@ impl Fixture {
             .await
             .unwrap();
         let key = Key::from_bytes(&[7; 32]);
-        let collectors = Arc::new(CollectorStore::with_clock(store.clone(), key.clone(), || NOW));
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let collector_clock = clock.clone();
+        let collectors = Arc::new(CollectorStore::with_clock(store.clone(), key.clone(), move || {
+            collector_clock.load(Ordering::Relaxed)
+        }));
         let mut state = AdminState::new(store.clone())
             .with_security(key.clone(), ORIGIN.parse().unwrap())
             .with_clock(|| NOW);
         state.identity = Arc::new(Identity::new(store.clone(), key, Vec::new()));
         state.access = Arc::new(Access::new(store.clone()));
         state.collectors = collectors.clone();
+        let agent_routes = agents::router(
+            state.clone(),
+            collectors.clone(),
+            collectors.clone(),
+            collectors.clone(),
+        )
+        .unwrap()
+        .merge(agents::pairing_router(collectors.clone()));
         Self {
             _dir: dir,
             store,
             collectors,
-            app: admin::router(state),
+            clock,
+            app: admin::router(state).merge(agent_routes),
         }
     }
 
@@ -123,6 +142,36 @@ impl Fixture {
 
     async fn form(&self, path: &str, key: &str, csrf: bool) -> Response {
         self.form_with(path, key, csrf, &[]).await
+    }
+
+    async fn exchange(&self, code: &str, key: &str) -> Response {
+        self.app
+            .clone()
+            .oneshot(
+                Request::post(AGENT_PAIR_PATH)
+                    .header(header::AUTHORIZATION, format!("Bearer {code}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"key": key}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn poll(&self, key: &str) -> Response {
+        self.app
+            .clone()
+            .oneshot(
+                Request::get(MONITORS_PATH)
+                    .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                    .header(PROTOCOL_HEADER, "1")
+                    .header(VERSION_HEADER, "1.2.3")
+                    .header(KINDS_HEADER, "http")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
     }
 
     async fn form_with(&self, path: &str, key: &str, csrf: bool, extra: &[(&str, &str)]) -> Response {
@@ -156,22 +205,38 @@ async fn json_body(response: Response) -> Value {
     serde_json::from_str(&body(response).await).unwrap()
 }
 
+fn pairing_code(html: &str) -> &str {
+    html.split_once("id=\"pairing-token\">")
+        .unwrap()
+        .1
+        .split('<')
+        .next()
+        .unwrap()
+}
+
+fn pairing_status_path(html: &str) -> &str {
+    html.split_once("data-pairing-status=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+}
+
 #[tokio::test]
-async fn collector_form_limits_expiry_to_four_digit_civil_years() {
+async fn collector_pairing_code_expires_after_one_hour() {
     let f = Fixture::new().await;
-    let path = format!("{WEB}/10/rotate");
-    for (date, key) in [
-        ("10000-01-01", "plain-out-of-range"),
-        ("+10000-01-01", "signed-out-of-range"),
-    ] {
-        let response = f.form_with(&path, key, true, &[("expires_on", date)]).await;
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{date}");
-        assert!(body(response).await.contains("Choose an expiry date in the future."));
-    }
-    let response = f
-        .form_with(&path, "final-day", true, &[("expires_on", "9999-12-31")])
-        .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
+    let response = f.form(&format!("{WEB}/10/pair"), "pair", true).await;
+    let html = body(response).await;
+    let code = pairing_code(&html);
+    let key = URL_SAFE_NO_PAD.encode([1; 32]);
+    f.clock.store(NOW + 3600, Ordering::Relaxed);
+    assert_eq!(f.exchange(code, &key).await.status(), StatusCode::UNAUTHORIZED);
+    assert!(f.collectors.authorize(credential_digest(&key), NOW).await.is_err());
+    f.collectors
+        .authorize(credential_digest("fixture-agent"), NOW)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -281,15 +346,16 @@ async fn collectors_are_readable_but_roles_and_organisations_are_isolated() {
 }
 
 #[tokio::test]
-async fn lost_pairing_reply_can_be_recovered_only_through_a_fresh_rotation() {
+async fn collector_pairing_supersedes_unused_codes_and_exchanges_once() {
     let f = Fixture::new().await;
     f.store
         .write(|tx| {
-            tx.execute("DELETE FROM api_token WHERE org_id = 1 AND agent_id = 10", [])?;
+            tx.execute("UPDATE monitor SET active = 0 WHERE location_id = 10", [])?;
             Ok(())
         })
         .await
         .unwrap();
+    assert_eq!(f.poll("fixture-agent").await.status(), StatusCode::OK);
     let pair = format!("{WEB}/10/pair");
     assert_eq!(f.form(&pair, "first", false).await.status(), StatusCode::FORBIDDEN);
     let blocked = f
@@ -305,16 +371,22 @@ async fn lost_pairing_reply_can_be_recovered_only_through_a_fresh_rotation() {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let html = body(response).await;
-    assert!(html.contains("--token-file"));
-    let old = html
-        .split_once("id=\"pairing-token\">")
-        .unwrap()
-        .1
-        .split('<')
-        .next()
-        .unwrap();
-    let old_digest = credential_digest(old);
-    f.collectors.authorize(old_digest, NOW).await.unwrap();
+    assert!(html.contains("STATUS_PAGE_AGENT_PAIRING_CODE="));
+    assert!(html.contains("docker run"));
+    assert!(html.contains(ORIGIN));
+    assert!(!html.contains("--token-file"));
+    let old = pairing_code(&html);
+    let old_status = pairing_status_path(&html);
+    let detail_status = format!("{WEB}/10/pairing-status");
+    assert_eq!(
+        json_body(f.get(OWNER, "default", &detail_status).await).await["state"],
+        "online"
+    );
+    assert_eq!(
+        json_body(f.get(OWNER, "default", old_status).await).await["state"],
+        "waiting"
+    );
+    assert!(f.collectors.authorize(credential_digest(old), NOW).await.is_err());
     let retry = f.form(&pair, "first", true).await;
     assert_eq!(retry.status(), StatusCode::CONFLICT);
     assert!(!body(retry).await.contains(old));
@@ -324,18 +396,36 @@ async fn lost_pairing_reply_can_be_recovered_only_through_a_fresh_rotation() {
     let rotate = format!("{WEB}/10/rotate");
     let response = f.form(&rotate, "second", true).await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let current = body(response).await;
-    let current = current
-        .split_once("id=\"pairing-token\">")
-        .unwrap()
-        .1
-        .split('<')
-        .next()
-        .unwrap();
-    assert!(old != current);
-    assert!(f.collectors.authorize(old_digest, NOW).await.is_err());
-    let digest = credential_digest(current);
-    f.collectors.authorize(digest, NOW).await.unwrap();
+    let current_html = body(response).await;
+    let current = pairing_code(&current_html);
+    let current_status = pairing_status_path(&current_html);
+    assert!(old != current, "the pairing code must change on reissue");
+    assert_eq!(
+        json_body(f.get(OWNER, "default", old_status).await).await["state"],
+        "invalid"
+    );
+    let key = URL_SAFE_NO_PAD.encode([2; 32]);
+    assert_eq!(f.exchange(old, &key).await.status(), StatusCode::UNAUTHORIZED);
+    let previous_key = credential_digest("fixture-agent");
+    f.collectors.authorize(previous_key, NOW).await.unwrap();
+    let (a, b) = tokio::join!(f.exchange(current, &key), f.exchange(current, &key));
+    let mut statuses = [a.status(), b.status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::UNAUTHORIZED]);
+    let digest = credential_digest(&key);
+    let grant = f.collectors.authorize(digest, NOW).await.unwrap();
+    assert_eq!(grant.principal.collector_id, 10);
+    assert!(f.collectors.authorize(previous_key, NOW).await.is_err());
+    assert!(f.collectors.authorize(credential_digest(current), NOW).await.is_err());
+    assert_eq!(
+        json_body(f.get(OWNER, "default", current_status).await).await["state"],
+        "waiting"
+    );
+    assert_eq!(f.poll(&key).await.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(f.get(OWNER, "default", current_status).await).await["state"],
+        "online"
+    );
     assert_eq!(
         f.api(
             OWNER,
@@ -362,6 +452,44 @@ async fn lost_pairing_reply_can_be_recovered_only_through_a_fresh_rotation() {
         .await
         .unwrap();
     assert_eq!(audit, 3);
+}
+
+#[tokio::test]
+async fn collector_detail_reports_online_on_first_authenticated_contact() {
+    let f = Fixture::new().await;
+    let html = body(
+        f.form_with(&format!("{WEB}/new"), "create", true, &[("name", "Remote")])
+            .await,
+    )
+    .await;
+    let detail = html
+        .split_once("data-pairing-return=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let status_path = format!("{detail}/pairing-status");
+    let detail_html = body(f.get(OWNER, "default", detail).await).await;
+    assert!(detail_html.contains(&format!("data-pairing-status=\"{status_path}\"")));
+    assert_eq!(
+        json_body(f.get(OWNER, "default", &status_path).await).await["state"],
+        "waiting",
+    );
+    assert_eq!(
+        f.get(VIEWER, "other", &status_path).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let key = URL_SAFE_NO_PAD.encode([3; 32]);
+    assert_eq!(
+        f.exchange(pairing_code(&html), &key).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(f.poll(&key).await.status(), StatusCode::OK);
+    let status = json_body(f.get(OWNER, "default", &status_path).await).await;
+    assert_eq!(status["state"], "online");
+    assert_eq!(status["version"], "1.2.3");
+    assert!(status["contact"]["iso"].is_string());
 }
 
 #[tokio::test]
@@ -504,7 +632,7 @@ async fn monitor_placement_checks_live_capabilities_and_keeps_remote_tests_out_o
     assert_eq!(new.status(), StatusCode::OK);
     assert!(body(new)
         .await
-        .contains("The collector does not support this probe type."));
+        .contains("The collector does not support this monitor type."));
     let no_test_effect = f
         .store
         .read(|conn| {

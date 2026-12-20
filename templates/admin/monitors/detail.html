@@ -7,7 +7,7 @@
 <a class="back" href="{{ base }}">{{ shell.page.text("monitors.back") }}</a>
 {% call ui::page_header() %}
   <div><h1>{{ view.name }}</h1>
-    <p>{% if !view.location_target.is_empty() %}{{ view.location_target }} · {% endif %}{{ view.kind }} · {{ view.placement }}</p>
+    <p>{% if !view.location_target.is_empty() %}{{ view.location_target }} · {% endif %}{{ view.kind }} · <span data-monitor-collector>{{ view.collector }}</span></p>
     {% if !view.description.is_empty() %}<p>{{ view.description }}</p>{% endif %}
   </div>
   {% if can_manage %}

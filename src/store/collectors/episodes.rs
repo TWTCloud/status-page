@@ -211,7 +211,18 @@ pub(super) fn prune_receipts_in(tx: &Transaction<'_>, now: i64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn record_contact_in(tx: &Transaction<'_>, key: &Key, location: &Location, now: i64) -> Result<()> {
+pub(super) fn record_contact_in(
+    tx: &Transaction<'_>,
+    key: &Key,
+    location: &Location,
+    digest: [u8; 32],
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE collector_pairing_code SET connected = 1
+         WHERE collector_id = ?1 AND key_hash = ?2 AND connected = 0",
+        (location.id, digest.as_slice()),
+    )?;
     let last = tx
         .query_row(
             "SELECT last_contact_at, offline_since FROM collector_contact WHERE collector_id = ?1",
