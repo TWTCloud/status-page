@@ -531,7 +531,8 @@ details[open] > summary { margin-block-end: var(--space-control); }
 /* Setup */
 .setup-steps, .setup-actions-wide { display: none; }
 .setup-actions-mobile { display: grid; gap: var(--space-inline); }
-.setup-roles { display: grid; gap: var(--space-inline); }
+.setup-roles { display: grid; gap: var(--space-control); }
+.setup-roles > div { display: grid; gap: var(--space-compact); }
 .setup-review { display: grid; gap: var(--space-control); }
 .setup-review-group {
   min-inline-size: 0;

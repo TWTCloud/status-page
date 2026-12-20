@@ -182,7 +182,7 @@ pub(super) fn render(view: View<'_>) -> Response {
     };
     let title = text(locale, &format!("setup.step.{step_name}.title"), "Set up Status Page");
     let detail = text(locale, &format!("setup.step.{step_name}.detail"), "");
-    let progress = has_step.then(|| {
+    let progress = (has_step && step != Step::Collector).then(|| {
         locale
             .text("setup.progress")
             .replace("{step}", &step.index().to_string())

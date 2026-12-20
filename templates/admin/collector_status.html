@@ -10,7 +10,7 @@
   <dl class="list-detail">
     <div><dt>{{ shell.text("setup.collector.server") }}</dt><dd>{{ server }}</dd></div>
     <div><dt>{{ shell.text("setup.collector.contact") }}</dt><dd>
-      {% if let Some(contact) = last_contact %}{{ contact }} UTC{% else %}{{ shell.text("setup.collector.waiting") }}{% endif %}
+      {% if let Some(contact) = last_contact %}{{ contact }}{% else %}{{ shell.text("setup.collector.waiting") }}{% endif %}
     </dd></div>
     <div><dt>{{ shell.text("setup.collector.monitors") }}</dt><dd>{{ monitors }}</dd></div>
   </dl>

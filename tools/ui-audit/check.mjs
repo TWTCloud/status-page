@@ -310,8 +310,17 @@ async function setup(page, fixture, width) {
   assert.equal(await page.evaluate('document.activeElement.value'), 'fr', 'Locale follows the browser');
   await setupNext(page, 'role', width);
   await setupProgress(page, 1, width);
+  const { nodes: roleNodes } = await page.send('Accessibility.getFullAXTree');
+  for (const [name, description] of [
+    ['Serveur', /^Installe l’administration/],
+    ['Collecteur pour un serveur existant', /^Ajoute une machine/],
+  ]) {
+    const button = roleNodes.find(node => !node.ignored && node.role?.value === 'button' && node.name?.value === name);
+    assert.match(button?.description?.value ?? '', description, `${name} has an accessible description`);
+  }
   await activate(page, 'button[name="role"][value="collector"]');
   await setupStep(page, 'collector', width);
+  assert.ok(await page.evaluate('!document.querySelector(".setup-steps, .setup-progress")'), 'Collector setup has no server step indicators');
   await activate(page, '.setup-actions button[value="back"]');
   await setupStep(page, 'role', width);
   await activate(page, 'button[name="role"][value="server"]');
@@ -345,6 +354,10 @@ async function setup(page, fixture, width) {
   assert.ok(checklist.includes('Installer un collecteur sur une autre machine'));
   const { nodes } = await page.send('Accessibility.getFullAXTree');
   assert.ok(nodes.some(node => !node.ignored && node.role?.value === 'region' && node.name?.value === 'Premiers pas'));
+  const newCollector = `${workspace}/collectors/new`;
+  await activate(page, `#getting-started a[href="${newCollector}"]`);
+  await page.waitFor(`location.pathname === ${quoted(newCollector)} && document.querySelector('#collector-name')`);
+  await page.visit(`${workspace}/monitors`, 200, '#getting-started');
   await activate(page, '#getting-started button');
   await page.waitFor('document.readyState === "complete" && !document.querySelector("#getting-started")');
 }

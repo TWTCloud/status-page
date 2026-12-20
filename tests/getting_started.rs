@@ -85,7 +85,7 @@ async fn progress(app: &Router, completed: &[bool; 6]) {
     assert!(section.contains("Hide getting started"));
     let links = [
         "/app/o/default/monitors/new",
-        "/app/o/default/collectors",
+        "/app/o/default/collectors/new",
         "/app/o/default/pages",
         "/platform/settings#platform-smtp-heading",
         "/app/o/default/notifications#new-channel",
@@ -130,7 +130,7 @@ async fn post_setup_checklist_tracks_configuration_and_remembers_dismissal() {
     assert!(checklist(&request(&initial, DASHBOARD, None, StatusCode::OK).await).is_none());
     store.write(|tx| complete_setup_in(tx)).await.unwrap();
     progress(&initial, &[false, false, false, false, false, false]).await;
-    request(&initial, "/app/o/default/collectors", None, StatusCode::OK).await;
+    request(&initial, "/app/o/default/collectors/new", None, StatusCode::OK).await;
 
     let collector = request(
         &initial,
@@ -246,6 +246,7 @@ async fn post_setup_checklist_tracks_configuration_and_remembers_dismissal() {
         .unwrap();
     let renamed = request(&incomplete, RENAMED, None, StatusCode::OK).await;
     let section = checklist(&renamed).unwrap();
+    assert!(section.contains("href=\"/app/o/example/collectors/new\""));
     assert!(section.contains("href=\"/app/o/example/notifications#new-channel\""));
     request(&incomplete, DISMISS, Some(Value::Null), StatusCode::SEE_OTHER).await;
     let restarted = app(&store, &key, &platform).await;

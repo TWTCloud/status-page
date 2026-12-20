@@ -139,3 +139,42 @@ async fn show_status(State(status): State<Status>, tls: Option<Extension<SetupTl
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn last_contact_uses_the_admin_datetime_format() {
+        const NOW: i64 = 1_797_242_400;
+        let contact = Contact::default();
+        contact.received(NOW, Some(3));
+        let app = collector_status_routes(Some("https://status.example.com".into()), None, contact, None)
+            .layer(Extension(SetupTls));
+
+        for locale in [Locale::Fr, Locale::En] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/collector")
+                        .header(header::HOST, "127.0.0.1:8787")
+                        .header(header::ACCEPT_LANGUAGE, locale.code())
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let html = std::str::from_utf8(&body).unwrap();
+            let label = locale.text("setup.collector.contact");
+            let (_, details) = html.split_once(&format!("<dt>{label}</dt><dd>")).unwrap();
+            let (last_contact, _) = details.split_once("</dd>").unwrap();
+            assert_eq!(last_contact.trim(), locale.format_datetime(NOW, Zone::UTC).unwrap());
+        }
+    }
+}

@@ -66,8 +66,14 @@
         <form class="setup-roles" method="post" action="/setup">
           {% call ui::csrf(shell) %}{% endcall %}
           <input type="hidden" name="step" value="role">
-          <button type="submit" class="{% call ui::button_class("primary") %}{% endcall %}" name="role" value="server">{{ shell.text("setup.role.server") }}</button>
-          <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="role" value="collector">{{ shell.text("setup.role.collector") }}</button>
+          <div>
+            <button type="submit" class="{% call ui::button_class("primary") %}{% endcall %}" name="role" value="server" aria-describedby="setup-role-server-detail">{{ shell.text("setup.role.server") }}</button>
+            <p class="small muted" id="setup-role-server-detail">{{ shell.text("setup.role.server.detail") }}</p>
+          </div>
+          <div>
+            <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="role" value="collector" aria-describedby="setup-role-collector-detail">{{ shell.text("setup.role.collector") }}</button>
+            <p class="small muted" id="setup-role-collector-detail">{{ shell.text("setup.role.collector.detail") }}</p>
+          </div>
         </form>
       {% else %}
       {% if !summary.is_empty() %}
