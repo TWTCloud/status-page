@@ -12,7 +12,9 @@ unitless line heights are valid CSS values in their usual roles.
 | `assets/admin/admin.css` `.brand-mark`, `.org-arrow` and `.monitor-link > .dot` | `3px` brand and chevron spacing, `7px` dot offset | Align the strokes of the mark and chevron and align the dot with the first line of a wrapped monitor name. |
 | `assets/admin/admin.css` checkbox and radio input rules | `3px` top margin | Align the top of the native controls with a text line. |
 | `assets/admin/admin.css` `.monitor-mini` and `.beat-strip` | `2px` bar gap | Fit the fixed number of checks in narrow cards and preserve the visible separation of statuses. |
-| `assets/admin/admin.css` `.simple-top` and `.auth-wrap` | `960px` alignment width and `8vh` vertical position | Center the authentication header and let the compact form rise on shorter viewports. The form's fluid margin is bounded by the spacing scale. |
+| `assets/admin/admin.css` `.simple-shell`, `.simple-top`, `.auth-wrap` and `.setup-wizard` | `960px` alignment width and `8vh` vertical position | Align the desktop setup wizard with the authentication header and let the form rise on shorter viewports. The form's fluid margin is bounded by the spacing scale. |
+| `assets/admin/admin.css` `.setup-wizard` and `.setup-fields` | `220px` step column and `560px` field width | Fit the step names next to the setup card and limit input width for readability. |
+| `assets/admin/admin.css` setup media query | `760px` breakpoint | Keep the step list and two-column review visible when there is room for the card and the step column. |
 | `assets/admin/incidents.css` `.status-timeline > li` and its marker | `5px` rail margin and `5px`/`-5px` marker offsets | Center the 9px timeline marker over the 1px rail. |
 | `web/public-status/status.css` `.event-tag` | `2px` vertical padding | Preserve the compact event badge baseline in wrapping metadata rows. |
 | `web/public-status/status.css` `.daily-bars` | `clamp(1px, .19vw, 3px)` | Keep ninety separately visible history cells within the available line at narrow widths. |

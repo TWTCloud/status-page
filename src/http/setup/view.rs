@@ -1,4 +1,4 @@
-use super::{Feedback, Step};
+use super::{Feedback, Step, STEPS};
 use crate::http::admin::{time_zone_names, Locale, Shell};
 use askama::Template;
 use axum::http::StatusCode;
@@ -13,18 +13,70 @@ pub(super) struct View<'a> {
     pub notice: Option<Feedback>,
     pub status: StatusCode,
     pub values: BTreeMap<&'static str, String>,
-    pub summary: Vec<SummaryRow>,
+    pub summary: Vec<ReviewGroup>,
+    pub furthest_step: Step,
+    pub skipped: Vec<Step>,
+    pub editing: bool,
     pub sign_in: Option<&'a str>,
 }
 
-pub(super) struct SummaryRow {
-    pub label: &'static str,
-    pub value: String,
+pub(super) struct ReviewGroup {
+    title: &'static str,
+    edit_label: String,
+    edit_step: &'static str,
+    rows: Vec<ReviewRow>,
+    secondary_edit: Option<ReviewAction>,
 }
 
-struct ReviewRow {
+impl ReviewGroup {
+    pub(super) fn new(locale: Locale, title: &'static str, step: Step, rows: Vec<ReviewRow>) -> Self {
+        Self {
+            title,
+            edit_label: edit_label(locale, title),
+            edit_step: step.name(),
+            rows,
+            secondary_edit: None,
+        }
+    }
+
+    pub(super) fn with_secondary_edit(mut self, locale: Locale, label: &'static str, step: Step) -> Self {
+        self.secondary_edit = Some(ReviewAction {
+            label: edit_label(locale, label),
+            step: step.name(),
+        });
+        self
+    }
+}
+
+fn edit_label(locale: Locale, title: &str) -> String {
+    locale.text("setup.edit_label").replace("{section}", title)
+}
+
+struct ReviewAction {
+    label: String,
+    step: &'static str,
+}
+
+pub(super) struct ReviewRow {
     title: &'static str,
     value: String,
+}
+
+impl ReviewRow {
+    pub(super) fn new(title: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            title,
+            value: value.into(),
+        }
+    }
+}
+
+struct StepItem {
+    title: &'static str,
+    current: bool,
+    optional: bool,
+    done: bool,
+    skipped: bool,
 }
 
 struct Choice {
@@ -107,7 +159,8 @@ struct SetupPage<'a> {
     progress: Option<String>,
     step: &'static str,
     fields: Vec<Field>,
-    summary: Vec<ReviewRow>,
+    summary: Vec<ReviewGroup>,
+    steps: Vec<StepItem>,
     alert: Option<String>,
     confirmation: Option<&'static str>,
     sign_in: Option<&'a str>,
@@ -154,6 +207,24 @@ pub(super) fn render(view: View<'_>) -> Response {
             .replace("{step}", &step.index().to_string())
             .replace("{total}", &Step::Review.index().to_string())
     });
+    let steps = if progress.is_some() {
+        STEPS
+            .into_iter()
+            .map(|item| {
+                let current = item == step;
+                let skipped = !current && view.skipped.contains(&item);
+                StepItem {
+                    title: text(locale, &format!("setup.step.{}.title", item.name()), item.name()),
+                    current,
+                    optional: item.is_optional(),
+                    done: !current && !skipped && item.index() < view.furthest_step.index(),
+                    skipped,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let page = SetupPage {
         shell: Shell {
             locale,
@@ -165,23 +236,14 @@ pub(super) fn render(view: View<'_>) -> Response {
         progress,
         step: step_name,
         fields,
-        summary: view
-            .summary
-            .into_iter()
-            .map(|row| ReviewRow {
-                title: text(locale, &format!("setup.summary.{}", row.label), row.label),
-                value: row.value,
-            })
-            .collect(),
+        summary: view.summary,
+        steps,
         alert,
         confirmation,
         sign_in: view.sign_in,
         smtp: step == Step::Smtp,
-        can_skip: matches!(
-            step,
-            Step::Smtp | Step::Telegram | Step::Oidc | Step::Monitor | Step::Page
-        ),
-        can_go_back: !matches!(step, Step::Code | Step::Connection),
+        can_skip: step.is_optional(),
+        can_go_back: view.editing || !matches!(step, Step::Code | Step::Connection),
         callback,
         submit: locale.text(match step {
             Step::Code => "setup.unlock",
@@ -230,10 +292,14 @@ fn fields(view: &View<'_>) -> Vec<Field> {
         lang: Some(lang),
     };
     let account_password = || {
-        let mut password = field("password", "password", "")
-            .required()
+        let password = field("password", "password", "")
             .autocomplete("new-password")
             .limited(1024);
+        let mut password = if view.editing {
+            password.help(view.locale.text("setup.help.password_saved"))
+        } else {
+            password.required()
+        };
         password.min_length = Some(15);
         password
     };

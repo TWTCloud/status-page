@@ -497,7 +497,8 @@ details[open] > summary { margin-block-end: var(--space-control); }
 .choice-row > div { min-inline-size: 0; overflow-wrap: anywhere; }
 .choice-row h2 { font-size: var(--text-body); }
 
-.simple-top { padding-inline: max(var(--space-stack), calc((100% - 960px) / 2)); }
+.simple-shell { --simple-width: 960px; }
+.simple-top { padding-inline: max(var(--space-stack), calc((100% - var(--simple-width)) / 2)); }
 .index { max-inline-size: 1008px; }
 .mockup-index { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--space-stack); align-items: start; }
 .index-list a { display: block; padding-block: var(--space-inline); font-size: var(--text-label); }
@@ -506,6 +507,97 @@ details[open] > summary { margin-block-end: var(--space-control); }
 .auth-form header > p { margin-block-start: var(--space-compact); }
 .auth-form .primary { inline-size: 100%; }
 .auth-links { display: flex; flex-wrap: wrap; gap: var(--space-inline) var(--space-control); font-size: var(--text-label); }
+
+/* Setup */
+.setup-steps, .setup-actions-wide { display: none; }
+.setup-actions-mobile { display: grid; gap: var(--space-inline); }
+.setup-review { display: grid; gap: var(--space-control); }
+.setup-review-group {
+  min-inline-size: 0;
+  padding: var(--space-control);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.setup-review-group h2 { font-size: var(--text-body); }
+.setup-review-group .list-detail { font-size: var(--text-label); }
+.setup-review-group .list-detail > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.setup-review-group dd { text-align: end; }
+.setup-review-secondary { display: flex; justify-content: flex-end; }
+.setup-edit.btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+@media (min-width: 760px) {
+  .setup-wizard {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-panel);
+    inline-size: calc(100% - var(--space-section));
+    max-inline-size: var(--simple-width);
+    padding-inline: 0;
+  }
+  .setup-steps { display: block; }
+  .setup-steps ol {
+    display: grid;
+    gap: var(--space-compact);
+    padding: 0;
+    list-style: none;
+  }
+  .setup-steps li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-inline);
+    padding: var(--space-inline);
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: var(--text-label);
+    overflow-wrap: anywhere;
+  }
+  .setup-steps li[aria-current="step"] {
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .setup-steps small { display: block; color: var(--muted); font-weight: 400; }
+  .setup-step-marker {
+    display: grid;
+    place-items: center;
+    inline-size: var(--space-panel);
+    block-size: var(--space-panel);
+    border: 1px solid var(--line-control);
+    border-radius: 50%;
+    font-size: var(--text-caption);
+    font-weight: 600;
+  }
+  [data-done] > .setup-step-marker {
+    border-color: transparent;
+    background: var(--ok-wash);
+    color: var(--ok-ink);
+  }
+  [aria-current="step"] > .setup-step-marker {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .setup-progress, .setup-actions-mobile { display: none; }
+  .setup-fields { max-inline-size: 560px; }
+  .setup-review { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-actions-wide {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--space-inline);
+  }
+  .setup-actions-wide .primary { inline-size: auto; }
+}
 
 @media (max-width: 920px) {
   .shell { padding-inline-start: 0; }
@@ -565,6 +657,7 @@ details[open] > summary { margin-block-end: var(--space-control); }
 }
 @media (forced-colors: active) {
   .rail nav a[aria-current], .btn[aria-pressed="true"], .monitor-link[aria-current] { outline: 1px solid Highlight; }
+  .setup-steps li[aria-current="step"] { outline: 1px solid Highlight; }
   .dot, .status::before, .beat-strip span, .monitor-mini span { border: 1px solid CanvasText; }
 }
 
