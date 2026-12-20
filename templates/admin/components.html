@@ -51,7 +51,7 @@
   <input id="{{ id }}" name="password" type="password" required autocomplete="current-password" maxlength="1024">
   {% else %}
   {% let help_id = "{}-help"|format(id) %}
-  <input id="{{ id }}" name="password" type="password" required autocomplete="new-password" minlength="15" maxlength="1024" aria-describedby="{{ help_id }}">
+  <input id="{{ id }}" name="password" type="password" required autocomplete="new-password" minlength="{{ crate::http::admin::identity::PASSWORD_MIN_CHARS }}" maxlength="1024" aria-describedby="{{ help_id }}">
   {% call field_help(help_id, help) %}{% endcall %}
   {% endif %}
 {% endcall %}

@@ -8,7 +8,7 @@ use crate::store::Store;
 use ipnet::IpNet;
 use one_auth::settings::{OidcSettings, ProviderKind, ProviderSettings};
 use one_auth::AuthSettings;
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fmt;
 use url::Url;
@@ -253,5 +253,24 @@ pub fn complete_setup_in(tx: &Transaction<'_>) -> Result<()> {
     if updated != 1 {
         return Err(Error::Code("setup is already complete"));
     }
+    tx.execute(
+        "INSERT INTO setting (key, value)
+         SELECT 'setup_organization_id', CAST(id AS TEXT) FROM organization WHERE slug = 'default'",
+        [],
+    )?;
     Ok(())
+}
+
+pub(crate) fn setup_organisation_in(conn: &Connection) -> Result<Option<i64>> {
+    // Older releases initialized the default organisation without recording its ID.
+    Ok(conn
+        .query_row(
+            "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM setting WHERE key = 'setup_organization_id'),
+                         (SELECT id FROM organization WHERE slug = 'default'))
+         FROM platform_settings WHERE id = 1 AND setup_completed = 1",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten())
 }

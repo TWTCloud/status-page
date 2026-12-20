@@ -25,11 +25,10 @@ from urllib.request import (
 
 DATA_DIR = "/var/lib/status-page"
 EMAIL = "admin@example.com"
-PASSWORD = "A fictitious setup passphrase"
+PASSWORD = "example-1234"
 ORGANISATION = "Example operations"
-PAGE_NAME = "Example services"
-PAGE_PATH = "/p/example-services/summary.json"
 CONNECTION_FORM = "/platform/settings/connection"
+GETTING_STARTED = "/app/o/default/monitors"
 PROXY_RANGE = "192.0.2.0/24"
 
 
@@ -151,19 +150,26 @@ class Browser:
             assert response.status == status, f"Expected HTTP {status} at {url.path}, got {response.status}"
             return response.headers, response.read()
 
-    def step(self, step, intent="continue", **values):
+    def step(self, step, intent="continue", status=303, **values):
         page = Forms(self.request("/setup")[1])
         fields = page.forms["/setup"]
         assert fields["step"] == step, f"Expected setup step {step}, got {fields['step']}"
         assert page.lang == "fr", f"The wizard lost its selected language at step {step}"
         data = {"csrf_token": fields["csrf_token"], "step": fields["step"], "intent": intent, **values}
-        if step == "connection":
-            assert fields["public_url"] == self.origin, "The public URL must start at the browser origin"
-            data["public_url"] = fields["public_url"]
-        headers, body = self.request("/setup", data=data, status=200 if step == "review" else 303)
-        if step != "review":
+        headers, body = self.request("/setup", data=data, status=status)
+        if status == 303:
             assert headers["Location"] == "/setup"
-        return Forms(body) if step == "review" else None
+        return Forms(body)
+
+    def recovery(self):
+        body = self.request("/setup", status=403)[1]
+        assert b'Recommencer ici' in body
+        return Forms(body).forms["/setup"]
+
+    def restart(self):
+        fields = self.recovery()
+        headers, _ = self.request("/setup", status=303, data={**fields, "intent": "restart"})
+        assert headers["Location"] == "/setup"
 
     def sign_in(self, destination):
         form = Forms(self.request(destination)[1]).forms["/app/sign-in"]
@@ -185,12 +191,20 @@ class Browser:
         assert form["public_url"].rstrip("/") == self.origin
         return form
 
+    def getting_started(self):
+        dashboard = self.request(GETTING_STARTED)[1]
+        assert b'id="getting-started"' in dashboard and b"Premiers pas" in dashboard
+        links = Forms(dashboard).links
+        for path in ("/monitors/new", "/pages", "/notifications"):
+            assert any(link.startswith(f"/app/o/default{path}") for link in links), f"Missing checklist link to {path}"
+
 
 def main(container):
     wait_healthy(container)
     address = docker("port", container, "8788/tcp").stdout.decode().strip()
     assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "Expected a loopback-only published TLS port"
     origin = f"https://{address}"
+    localhost = f"https://localhost:{address.split(':')[1]}"
     events = startup_fields(container)
     assert len(events.get("setup_code", [])) == 1, "Expected one first-start code in the container logs"
     code = events["setup_code"][0]["code"]
@@ -204,38 +218,55 @@ def main(container):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tls.load_verify_locations(cadata=certificate)
 
+    first = Browser(localhost, tls, "fr-FR,fr;q=0.9")
+    assert first.request("/", status=303)[0]["Location"] == "/setup"
+    first.step("code", lang="fr", code=code)
+    first.step("account", email="discarded@example.com", password=PASSWORD, time_zone="Europe/Paris")
+    first.step("organisation", organisation="Discarded organisation")
+
     browser = Browser(origin, tls, "fr-FR,fr;q=0.9")
-    assert browser.request("/", status=303)[0]["Location"] == "/setup"
-    browser.step("code", lang="fr", code=code)
-    browser.step("connection")
+    browser.restart()
+    first.recovery()
+    codes = startup_fields(container).get("setup_code", [])
+    assert len(codes) == 2, "Starting over must write one new setup code to the logs"
+    fresh_code = codes[-1]["code"]
+    assert fresh_code != code and read_volume_file(container, "setup.code")[1].decode().strip() == fresh_code
+    browser.step("code", status=403, lang="fr", code=code)
+    browser.step("code", lang="fr", code=fresh_code)
+    account = Forms(browser.request("/setup")[1]).forms["/setup"]
+    assert account["email"] == "", "The old draft must be cleared"
+    first.recovery()
+
     browser.step("account", email=EMAIL, password=PASSWORD, time_zone="Europe/Paris")
     browser.step("organisation", organisation=ORGANISATION)
-    for optional in ("smtp", "telegram", "oidc", "monitor"):
-        browser.step(optional, intent="skip")
-    browser.step("page", page_title=PAGE_NAME, page_slug="example-services", publish_page="true")
-    done = browser.step("review")
-    sign_in = f"{origin}/app/sign-in?lang=fr"
+    browser.step("review", intent="edit", edit_step="connection")
+    connection = Forms(browser.request("/setup")[1]).forms["/setup"]
+    assert connection["public_url"] == origin, "The public URL must start at the browser origin"
+    assert not connection["trusted_proxies"].strip(), "The proxy list must start empty"
+    browser.step("connection", public_url=localhost, trusted_proxies="")
+    done = browser.step("review", status=200)
+    sign_in = f"{localhost}/app/sign-in?lang=fr"
     assert sign_in in done.links
+    browser = Browser(localhost, tls, "fr-FR,fr;q=0.9")
     browser.sign_in(sign_in)
+    browser.getting_started()
     settings = browser.connection_settings()
     browser.request(CONNECTION_FORM, data={**settings, "trusted_proxies": PROXY_RANGE})
     saved = browser.connection_settings()
     assert saved["trusted_proxies"].strip() == PROXY_RANGE
     assert int(saved["revision"]) > int(settings["revision"])
-    public = json.loads(browser.request(PAGE_PATH)[1])
-    assert public["page"]["name"] == PAGE_NAME
     missing = docker("cp", f"{container}:{DATA_DIR}/setup.code", "-", check=False)
     assert missing.returncode != 0, "The completed instance still has its setup code file"
 
     docker("restart", "--time", "10", container)
     wait_healthy(container)
-    assert len(startup_fields(container)["setup_code"]) == 1, "The completed instance issued another setup code"
-    browser = Browser(origin, tls, "en")
+    assert len(startup_fields(container)["setup_code"]) == 2, "The completed instance issued another setup code"
+    browser = Browser(localhost, tls, "en")
     browser.request("/setup", status=404)
     browser.sign_in("/app/sign-in")
     assert browser.connection_settings()["trusted_proxies"].strip() == PROXY_RANGE
-    assert json.loads(browser.request(PAGE_PATH)[1])["page"]["name"] == PAGE_NAME
-    print("The fresh image completed setup over HTTPS. Sign-in, platform settings and the public page survived a restart.")
+    browser.getting_started()
+    print("The image completed four-step setup over HTTPS after rotating the code. Sign-in, settings and Getting started survived a restart.")
 
 
 if __name__ == "__main__":

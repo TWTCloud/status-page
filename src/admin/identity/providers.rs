@@ -135,6 +135,10 @@ impl Providers {
         &self.entries
     }
 
+    pub(crate) fn has_oidc(&self) -> bool {
+        self.entries.iter().any(|provider| provider.reauthenticates)
+    }
+
     pub(super) fn entry(&self, name: &str) -> Option<&Provider> {
         self.entries.iter().find(|provider| provider.name == name)
     }

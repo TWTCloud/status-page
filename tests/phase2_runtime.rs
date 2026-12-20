@@ -31,6 +31,42 @@ const ORIGIN: &str = "https://example.com";
 const EMAIL: &str = "operator@example.com";
 const PASSWORD: &str = "fixture-only administrator password";
 
+#[test]
+fn create_admin_requires_at_least_twelve_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({
+            "public_url": ORIGIN,
+            "data_dir": dir.path().join("data"),
+            "secret_key_file": dir.path().join("data").join("instance.key"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let password_file = tempfile::NamedTempFile::new_in(&dir).unwrap();
+    let create = |password: &str| {
+        std::fs::write(password_file.path(), format!("{password}\n")).unwrap();
+        std::process::Command::new(env!("CARGO_BIN_EXE_status-page"))
+            .args(["create-admin", "--email", EMAIL, "--password-file"])
+            .arg(password_file.path())
+            .arg("--settings")
+            .arg(&settings)
+            .output()
+            .unwrap()
+    };
+    let short = create("example-123");
+    assert!(!short.status.success());
+    assert!(String::from_utf8_lossy(&short.stderr).contains("validation"));
+    let accepted = create("example-1234");
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+}
+
 struct Fixture {
     _dir: TempDir,
     store: Store,

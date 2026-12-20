@@ -158,7 +158,7 @@ async function setupProgress(page, step, width) {
   }`);
   assert.ok(progress.name, 'The setup navigation landmark is named');
   assert.equal(progress.visible, width === 1440, 'Setup progress appears at desktop width');
-  assert.equal(progress.count, 10, 'Setup progress lists all ten steps');
+  assert.equal(progress.count, 4, 'Setup progress lists all four steps');
   assert.equal(progress.current, step, 'Setup progress marks the current step');
   assert.equal(progress.currentCount, 1, 'Only one step is current');
   assert.equal(progress.interactive, false, 'Setup progress has no tab stops');
@@ -167,27 +167,29 @@ async function setupProgress(page, step, width) {
   const landmark = nodes.find(node => !node.ignored && node.role?.value === 'navigation' && node.name?.value === progress.name);
   if (width === 390) {
     assert.equal(landmark, undefined, 'The desktop landmark is hidden from the mobile accessibility tree');
-    assert.ok(nodes.some(node => !node.ignored && node.name?.value === `Étape ${step} sur 10`), 'Mobile exposes the step number');
+    assert.ok(nodes.some(node => !node.ignored && node.name?.value === `Étape ${step} sur 4`), 'Mobile exposes the step number');
     return;
   }
   assert.ok(landmark, 'Assistive technology can find the named navigation landmark');
   const list = nodes.find(node => landmark.childIds.includes(node.nodeId) && node.role?.value === 'list');
   assert.ok(list, 'The landmark exposes the ordered list');
-  assert.equal(nodes.filter(node => list.childIds.includes(node.nodeId) && node.role?.value === 'listitem').length, 10);
+  assert.equal(nodes.filter(node => list.childIds.includes(node.nodeId) && node.role?.value === 'listitem').length, 4);
 }
 
-async function setupReview(page, width) {
+async function setupReview(page, width, origin) {
   const summary = await page.evaluate(`{
     const review = document.querySelector('.setup-review');
     ({ groups: review.querySelectorAll('h2').length,
       values: [...review.querySelectorAll('dd')].map(value => value.textContent.trim()),
       edits: [...review.querySelectorAll('button[aria-label]')].map(button => button.getAttribute('aria-label')) });
   }`);
-  assert.equal(summary.groups, 6);
-  assert.equal(summary.values.length, 11);
-  assert.ok(summary.values.includes('Example Services'));
-  assert.ok(summary.values.every(value => value && value !== 'Non configuré'));
-  assert.ok(summary.edits.includes('Modifier : Accès'), 'Group edit buttons are named with context');
+  assert.equal(summary.groups, 3);
+  assert.equal(summary.values.length, 5);
+  assert.ok(summary.values.includes('Example Operations'));
+  assert.ok(summary.values.includes(origin));
+  assert.deepEqual(summary.edits, [
+    'Modifier : Administrateur', 'Modifier : Organisation', 'Modifier : Adresse d’accès',
+  ], 'Group edit buttons are named with context');
 
   if (width === 1440) {
     const pageHeight = await page.evaluate('Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)');
@@ -211,6 +213,24 @@ async function setupReview(page, width) {
   await key(page, 'Enter', 13);
   await setupStep(page, 'review', width);
   assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".setup-review dd")].map(value => value.textContent.trim())'), summary.values);
+
+  await activate(page, '.setup-review button[aria-label="Modifier : Adresse d’accès"]');
+  await setupStep(page, 'connection', width);
+  await setupProgress(page, 4, width);
+  assert.equal(await page.evaluate('document.querySelector("#public_url").value'), origin);
+  assert.equal(await page.evaluate('document.querySelector("#trusted_proxies").value'), '');
+  await type(page, '#trusted_proxies', '192.0.2.1');
+  await activate(page, 'form[action="/setup"] button[type="submit"].primary');
+  await page.waitFor('document.activeElement?.id === "trusted_proxies" && document.activeElement.matches("[aria-invalid=true]")');
+  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.1');
+  assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /trusted_proxies-error/);
+  const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
+  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyDown', commands: ['SelectAll'] });
+  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyUp' });
+  await page.send('Input.insertText', { text: '192.0.2.0/24' });
+  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.0/24');
+  await setupNext(page, 'review', width);
+  assert.ok(await page.evaluate('[...document.querySelectorAll(".setup-review dd")].some(row => row.textContent.trim() === "192.0.2.0/24")'));
 }
 
 async function setupNext(page, step, width) {
@@ -226,47 +246,17 @@ async function setup(page, fixture, width) {
   await type(page, '#code', fixture.code);
   await tabTo(page, '#lang');
   assert.equal(await page.evaluate('document.activeElement.value'), 'fr', 'Locale follows the browser');
-  await setupNext(page, 'connection', width);
-  await page.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': 'en' } });
-  assert.equal(await page.evaluate('document.querySelector("#public_url").value'), fixture.origin);
-
-  await type(page, '#trusted_proxies', '192.0.2.1');
-  await activate(page, 'form[action="/setup"] button[type="submit"].primary');
-  await page.waitFor('document.activeElement?.id === "trusted_proxies" && document.activeElement.matches("[aria-invalid=true]")');
-  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.1');
-  assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /trusted_proxies-error/);
-  const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
-  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyDown', commands: ['SelectAll'] });
-  await page.send('Input.dispatchKeyEvent', { ...selectAll, type: 'keyUp' });
-  await page.send('Input.insertText', { text: '192.0.2.0/24' });
-  assert.equal(await page.evaluate('document.activeElement.value'), '192.0.2.0/24');
   await setupNext(page, 'account', width);
-
+  await page.send('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': 'en' } });
+  await setupProgress(page, 2, width);
   await type(page, '#email', fixture.account.email);
   await type(page, '#password', fixture.account.password);
   await setupNext(page, 'organisation', width);
+  await setupProgress(page, 3, width);
   await type(page, '#organisation', 'Example Operations');
-  await setupNext(page, 'smtp', width);
-  await type(page, '#smtp_host', 'smtp.example.com');
-  await type(page, '#smtp_from', 'status@example.com');
-  await setupNext(page, 'telegram', width);
-  await type(page, '#telegram_token', '123:example-bot');
-  await type(page, '#telegram_chat', '192001');
-  await setupNext(page, 'oidc', width);
-  await type(page, '#oidc_issuer', 'https://identity.example.com/');
-  await type(page, '#oidc_client_id', 'example-workspace');
-  await type(page, '#oidc_client_secret', 'fictitious-oidc-secret');
-  await setupNext(page, 'monitor', width);
-  await type(page, '#monitor_name', 'Example Portal');
-  await type(page, '#monitor_url', 'https://example.com/health');
-  await setupNext(page, 'page', width);
-  await type(page, '#page_title', 'Example Services');
-  await tabTo(page, 'input[name="publish_page"]');
-  await key(page, ' ', 32);
-  assert.ok(await page.evaluate('document.activeElement.checked'), 'Publication can be selected with the keyboard');
   await setupNext(page, 'review', width);
-  await setupProgress(page, 10, width);
-  await setupReview(page, width);
+  await setupProgress(page, 4, width);
+  await setupReview(page, width, fixture.origin);
   await setupNext(page, 'completed', width);
 
   await activate(page, 'a[href$="/app/sign-in?lang=fr"]');
@@ -278,6 +268,13 @@ async function setup(page, fixture, width) {
   await page.waitFor('location.pathname === "/app/organisations" && document.readyState === "complete"');
   assert.equal(await page.evaluate('document.documentElement.lang'), 'fr');
   assert.ok(await page.evaluate('document.querySelector("main").textContent.includes("Example Operations")'));
+
+  await page.visit(`${workspace}/monitors`, 200, '#getting-started');
+  await fits(page, width, 'Getting started');
+  const { nodes } = await page.send('Accessibility.getFullAXTree');
+  assert.ok(nodes.some(node => !node.ignored && node.role?.value === 'region' && node.name?.value === 'Premiers pas'));
+  await activate(page, '#getting-started button');
+  await page.waitFor('document.readyState === "complete" && !document.querySelector("#getting-started")');
 }
 
 const binary = values.fixture ?? await buildFixture();

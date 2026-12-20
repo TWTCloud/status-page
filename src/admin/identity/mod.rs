@@ -9,6 +9,7 @@ mod rate;
 mod repository;
 mod web;
 
+pub(crate) use password::MIN_CHARS as PASSWORD_MIN_CHARS;
 pub use providers::Providers;
 pub(super) use web::remember_browser_locale;
 pub use web::{openapi, routes};

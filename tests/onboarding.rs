@@ -18,9 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 use tempfile::TempDir;
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
 
@@ -28,14 +26,8 @@ const START: i64 = 1_800_000_000;
 const LOCAL: &str = "https://127.0.0.1:8787";
 const PUBLIC: &str = "https://status.example.com";
 const EMAIL: &str = "admin@example.com";
-const PASSWORD: &str = "fixture administrator password";
-const SMTP_PASSWORD: &str = "fixture SMTP password";
-const TELEGRAM_TOKEN: &str = "1000:example_bot_token";
-const TELEGRAM_CHAT: &str = "-1000123456789";
-const OIDC_SECRET: &str = "fixture OIDC client secret";
+const PASSWORD: &str = "example-1234";
 const SETUP_COOKIE: &str = "__Host-sp_setup";
-
-type StepSubmission<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
 
 struct Fixture {
     directory: TempDir,
@@ -123,22 +115,10 @@ impl Fixture {
         html
     }
 
-    async fn review(&self, browser: &Browser, skip_optional: bool) -> String {
+    async fn review(&self, browser: &Browser) -> String {
         let code = self.code();
-        self.advance(
-            browser,
-            "code",
-            &[("code", code.expose()), ("lang", "fr")],
-            "connection",
-        )
-        .await;
-        self.advance(
-            browser,
-            "connection",
-            &[("public_url", PUBLIC), ("trusted_proxies", "192.0.2.10/32")],
-            "account",
-        )
-        .await;
+        self.advance(browser, "code", &[("code", code.expose()), ("lang", "fr")], "account")
+            .await;
         self.advance(
             browser,
             "account",
@@ -150,66 +130,9 @@ impl Fixture {
             browser,
             "organisation",
             &[("organisation", "Example organisation")],
-            "smtp",
+            "review",
         )
-        .await;
-        let optional: &[StepSubmission<'_>] = &[
-            (
-                "smtp",
-                &[
-                    ("smtp_host", "smtp.example.com"),
-                    ("smtp_port", "465"),
-                    ("smtp_tls", "implicit"),
-                    ("smtp_from", "status@example.com"),
-                    ("smtp_username", "fixture"),
-                    ("smtp_password", SMTP_PASSWORD),
-                ],
-                "telegram",
-            ),
-            (
-                "telegram",
-                &[("telegram_token", TELEGRAM_TOKEN), ("telegram_chat", TELEGRAM_CHAT)],
-                "oidc",
-            ),
-            (
-                "oidc",
-                &[
-                    ("oidc_name", "example-id"),
-                    ("oidc_issuer", "https://sso.example.com/realm"),
-                    ("oidc_client_id", "status-page"),
-                    ("oidc_client_secret", OIDC_SECRET),
-                    ("oidc_label", "Example identity"),
-                ],
-                "monitor",
-            ),
-            (
-                "monitor",
-                &[
-                    ("monitor_name", "Example monitor"),
-                    ("monitor_url", "https://up.example.com/"),
-                ],
-                "page",
-            ),
-            (
-                "page",
-                &[
-                    ("page_title", "Example status"),
-                    ("page_slug", "example-status"),
-                    ("publish_page", "true"),
-                ],
-                "review",
-            ),
-        ];
-        let mut html = String::new();
-        for (step, values, next) in optional {
-            let values = if skip_optional {
-                &[("intent", "skip")][..]
-            } else {
-                values
-            };
-            html = self.advance(browser, step, values, next).await;
-        }
-        html
+        .await
     }
 
     async fn assert_not_configured(&self) {
@@ -236,7 +159,10 @@ struct Browser {
 impl Browser {
     async fn from_page(response: Response, cookie_name: &str) -> Self {
         let cookie = cookie(&response, cookie_name);
-        let html = body(response).await;
+        Self::with_html(cookie, body(response).await)
+    }
+
+    fn with_html(cookie: String, html: String) -> Self {
         let csrf = html
             .split_once("name=\"csrf_token\" value=\"")
             .unwrap()
@@ -339,7 +265,7 @@ fn redirect(response: Response, location: &str) {
 }
 
 #[tokio::test]
-async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
+async fn completes_four_steps_and_signs_in_with_the_chosen_locale() {
     let fixture = Fixture::new().await;
     redirect(get(&fixture.app, LOCAL, "/", None).await, "/setup");
     redirect(get(&fixture.app, LOCAL, "/app/sign-in", None).await, "/setup");
@@ -361,40 +287,32 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
     assert!(browser.html.contains("docker logs status-page"));
     assert!(!browser.html.contains(code.expose()));
 
-    let connection = fixture
-        .advance(
-            &browser,
-            "code",
-            &[("code", code.expose()), ("lang", "fr")],
-            "connection",
-        )
+    assert_eq!(browser.html.matches("class=\"setup-step-marker\"").count(), 4);
+    assert!(browser.html.contains("Step 1 of 4"));
+
+    let account = fixture
+        .advance(&browser, "code", &[("code", code.expose()), ("lang", "fr")], "account")
         .await;
-    assert!(connection.contains("<html lang=\"fr\">"));
-    assert!(connection.contains(&format!("value=\"{LOCAL}\"")));
+    assert!(account.contains("<html lang=\"fr\">"));
+    assert!(account.contains("Étape 2 sur 4"));
+    assert!(account.contains("minlength=\"12\""));
     assert!(!fixture.code_path().exists());
-    fixture
-        .advance(
-            &browser,
-            "connection",
-            &[("public_url", PUBLIC), ("trusted_proxies", "192.0.2.10/32")],
-            "account",
-        )
-        .await;
     let rejected = fixture
         .submit(
             &browser,
             "account",
             &[
                 ("email", EMAIL),
-                ("password", "short-password"),
+                ("password", "example-123"),
                 ("time_zone", "Europe/Paris"),
             ],
         )
         .await;
     let rejected = assert_status(rejected, StatusCode::UNPROCESSABLE_ENTITY).await;
     assert!(rejected.contains("aria-describedby=\"password-help password-error\" autofocus"));
-    assert!(!rejected.contains("short-password"));
-    fixture
+    assert!(!rejected.contains("example-123"));
+    assert!(rejected.contains("12 caractères"));
+    let organisation = fixture
         .advance(
             &browser,
             "account",
@@ -402,135 +320,28 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
             "organisation",
         )
         .await;
-    fixture
+    assert!(organisation.contains("Étape 3 sur 4"));
+    let review = fixture
         .advance(
             &browser,
             "organisation",
             &[("organisation", "Example organisation")],
-            "smtp",
-        )
-        .await;
-
-    // A disposable relay closes before sending its SMTP greeting.
-    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = relay.local_addr().unwrap().port().to_string();
-    let closed = tokio::spawn(async move {
-        drop(relay.accept().await.unwrap());
-    });
-    let tested = fixture
-        .submit(
-            &browser,
-            "smtp",
-            &[
-                ("intent", "test_smtp"),
-                ("smtp_host", "127.0.0.1"),
-                ("smtp_port", &port),
-                ("smtp_tls", "starttls"),
-                ("smtp_from", "status@example.com"),
-                ("smtp_username", "fixture"),
-                ("smtp_password", SMTP_PASSWORD),
-            ],
-        )
-        .await;
-    let tested = assert_status(tested, StatusCode::OK).await;
-    assert!(tested.contains("data-setup-step=\"smtp\""));
-    assert!(tested.contains("role=\"alert\""));
-    assert!(tested.contains("Le relais"));
-    assert!(!tested.contains(SMTP_PASSWORD));
-    tokio::time::timeout(Duration::from_secs(2), closed)
-        .await
-        .unwrap()
-        .unwrap();
-    fixture.assert_not_configured().await;
-    fixture
-        .advance(
-            &browser,
-            "smtp",
-            &[
-                ("smtp_host", "smtp.example.com"),
-                ("smtp_port", "465"),
-                ("smtp_tls", "implicit"),
-                ("smtp_from", "status@example.com"),
-                ("smtp_username", "fixture"),
-                ("smtp_password", SMTP_PASSWORD),
-            ],
-            "telegram",
-        )
-        .await;
-    fixture
-        .advance(
-            &browser,
-            "telegram",
-            &[("telegram_token", TELEGRAM_TOKEN), ("telegram_chat", TELEGRAM_CHAT)],
-            "oidc",
-        )
-        .await;
-    fixture
-        .advance(
-            &browser,
-            "oidc",
-            &[
-                ("oidc_name", "example-id"),
-                ("oidc_issuer", "https://sso.example.com/realm"),
-                ("oidc_client_id", "status-page"),
-                ("oidc_client_secret", OIDC_SECRET),
-                ("oidc_label", "Example identity"),
-            ],
-            "monitor",
-        )
-        .await;
-    fixture
-        .advance(&browser, "monitor", &[("intent", "skip")], "page")
-        .await;
-    fixture
-        .advance(&browser, "page", &[("intent", "back")], "monitor")
-        .await;
-    let page = fixture
-        .advance(
-            &browser,
-            "monitor",
-            &[
-                ("monitor_name", "Example monitor"),
-                ("monitor_url", "https://up.example.com/"),
-            ],
-            "page",
-        )
-        .await;
-    assert!(page.contains("for=\"page_slug\""));
-    let review = fixture
-        .advance(
-            &browser,
-            "page",
-            &[
-                ("page_title", "Example status"),
-                ("page_slug", "example-status"),
-                ("publish_page", "true"),
-            ],
             "review",
         )
         .await;
-    for value in [
-        PUBLIC,
-        EMAIL,
-        "Europe/Paris",
-        "Example organisation",
-        "smtp.example.com",
-        "Example identity",
-        "Example monitor",
-        "Example status",
-        "Publier maintenant",
-    ] {
+    assert!(review.contains("Étape 4 sur 4"));
+    for value in [LOCAL, EMAIL, "Europe/Paris", "Example organisation", "Aucun"] {
         assert!(review.contains(value), "missing review value {value}");
     }
-    for secret in [
+    for value in [
         code.expose(),
         PASSWORD,
-        SMTP_PASSWORD,
-        TELEGRAM_TOKEN,
-        TELEGRAM_CHAT,
-        OIDC_SECRET,
+        "Facultatif",
+        "SMTP",
+        "Telegram",
+        "OpenID Connect",
     ] {
-        assert!(!review.contains(secret), "a credential appeared in the review");
+        assert!(!review.contains(value), "unexpected review value {value}");
     }
     fixture.assert_not_configured().await;
 
@@ -544,7 +355,7 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
     assert_eq!(cookie(&response, SETUP_COOKIE), "__Host-sp_setup=");
     let completed = assert_status(response, StatusCode::OK).await;
     assert!(completed.contains("data-setup-step=\"completed\""));
-    assert!(completed.contains(&format!("{PUBLIC}/app/sign-in?lang=fr")));
+    assert!(completed.contains(&format!("{LOCAL}/app/sign-in?lang=fr")));
     assert!(!completed.contains("<form"));
     assert!(!setup_available(&fixture.store).await.unwrap());
     assert!(!fixture.code_path().exists());
@@ -552,22 +363,11 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
 
     let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
     assert_eq!(settings.revision, 1);
-    assert_eq!(settings.public_url.as_ref().unwrap().as_str(), format!("{PUBLIC}/"));
-    assert_eq!(
-        settings.trusted_proxies.as_ref().unwrap()[0].to_string(),
-        "192.0.2.10/32"
-    );
-    assert_eq!(
-        settings.telegram_api.as_ref().unwrap().as_str(),
-        "https://api.telegram.org/"
-    );
-    let smtp = settings.smtp.as_ref().unwrap();
-    assert_eq!(smtp.host, "smtp.example.com");
-    assert_eq!(smtp.port, Some(465));
-    assert_eq!(smtp.password.as_ref().unwrap().expose(), SMTP_PASSWORD);
-    let oidc = settings.oidc.as_ref().unwrap();
-    assert_eq!(oidc.name, "example-id");
-    assert_eq!(oidc.client_secret.expose(), OIDC_SECRET);
+    assert_eq!(settings.public_url.as_ref().unwrap().as_str(), format!("{LOCAL}/"));
+    assert_eq!(settings.trusted_proxies, Some(vec![]));
+    assert!(settings.smtp.is_none());
+    assert!(settings.oidc.is_none());
+    assert!(settings.telegram_api.is_none());
 
     fixture
         .store
@@ -600,36 +400,20 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
                     "owner".into()
                 )
             );
-            let page: (String, String, String, String, bool) = conn.query_row(
-                "SELECT p.locale, p.lifecycle, p.visibility, m.name, c.published
-             FROM status_page p JOIN page_component c ON c.org_id = p.org_id AND c.page_id = p.id
-             JOIN monitor m ON m.org_id = c.org_id AND m.id = c.monitor_id WHERE p.slug = 'example-status'",
+            let counts = conn.query_row(
+                "SELECT (SELECT count(*) FROM account), (SELECT count(*) FROM monitor),
+                        (SELECT count(*) FROM status_page), (SELECT count(*) FROM notification)",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
             )?;
-            assert_eq!(
-                page,
-                (
-                    "fr".into(),
-                    "published".into(),
-                    "public".into(),
-                    "Example monitor".into(),
-                    true
-                )
-            );
-            let (is_default, encrypted): (bool, Vec<u8>) = conn.query_row(
-                "SELECT is_default, config FROM notification WHERE kind = 'telegram'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            assert!(is_default);
-            for secret in [TELEGRAM_TOKEN, TELEGRAM_CHAT] {
-                assert!(!encrypted
-                    .windows(secret.len())
-                    .any(|window| window == secret.as_bytes()));
-            }
-            let count: i64 = conn.query_row("SELECT count(*) FROM account", [], |r| r.get(0))?;
-            assert_eq!(count, 1);
+            assert_eq!(counts, (1, 0, 0, 0));
             Ok(())
         })
         .await
@@ -646,14 +430,14 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
     .await
     .unwrap()
     .router();
-    let response = get(&app, PUBLIC, "/app/sign-in?lang=fr", None).await;
+    let response = get(&app, LOCAL, "/app/sign-in?lang=fr", None).await;
     assert_eq!(response.status(), StatusCode::OK);
     let pre = Browser::from_page(response, PRE_SESSION_COOKIE).await;
     assert!(pre.html.contains("<html lang=\"fr\">"));
     let response = post(
         &app,
-        PUBLIC,
-        PUBLIC,
+        LOCAL,
+        LOCAL,
         "/app/sign-in",
         &pre,
         &[("email", EMAIL), ("password", PASSWORD)],
@@ -661,7 +445,7 @@ async fn completes_all_steps_and_signs_in_with_the_chosen_locale() {
     .await;
     let session = cookie(&response, SESSION_COOKIE);
     redirect(response, "/app/organisations");
-    let response = get(&app, PUBLIC, "/app/organisations", Some(&session)).await;
+    let response = get(&app, LOCAL, "/app/organisations", Some(&session)).await;
     let administration = assert_status(response, StatusCode::OK).await;
     assert!(administration.contains("<html lang=\"fr\">"));
 }
@@ -675,19 +459,130 @@ async fn rejects_an_invalid_origin_code_and_second_browser() {
     assert_ne!(first.cookie, second.cookie);
     let settings = [("code", code.expose()), ("lang", "en")];
     let wrong_origin = fixture.submit_from(&first, "code", &settings, PUBLIC).await;
-    assert_eq!(wrong_origin.status(), StatusCode::FORBIDDEN);
+    let wrong_origin = assert_status(wrong_origin, StatusCode::FORBIDDEN).await;
+    assert!(wrong_origin.contains(&format!("href=\"{LOCAL}/setup\"")));
     let wrong_code = fixture
         .submit(&first, "code", &[("code", "example-wrong-code"), ("lang", "en")])
         .await;
     let message = assert_status(wrong_code, StatusCode::FORBIDDEN).await;
     assert!(message.contains("aria-invalid=\"true\" aria-describedby=\"code-error\" autofocus"));
     assert!(!message.contains("example-wrong-code"));
-    fixture.advance(&first, "code", &settings, "connection").await;
+    fixture.advance(&first, "code", &settings, "account").await;
     let replay = fixture.submit(&second, "code", &settings).await;
-    assert_eq!(replay.status(), StatusCode::FORBIDDEN);
+    assert_recovery(&assert_status(replay, StatusCode::FORBIDDEN).await);
     let replay = get(&fixture.app, LOCAL, "/setup", Some(&second.cookie)).await;
-    assert_eq!(replay.status(), StatusCode::FORBIDDEN);
+    assert_recovery(&assert_status(replay, StatusCode::FORBIDDEN).await);
     fixture.assert_not_configured().await;
+}
+
+fn assert_recovery(html: &str) {
+    assert!(html.contains("data-setup-step=\"restart\""));
+    assert!(html.contains("Setup started in another browser"));
+    assert!(html.contains("Return to that browser to continue"));
+    assert!(html.contains("value=\"restart\">Start over here</button>"));
+    assert!(!html.contains("name=\"code\""));
+    assert!(!html.contains(EMAIL));
+}
+
+#[tokio::test]
+async fn restarting_without_the_owner_cookie_rotates_the_code_and_clears_the_draft() {
+    let fixture = Fixture::new().await;
+    let first = fixture.open().await;
+    let old_code = fixture.code();
+    fixture.review(&first).await;
+
+    let response = get(&fixture.app, LOCAL, "/setup", None).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let second = Browser::from_page(response, SETUP_COOKIE).await;
+    assert_ne!(first.cookie, second.cookie);
+    assert_recovery(&second.html);
+
+    let restart = [("intent", "restart")];
+    let bad_csrf = post_with_csrf(&fixture.app, LOCAL, LOCAL, "/setup", &second, &restart, None).await;
+    assert_eq!(bad_csrf.status(), StatusCode::FORBIDDEN);
+    let wrong_origin = post(&fixture.app, LOCAL, PUBLIC, "/setup", &second, &restart).await;
+    assert_eq!(wrong_origin.status(), StatusCode::FORBIDDEN);
+    assert!(!fixture.code_path().exists());
+    let owner = get(&fixture.app, LOCAL, "/setup", Some(&first.cookie)).await;
+    assert!(assert_status(owner, StatusCode::OK)
+        .await
+        .contains("Example organisation"));
+
+    let response = post(&fixture.app, LOCAL, LOCAL, "/setup", &second, &restart).await;
+    let new_cookie = cookie(&response, SETUP_COOKIE);
+    redirect(response, "/setup");
+    assert_ne!(second.cookie, new_cookie);
+    let code = fixture.code();
+    assert!(code.expose() != old_code.expose());
+    let second_page = get(&fixture.app, LOCAL, "/setup", Some(&new_cookie)).await;
+    let restarted = Browser::with_html(new_cookie, assert_status(second_page, StatusCode::OK).await);
+    assert_ne!(second.csrf, restarted.csrf);
+    assert!(restarted.html.contains("data-setup-step=\"code\""));
+    let old_browser = get(&fixture.app, LOCAL, "/setup", Some(&first.cookie)).await;
+    assert_recovery(&assert_status(old_browser, StatusCode::FORBIDDEN).await);
+    let old_action = fixture.submit(&first, "review", &[]).await;
+    assert_recovery(&assert_status(old_action, StatusCode::FORBIDDEN).await);
+
+    let rejected = fixture.submit(&restarted, "code", &[("code", old_code.expose())]).await;
+    let rejected = assert_status(rejected, StatusCode::FORBIDDEN).await;
+    assert!(rejected.contains("id=\"code-error\""));
+    let new_account = fixture
+        .advance(
+            &restarted,
+            "code",
+            &[("code", code.expose()), ("lang", "en")],
+            "account",
+        )
+        .await;
+    assert!(!new_account.contains(EMAIL));
+    assert!(new_account.contains("id=\"password\" name=\"password\" required"));
+    let new_organisation = fixture
+        .advance(
+            &restarted,
+            "account",
+            &[
+                ("email", "new-admin@example.com"),
+                ("password", PASSWORD),
+                ("time_zone", "UTC"),
+            ],
+            "organisation",
+        )
+        .await;
+    assert!(!new_organisation.contains("Example organisation"));
+    fixture.assert_not_configured().await;
+}
+
+#[tokio::test]
+async fn accepts_localhost_and_keeps_loopback_origins_separate() {
+    const LOCALHOST: &str = "https://localhost:8787";
+
+    let fixture = Fixture::new().await;
+    let foreign_host = get(&fixture.app, PUBLIC, "/setup", None).await;
+    assert!(foreign_host.headers().get(header::SET_COOKIE).is_none());
+    let local_address = assert_status(foreign_host, StatusCode::FORBIDDEN).await;
+    assert!(local_address.contains(&format!("href=\"{LOCAL}/setup\"")));
+
+    redirect(get(&fixture.app, LOCALHOST, "/", None).await, "/setup");
+    let response = get(&fixture.app, LOCALHOST, "/setup", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let browser = Browser::from_page(response, SETUP_COOKIE).await;
+    let code = fixture.code();
+    let values = [("code", code.expose()), ("lang", "en")];
+    for (host, origin) in [(LOCALHOST, LOCAL), (LOCAL, LOCAL)] {
+        let response = post(&fixture.app, host, origin, "/setup", &browser, &values).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    redirect(
+        post(&fixture.app, LOCALHOST, LOCALHOST, "/setup", &browser, &values).await,
+        "/setup",
+    );
+    let own_page = get(&fixture.app, LOCALHOST, "/setup", Some(&browser.cookie)).await;
+    assert!(assert_status(own_page, StatusCode::OK)
+        .await
+        .contains("data-setup-step=\"account\""));
+    let foreign_loopback = get(&fixture.app, LOCAL, "/setup", Some(&browser.cookie)).await;
+    assert_recovery(&assert_status(foreign_loopback, StatusCode::FORBIDDEN).await);
 }
 
 #[tokio::test]
@@ -710,12 +605,16 @@ async fn expires_unused_codes_and_redeemed_sessions() {
     let browser = fixture.open().await;
     let code = fixture.code();
     fixture
-        .advance(&browser, "code", &[("code", code.expose())], "connection")
+        .advance(&browser, "code", &[("code", code.expose())], "account")
         .await;
     fixture.now.fetch_add(60 * 60 + 1, Ordering::SeqCst);
     assert_eq!(
         fixture
-            .submit(&browser, "connection", &[("public_url", PUBLIC)])
+            .submit(
+                &browser,
+                "account",
+                &[("email", EMAIL), ("password", PASSWORD), ("time_zone", "UTC")]
+            )
             .await
             .status(),
         StatusCode::GONE
@@ -743,7 +642,7 @@ async fn limits_attempts_across_browsers_and_reopens_after_the_window() {
     assert!(seconds > 0);
     fixture.now.fetch_add(seconds, Ordering::SeqCst);
     fixture
-        .advance(&second, "code", &[("code", code.expose())], "connection")
+        .advance(&second, "code", &[("code", code.expose())], "account")
         .await;
     fixture.assert_not_configured().await;
 }
@@ -786,186 +685,85 @@ async fn stops_setup_when_an_administrator_already_exists() {
 }
 
 #[tokio::test]
-async fn edits_every_review_group_and_preserves_other_values_and_credentials() {
+async fn edits_the_access_address_from_review_and_keeps_other_values() {
     let fixture = Fixture::new().await;
     let browser = fixture.open().await;
-    let review = fixture.review(&browser, false).await;
-    for group in [
-        "Accès",
-        "Administrateur",
-        "Organisation",
-        "Notifications",
-        "Connexion",
-        "Supervision",
-    ] {
+    let review = fixture.review(&browser).await;
+    for group in ["Adresse d’accès", "Administrateur", "Organisation"] {
         assert!(
             review.contains(&format!("Modifier : {group}")),
             "missing edit action for {group}"
         );
     }
 
-    let edits: &[StepSubmission<'_>] = &[
-        (
+    let connection = fixture
+        .advance(
+            &browser,
+            "review",
+            &[("intent", "edit"), ("edit_step", "connection")],
             "connection",
-            &[
-                ("public_url", "https://updated.example.com"),
-                ("trusted_proxies", "192.0.2.20/32"),
-            ],
-            "https://updated.example.com",
-        ),
-        (
-            "account",
-            &[("email", "updated@example.com"), ("time_zone", "UTC"), ("password", "")],
-            "updated@example.com",
-        ),
-        (
-            "organisation",
-            &[("organisation", "Updated organisation")],
-            "Updated organisation",
-        ),
-        (
-            "smtp",
-            &[
-                ("smtp_host", "smtp.example.com"),
-                ("smtp_port", "587"),
-                ("smtp_tls", "starttls"),
-                ("smtp_from", "updated@example.com"),
-                ("smtp_username", "fixture"),
-                ("smtp_password", ""),
-            ],
-            "smtp.example.com",
-        ),
-        (
-            "telegram",
-            &[("telegram_token", ""), ("telegram_chat", "")],
-            "smtp.example.com",
-        ),
-        (
-            "oidc",
-            &[
-                ("oidc_name", "example-id"),
-                ("oidc_issuer", "https://sso.example.com/realm"),
-                ("oidc_client_id", "status-page"),
-                ("oidc_client_secret", ""),
-                ("oidc_label", "Updated identity"),
-            ],
-            "Updated identity",
-        ),
-        (
-            "monitor",
-            &[
-                ("monitor_name", "Updated monitor"),
-                ("monitor_url", "https://up.example.com/"),
-            ],
-            "Updated monitor",
-        ),
-        (
-            "page",
-            &[
-                ("page_title", "Updated status"),
-                ("page_slug", "example-status"),
-                ("publish_page", "true"),
-            ],
-            "Updated status",
-        ),
-    ];
-    for (step, values, expected) in edits {
-        let form = fixture
-            .advance(&browser, "review", &[("intent", "edit"), ("edit_step", step)], step)
-            .await;
-        for secret in [PASSWORD, SMTP_PASSWORD, TELEGRAM_TOKEN, TELEGRAM_CHAT, OIDC_SECRET] {
-            assert!(!form.contains(secret), "credential exposed when editing {step}");
-        }
-        let review = fixture.advance(&browser, step, values, "review").await;
-        assert!(review.contains(expected), "missing updated {step} value");
-        // These values were set by earlier edits and must survive every later edit.
-        for preserved in ["https://updated.example.com", "192.0.2.20/32", "Example status"] {
-            if preserved != "Example status" || *step != "page" {
-                assert!(review.contains(preserved), "lost {preserved} after editing {step}");
-            }
-        }
+        )
+        .await;
+    assert!(connection.contains("Étape 4 sur 4"));
+    assert!(connection.contains(&format!("value=\"{LOCAL}\"")));
+    assert!(connection.contains("rows=\"3\" spellcheck=\"false\"></textarea>"));
+
+    let rejected = fixture
+        .submit(
+            &browser,
+            "connection",
+            &[("public_url", "https://status.example.com/status")],
+        )
+        .await;
+    let rejected = assert_status(rejected, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert!(rejected.contains("aria-describedby=\"public_url-help public_url-error\" autofocus"));
+    assert!(rejected.contains("value=\"https://status.example.com/status\""));
+
+    let review = fixture
+        .advance(
+            &browser,
+            "connection",
+            &[("intent", "back"), ("public_url", PUBLIC)],
+            "review",
+        )
+        .await;
+    assert!(review.contains(LOCAL));
+    assert!(!review.contains(PUBLIC));
+    fixture
+        .advance(
+            &browser,
+            "review",
+            &[("intent", "edit"), ("edit_step", "connection")],
+            "connection",
+        )
+        .await;
+    let review = fixture
+        .advance(
+            &browser,
+            "connection",
+            &[("public_url", PUBLIC), ("trusted_proxies", "192.0.2.20/32")],
+            "review",
+        )
+        .await;
+    for preserved in [PUBLIC, "192.0.2.20/32", EMAIL, "Europe/Paris", "Example organisation"] {
+        assert!(review.contains(preserved), "missing {preserved} after editing access");
     }
     fixture.assert_not_configured().await;
-    assert_status(fixture.submit(&browser, "review", &[]).await, StatusCode::OK).await;
+    let completed = assert_status(fixture.submit(&browser, "review", &[]).await, StatusCode::OK).await;
+    assert!(completed.contains(&format!("{PUBLIC}/app/sign-in?lang=fr")));
     let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
+    assert_eq!(settings.public_url.as_ref().unwrap().as_str(), format!("{PUBLIC}/"));
     assert_eq!(
-        settings.public_url.as_ref().unwrap().as_str(),
-        "https://updated.example.com/"
+        settings.trusted_proxies.unwrap(),
+        vec!["192.0.2.20/32".parse::<ipnet::IpNet>().unwrap()]
     );
-    assert_eq!(settings.smtp.as_ref().unwrap().port, Some(587));
-    assert_eq!(
-        settings.smtp.as_ref().unwrap().password.as_ref().unwrap().expose(),
-        SMTP_PASSWORD
-    );
-    assert_eq!(settings.oidc.as_ref().unwrap().client_secret.expose(), OIDC_SECRET);
-    fixture
-        .store
-        .read(|conn| {
-            let administrator: (String, String, String) = conn.query_row(
-                "SELECT a.email, a.time_zone, o.name FROM account a JOIN membership m ON m.account_id = a.id
-                 JOIN organization o ON o.id = m.org_id",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            assert_eq!(
-                administrator,
-                (
-                    "updated@example.com".into(),
-                    "UTC".into(),
-                    "Updated organisation".into()
-                )
-            );
-            let notifications: i64 =
-                conn.query_row("SELECT count(*) FROM notification WHERE kind = 'telegram'", [], |row| {
-                    row.get(0)
-                })?;
-            assert_eq!(notifications, 1);
-            let supervision: (String, String, bool) = conn.query_row(
-                "SELECT m.name, p.title, c.published FROM monitor m JOIN page_component c ON c.monitor_id = m.id
-                 JOIN status_page p ON p.id = c.page_id",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            assert_eq!(supervision, ("Updated monitor".into(), "Updated status".into(), true));
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let active = fixture.source.resolve(&settings).unwrap();
-    let app = Runtime::new_with_auth(
-        fixture.store.clone(),
-        fixture.key.clone(),
-        &active.settings,
-        active.smtp,
-        &active.auth,
-    )
-    .await
-    .unwrap()
-    .router();
-    let pre = Browser::from_page(
-        get(&app, "https://updated.example.com", "/app/sign-in", None).await,
-        PRE_SESSION_COOKIE,
-    )
-    .await;
-    let signed_in = post(
-        &app,
-        "https://updated.example.com",
-        "https://updated.example.com",
-        "/app/sign-in",
-        &pre,
-        &[("email", "updated@example.com"), ("password", PASSWORD)],
-    )
-    .await;
-    let _ = cookie(&signed_in, SESSION_COOKIE);
-    redirect(signed_in, "/app/organisations");
 }
 
 #[tokio::test]
 async fn review_edits_reject_missing_or_wrong_csrf_and_invalid_targets() {
     let fixture = Fixture::new().await;
     let browser = fixture.open().await;
-    fixture.review(&browser, false).await;
+    fixture.review(&browser).await;
     for csrf in [None, Some("invalid-csrf-token")] {
         let response = post_with_csrf(
             &fixture.app,
@@ -980,7 +778,7 @@ async fn review_edits_reject_missing_or_wrong_csrf_and_invalid_targets() {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let review = body(get(&fixture.app, LOCAL, "/setup", Some(&browser.cookie)).await).await;
         assert!(review.contains("data-setup-step=\"review\""));
-        assert!(review.contains(PUBLIC));
+        assert!(review.contains(LOCAL));
     }
     for target in ["code", "review"] {
         let response = fixture
@@ -994,12 +792,30 @@ async fn review_edits_reject_missing_or_wrong_csrf_and_invalid_targets() {
 }
 
 #[tokio::test]
-async fn skipped_optional_steps_are_named_in_review_and_edit_can_be_cancelled() {
+async fn edits_profile_without_changing_the_prepared_password() {
     let fixture = Fixture::new().await;
     let browser = fixture.open().await;
-    let review = fixture.review(&browser, true).await;
-    assert_eq!(review.matches("Non configuré").count(), 6);
-    assert_eq!(review.matches("Ignorée").count(), 5);
+    fixture.review(&browser).await;
+    let account = fixture
+        .advance(
+            &browser,
+            "review",
+            &[("intent", "edit"), ("edit_step", "account")],
+            "account",
+        )
+        .await;
+    assert!(!account.contains(PASSWORD));
+    let review = fixture
+        .advance(
+            &browser,
+            "account",
+            &[("email", "updated@example.com"), ("time_zone", "UTC"), ("password", "")],
+            "review",
+        )
+        .await;
+    assert!(review.contains("updated@example.com"));
+    assert!(review.contains("UTC"));
+    assert!(review.contains("Example organisation"));
     fixture
         .advance(
             &browser,
@@ -1012,51 +828,36 @@ async fn skipped_optional_steps_are_named_in_review_and_edit_can_be_cancelled() 
         .advance(
             &browser,
             "organisation",
-            &[("intent", "back"), ("organisation", "Unsaved organisation")],
+            &[("organisation", "Updated organisation")],
             "review",
         )
         .await;
-    assert!(review.contains("Example organisation"));
-    assert!(!review.contains("Unsaved organisation"));
-    fixture
-        .advance(
-            &browser,
-            "review",
-            &[("intent", "edit"), ("edit_step", "monitor")],
-            "monitor",
-        )
-        .await;
-    let rejected = fixture
-        .submit(&browser, "monitor", &[("monitor_name", ""), ("monitor_url", "invalid")])
-        .await;
-    let rejected = assert_status(rejected, StatusCode::UNPROCESSABLE_ENTITY).await;
-    assert!(rejected.contains("data-setup-step=\"monitor\""));
-    let review = fixture
-        .advance(
-            &browser,
-            "monitor",
-            &[
-                ("monitor_name", "Temporary monitor"),
-                ("monitor_url", "https://up.example.com/"),
-            ],
-            "review",
-        )
-        .await;
-    assert!(review.contains("Temporary monitor"));
-    assert_eq!(review.matches("Non configuré").count(), 5);
-    fixture
-        .advance(
-            &browser,
-            "review",
-            &[("intent", "edit"), ("edit_step", "monitor")],
-            "monitor",
-        )
-        .await;
-    let review = fixture
-        .advance(&browser, "monitor", &[("intent", "skip")], "review")
-        .await;
-    assert!(!review.contains("Temporary monitor"));
-    assert_eq!(review.matches("Non configuré").count(), 6);
-    assert!(review.contains(EMAIL));
-    fixture.assert_not_configured().await;
+    assert!(review.contains("Updated organisation"));
+    assert!(review.contains("updated@example.com"));
+    assert!(!review.contains(PASSWORD));
+    assert_status(fixture.submit(&browser, "review", &[]).await, StatusCode::OK).await;
+    let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
+    let active = fixture.source.resolve(&settings).unwrap();
+    let app = Runtime::new_with_auth(
+        fixture.store.clone(),
+        fixture.key.clone(),
+        &active.settings,
+        active.smtp,
+        &active.auth,
+    )
+    .await
+    .unwrap()
+    .router();
+    let browser = Browser::from_page(get(&app, LOCAL, "/app/sign-in", None).await, PRE_SESSION_COOKIE).await;
+    let response = post(
+        &app,
+        LOCAL,
+        LOCAL,
+        "/app/sign-in",
+        &browser,
+        &[("email", "updated@example.com"), ("password", PASSWORD)],
+    )
+    .await;
+    let _ = cookie(&response, SESSION_COOKIE);
+    redirect(response, "/app/organisations");
 }

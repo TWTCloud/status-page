@@ -1,7 +1,7 @@
-use crate::crypto::{Key, Secret};
+use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, Result};
 use crate::http::admin::contract::ChannelDelivery;
-use crate::http::admin::{append_audit, append_audit_for, Actor, ActorId, ApiProblem, AuditAction, AuditResource, PageSize};
+use crate::http::admin::{append_audit, Actor, ApiProblem, AuditAction, AuditResource, PageSize};
 use crate::import::SecretInput;
 use crate::notify::channel::{Credentials, Field, Kind};
 use crate::notify::{known_delivery_outcome, test_event};
@@ -191,12 +191,7 @@ fn assign(tx: &Transaction<'_>, scope: OrgScope, id: i64, monitors: Vec<i64>) ->
 pub(super) fn save(
     tx: &Transaction<'_>, actor: &Actor, key: &Key, id: Option<i64>, changes: Changes, now: i64,
 ) -> std::result::Result<Channel, ApiProblem> {
-    save_for_actor(tx, actor.scope(), actor.id(), key, id, changes, now)
-}
-
-fn save_for_actor(
-    tx: &Transaction<'_>, scope: OrgScope, actor: ActorId, key: &Key, id: Option<i64>, changes: Changes, now: i64,
-) -> std::result::Result<Channel, ApiProblem> {
+    let scope = actor.scope();
     let previous = id.map(|id| stored(tx, scope, id)).transpose()?;
     let old_kind = previous.as_ref().map(|old| Kind::from_code(&old.kind)).transpose()?;
     let kind = changes.kind.or(old_kind).ok_or_else(|| invalid("type"))?;
@@ -274,29 +269,8 @@ fn save_for_actor(
     if let Some(ids) = changes.monitor_ids {
         assign(tx, scope, id, ids)?;
     }
-    append_audit_for(tx, scope, actor, AuditResource::Channel, Some(id), action, now)?;
+    append_audit(tx, actor, AuditResource::Channel, Some(id), action, now)?;
     Ok(view(tx, scope, key, id)?)
-}
-
-pub(crate) fn create_initial_telegram(
-    tx: &Transaction<'_>, scope: OrgScope, account_id: i64, key: &Key, bot_token: Secret, chat_id: Secret, now: i64,
-) -> Result<()> {
-    let changes = Changes {
-        name: Some("Telegram".into()),
-        kind: Some(Kind::Telegram),
-        is_default: Some(true),
-        secrets: BTreeMap::from([
-            (Field::BotToken, Some(SecretInput::Plain(bot_token))),
-            (Field::ChatId, Some(SecretInput::Plain(chat_id))),
-        ]),
-        ..Changes::default()
-    };
-    save_for_actor(tx, scope, ActorId::Account(account_id), key, None, changes, now)
-        .map(|_| ())
-        .map_err(|problem| match problem.code() {
-            "channel_name_exists" => invalid("telegram"),
-            _ => Error::Code("cannot create the first Telegram channel"),
-        })
 }
 
 pub(super) fn delete(tx: &Transaction<'_>, actor: &Actor, id: i64, now: i64) -> Result<()> {

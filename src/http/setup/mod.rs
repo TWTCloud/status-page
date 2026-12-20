@@ -1,20 +1,19 @@
 //! Browser-only initialization on the local TLS listener.
 
 mod forms;
-mod resources;
 pub mod session;
 mod view;
 
-use self::forms::{smtp_tls, take_secret, Intent, SetupForm};
-use self::resources::{InitialMonitor, InitialPage, InitialResources, InitialTelegram, PreparedAdmin};
-use self::session::{setup_origin, Browser, SessionError, SetupSession, SetupTls};
+use self::forms::{take_secret, Intent, SetupForm};
+use self::session::{setup_origin, Browser, BrowserAccess, SessionError, SetupSession, SetupTls};
 use self::view::{render, ReviewGroup, ReviewRow, View};
+use super::admin::access::{prepare_initial_organisation, rename_initial_organisation};
+use super::admin::identity::PreparedAdmin;
 use super::admin::{admin_headers, Locale, Zone};
 use crate::clock;
-use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::platform_control::PlatformControl;
-use crate::platform_settings::{setup_available, PlatformSettings, PlatformSmtp};
+use crate::platform_settings::{setup_available, PlatformSettings};
 use crate::store::Store;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -36,63 +35,42 @@ use url::Url;
 enum Step {
     #[default]
     Code,
-    Connection,
     Account,
     Organisation,
-    Smtp,
-    Telegram,
-    Oidc,
-    Monitor,
-    Page,
     Review,
+    Connection,
 }
 
-const STEPS: [Step; 10] = [
-    Step::Code,
-    Step::Connection,
-    Step::Account,
-    Step::Organisation,
-    Step::Smtp,
-    Step::Telegram,
-    Step::Oidc,
-    Step::Monitor,
-    Step::Page,
-    Step::Review,
-];
+const STEPS: [Step; 4] = [Step::Code, Step::Account, Step::Organisation, Step::Review];
 
 impl Step {
     fn name(self) -> &'static str {
-        [
-            "code",
-            "connection",
-            "account",
-            "organisation",
-            "smtp",
-            "telegram",
-            "oidc",
-            "monitor",
-            "page",
-            "review",
-        ][self as usize]
+        match self {
+            Self::Code => "code",
+            Self::Account => "account",
+            Self::Organisation => "organisation",
+            Self::Review => "review",
+            Self::Connection => "connection",
+        }
+    }
+
+    fn progress_step(self) -> Self {
+        match self {
+            Self::Connection => Self::Review,
+            step => step,
+        }
     }
 
     fn index(self) -> usize {
-        self as usize + 1
+        self.progress_step() as usize + 1
     }
 
     fn previous(self) -> Self {
-        STEPS[(self as usize).saturating_sub(1).max(1)]
+        STEPS[self.index().saturating_sub(2).max(1)]
     }
 
     fn next(self) -> Self {
-        STEPS[(self.index()).min(STEPS.len() - 1)]
-    }
-
-    fn is_optional(self) -> bool {
-        matches!(
-            self,
-            Self::Smtp | Self::Telegram | Self::Oidc | Self::Monitor | Self::Page
-        )
+        STEPS[self.index().min(STEPS.len() - 1)]
     }
 }
 
@@ -103,9 +81,9 @@ enum Feedback {
     RateLimited(u64),
     Expired,
     Forbidden,
+    OpenLocal,
+    OtherBrowser,
     Unavailable,
-    SmtpSent,
-    SmtpFailed,
     FinishFailed,
 }
 
@@ -113,21 +91,14 @@ enum Feedback {
 struct Draft {
     step: Step,
     furthest_step: Step,
-    review_edit: Option<ReviewEdit>,
+    editing: bool,
+    expiry: Option<Arc<()>>,
     locale: Option<Locale>,
     settings: PlatformSettings,
     admin: Option<PreparedAdmin>,
     email: String,
     time_zone: Option<Zone>,
     organisation: String,
-    telegram: Option<InitialTelegram>,
-    monitor: Option<InitialMonitor>,
-    page: Option<InitialPage>,
-}
-
-#[derive(Default)]
-struct ReviewEdit {
-    tested_smtp: Option<PlatformSmtp>,
 }
 
 #[derive(Clone)]
@@ -190,15 +161,25 @@ impl Wizard {
         Ok(pending)
     }
 
-    fn expire_draft(&self, actual: i64, expires_at: i64) {
+    fn expire_draft(&self, draft: &mut Draft, actual: i64, expires_at: i64) {
         let weak = Arc::downgrade(&self.0);
+        let expiry = Arc::new(());
+        let active = Arc::downgrade(&expiry);
+        draft.expiry = Some(expiry);
         let lifetime = Duration::from_secs(expires_at.saturating_sub(actual).max(0).unsigned_abs());
         tokio::spawn(async move {
             tokio::time::sleep(lifetime).await;
             if let Some(inner) = weak.upgrade() {
-                *inner.draft.lock().await = Draft::default();
+                let mut draft = inner.draft.lock().await;
+                if active.upgrade().is_some() {
+                    *draft = Draft::default();
+                }
             }
         });
+    }
+
+    fn local_origin_error(&self, locale: Locale, error: SessionError) -> Response {
+        session_error(locale, self.0.control.source().base().public_url.as_str(), error, None)
     }
 }
 
@@ -219,7 +200,7 @@ async fn show(State(wizard): State<Wizard>, tls: Option<Extension<SetupTls>>, he
     let locale = Locale::from_accept_language(&headers);
     let origin = match checked_origin(tls, &headers) {
         Ok(origin) => origin,
-        Err(error) => return session_error(locale, "", error, None),
+        Err(error) => return wizard.local_origin_error(locale, error),
     };
     match wizard.pending().await {
         Ok(true) => {}
@@ -231,11 +212,13 @@ async fn show(State(wizard): State<Wizard>, tls: Option<Extension<SetupTls>>, he
         Ok(browser) => browser,
         Err(error) => return session_error(locale, &origin, error, None),
     };
-    let mut response = show_step(&draft, locale, &origin, &browser, StatusCode::OK, None, None);
-    if let Some(cookie) = browser.cookie {
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+    if browser.access == BrowserAccess::Other {
+        return show_recovery(locale, &origin, &browser);
     }
-    response
+    with_browser_cookie(
+        show_step(&draft, locale, &origin, &browser, StatusCode::OK, None, None),
+        &browser,
+    )
 }
 
 async fn submit(
@@ -247,7 +230,7 @@ async fn submit(
     let locale = Locale::from_accept_language(&headers);
     let origin = match checked_origin(tls, &headers) {
         Ok(origin) => origin,
-        Err(error) => return session_error(locale, "", error, None),
+        Err(error) => return wizard.local_origin_error(locale, error),
     };
     match wizard.pending().await {
         Ok(true) => {}
@@ -261,9 +244,29 @@ async fn submit(
     let now = (wizard.0.now)();
     let browser = match wizard.0.session.check_form(&headers, &origin, &form.csrf_token, now) {
         Ok(browser) => browser,
-        Err(error) => return session_error(draft.locale.unwrap_or(locale), &origin, error, None),
+        Err(SessionError::MissingCookie) => {
+            return match wizard.0.session.visit(&headers, &origin, now) {
+                Ok(browser) if browser.access == BrowserAccess::Other => show_recovery(locale, &origin, &browser),
+                Ok(_) => session_error(locale, &origin, SessionError::Forbidden, None),
+                Err(error) => session_error(locale, &origin, error, None),
+            };
+        }
+        Err(error) => return session_error(locale, &origin, error, None),
     };
-    if !browser.authorized {
+    if browser.access == BrowserAccess::Other {
+        if form.intent != Intent::Restart {
+            return show_recovery(locale, &origin, &browser);
+        }
+        let cookie = match wizard.0.session.restart(&browser, now) {
+            Ok(cookie) => cookie,
+            Err(error) => return session_error(locale, &origin, error, None),
+        };
+        *draft = Draft::default();
+        let mut response = Redirect::to("/setup").into_response();
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+        return response;
+    }
+    if browser.access == BrowserAccess::Code {
         let chosen = match form.lang.as_str() {
             "fr" => Locale::Fr,
             "en" => Locale::En,
@@ -272,7 +275,7 @@ async fn submit(
         if form.step != Step::Code || form.intent != Intent::Continue {
             return session_error(chosen, &origin, SessionError::Forbidden, None);
         }
-        let code = form.code.as_ref().map_or("", Secret::expose);
+        let code = form.code.as_ref().map_or("", |value| value.expose());
         if let Err(error) = wizard.0.session.redeem(&browser, code, now) {
             return session_error(chosen, &origin, error, Some(&browser));
         }
@@ -280,9 +283,14 @@ async fn submit(
             return session_error(chosen, &origin, SessionError::Unavailable, None);
         };
         draft.locale = Some(chosen);
-        draft.move_forward(Step::Connection);
-        wizard.expire_draft(now, owner.expires_at);
+        draft.settings.public_url = Some(Url::parse(&origin).expect("validated setup origin"));
+        draft.settings.trusted_proxies = Some(Vec::new());
+        draft.move_forward(Step::Account);
+        wizard.expire_draft(&mut draft, now, owner.expires_at);
         return Redirect::to("/setup").into_response();
+    }
+    if form.intent == Intent::Restart {
+        return session_error(locale, &origin, SessionError::Forbidden, None);
     }
     if form.step != draft.step {
         return Redirect::to("/setup").into_response();
@@ -294,12 +302,12 @@ async fn submit(
         if draft.step != Step::Review {
             return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
         }
-        draft.review_edit = Some(ReviewEdit::default());
+        draft.editing = true;
         draft.step = target;
         return Redirect::to("/setup").into_response();
     }
     if form.intent == Intent::Back {
-        draft.step = if draft.review_edit.take().is_some() {
+        draft.step = if std::mem::take(&mut draft.editing) {
             Step::Review
         } else {
             draft.step.previous()
@@ -310,9 +318,8 @@ async fn submit(
         return finish(&wizard, &mut draft, &browser, locale, &origin, now).await;
     }
     match advance(&wizard.0.control, &mut draft, &mut form).await {
-        Ok(Some(notice)) => show_step(&draft, locale, &origin, &browser, StatusCode::OK, Some(notice), None),
-        Ok(None) => {
-            let next_step = if draft.review_edit.take().is_some() {
+        Ok(()) => {
+            let next_step = if std::mem::take(&mut draft.editing) {
                 Step::Review
             } else {
                 draft.step.next()
@@ -334,12 +341,12 @@ async fn submit(
 
 fn checked_origin(tls: Option<Extension<SetupTls>>, headers: &HeaderMap) -> std::result::Result<String, SessionError> {
     let Some(Extension(SetupTls)) = tls else {
-        return Err(SessionError::Forbidden);
+        return Err(SessionError::Origin);
     };
     setup_origin(headers)
 }
 
-async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupForm) -> Result<Option<Feedback>> {
+async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupForm) -> Result<()> {
     let locale = draft.locale.unwrap_or(Locale::En);
     match (draft.step, form.intent) {
         (Step::Connection, Intent::Continue) => {
@@ -354,91 +361,25 @@ async fn advance(control: &PlatformControl, draft: &mut Draft, form: &mut SetupF
         }
         (Step::Account, Intent::Continue) => {
             let zone = form.time_zone.parse().map_err(|_| invalid("time_zone"))?;
-            let admin = match take_secret(&mut form.password) {
-                Some(password) => PreparedAdmin::new(&form.email, password, locale, zone).await?,
-                None if draft.review_edit.is_some() => draft
-                    .admin
-                    .as_ref()
-                    .ok_or_else(|| invalid("password"))?
-                    .with_profile(&form.email, locale, zone)?,
-                None => return Err(invalid("password")),
-            };
+            let admin =
+                match take_secret(&mut form.password) {
+                    Some(password) => PreparedAdmin::new(&form.email, password, locale, zone).await?,
+                    None => draft.admin.as_ref().ok_or_else(|| invalid("password"))?.with_profile(
+                        &form.email,
+                        locale,
+                        zone,
+                    )?,
+                };
             draft.email = form.email.trim().into();
             draft.time_zone = Some(zone);
             draft.admin = Some(admin);
         }
         (Step::Organisation, Intent::Continue) => {
-            draft.organisation = resources::prepare_organisation(&form.organisation)?
-        }
-        (Step::Smtp, Intent::Skip) => draft.settings.smtp = None,
-        (Step::Smtp, Intent::Continue | Intent::TestSmtp) => {
-            let smtp = form.smtp(draft.smtp_input())?;
-            let transport = smtp.transport()?;
-            if form.intent == Intent::TestSmtp {
-                if let Some(edit) = draft.review_edit.as_mut() {
-                    edit.tested_smtp = Some(smtp);
-                } else {
-                    draft.settings.smtp = Some(smtp);
-                }
-                let result = transport
-                    .send(
-                        &Secret::new(&draft.email),
-                        locale.text("setup.smtp.test.subject"),
-                        locale.text("setup.smtp.test.body"),
-                    )
-                    .await;
-                return Ok(Some(if result.is_ok() {
-                    Feedback::SmtpSent
-                } else {
-                    Feedback::SmtpFailed
-                }));
-            }
-            draft.settings.smtp = Some(smtp);
-        }
-        (Step::Telegram, Intent::Skip) => {
-            draft.telegram = None;
-            draft.settings.telegram_api = None;
-        }
-        (Step::Telegram, Intent::Continue) => {
-            let token = take_secret(&mut form.telegram_token);
-            let chat = take_secret(&mut form.telegram_chat);
-            if token.is_some() || chat.is_some() || draft.telegram.is_none() {
-                draft.telegram = Some(resources::prepare_telegram(
-                    token.ok_or_else(|| invalid("telegram_token"))?,
-                    chat.ok_or_else(|| invalid("telegram_chat"))?,
-                )?);
-            }
-            draft.settings.telegram_api = Some("https://api.telegram.org/".parse().expect("Telegram HTTPS origin"));
-        }
-        (Step::Oidc, Intent::Skip) => draft.settings.oidc = None,
-        (Step::Oidc, Intent::Continue) => {
-            if control.source().resolve(&draft.settings)?.sources.oidc.is_locked() {
-                return Err(invalid("oidc"));
-            }
-            let oidc = form.oidc(draft.settings.oidc.as_ref())?;
-            oidc.auth_settings()?;
-            draft.settings.oidc = Some(oidc);
-        }
-        (Step::Monitor, Intent::Skip) => draft.monitor = None,
-        (Step::Monitor, Intent::Continue) => {
-            if draft.monitor.as_ref().is_none_or(|monitor| {
-                monitor.name() != form.monitor_name.trim() || monitor.url().as_str() != form.monitor_url.trim()
-            }) {
-                draft.monitor = Some(resources::prepare_monitor(&form.monitor_name, &form.monitor_url)?);
-            }
-        }
-        (Step::Page, Intent::Skip) => draft.page = None,
-        (Step::Page, Intent::Continue) => {
-            draft.page = Some(resources::prepare_page(
-                &form.page_title,
-                &form.page_slug,
-                locale,
-                form.publish_page,
-            )?);
+            draft.organisation = prepare_initial_organisation(&form.organisation)?
         }
         _ => return Err(invalid("step")),
     }
-    Ok(None)
+    Ok(())
 }
 
 async fn finish(
@@ -451,12 +392,7 @@ async fn finish(
 ) -> Response {
     let result = async {
         let admin = draft.admin.clone().ok_or_else(|| invalid("email"))?;
-        let resources = InitialResources {
-            organisation: draft.organisation.clone(),
-            telegram: draft.telegram.clone(),
-            monitor: draft.monitor.clone(),
-            page: draft.page.clone(),
-        };
+        let organisation = draft.organisation.clone();
         let mut sign_in = draft
             .settings
             .public_url
@@ -470,9 +406,9 @@ async fn finish(
         wizard
             .0
             .control
-            .finish_setup(draft.settings.clone(), move |tx, key| {
+            .finish_setup(draft.settings.clone(), move |tx, _| {
                 let (account, scope) = admin.create_in(tx, now)?;
-                resources.create_in(tx, key, account, scope, now)
+                rename_initial_organisation(tx, scope, account, &organisation, now)
             })
             .await?;
         Ok::<_, Error>(sign_in)
@@ -494,7 +430,7 @@ async fn finish(
                 values: BTreeMap::new(),
                 summary: vec![],
                 furthest_step: Step::Review,
-                skipped: vec![],
+                has_password: false,
                 editing: false,
                 sign_in: Some(sign_in.as_str()),
             });
@@ -521,12 +457,49 @@ async fn finish(
 fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Option<&Browser>) -> Response {
     let (status, notice) = match error {
         SessionError::InvalidCode => (StatusCode::FORBIDDEN, Feedback::InvalidCode),
-        SessionError::Forbidden => (StatusCode::FORBIDDEN, Feedback::Forbidden),
+        SessionError::Forbidden | SessionError::MissingCookie => (StatusCode::FORBIDDEN, Feedback::Forbidden),
+        SessionError::Origin => (StatusCode::FORBIDDEN, Feedback::OpenLocal),
         SessionError::Expired => (StatusCode::GONE, Feedback::Expired),
         SessionError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, Feedback::Unavailable),
         SessionError::RateLimited(wait) => (StatusCode::TOO_MANY_REQUESTS, Feedback::RateLimited(wait)),
     };
-    let mut response = render(View {
+    let mut response = render_feedback(locale, origin, status, notice, browser);
+    if let Feedback::RateLimited(wait) = notice {
+        if let Ok(value) = HeaderValue::from_str(&wait.to_string()) {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+    }
+    response
+}
+
+fn show_recovery(locale: Locale, origin: &str, browser: &Browser) -> Response {
+    with_browser_cookie(
+        render_feedback(
+            locale,
+            origin,
+            StatusCode::FORBIDDEN,
+            Feedback::OtherBrowser,
+            Some(browser),
+        ),
+        browser,
+    )
+}
+
+fn with_browser_cookie(mut response: Response, browser: &Browser) -> Response {
+    if let Some(cookie) = &browser.cookie {
+        response.headers_mut().append(header::SET_COOKIE, cookie.clone());
+    }
+    response
+}
+
+fn render_feedback(
+    locale: Locale,
+    origin: &str,
+    status: StatusCode,
+    notice: Feedback,
+    browser: Option<&Browser>,
+) -> Response {
+    render(View {
         locale,
         step: Step::Code,
         origin,
@@ -536,16 +509,10 @@ fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Opt
         values: BTreeMap::new(),
         summary: vec![],
         furthest_step: Step::Code,
-        skipped: vec![],
+        has_password: false,
         editing: false,
         sign_in: None,
-    });
-    if let Feedback::RateLimited(wait) = notice {
-        if let Ok(value) = HeaderValue::from_str(&wait.to_string()) {
-            response.headers_mut().insert(header::RETRY_AFTER, value);
-        }
-    }
-    response
+    })
 }
 
 fn show_step(
@@ -577,8 +544,8 @@ fn show_step(
         values,
         summary,
         furthest_step: draft.furthest_step,
-        skipped: draft.skipped_steps(),
-        editing: draft.review_edit.is_some(),
+        has_password: draft.admin.is_some(),
+        editing: draft.editing,
         sign_in: None,
     })
 }
@@ -589,26 +556,6 @@ impl Draft {
         if step.index() > self.furthest_step.index() {
             self.furthest_step = step;
         }
-    }
-
-    fn skipped_steps(&self) -> Vec<Step> {
-        [
-            (Step::Smtp, self.settings.smtp.is_none()),
-            (Step::Telegram, self.telegram.is_none()),
-            (Step::Oidc, self.settings.oidc.is_none()),
-            (Step::Monitor, self.monitor.is_none()),
-            (Step::Page, self.page.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(step, empty)| (empty && step.index() < self.furthest_step.index()).then_some(step))
-        .collect()
-    }
-
-    fn smtp_input(&self) -> Option<&PlatformSmtp> {
-        self.review_edit
-            .as_ref()
-            .and_then(|edit| edit.tested_smtp.as_ref())
-            .or(self.settings.smtp.as_ref())
     }
 
     fn values(&self, origin: &str) -> BTreeMap<&'static str, String> {
@@ -631,52 +578,6 @@ impl Draft {
             Step::Organisation => {
                 values.insert("organisation", self.organisation.clone());
             }
-            Step::Smtp => {
-                if let Some(smtp) = self.smtp_input() {
-                    values.extend([
-                        ("smtp_host", smtp.host.clone()),
-                        ("smtp_port", smtp.port.map_or_else(String::new, |port| port.to_string())),
-                        ("smtp_tls", smtp_tls(smtp.tls).into()),
-                        ("smtp_from", smtp.from.clone()),
-                        ("smtp_username", smtp.username.clone().unwrap_or_default()),
-                        ("smtp_saved", smtp.password.is_some().to_string()),
-                    ]);
-                }
-            }
-            Step::Telegram if self.telegram.is_some() => {
-                values.insert("telegram_saved", "true".into());
-            }
-            Step::Oidc => {
-                if let Some(oidc) = &self.settings.oidc {
-                    values.extend([
-                        ("oidc_name", oidc.name.clone()),
-                        ("oidc_issuer", oidc.issuer.to_string()),
-                        ("oidc_client_id", oidc.client_id.clone()),
-                        ("oidc_label", oidc.label.clone().unwrap_or_default()),
-                        ("oidc_saved", "true".into()),
-                    ]);
-                }
-                if let Some(public_url) = &self.settings.public_url {
-                    values.insert("public_url", url_origin(public_url));
-                }
-            }
-            Step::Monitor => {
-                if let Some(monitor) = &self.monitor {
-                    values.extend([
-                        ("monitor_name", monitor.name().into()),
-                        ("monitor_url", monitor.url().to_string()),
-                    ]);
-                }
-            }
-            Step::Page => {
-                if let Some(page) = &self.page {
-                    values.extend([
-                        ("page_title", page.title().into()),
-                        ("page_slug", page.slug().into()),
-                        ("publish_page", page.publish().to_string()),
-                    ]);
-                }
-            }
             _ => {}
         }
         values
@@ -696,16 +597,24 @@ impl Draft {
         let text = |key| locale.text(key);
         let row = |key, value| ReviewRow::new(text(key), value);
         let group = |key, step, rows| ReviewGroup::new(locale, text(key), step, rows);
-        let not_configured = text("setup.summary.not_configured");
         let proxies = self.proxies(", ");
-        let publication = self.page.as_ref().map_or(not_configured, |page| {
-            text(if page.publish() {
-                "setup.page.public"
-            } else {
-                "setup.page.draft"
-            })
-        });
         vec![
+            group(
+                "setup.group.account",
+                Step::Account,
+                vec![
+                    row("setup.summary.email", self.email.clone()),
+                    row(
+                        "setup.summary.time_zone",
+                        self.time_zone.unwrap_or(Zone::UTC).to_string(),
+                    ),
+                ],
+            ),
+            group(
+                "setup.group.organisation",
+                Step::Organisation,
+                vec![row("setup.summary.organisation", self.organisation.clone())],
+            ),
             group(
                 "setup.group.access",
                 Step::Connection,
@@ -724,77 +633,6 @@ impl Draft {
                     ),
                 ],
             ),
-            group(
-                "setup.group.account",
-                Step::Account,
-                vec![
-                    row("setup.summary.email", self.email.clone()),
-                    row(
-                        "setup.summary.time_zone",
-                        self.time_zone.unwrap_or(Zone::UTC).to_string(),
-                    ),
-                ],
-            ),
-            group(
-                "setup.group.organisation",
-                Step::Organisation,
-                vec![row("setup.summary.organisation", self.organisation.clone())],
-            ),
-            group(
-                "setup.group.notifications",
-                Step::Smtp,
-                vec![
-                    row(
-                        "setup.summary.smtp",
-                        self.settings
-                            .smtp
-                            .as_ref()
-                            .map_or(not_configured, |smtp| smtp.host.as_str())
-                            .into(),
-                    ),
-                    row(
-                        "setup.summary.telegram",
-                        if self.telegram.is_some() {
-                            text("setup.summary.enabled")
-                        } else {
-                            not_configured
-                        }
-                        .into(),
-                    ),
-                ],
-            )
-            .with_secondary_edit(locale, text("setup.group.telegram"), Step::Telegram),
-            group(
-                "setup.group.sign_in",
-                Step::Oidc,
-                vec![row(
-                    "setup.summary.oidc",
-                    self.settings
-                        .oidc
-                        .as_ref()
-                        .map_or(not_configured, |oidc| oidc.label.as_deref().unwrap_or(&oidc.name))
-                        .into(),
-                )],
-            ),
-            group(
-                "setup.group.monitoring",
-                Step::Monitor,
-                vec![
-                    row(
-                        "setup.summary.monitor",
-                        self.monitor
-                            .as_ref()
-                            .map_or(not_configured, InitialMonitor::name)
-                            .into(),
-                    ),
-                    row(
-                        "setup.summary.page",
-                        self.page.as_ref().map_or(not_configured, InitialPage::title).into(),
-                    ),
-                    row("setup.summary.publication", publication.into()),
-                ],
-            )
-            .with_secondary_edit(locale, text("setup.group.page"), Step::Page),
         ]
     }
 }
@@ -806,22 +644,9 @@ fn url_origin(url: &Url) -> String {
 fn form_field(error: &Error, step: Step) -> &'static str {
     match error {
         Error::Validation(errors) => match errors.first().map(|error| error.field).unwrap_or("step") {
-            "smtp.from" => "smtp_from",
-            "smtp.port" => "smtp_port",
-            "smtp.credentials" => "smtp_password",
-            "smtp.host" => "smtp_host",
-            "smtp.tls" => "smtp_tls",
-            "oidc" => "oidc_issuer",
-            "bot_token" => "telegram_token",
-            "chat_id" => "telegram_chat",
             "name" if step == Step::Organisation => "organisation",
-            "name" if step == Step::Monitor => "monitor_name",
-            "url" | "spec.url" => "monitor_url",
-            "title" => "page_title",
-            "slug" => "page_slug",
             field => field,
         },
-        _ if step == Step::Smtp => "smtp_host",
         _ => "step",
     }
 }

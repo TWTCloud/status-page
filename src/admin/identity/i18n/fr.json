@@ -54,7 +54,7 @@
   "identity.not_reauthenticated": "Le fournisseur d’identité n’a pas confirmé de connexion récente.",
   "identity.one_factor": "Saisissez un code de votre application d’authentification ou un code de secours.",
   "identity.password": "Mot de passe",
-  "identity.password_length": "Utilisez au moins 15 caractères.",
+  "identity.password_length": "Utilisez au moins 12 caractères.",
   "identity.password_reset": "Mot de passe réinitialisé",
   "identity.password_reset_description": "Vous pouvez maintenant vous connecter avec votre nouveau mot de passe.",
   "identity.preferences": "Préférences personnelles",

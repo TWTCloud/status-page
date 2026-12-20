@@ -1,5 +1,7 @@
 #[path = "form.rs"]
 mod form;
+#[path = "getting_started.rs"]
+mod getting_started;
 #[path = "phase5_form.rs"]
 mod phase5_form;
 
@@ -12,6 +14,7 @@ use crate::collector_contract::{LocationKind, Transport};
 use crate::error::Error;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{time_iso, Zone, Actor, AppShell, BrowserForm, Locale, NavigationLink, Shell};
+use crate::platform_control::PlatformControl;
 use crate::store::monitor_administration::{self as repo, Command};
 use askama::Template;
 use axum::body::to_bytes;
@@ -19,13 +22,14 @@ use axum::extract::{OriginalUri, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use form::{Draft, Form};
 use serde::Deserialize;
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
         .route("/app/o/{slug}/monitors", get(dashboard))
+        .route("/app/o/{slug}/monitors/getting-started/dismiss", post(getting_started::dismiss))
         .route("/app/o/{slug}/monitors/events", get(browser_events))
         .route("/app/o/{slug}/monitors/new", get(new_monitor).post(create_monitor))
         .route("/app/o/{slug}/monitors/bulk", post(bulk))
@@ -375,6 +379,7 @@ async fn probe(
 struct Dashboard<'a> {
     shell: AppShell<'a>,
     base: &'a str,
+    getting_started: Option<[getting_started::Item; 5]>,
     events_href: String,
     counts: Vec<CountView>,
     total: String,
@@ -429,6 +434,7 @@ fn kinds(ws: &Workspace<'_>) -> Vec<OptionLabel> {
 
 async fn dashboard(
     State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri,
+    platform: Option<Extension<PlatformControl>>,
 ) -> Result<Response, ApiProblem> {
     let ws = Workspace::new(&state, &org)?;
     let selection: DashboardQuery = query(&uri)?;
@@ -480,9 +486,15 @@ async fn dashboard(
     let title = ws.text("nav.monitors");
     let can_reset = list.cursor.is_some() || !filters.search.is_empty() || !filters.status.is_empty()
         || !filters.kind.is_empty() || !filters.tag.is_empty();
+    let getting_started = if platform.is_some() {
+        getting_started::items(&state, ws.actor(), page.total > 0).await?
+    } else {
+        None
+    };
     let template = Dashboard {
         shell: ws.shell(title, token.as_ref().map(crate::crypto::Secret::expose), &nav, &[]),
         base: &ws.base,
+        getting_started,
         events_href: format!("{}/events?since={since}", ws.base),
         counts,
         total: ws.locale.format_count(page.total as u64),
