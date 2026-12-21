@@ -1,0 +1,7 @@
+{
+  "version": "1.3.0-test.365",
+  "revision": "0d57914dae9a53d556df93d12945a81989766ce7",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:03cf184c0472ea1ffac864b9e1f85abe1e52c6749811a20ef2365766cf70fe22",
+  "notes": "Permettre les rôles propres à chaque organisation (#158)\n\n* Permettre les rôles propres à chaque organisation\n\n* Factoriser le contrat OpenAPI et stabiliser les captures de rôles"
+}
