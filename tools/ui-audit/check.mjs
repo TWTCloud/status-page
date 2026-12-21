@@ -61,6 +61,7 @@ async function heading(page, text) {
 async function platformUpdates(page, fixture, width) {
   const updates = '/app/platform/updates';
   const checkButton = '[data-update-check] button[type="submit"]';
+  const copyButton = '[data-update-copy="server-update-command"]';
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     Object.defineProperty(navigator, 'clipboard', { value: {
       writeText: async text => { window.uiAuditCopiedUpdate = text; },
@@ -83,7 +84,10 @@ async function platformUpdates(page, fixture, width) {
       document.activeElement.matches(${quoted(checkButton)})
     `, 'Update check announced with the available version and focus restored');
     assert.equal(await page.evaluate('performance.timeOrigin'), navigation, 'Checking for updates keeps the page open');
-    await activate(page, '[data-update-copy="server-update-command"]');
+    // The swapped copy control starts hidden and is initialized at HTMX settle time.
+    await page.waitFor(`Boolean(document.querySelector(${quoted(`${copyButton}:not([hidden]):enabled`)}))`,
+      'Copy button available after the update panel swap');
+    await activate(page, copyButton);
     await page.waitFor(`window.uiAuditCopiedUpdate?.includes('status-page-demo') &&
       window.uiAuditCopiedUpdate === document.querySelector('#server-update-command').textContent`);
     await page.send('Network.setBlockedURLs', { urls: [new URL(`${updates}/check`, fixture.origin).href] });
