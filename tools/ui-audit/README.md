@@ -41,9 +41,13 @@ background workers stopped and uses no external services.
 
 The platform updates captures use the real admin page with fixture-only release
 and Docker state. They show terminal instructions, Docker access, confirmation
-of an available update, a failed release check and recovery after a failed
-health check. The keyboard check opens the confirmation and checks the named
-container command and update form.
+of an available update, a manual check in progress, all three manual check
+results, and recovery after a failed health check. The keyboard check verifies
+the update result announcement, the named container command and confirmation.
+
+The Appearance captures show the empty form, its response to a file with an
+invalid format, and the previews after importing a generated PNG for the logo
+and favicon.
 
 The platform users captures cover active, disabled and invited accounts and the
 manual invitation response with a placeholder code. The organisation captures

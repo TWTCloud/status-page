@@ -1,3 +1,36 @@
+#update-check-feedback:first-child:empty + #update-check-panels {
+  margin-block-start: 0;
+}
+
+.update-check-busy,
+.update-check-spinner,
+[data-update-check].htmx-request .update-check-idle {
+  display: none;
+}
+
+[data-update-check].htmx-request .update-check-busy,
+[data-update-check].htmx-request .update-check-spinner {
+  display: inline-block;
+}
+
+.update-check-spinner {
+  inline-size: 0.9em;
+  block-size: 0.9em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .update-check-spinner {
+    animation: update-check-spin 800ms linear infinite;
+  }
+}
+
+@keyframes update-check-spin {
+  to { transform: rotate(1turn); }
+}
+
 .update-versions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));

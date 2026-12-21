@@ -193,6 +193,7 @@ fn show_problem(response: &mut Response, code: &str, locale: Locale) {
             ("/app/account/reauthenticate", "error.reauthenticate"),
         ),
         (_, "invalid_csrf") => ("error.invalid_csrf", "error.invalid_csrf.help", ORGANISATIONS),
+        (_, "branding_payload_too_large") => ("error.branding_size", "error.branding_size.help", ORGANISATIONS),
         (StatusCode::FORBIDDEN, _) => ("error.forbidden", "error.forbidden.help", ORGANISATIONS),
         (StatusCode::NOT_FOUND, _) => ("error.not_found", "error.not_found.help", ORGANISATIONS),
         (StatusCode::BAD_REQUEST, _) => ("error.invalid", "error.invalid.help", ORGANISATIONS),
@@ -446,6 +447,40 @@ impl PreSessionRequest {
 pub struct BrowserForm<G, T> {
     pub guard: G,
     pub form: T,
+}
+
+impl OrgRequest {
+    pub(crate) async fn multipart(
+        request: Request,
+        state: &AdminState,
+    ) -> Result<(Self, axum::extract::Multipart), ApiProblem> {
+        let (mut parts, body) = request.into_parts();
+        let guard = Self::resolve(&mut parts, state).await?;
+        let csrf = guard.csrf().ok_or_else(ApiProblem::forbidden)?;
+        let headers = parts.headers.clone();
+        let mut multipart = axum::extract::Multipart::from_request(Request::from_parts(parts, body), state)
+            .await
+            .map_err(|_| ApiProblem::bad_request("invalid_form"))?;
+        // The form emits the CSRF field before the image.
+        let csrf_field_error = |error: axum::extract::multipart::MultipartError| {
+            if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiProblem::new(StatusCode::PAYLOAD_TOO_LARGE, "branding_payload_too_large")
+            } else {
+                csrf_denied()
+            }
+        };
+        let field = multipart
+            .next_field()
+            .await
+            .map_err(csrf_field_error)?
+            .ok_or_else(csrf_denied)?;
+        if field.name() != Some(CSRF_FORM_FIELD) {
+            return Err(csrf_denied());
+        }
+        let token = Secret::new(field.text().await.map_err(csrf_field_error)?);
+        csrf.verify(state, &headers, Some(token.expose()))?;
+        Ok((guard, multipart))
+    }
 }
 
 impl<G, T> FromRequest<AdminState> for BrowserForm<G, T>

@@ -19,6 +19,8 @@
 }
 .preview-brand { display: flex; align-items: center; gap: var(--space-inline); }
 .preview-brand img { flex: 0 0 32px; border-radius: 7px; object-fit: contain; }
+[data-preview-favicon] { object-fit: contain; }
+.branding-field input[type="file"] { min-inline-size: 0; max-inline-size: 100%; }
 .preview-color { inline-size: 22px; block-size: 22px; border: 0; padding: 0; background: none; }
 .preview-button { pointer-events: none; }
 .status-copy, [data-preview-description] { white-space: pre-wrap; }

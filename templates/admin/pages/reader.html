@@ -9,8 +9,6 @@
       <dt>{{ shell.page.text("pages.visibility") }}</dt><dd>{{ row.visibility }}</dd>
       <dt>{{ shell.page.text("pages.language") }}</dt><dd>{{ row.locale }}</dd>
       {% if !editor.fields.description.is_empty() %}<dt>{{ shell.page.text("pages.description") }}</dt><dd class="status-copy">{{ editor.fields.description }}</dd>{% endif %}
-      {% if !editor.fields.logo_url.is_empty() %}<dt>{{ shell.page.text("pages.logo") }}</dt><dd>{{ editor.fields.logo_url }}</dd>{% endif %}
-      {% if !editor.fields.favicon_url.is_empty() %}<dt>{{ shell.page.text("pages.favicon") }}</dt><dd>{{ editor.fields.favicon_url }}</dd>{% endif %}
       {% if !editor.fields.accent_color.is_empty() %}<dt>{{ shell.page.text("pages.accent") }}</dt><dd>{{ editor.fields.accent_color }}</dd>{% endif %}
     </dl>
     {% if !links.is_empty() %}

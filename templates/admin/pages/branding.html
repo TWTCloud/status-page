@@ -1,0 +1,27 @@
+{% import "admin/components.html" as ui %}
+{% macro image_field(kind, label, help, import_key, replace_key, remove, existing) %}
+<div class="stack branding-field">
+  <form class="stack" method="post" action="{{ action_root }}/branding/{{ kind }}" enctype="multipart/form-data">
+    {% call ui::csrf(shell.page) %}{% endcall %}
+    {% call ui::field(kind, shell.page.text(label)) %}
+      <input id="{{ kind }}" name="image" type="file" accept="image/png,image/jpeg,image/webp" required
+             aria-describedby="{{ kind }}-help{% if editor.has_error(kind) %} page-errors{% endif %}"{% if editor.has_error(kind) %} aria-invalid="true"{% endif %}>
+      {% call ui::field_help((kind ~ "-help"), shell.page.text(help)) %}{% endcall %}
+    {% endcall %}
+    <div class="cluster">
+      {% let action = existing.then_some(replace_key).unwrap_or(import_key) %}
+      {% call ui::button(shell.page.text(action), "compact") %}{% endcall %}
+      {% if existing %}<button class="btn compact" type="submit" form="remove-{{ kind }}">{{ shell.page.text(remove) }}</button>{% endif %}
+    </div>
+  </form>
+  {% if existing %}
+  <form id="remove-{{ kind }}" method="post" action="{{ action_root }}/branding/{{ kind }}/remove">
+    {% call ui::csrf(shell.page) %}{% endcall %}
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}
+{% let logo_exists = preview.logo.is_some() %}
+{% let favicon_exists = preview.favicon.is_some() %}
+{% call image_field("logo", "pages.logo", "pages.image.logo_help", "pages.image.logo_import", "pages.image.logo_replace", "pages.image.logo_remove", logo_exists) %}{% endcall %}
+{% call image_field("favicon", "pages.favicon", "pages.image.favicon_help", "pages.image.favicon_import", "pages.image.favicon_replace", "pages.image.favicon_remove", favicon_exists) %}{% endcall %}

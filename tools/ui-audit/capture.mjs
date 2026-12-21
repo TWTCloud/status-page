@@ -101,13 +101,14 @@ function validateScreens(fixture) {
 
 async function capture(browser, fixture, output, width, viewportHeight, theme) {
   const captures = [];
-  for (const { id, path, session, status = 200, ready } of fixture.screens) {
+  for (const { id, path, session, status = 200, ready, pending_submit } of fixture.screens) {
     // Full-page capture temporarily resizes Chromium's surface. Start a new
     // target for each screen so that resize ends with the captured document.
     const page = await browser.page({ width, height: viewportHeight, theme });
     try {
       if (session) await page.setCookie(fixture.sessions[session]);
       await page.visit(path, status, ready);
+      if (pending_submit) await submitPending(page, pending_submit);
       const { png, height } = await page.screenshot();
       const file = `screens/${id}-${width}-${theme}.png`;
       await writeFile(join(output, file), png);
@@ -120,6 +121,19 @@ async function capture(browser, fixture, output, width, viewportHeight, theme) {
   }
   console.log(`Captured ${captures.length} screens at ${width}px in ${theme} mode`);
   return captures;
+}
+
+async function submitPending(page, selector) {
+  const button = `document.querySelector(${JSON.stringify(selector)})`;
+  const action = await page.evaluate(`${button}.form.action`);
+  // Hold the form request at the browser until the screenshot is taken.
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: action, requestStage: "Request" }] });
+  await page.evaluate(`${button}.click()`);
+  await page.waitFor(`(() => {
+    const button = ${button};
+    return button.disabled && button.getAttribute("aria-busy") === "true" &&
+      !button.getAnimations({ subtree: true }).some(animation => animation.playState === "running");
+  })()`, "busy submit button without animation under reduced motion");
 }
 
 async function main() {

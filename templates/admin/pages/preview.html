@@ -6,6 +6,7 @@
   </div>
   <p class="small muted" data-preview-description{% if editor.fields.description.is_empty() %} hidden{% endif %}>{{ editor.fields.description }}</p>
   <div class="cluster">
+    <img alt="{{ shell.page.text("pages.favicon") }}" width="16" height="16" data-preview-favicon{% if let Some(favicon) = preview.favicon %} src="{{ favicon }}"{% else %} hidden{% endif %}>
     <input class="preview-color" type="color" value="{{ preview.color }}" aria-label="{{ shell.page.text("pages.accent") }}" disabled data-preview-color>
     <span class="btn compact preview-button">{{ shell.page.text("pages.preview.button") }}</span>
   </div>

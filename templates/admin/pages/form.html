@@ -1,8 +1,8 @@
 {% import "admin/components.html" as ui %}
-<form class="status-workspace" method="post" action="{{ form_url }}" data-page-fields>
-  {% call ui::csrf(shell.page) %}{% endcall %}
-  <button type="submit" hidden>{{ shell.page.text("pages.save") }}</button>
-  <div class="stack-lg">
+<div class="status-workspace">
+  <form id="page-fields" class="stack-lg" method="post" action="{{ form_url }}" data-page-fields>
+    {% call ui::csrf(shell.page) %}{% endcall %}
+    <button type="submit" hidden>{{ shell.page.text("pages.save") }}</button>
     {% call ui::section("panel pad stack", "page-identity") %}
       <h2 id="page-identity">{{ shell.page.text("pages.identity") }}</h2>
       <div class="form-grid">
@@ -58,12 +58,15 @@
       {% call ui::button(shell.page.text(submit_label), "primary") %}{% endcall %}
       {% call ui::link_button(root, shell.page.text("pages.back")) %}{% endcall %}
     </div>
-  </div>
+  </form>
   {% call ui::section("panel pad stack", "page-appearance") %}
     <h2 id="page-appearance">{{ shell.page.text("pages.appearance") }}</h2>
-    {% call ui::field("logo_url", shell.page.text("pages.logo")) %}<input id="logo_url" name="logo_url" value="{{ editor.fields.logo_url }}" placeholder="/images/logo.png" aria-describedby="image-help"{% if editor.has_error("logo_url") %} aria-invalid="true"{% endif %}>{% endcall %}
-    {% call ui::field("favicon_url", shell.page.text("pages.favicon")) %}<input id="favicon_url" name="favicon_url" value="{{ editor.fields.favicon_url }}" placeholder="/images/favicon.png" aria-describedby="image-help"{% if editor.has_error("favicon_url") %} aria-invalid="true"{% endif %}>{% call ui::field_help("image-help", shell.page.text("pages.image.help")) %}{% endcall %}{% endcall %}
-    {% call ui::field("accent_color", shell.page.text("pages.accent")) %}<input id="accent_color" name="accent_color" value="{{ editor.fields.accent_color }}" placeholder="#28664d" pattern="#[0-9A-Fa-f]{6}"{% if editor.has_error("accent_color") %} aria-invalid="true"{% endif %}>{% endcall %}
+    {% if row.is_some() %}
+      {% include "admin/pages/branding.html" %}
+    {% else %}
+      <p class="small muted">{{ shell.page.text("pages.image.after_create") }}</p>
+    {% endif %}
+    {% call ui::field("accent_color", shell.page.text("pages.accent")) %}<input form="page-fields" id="accent_color" name="accent_color" value="{{ editor.fields.accent_color }}" placeholder="#28664d" pattern="#[0-9A-Fa-f]{6}"{% if editor.has_error("accent_color") %} aria-invalid="true"{% endif %}>{% endcall %}
     {% include "admin/pages/preview.html" %}
   {% endcall %}
-</form>
+</div>

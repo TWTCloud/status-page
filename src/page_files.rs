@@ -43,6 +43,7 @@ pub(crate) const ASSETS: [(&str, &str, &[u8]); 6] = [
 ];
 
 const OWN_DATA: &str = "connect-src 'self'";
+const OWN_IMAGES: &str = "img-src 'self'";
 
 /// Writes the page files to `out`, which must be missing or empty. The page
 /// reads its data from `api` and shows `page` at the root of its host.
@@ -85,7 +86,9 @@ pub fn index_html(api: &str, page: Option<&str>) -> Result<String> {
 }
 
 fn reading_from(policy: &str, api: &str) -> String {
-    policy.replacen(OWN_DATA, &format!("connect-src {api}"), 1)
+    policy
+        .replacen(OWN_DATA, &format!("connect-src {api}"), 1)
+        .replacen(OWN_IMAGES, &format!("{OWN_IMAGES} {api}"), 1)
 }
 
 /// The rule of `source.js`: `https`, or `http` on a loopback address, a
@@ -113,12 +116,14 @@ fn data_origin(value: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CSP, INDEX, OWN_DATA};
+    use super::{CSP, INDEX, OWN_DATA, OWN_IMAGES};
 
     #[test]
     fn the_template_has_one_charset_and_one_data_source() {
         assert_eq!(INDEX.matches(r#"<meta charset="utf-8">"#).count(), 1);
         assert_eq!(INDEX.matches(OWN_DATA).count(), 1);
         assert_eq!(CSP.matches(OWN_DATA).count(), 1);
+        assert_eq!(INDEX.matches(OWN_IMAGES).count(), 1);
+        assert_eq!(CSP.matches(OWN_IMAGES).count(), 1);
     }
 }

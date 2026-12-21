@@ -1,5 +1,6 @@
 //! Organisation-scoped browser routes for status pages.
 
+mod branding;
 mod form;
 mod view;
 
@@ -25,6 +26,7 @@ pub fn routes() -> Router<AdminState> {
         .route(paths::PAGES, get(list))
         .route("/app/o/{slug}/pages/new", get(new).post(save_new))
         .route(paths::PAGE_EDIT, get(edit).post(save_edit))
+        .merge(branding::routes())
         .route(
             "/assets/admin/pages.css",
             get(|| async { embedded_asset("text/css; charset=utf-8", include_bytes!("../../../assets/admin/pages.css")) }),
@@ -137,7 +139,7 @@ async fn save(
     let repo = &screen.repos.pages;
     let scope = actor.scope();
     let (result, notice) = match page {
-        Some(page) => (repo.update(&scope, audit, page.id, fields).await, "saved"),
+        Some(page) => (repo.update_settings(&scope, audit, page.id, fields).await, "saved"),
         None => (repo.create(&scope, audit, fields).await, "created"),
     };
     match result {

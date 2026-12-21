@@ -1,3 +1,4 @@
+use crate::http::admin::status_admin::DisplayDate;
 use crate::http::admin::{embedded_asset, AdminState, AppShell};
 use askama::Template;
 use axum::{routing::get, Router};
@@ -14,7 +15,7 @@ pub(super) struct ViewModel {
     pub(super) channel_key: &'static str,
     pub(super) latest: Option<ReleaseView>,
     pub(super) check_state_key: &'static str,
-    pub(super) last_check: Option<String>,
+    pub(super) last_check: Option<DisplayDate>,
     pub(super) checking_enabled: bool,
     pub(super) checking_locked: bool,
     pub(super) can_apply: bool,
@@ -24,6 +25,7 @@ pub(super) struct ViewModel {
     pub(super) operation: Option<OperationView>,
     pub(super) collectors: Vec<CollectorView>,
     pub(super) feedback_key: Option<&'static str>,
+    pub(super) check_feedback: Option<String>,
 }
 
 pub(super) struct ReleaseView {

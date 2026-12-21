@@ -2,6 +2,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{routing::get, Json, Router};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -13,6 +14,7 @@ use tokio::task::JoinHandle;
 
 pub const SECOND_PAGE: &str = "second+page/=?";
 pub const COPY: &str = "<strong data-public-canary>Public copy & text</strong>";
+pub const LOGO: &str = "/p/exemple/branding/logo/example";
 
 pub struct Fixture {
     pub data: Value,
@@ -245,6 +247,13 @@ async fn respond(fixture: &Fixture, uri: &Uri) -> Response {
             let status = StatusCode::from_u16(fixture.history_status).unwrap();
             (status, Json(fixture.data["history"].clone())).into_response()
         }
+        "/branding/logo/example" => (
+            [(header::CONTENT_TYPE, "image/png")],
+            STANDARD
+                .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQSOgDAAGyAQ9IFK7eAAAAAElFTkSuQmCC")
+                .unwrap(),
+        )
+            .into_response(),
         "/incidents.json" => fixture.archive(uri),
         "/snapshot/manifest.json" => match fixture.frozen_at {
             Some(at) => {

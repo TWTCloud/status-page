@@ -188,9 +188,11 @@ async fn no_admin_scripts(browser: &Browser, origin: &str, blocked: bool) {
 async fn correct_page_form(browser: &Browser, locale: &str, slug: &str, save: &str) {
     assert_eq!(browser.eval("return document.documentElement.lang;").await, locale);
     set(browser, "#title", PAGE_TITLE).await;
-    set(browser, "#slug", slug).await;
+    browser
+        .eval("document.querySelector('#slug').removeAttribute('pattern');")
+        .await;
+    set(browser, "#slug", "Invalid Slug").await;
     set(browser, "#locale", "fr").await;
-    set(browser, "#logo_url", "//example.net/invalid-logo.png").await;
     activate(browser, "[data-page-fields] .form-actions button").await;
     browser
         .until("document.activeElement.matches('[data-error-summary]')")
@@ -207,20 +209,11 @@ async fn correct_page_form(browser: &Browser, locale: &str, slug: &str, save: &s
     );
     browser.key("Tab", 9).await;
     browser
-        .until(r##"document.activeElement.matches('[data-error-summary] a[href="#logo_url"]:focus-visible')"##)
+        .until(r##"document.activeElement.matches('[data-error-summary] a[href="#slug"]:focus-visible')"##)
         .await;
     enter(browser).await;
-    browser.until("document.activeElement.id === 'logo_url'").await;
-    browser
-        .cdp(
-            "Input.dispatchKeyEvent",
-            json!({
-                "type":"rawKeyDown", "key":"a", "code":"KeyA", "modifiers":2, "windowsVirtualKeyCode":65,
-            }),
-        )
-        .await;
-    browser.key("Backspace", 8).await;
-    assert_eq!(browser.eval("return document.activeElement.value;").await, "");
+    browser.until("document.activeElement.id === 'slug'").await;
+    set(browser, "#slug", slug).await;
     enter(browser).await;
     notice(browser, save).await;
 }

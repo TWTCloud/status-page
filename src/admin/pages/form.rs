@@ -12,8 +12,6 @@ pub(super) struct Fields {
     pub description: String,
     pub visibility: String,
     pub locale: String,
-    pub logo_url: String,
-    pub favicon_url: String,
     pub accent_color: String,
     footer_add: Option<String>,
     footer_remove: Option<usize>,
@@ -37,8 +35,6 @@ impl Fields {
             description: fields.description.clone(),
             visibility: visibility_code(fields.visibility).into(),
             locale: locale_code(fields.locale).into(),
-            logo_url: fields.logo_url.clone().unwrap_or_default(),
-            favicon_url: fields.favicon_url.clone().unwrap_or_default(),
             accent_color: fields.accent_color.clone().unwrap_or_default(),
             ..Self::default()
         };
@@ -105,8 +101,8 @@ impl Fields {
             description: self.description.clone(),
             visibility,
             locale,
-            logo_url: optional(&self.logo_url),
-            favicon_url: optional(&self.favicon_url),
+            logo_url: None,
+            favicon_url: None,
             accent_color: optional(&self.accent_color),
             footer_links: self.links().into_iter().filter(|link| !link.label.is_empty() || !link.url.is_empty()).collect(),
         })

@@ -1,5 +1,5 @@
 import { strings } from "./i18n.js";
-import { dataSource, publicId } from "./source.js";
+import { dataSource, pageAsset, publicId } from "./source.js";
 
 const view = document.querySelector("#view");
 const loading = document.querySelector("#loading");
@@ -144,10 +144,6 @@ function useLanguage(locale) {
   }
 }
 
-function sameOriginAsset(value) {
-  return typeof value === "string" && /^\/(?!\/)[a-zA-Z0-9._/-]+$/.test(value) ? value : null;
-}
-
 function safeHttpUrl(value) {
   if (typeof value !== "string" || !/^https?:\/\//i.test(value)) return null;
   try {
@@ -194,7 +190,8 @@ function applyPage(page) {
   const mark = document.querySelector(".brand-mark");
   const initials = [...name.trim()][0]?.toLocaleUpperCase(document.documentElement.lang) ?? "";
   mark.textContent = initials;
-  const logo = sameOriginAsset(page?.logo_url);
+  const assetOrigin = source?.origin || location.origin;
+  const logo = pageAsset(page?.logo_url, assetOrigin);
   if (logo) {
     const image = node("img");
     image.alt = "";
@@ -203,7 +200,7 @@ function applyPage(page) {
     mark.replaceChildren(image);
   }
   document.querySelector('link[rel="icon"]')?.remove();
-  const favicon = sameOriginAsset(page?.favicon_url);
+  const favicon = pageAsset(page?.favicon_url, assetOrigin);
   if (favicon) {
     const link = node("link");
     link.rel = "icon";

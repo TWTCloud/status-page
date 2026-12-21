@@ -407,6 +407,37 @@ async fn update_actions_require_a_platform_admin_and_csrf() {
 }
 
 #[tokio::test]
+async fn manual_update_check_reports_the_version_and_uses_the_account_time_zone() {
+    let f = Fixture::new("https://example.test").await;
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE account SET time_zone = 'Europe/Paris' WHERE email = ?1",
+                [ACCOUNTS[OWNER].0],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let checked = send(
+        &f.app,
+        f.request(Method::POST, "/app/platform/updates/check", Some(OWNER))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::ORIGIN, &f.origin),
+        Body::from(format!("csrf_token={}", csrf_token(&f.credentials[OWNER]).expose())),
+    )
+    .await;
+    assert_eq!(checked.status(), StatusCode::SEE_OTHER);
+    let location = checked.headers()[header::LOCATION].to_str().unwrap();
+    assert_eq!(location, "/app/platform/updates?checked=1");
+    let result = send(&f.app, f.request(Method::GET, location, Some(OWNER)), Body::empty()).await;
+    assert_eq!(result.status(), StatusCode::OK);
+    let html = body(result).await;
+    assert!(html.contains("role=\"status\" aria-atomic=\"true\">Update available · 99.0.0-test.42</p>"));
+    assert!(html.contains("datetime=\"2026-12-14T10:00:00+00:00\">Dec 14, 2026, 11:00 +01:00</time>"));
+}
+
+#[tokio::test]
 async fn composed_and_partial_routers_keep_their_routes_and_scope_the_status_links() {
     let f = Fixture::new("https://example.com").await;
     let partial = f.runtime.router();

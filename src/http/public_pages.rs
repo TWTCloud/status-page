@@ -6,7 +6,7 @@ use crate::public_json::{
     self, error_response, page_error, representation, secure_page, CachePolicy, PublicIngress, PublicProjection,
 };
 use crate::public_snapshot::{SnapshotReader, TrustedHost};
-use crate::store::pages::{ComponentStatus, Locale};
+use crate::store::pages::{BrandingKind, ComponentStatus, Locale};
 use crate::store::public_status::{PublicStatusRepo, PublishedPage};
 use async_trait::async_trait;
 use axum::body::Body;
@@ -28,6 +28,11 @@ pub(crate) fn router(repo: PublicStatusRepo, ingress: PublicIngress, snapshot: O
     }
     let html = html
         .route("/public-status/{file}", get(asset).fallback(method_not_allowed))
+        .route(
+            "/p/{slug}/branding/{kind}/{hash}",
+            get(branding).fallback(method_not_allowed),
+        )
+        .route("/branding/{kind}/{hash}", get(branding).fallback(method_not_allowed))
         .with_state(state.clone());
     let mut derivatives = html.merge(public_extras::derivatives(state));
     if let Some(snapshot) = snapshot {
@@ -136,6 +141,41 @@ async fn asset(path: std::result::Result<Path<String>, PathRejection>) -> Respon
 
 async fn method_not_allowed() -> Response {
     public_json::method_not_allowed()
+}
+
+#[derive(serde::Deserialize)]
+struct BrandingPath {
+    slug: Option<String>,
+    kind: BrandingKind,
+    hash: String,
+}
+
+async fn branding(
+    State(repo): State<Arc<PublicStatusRepo>>,
+    params: std::result::Result<Path<BrandingPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    let (Ok(Path(path)), Some(input)) = (params, request.extensions().get::<Admitted>()) else {
+        return error_response(Error::NotFound);
+    };
+    match repo
+        .branding(&input.host, path.slug.as_deref(), path.kind, path.hash)
+        .await
+    {
+        Ok((unlisted, content_type, bytes)) => {
+            let mut response = ([(header::CONTENT_TYPE, content_type)], bytes).into_response();
+            let headers = response.headers_mut();
+            // Every retrieval rechecks the publication and the currently selected image.
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            headers.insert("cdn-cache-control", HeaderValue::from_static("no-store"));
+            headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            if unlisted {
+                headers.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
+            }
+            response
+        }
+        Err(error) => error_response(error),
+    }
 }
 
 pub struct ExtraPage {

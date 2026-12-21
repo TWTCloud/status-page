@@ -3,15 +3,15 @@
 pub mod view;
 
 use super::collectors::{collector_container_name, shell_arg};
-use super::status_admin::StatusSection;
+use super::status_admin::{DisplayDate, StatusSection};
 use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
 use crate::error::Error;
 use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::store::collectors::version_mismatches;
 use crate::update_docker::{UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
-use crate::updates::{installed_version, Channel, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
+use crate::updates::{installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
 use askama::Template;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -21,7 +21,13 @@ use std::path::Path;
 use view::{CollectorView, OperationView, ReleaseView, Screen, ViewModel};
 
 const WEB: &str = "/app/platform/updates";
+const CHECKED_QUERY: &str = "checked=1";
 type Reply = Result<Response, ApiProblem>;
+
+enum Feedback {
+    Notice(&'static str),
+    Check,
+}
 
 pub fn routes() -> Router<AdminState> {
     Router::new()
@@ -44,9 +50,10 @@ fn service<'a>(state: &'a AdminState, session: &SessionRequest) -> Result<&'a Up
     state.updates.as_ref().ok_or_else(ApiProblem::not_found)
 }
 
-async fn show(State(state): State<AdminState>, session: SessionRequest) -> Reply {
+async fn show(State(state): State<AdminState>, session: SessionRequest, RawQuery(query): RawQuery) -> Reply {
     let updates = service(&state, &session)?;
-    render(&state, &session, updates, StatusCode::OK, None).await
+    let feedback = (query.as_deref() == Some(CHECKED_QUERY)).then_some(Feedback::Check);
+    render(&state, &session, updates, StatusCode::OK, feedback).await
 }
 
 #[derive(Deserialize)]
@@ -57,7 +64,7 @@ async fn check(
     BrowserForm { guard, .. }: BrowserForm<SessionRequest, CheckForm>,
 ) -> Reply {
     service(&state, &guard)?.check().await?;
-    Ok(Redirect::to(WEB).into_response())
+    Ok(Redirect::to(&format!("{WEB}?{CHECKED_QUERY}")).into_response())
 }
 
 #[derive(Deserialize)]
@@ -74,7 +81,14 @@ async fn save_settings(
         return Err(ApiProblem::forbidden());
     }
     updates.set_checking(form.enabled).await?;
-    render(&state, &guard, updates, StatusCode::OK, Some("updates.feedback.saved")).await
+    render(
+        &state,
+        &guard,
+        updates,
+        StatusCode::OK,
+        Some(Feedback::Notice("updates.feedback.saved")),
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -99,7 +113,7 @@ async fn apply(
                 &guard,
                 updates,
                 StatusCode::CONFLICT,
-                Some("updates.feedback.release_changed"),
+                Some(Feedback::Notice("updates.feedback.release_changed")),
             )
             .await
         }
@@ -109,7 +123,7 @@ async fn apply(
                 &guard,
                 updates,
                 StatusCode::CONFLICT,
-                Some("updates.docker.unsupported"),
+                Some(Feedback::Notice("updates.docker.unsupported")),
             )
             .await
         }
@@ -119,7 +133,7 @@ async fn apply(
                 &guard,
                 updates,
                 StatusCode::CONFLICT,
-                Some("updates.feedback.start_failed"),
+                Some(Feedback::Notice("updates.feedback.start_failed")),
             )
             .await
         }
@@ -131,9 +145,10 @@ async fn render(
     session: &SessionRequest,
     updates: &UpdateService,
     status: StatusCode,
-    feedback_key: Option<&'static str>,
+    feedback: Option<Feedback>,
 ) -> Reply {
     let locale = session.identity.locale;
+    let zone = session.identity.time_zone.parse().unwrap_or(Zone::UTC);
     let csrf = session.csrf_token();
     let navigation = super::access::workspace_navigation(
         state,
@@ -167,19 +182,36 @@ async fn render(
         sign_out: Some("/app/sign-out"),
     };
     let checking_enabled = updates.checking_enabled().await?;
-    let (release, check_state_key, at) = match (checking_enabled, updates.check_state().await) {
-        (false, _) => (None, "updates.check.disabled", None),
-        (true, CheckState::Pending) => (None, "updates.check.pending", None),
-        (true, CheckState::Failed { at }) => (None, "updates.check.failed", Some(at)),
+    let (release, check_state_key, at, failure_key) = match (checking_enabled, updates.check_state().await) {
+        (false, _) => (None, "updates.check.disabled", None, "updates.check.disabled"),
+        (true, CheckState::Pending) => (None, "updates.check.pending", None, "updates.check.unavailable"),
+        (true, CheckState::Failed { at, reason }) => {
+            let reason = match reason {
+                CheckFailure::Unavailable => "updates.check.unavailable",
+                CheckFailure::Invalid => "updates.check.invalid",
+            };
+            (None, "updates.check.failed", Some(at), reason)
+        }
         (true, CheckState::Checked { at, release }) => {
             let label = if release.is_newer() {
                 "updates.check.available"
             } else {
                 "updates.check.current"
             };
-            (Some(release), label, Some(at))
+            (Some(release), label, Some(at), "")
         }
     };
+    let check_feedback = matches!(feedback, Some(Feedback::Check)).then(|| match &release {
+        Some(release) => {
+            let version = if release.is_newer() {
+                &release.version
+            } else {
+                installed_version()
+            };
+            format!("{} · {version}", locale.text(check_state_key))
+        }
+        None => format!("{}. {}", locale.text("updates.check.failed"), locale.text(failure_key)),
+    });
     let (docker, progress) = updates.docker_status().await;
     let operation = progress.as_ref().map(operation_view);
     let recovery_needed = progress.is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed);
@@ -228,7 +260,7 @@ async fn render(
         },
         latest,
         check_state_key,
-        last_check: at.and_then(|at| locale.format_datetime(at, Zone::UTC)),
+        last_check: at.and_then(|at| DisplayDate::new(locale, zone, at)),
         checking_enabled,
         checking_locked: updates.checking_locked(),
         can_apply,
@@ -237,7 +269,11 @@ async fn render(
         manual_command,
         operation,
         collectors,
-        feedback_key: feedback_key.filter(|key| Some(*key) != docker_reason_key),
+        feedback_key: match feedback {
+            Some(Feedback::Notice(key)) if Some(key) != docker_reason_key => Some(key),
+            _ => None,
+        },
+        check_feedback,
     };
     let html = Screen { shell, updates }
         .render()

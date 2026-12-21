@@ -150,11 +150,18 @@ pub enum CheckState {
     Pending,
     Failed {
         at: i64,
+        reason: CheckFailure,
     },
     Checked {
         at: i64,
         release: Release,
     },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum CheckFailure {
+    Unavailable,
+    Invalid,
 }
 
 struct UpdateState {
@@ -269,7 +276,11 @@ impl UpdateService {
             Ok(release) => CheckState::Checked { at, release },
             Err(error) => {
                 tracing::debug!(%error, "update check failed");
-                CheckState::Failed { at }
+                let reason = match error {
+                    Error::Code("invalid update feed" | "update feed too large") => CheckFailure::Invalid,
+                    _ => CheckFailure::Unavailable,
+                };
+                CheckState::Failed { at, reason }
             }
         };
     }
@@ -433,7 +444,13 @@ mod tests {
 
         service.set_checking(true).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(matches!(service.check_state().await, CheckState::Failed { .. }));
+        assert!(matches!(
+            service.check_state().await,
+            CheckState::Failed {
+                reason: CheckFailure::Unavailable,
+                ..
+            }
+        ));
         receiver.abort();
     }
 }
