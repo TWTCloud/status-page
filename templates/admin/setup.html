@@ -16,6 +16,10 @@
   <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="intent" value="back" formnovalidate>{{ label }}</button>
 {%- endmacro %}
 
+{% macro restart_button(label) -%}
+  <button type="submit" class="{% call ui::button_class("", true) %}{% endcall %}" name="intent" value="restart" formnovalidate>{{ label }}</button>
+{%- endmacro %}
+
 {% macro edit_form(edit_step, label, accessible_label) -%}
   <form method="post" action="/setup">
     {% call ui::csrf(shell) %}{% endcall %}
@@ -51,8 +55,8 @@
     {% if let Some(alert) = alert %}<p class="callout" role="alert" tabindex="-1" autofocus>{{ alert }}</p>{% endif %}
     {% if let Some(href) = sign_in %}
       {% call ui::link_button(href, shell.text("setup.sign_in"), "primary") %}{% endcall %}
-    {% else if let Some(href) = https_setup %}
-      {% call ui::link_button(href, href, "primary") %}{% endcall %}
+    {% else if let Some(host) = https_host %}
+      <p><code>{{ host }}</code></p>
     {% else if shell.csrf_token.is_some() %}
       {% if step == "code" %}
         <p class="setup-fields">{{ shell.text("setup.code.logs") }} <code>docker logs status-page</code></p>
@@ -69,6 +73,7 @@
             <button type="submit" class="{% call ui::button_class() %}{% endcall %}" name="role" value="collector" aria-describedby="setup-role-collector-detail">{{ shell.text("setup.role.collector") }}</button>
             <p class="small muted" id="setup-role-collector-detail">{{ shell.text("setup.role.collector.detail") }}</p>
           </div>
+          <div>{% call restart_button(shell.text("setup.restart")) %}{% endcall %}</div>
         </form>
       {% else %}
       {% if !summary.is_empty() %}
@@ -93,7 +98,7 @@
       {% endif %}
       <form class="stack" method="post" action="/setup">
         {% call ui::csrf(shell) %}{% endcall %}
-        <input type="hidden" name="step" value="{{ step }}">
+        <input type="hidden" name="step" value="{{ form_step }}">
         {% if !fields.is_empty() %}
           <div class="setup-fields stack">
             {% for field in fields %}
@@ -132,6 +137,9 @@
           {% if let Some(back) = back %}{% call back_button(back) %}{% endcall %}{% endif %}
           {% call ui::button(submit, "primary") %}{% endcall %}
         </div>
+        {% if restart %}
+        <div class="form-actions">{% call restart_button(shell.text("setup.restart")) %}{% endcall %}</div>
+        {% endif %}
       </form>
       {% endif %}
     {% endif %}

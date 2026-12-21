@@ -26,9 +26,57 @@ use tower::ServiceExt;
 const START: i64 = 1_800_000_000;
 const LAN: &str = "https://192.0.2.10:8787";
 const PUBLIC: &str = "https://status.example.test";
+const COLLECTOR_SERVER: &str = "https://status.example.test/";
 const EMAIL: &str = "admin@example.test";
 const PASSWORD: &str = "example-1234";
 const SETUP_COOKIE: &str = "__Host-sp_setup";
+const PAIRING_CODE: &str = "example-pairing-code";
+const REJECTED_PAIRING_CODE: &str = "example-refused-code";
+const ORGANISATION: &str = "Example organisation";
+const SECURE_LISTENERS: [(&str, bool); 2] = [(LAN, false), (PUBLIC, true)];
+
+#[derive(Clone, Copy)]
+enum SetupPath {
+    Server,
+    Collector,
+}
+
+impl SetupPath {
+    const BOTH: [Self; 2] = [Self::Server, Self::Collector];
+
+    fn step(self) -> &'static str {
+        match self {
+            Self::Server => "review",
+            Self::Collector => "collector",
+        }
+    }
+
+    fn destination(self) -> &'static str {
+        match self {
+            Self::Server => "/app/sign-in",
+            Self::Collector => "/collector",
+        }
+    }
+
+    fn assert_draft(self, html: &str) {
+        assert!(html.contains("<html lang=\"fr\">"));
+        assert!(html.contains("Recommencer depuis le début"));
+        assert!(html.contains("name=\"intent\" value=\"restart\""));
+        assert!(!html.contains(PASSWORD));
+        assert!(!html.contains(REJECTED_PAIRING_CODE));
+        match self {
+            Self::Server => {
+                for value in [EMAIL, "Europe/Paris", ORGANISATION] {
+                    assert!(html.contains(value), "missing review value {value}");
+                }
+            }
+            Self::Collector => {
+                assert!(input_attributes(html, "server_url").contains(&format!("value=\"{COLLECTOR_SERVER}\"")));
+                assert!(!input_attributes(html, "pairing_code").contains("value="));
+            }
+        }
+    }
+}
 
 struct Fixture {
     directory: TempDir,
@@ -68,10 +116,10 @@ impl Fixture {
             .unwrap()
             .with_collector_setup(|address, code, _locale| {
                 Box::pin(async move {
-                    if address != PUBLIC {
+                    if address != PUBLIC && address != COLLECTOR_SERVER {
                         return Err(CollectorSetupError::Address);
                     }
-                    if code.expose() != "example-pairing-code" {
+                    if code.expose() != PAIRING_CODE {
                         return Err(CollectorSetupError::Code);
                     }
                     Ok(())
@@ -135,6 +183,24 @@ impl Fixture {
         browser
     }
 
+    async fn open_resume(&self) -> Browser {
+        let mut request = request(Method::GET, self.origin, "/setup").body(Body::empty()).unwrap();
+        request
+            .headers_mut()
+            .insert(header::ACCEPT_LANGUAGE, HeaderValue::from_static("fr"));
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let browser = Browser::from_page(response, SETUP_COOKIE).await;
+        assert_resume(&browser.html);
+        assert!(browser
+            .html
+            .contains("La configuration a déjà commencé dans un autre navigateur."));
+        assert!(browser
+            .html
+            .contains("Saisissez le code de configuration pour la reprendre ici."));
+        browser
+    }
+
     async fn submit(&self, browser: &Browser, step: &str, values: &[(&str, &str)]) -> Response {
         self.submit_from(browser, step, values, self.origin).await
     }
@@ -147,11 +213,15 @@ impl Fixture {
 
     async fn advance(&self, browser: &Browser, step: &str, values: &[(&str, &str)], next: &str) -> String {
         redirect(self.submit(browser, step, values).await, "/setup");
+        self.page(browser, next).await
+    }
+
+    async fn page(&self, browser: &Browser, step: &str) -> String {
         let response = get(&self.app, self.origin, "/setup", Some(&browser.cookie)).await;
         let html = assert_status(response, StatusCode::OK).await;
         assert!(
-            html.contains(&format!("data-setup-step=\"{next}\"")),
-            "expected step {next}"
+            html.contains(&format!("data-setup-step=\"{step}\"")),
+            "expected step {step}"
         );
         html
     }
@@ -168,13 +238,53 @@ impl Fixture {
             "organisation",
         )
         .await;
-        self.advance(
-            browser,
-            "organisation",
-            &[("organisation", "Example organisation")],
-            "review",
-        )
-        .await
+        self.advance(browser, "organisation", &[("organisation", ORGANISATION)], "review")
+            .await
+    }
+
+    async fn prepare_draft(&self, browser: &Browser, path: SetupPath) {
+        match path {
+            SetupPath::Server => path.assert_draft(&self.review(browser).await),
+            SetupPath::Collector => {
+                let code = self.code();
+                self.advance(browser, "code", &[("code", code.expose()), ("lang", "fr")], "role")
+                    .await;
+                self.advance(browser, "role", &[("role", "collector")], "collector")
+                    .await;
+                let response = self
+                    .submit(
+                        browser,
+                        "collector",
+                        &[("server_url", PUBLIC), ("pairing_code", REJECTED_PAIRING_CODE)],
+                    )
+                    .await;
+                path.assert_draft(&assert_status(response, StatusCode::UNPROCESSABLE_ENTITY).await);
+            }
+        }
+    }
+
+    async fn finish(&self, browser: &Browser, path: SetupPath) {
+        match path {
+            SetupPath::Server => {
+                let response = self.submit(browser, "review", &[]).await;
+                assert_eq!(cookie(&response, SETUP_COOKIE), "__Host-sp_setup=");
+                let completed = assert_status(response, StatusCode::OK).await;
+                assert!(!completed.contains(PASSWORD));
+                let settings = PlatformSettings::load(&self.store, &self.key).await.unwrap();
+                assert_administration(self, &settings).await;
+            }
+            SetupPath::Collector => {
+                let response = self
+                    .submit(
+                        browser,
+                        "collector",
+                        &[("server_url", COLLECTOR_SERVER), ("pairing_code", PAIRING_CODE)],
+                    )
+                    .await;
+                assert_eq!(cookie(&response, SETUP_COOKIE), "__Host-sp_setup=");
+                redirect(response, path.destination());
+            }
+        }
     }
 
     async fn assert_not_configured(&self) {
@@ -301,6 +411,23 @@ async fn assert_status(response: Response, expected: StatusCode) -> String {
     html
 }
 
+fn input_attributes<'a>(html: &'a str, name: &str) -> &'a str {
+    html.split_once(&format!("name=\"{name}\""))
+        .unwrap_or_else(|| panic!("missing field {name}"))
+        .1
+        .split('>')
+        .next()
+        .unwrap()
+}
+
+fn assert_https_refusal(html: &str, host: &str) {
+    assert!(html.contains(&format!("<code>https://{host}</code>")));
+    assert!(!html.contains("8788"));
+    assert!(html.contains("8787"));
+    assert!(html.contains("published"));
+    assert!(!html.contains("name=\"code\""));
+}
+
 fn redirect(response: Response, location: &str) {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[header::LOCATION], location);
@@ -358,7 +485,7 @@ async fn guides_page_paths_on_both_listeners_until_setup_finishes() {
                     } else if method == Method::HEAD {
                         assert!(body(response).await.is_empty());
                     } else if pending && !https && path != "/healthz" {
-                        assert!(body(response).await.contains("https://status.example.test:8788/setup"));
+                        assert_https_refusal(&body(response).await, "status.example.test");
                     }
                 }
             }
@@ -411,7 +538,7 @@ async fn completes_four_steps_and_signs_in_with_the_chosen_locale() {
     assert!(account.contains("Étape 2 sur 4"));
     assert_eq!(account.matches("class=\"setup-step-marker\"").count(), 4);
     assert!(account.contains("minlength=\"12\""));
-    assert!(!fixture.code_path().exists());
+    assert!(fixture.code_path().exists());
     let rejected = fixture
         .submit(
             &browser,
@@ -570,12 +697,10 @@ async fn assert_administration(fixture: &Fixture, settings: &PlatformSettings) {
 }
 
 #[tokio::test]
-async fn rejects_an_invalid_origin_code_and_second_browser() {
+async fn rejects_an_invalid_origin_and_code() {
     let fixture = Fixture::new().await;
     let code = fixture.code();
     let first = fixture.open().await;
-    let second = fixture.open().await;
-    assert_ne!(first.cookie, second.cookie);
     let settings = [("code", code.expose()), ("lang", "en")];
     for (step, fields) in [("role", &[("role", "server")][..]), ("code", &[][..])] {
         let response = fixture.submit(&first, step, fields).await;
@@ -591,37 +716,134 @@ async fn rejects_an_invalid_origin_code_and_second_browser() {
     assert!(message.contains("aria-invalid=\"true\" aria-describedby=\"code-error\" autofocus"));
     assert!(!message.contains("example-wrong-code"));
     fixture.advance(&first, "code", &settings, "role").await;
-    let replay = fixture.submit(&second, "code", &settings).await;
-    assert_recovery(&assert_status(replay, StatusCode::FORBIDDEN).await);
-    let replay = get(&fixture.app, LAN, "/setup", Some(&second.cookie)).await;
-    assert_recovery(&assert_status(replay, StatusCode::FORBIDDEN).await);
     fixture.assert_not_configured().await;
 }
 
-fn assert_recovery(html: &str) {
-    assert!(html.contains("data-setup-step=\"restart\""));
-    assert!(html.contains("Setup started in another browser"));
-    assert!(html.contains("Return to that browser to continue"));
-    assert!(!html.contains("value=\"restart\""));
-    assert!(!html.contains("name=\"code\""));
-    assert!(!html.contains(EMAIL));
+fn assert_resume(html: &str) {
+    assert!(html.contains("data-setup-step=\"resume\""));
+    assert!(html.contains("name=\"step\" value=\"code\""));
+    assert!(html.contains("name=\"csrf_token\""));
+    assert!(html.contains("name=\"code\""));
+    assert!(!html.contains("name=\"intent\" value=\"restart\""));
+    for private in [EMAIL, PASSWORD, ORGANISATION, REJECTED_PAIRING_CODE] {
+        assert!(!html.contains(private));
+    }
 }
 
 #[tokio::test]
-async fn a_second_browser_cannot_displace_the_owner() {
-    let fixture = Fixture::new().await;
-    let owner = fixture.open().await;
-    let visitor = fixture.open().await;
-    fixture.review(&owner).await;
+async fn resumes_server_and_collector_setup_in_either_browser() {
+    for (origin, via_proxy) in SECURE_LISTENERS {
+        for path in SetupPath::BOTH {
+            let fixture = Fixture::at(origin, via_proxy).await;
+            let first = fixture.open().await;
+            let code = fixture.code();
+            fixture.prepare_draft(&first, path).await;
+            let step = path.step();
+            let second = fixture.open_resume().await;
+            assert_ne!(first.cookie, second.cookie);
+            assert!(!second.html.contains(code.expose()));
 
-    let response = fixture.submit(&visitor, "code", &[("intent", "restart")]).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(!fixture.code_path().exists());
-    let page = get(&fixture.app, LAN, "/setup", Some(&owner.cookie)).await;
-    assert!(assert_status(page, StatusCode::OK)
-        .await
-        .contains("Example organisation"));
-    assert_status(fixture.submit(&owner, "review", &[]).await, StatusCode::OK).await;
+            let rejected = fixture.submit(&second, "code", &[("code", "example-wrong-code")]).await;
+            let rejected = assert_status(rejected, StatusCode::FORBIDDEN).await;
+            assert_resume(&rejected);
+            assert!(!rejected.contains("example-wrong-code"));
+            path.assert_draft(&fixture.page(&first, step).await);
+            assert!(fixture.code_path().exists());
+
+            let values = [("code", code.expose()), ("lang", "en")];
+            path.assert_draft(&fixture.advance(&second, "code", &values, step).await);
+            if let SetupPath::Server = path {
+                let account = fixture
+                    .advance(
+                        &second,
+                        "review",
+                        &[("intent", "edit"), ("edit_step", "account")],
+                        "account",
+                    )
+                    .await;
+                let password = input_attributes(&account, "password");
+                assert!(!password.contains("value="));
+                assert!(!password.contains("required"));
+                assert!(!account.contains(PASSWORD));
+                path.assert_draft(
+                    &fixture
+                        .advance(&second, "account", &[("intent", "back")], "review")
+                        .await,
+                );
+            }
+            assert_resume(&fixture.page(&first, "resume").await);
+            for fields in [&[][..], &[("intent", "restart")][..]] {
+                let stale = fixture.submit(&first, step, fields).await;
+                assert_resume(&assert_status(stale, StatusCode::FORBIDDEN).await);
+            }
+            path.assert_draft(&fixture.page(&second, step).await);
+
+            path.assert_draft(&fixture.advance(&first, "code", &values, step).await);
+            assert_resume(&fixture.page(&second, "resume").await);
+            fixture.finish(&first, path).await;
+            for browser in [&first, &second] {
+                redirect(fixture.submit(browser, "code", &values).await, path.destination());
+            }
+            assert!(!fixture.code_path().exists());
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_owner_can_restart_setup_from_the_beginning() {
+    for (origin, via_proxy) in SECURE_LISTENERS {
+        for path in SetupPath::BOTH {
+            let fixture = Fixture::at(origin, via_proxy).await;
+            let first = fixture.open().await;
+            let code = fixture.code();
+            fixture.prepare_draft(&first, path).await;
+            let step = path.step();
+            let second = fixture.open_resume().await;
+            let reset = [("intent", "restart")];
+            let refused = fixture.submit(&second, step, &reset).await;
+            assert_resume(&assert_status(refused, StatusCode::FORBIDDEN).await);
+            path.assert_draft(&fixture.page(&first, step).await);
+            let role = fixture.advance(&first, step, &reset, "role").await;
+            assert!(role.contains("<html lang=\"fr\">"));
+            assert!(!role.contains(PASSWORD));
+            assert_resume(&fixture.page(&second, "resume").await);
+
+            let values = [("code", code.expose())];
+            fixture.advance(&second, "code", &values, "role").await;
+            match path {
+                SetupPath::Server => {
+                    let account = fixture.advance(&second, "role", &[("role", "server")], "account").await;
+                    assert!(input_attributes(&account, "email").contains("value=\"\""));
+                    let attributes = input_attributes(&account, "password");
+                    assert!(attributes.contains("required"));
+                    assert!(!attributes.contains("value="));
+                    assert!(!account.contains(PASSWORD));
+                    let profile = [("email", EMAIL), ("time_zone", "UTC")];
+                    let refused = fixture.submit(&second, "account", &profile).await;
+                    let refused = assert_status(refused, StatusCode::UNPROCESSABLE_ENTITY).await;
+                    assert!(refused.contains("id=\"password-error\""));
+                    let organisation = fixture
+                        .advance(
+                            &second,
+                            "account",
+                            &[profile[0], profile[1], ("password", PASSWORD)],
+                            "organisation",
+                        )
+                        .await;
+                    assert!(input_attributes(&organisation, "organisation").contains("value=\"\""));
+                    assert!(!organisation.contains(PASSWORD));
+                }
+                SetupPath::Collector => {
+                    let collector = fixture
+                        .advance(&second, "role", &[("role", "collector")], "collector")
+                        .await;
+                    assert!(input_attributes(&collector, "server_url").contains("value=\"\""));
+                    assert!(!input_attributes(&collector, "pairing_code").contains("value="));
+                }
+            }
+            fixture.assert_not_configured().await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -638,77 +860,106 @@ async fn keeps_the_cookie_and_form_bound_to_the_same_origin() {
 
     fixture.review(&browser).await;
     let foreign = get(&fixture.app, LAN, "/setup", Some(&browser.cookie)).await;
-    assert_recovery(&assert_status(foreign, StatusCode::FORBIDDEN).await);
-    let completed = assert_status(fixture.submit(&browser, "review", &[]).await, StatusCode::OK).await;
+    assert_eq!(foreign.status(), StatusCode::OK);
+    let foreign = Browser::from_page(foreign, SETUP_COOKIE).await;
+    assert_resume(&foreign.html);
+    assert_ne!(browser.cookie, foreign.cookie);
+    let response = post(&fixture.app, LAN, LAN, "/setup", &browser, &values).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    redirect(
+        post(&fixture.app, LAN, LAN, "/setup", &foreign, &values).await,
+        "/setup",
+    );
+    let review = get(&fixture.app, LAN, "/setup", Some(&foreign.cookie)).await;
+    let review = assert_status(review, StatusCode::OK).await;
+    assert!(review.contains(PUBLIC));
+    assert!(!review.contains(LAN));
+    assert_resume(&fixture.page(&browser, "resume").await);
+    let completed = post(&fixture.app, LAN, LAN, "/setup", &foreign, &[("step", "review")]).await;
+    let completed = assert_status(completed, StatusCode::OK).await;
     assert!(completed.contains(&format!("{PUBLIC}/app/sign-in?lang=fr")));
     let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
     assert_eq!(settings.public_url.as_ref().unwrap().as_str(), format!("{PUBLIC}/"));
     assert_administration(&fixture, &settings).await;
 }
 
+async fn assert_expired(response: Response) {
+    let page = assert_status(response, StatusCode::GONE).await;
+    let page = page.to_lowercase();
+    assert!(page.contains("code") && page.contains("expired") && page.contains("restart"));
+    assert!(!page.contains("name=\"code\""));
+}
+
 #[tokio::test]
 async fn expires_unused_codes_and_redeemed_sessions() {
-    let fixture = Fixture::new().await;
-    let browser = fixture.open().await;
-    let code = fixture.code();
-    fixture.now.fetch_add(30 * 60 + 1, Ordering::SeqCst);
-    assert_eq!(
-        fixture
-            .submit(&browser, "code", &[("code", code.expose())])
-            .await
-            .status(),
-        StatusCode::GONE
-    );
-    assert!(!fixture.code_path().exists());
-    fixture.assert_not_configured().await;
+    for (origin, via_proxy) in SECURE_LISTENERS {
+        let fixture = Fixture::at(origin, via_proxy).await;
+        let browser = fixture.open().await;
+        let code = fixture.code();
+        fixture.now.fetch_add(30 * 60 + 1, Ordering::SeqCst);
+        assert_expired(fixture.submit(&browser, "code", &[("code", code.expose())]).await).await;
+        assert!(!fixture.code_path().exists());
+        fixture.assert_not_configured().await;
 
-    let fixture = Fixture::new().await;
-    let browser = fixture.open().await;
-    let code = fixture.code();
-    fixture
-        .advance(&browser, "code", &[("code", code.expose())], "role")
-        .await;
-    fixture
-        .advance(&browser, "role", &[("role", "server")], "account")
-        .await;
-    fixture.now.fetch_add(60 * 60 + 1, Ordering::SeqCst);
-    assert_eq!(
-        fixture
-            .submit(
-                &browser,
-                "account",
-                &[("email", EMAIL), ("password", PASSWORD), ("time_zone", "UTC")]
-            )
-            .await
-            .status(),
-        StatusCode::GONE
-    );
-    fixture.assert_not_configured().await;
+        for path in SetupPath::BOTH {
+            let fixture = Fixture::at(origin, via_proxy).await;
+            let first = fixture.open().await;
+            let code = fixture.code();
+            fixture.prepare_draft(&first, path).await;
+            fixture.now.fetch_add(30 * 60 + 1, Ordering::SeqCst);
+            let second = fixture.open_resume().await;
+            let values = [("code", code.expose())];
+            fixture.advance(&second, "code", &values, path.step()).await;
+            fixture.now.fetch_add(30 * 60, Ordering::SeqCst);
+            assert_expired(fixture.submit(&first, "code", &values).await).await;
+            assert_expired(fixture.submit(&second, path.step(), &[]).await).await;
+            assert!(!fixture.code_path().exists());
+            fixture.assert_not_configured().await;
+        }
+    }
 }
 
 #[tokio::test]
 async fn limits_attempts_across_browsers_and_reopens_after_the_window() {
-    let fixture = Fixture::new().await;
-    let first = fixture.open().await;
-    let second = fixture.open().await;
-    let code = fixture.code();
-    for browser in [&first, &second, &first, &second, &first] {
-        let response = fixture.submit(browser, "code", &[("code", "example-wrong-code")]).await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    for (origin, via_proxy) in SECURE_LISTENERS {
+        for path in SetupPath::BOTH {
+            let fixture = Fixture::at(origin, via_proxy).await;
+            let first = fixture.open().await;
+            let second = fixture.open().await;
+            let code = fixture.code();
+            let alternate_peer = fixture.app.clone().layer(Extension(ConnectInfo(
+                "192.0.2.11:40001".parse::<SocketAddr>().unwrap(),
+            )));
+            let wrong_code = [("step", "code"), ("code", "example-wrong-code")];
+            for (app, browser) in [
+                (&fixture.app, &first),
+                (&alternate_peer, &second),
+                (&fixture.app, &first),
+            ] {
+                let response = post(app, origin, origin, "/setup", browser, &wrong_code).await;
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            }
+
+            fixture.prepare_draft(&first, path).await;
+            let response = post(&alternate_peer, origin, origin, "/setup", &second, &wrong_code).await;
+            assert_resume(&assert_status(response, StatusCode::FORBIDDEN).await);
+            let third = fixture.open_resume().await;
+            let values = [("code", code.expose())];
+            let throttled = fixture.submit(&third, "code", &values).await;
+            let seconds = throttled.headers()[header::RETRY_AFTER]
+                .to_str()
+                .unwrap()
+                .parse::<i64>()
+                .unwrap();
+            assert!(seconds > 0);
+            assert_resume(&assert_status(throttled, StatusCode::TOO_MANY_REQUESTS).await);
+            path.assert_draft(&fixture.page(&first, path.step()).await);
+
+            fixture.now.fetch_add(seconds, Ordering::SeqCst);
+            path.assert_draft(&fixture.advance(&third, "code", &values, path.step()).await);
+            fixture.assert_not_configured().await;
+        }
     }
-    let throttled = fixture.submit(&second, "code", &[("code", code.expose())]).await;
-    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
-    let seconds = throttled.headers()[header::RETRY_AFTER]
-        .to_str()
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    assert!(seconds > 0);
-    fixture.now.fetch_add(seconds, Ordering::SeqCst);
-    fixture
-        .advance(&second, "code", &[("code", code.expose())], "role")
-        .await;
-    fixture.assert_not_configured().await;
 }
 
 #[tokio::test]
@@ -751,10 +1002,16 @@ async fn stops_setup_when_an_administrator_already_exists() {
 #[tokio::test]
 async fn rejects_plain_http_and_completes_through_a_tls_terminating_proxy() {
     let fixture = Fixture::at(PUBLIC, true).await;
-    let response = get(&fixture.plain, PUBLIC, "/setup", None).await;
-    assert!(response.headers().get(header::SET_COOKIE).is_none());
-    let refusal = assert_status(response, StatusCode::FORBIDDEN).await;
-    assert!(refusal.contains("href=\"https://status.example.test:8788/setup\""));
+    for (authority, host) in [
+        (PUBLIC, "status.example.test"),
+        ("https://192.0.2.10:8786", "192.0.2.10"),
+        ("https://[2001:db8::10]:8786", "[2001:db8::10]"),
+    ] {
+        let response = get(&fixture.plain, authority, "/setup", None).await;
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+        let refusal = assert_status(response, StatusCode::FORBIDDEN).await;
+        assert_https_refusal(&refusal, host);
+    }
     for values in [&["http"][..], &["https", "http"][..], &["https, http"][..]] {
         let mut req = request(Method::GET, PUBLIC, "/setup");
         for value in values {

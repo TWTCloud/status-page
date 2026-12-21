@@ -44,16 +44,32 @@ d’accueil redirige vers `/app`.
    Indiquez l’adresse e-mail du premier administrateur, un mot de passe d’au
    moins 12 caractères et un fuseau horaire. Nommez ensuite l’organisation.
 4. Vérifiez le récapitulatif et terminez. L’assistant reprend l’origine
-   ouverte dans le navigateur comme adresse d’administration par défaut.
+   ouverte au début du parcours comme adresse d’administration par défaut.
    Si un proxy est détecté, le champ **Proxys de confiance** contient son
    adresse au format CIDR. Gardez cette valeur pour lui faire confiance,
    modifiez-la ou effacez-la pour laisser le champ vide. Connectez-vous
    ensuite avec le compte créé.
 
-Revenez dans le même navigateur et à la même adresse pour poursuivre la
-configuration. Chaque code sert une seule fois et expire au bout de 30 minutes.
-Si vous perdez la session ou que le code expire, relancez le conteneur avec
-`docker restart status-page` et lisez le dernier événement `setup_code`.
+### Reprendre dans un autre navigateur
+
+Ouvrez `/setup` en HTTPS et saisissez le même code de configuration, lu dans
+les journaux. Vous retrouvez l’étape atteinte et le brouillon. Le navigateur
+précédent affiche à son tour l’écran de reprise et peut ressaisir le même
+code pour reprendre la main. Cette procédure s’applique aux parcours Serveur
+et Collecteur.
+
+L’assistant laisse les champs de mot de passe vides. Si vous avez déjà
+validé le mot de passe administrateur, vous pouvez poursuivre sans le
+ressaisir. Depuis le navigateur qui a la main, choisissez **Recommencer
+depuis le début** pour effacer le brouillon et revenir au choix du rôle.
+
+Saisissez le code dans les 30 minutes suivant son émission. Vous disposez
+ensuite d’une heure à compter de la première saisie réussie pour terminer le
+parcours, y compris si vous changez de navigateur ou effacez le brouillon.
+Les essais sont limités sur toute l’instance. Le code devient invalide à la
+fin de la configuration. Si l’assistant signale que le code a expiré,
+relancez le conteneur avec `docker restart status-page` et lisez le dernier
+événement `setup_code`.
 Avec Compose, utilisez `docker compose -f examples/compose.yaml restart status-page`.
 
 ### Vérifier le certificat depuis une autre machine
@@ -85,8 +101,9 @@ accède au proxy en HTTPS et le proxy rejoint le port HTTP privé. Conservez
 le `Host` public, y compris son port éventuel, et réécrivez
 `X-Forwarded-Proto` avec le protocole de la connexion entrante. L’assistant
 accepte la valeur `https` sur ce point d’entrée HTTP. Une requête en HTTP
-simple reçoit un message qui indique une adresse HTTPS. Si le port HTTPS
-direct est remappé, utilisez le port publié pour cet accès.
+simple reçoit un message qui indique le nom de l’hôte en HTTPS et invite à
+utiliser le port publié pour HTTPS. Avec la commande du README, ce port est
+`8787`. Derrière un proxy ou un tunnel, utilisez son adresse HTTPS publique.
 
 Dans un hôte virtuel HTTPS Nginx déjà configuré pour `status.example.test`,
 utilisez ce bloc. [Directives de proxy Nginx](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)

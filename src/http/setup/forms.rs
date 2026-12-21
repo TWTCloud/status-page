@@ -13,6 +13,7 @@ pub(super) enum Intent {
     Continue,
     Back,
     Edit,
+    Restart,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -57,18 +58,20 @@ impl SetupForm {
 
     /// Redisplay submitted values after a validation error. Credentials are excluded.
     pub fn visible_values(&self) -> BTreeMap<&'static str, String> {
-        let server_url = display_url(&self.server_url);
         let values: &[(&'static str, &str)] = match self.step {
             Step::Code => &[("lang", &self.lang)],
-            Step::Collector => &[("server_url", &server_url)],
             Step::Account => &[("email", &self.email), ("time_zone", &self.time_zone)],
             Step::Organisation => &[("organisation", &self.organisation)],
-            Step::Role | Step::Review => &[],
+            Step::Role | Step::Collector | Step::Review => &[],
         };
         values
             .iter()
             .map(|(field, value)| (*field, (*value).to_owned()))
             .collect()
+    }
+
+    pub fn display_server_url(&self) -> String {
+        display_url(&self.server_url)
     }
 }
 

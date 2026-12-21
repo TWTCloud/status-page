@@ -8,7 +8,7 @@ mod view;
 pub use collector::{collector_status_routes, CollectorSetupError, Contact, ContactIssue};
 
 use self::forms::{take_secret, Intent, SetupForm};
-use self::session::{is_https, setup_origin, Browser, BrowserAccess, SessionError, SetupSession, SetupTls, HTTPS_PORT};
+use self::session::{is_https, setup_origin, Browser, BrowserAccess, SessionError, SetupSession, SetupTls};
 use self::view::{render, ReviewGroup, ReviewRow, View};
 use super::admin::access::{prepare_initial_organisation, rename_initial_organisation};
 use super::admin::identity::PreparedAdmin;
@@ -119,6 +119,7 @@ struct Draft {
     email: String,
     time_zone: Option<Zone>,
     organisation: String,
+    collector_url: String,
     detected_proxy: Option<IpNet>,
     startup_proxies: Vec<IpNet>,
 }
@@ -270,7 +271,7 @@ impl SetupAccessError {
         match self {
             Self::Origin => session_error(locale, "", SessionError::Origin, None),
             Self::Http(mut url) => {
-                url.set_port(Some(HTTPS_PORT)).expect("HTTPS origin accepts a port");
+                url.set_port(None).expect("HTTPS origin accepts a port");
                 render_feedback(
                     locale,
                     &url_origin(&url),
@@ -322,13 +323,12 @@ async fn show(
         Ok(browser) => browser,
         Err(error) => return session_error(locale, &origin, error, None),
     };
-    if browser.access == BrowserAccess::Other {
-        return show_recovery(locale, &origin);
-    }
-    with_browser_cookie(
-        show_step(&draft, locale, &origin, &browser, StatusCode::OK, None, None),
-        &browser,
-    )
+    let response = if browser.access == BrowserAccess::Other {
+        render_feedback(locale, &origin, StatusCode::OK, Feedback::OtherBrowser, Some(&browser))
+    } else {
+        show_step(&draft, locale, &origin, &browser, StatusCode::OK, None, None)
+    };
+    with_browser_cookie(response, &browser)
 }
 
 async fn submit(
@@ -353,44 +353,45 @@ async fn submit(
         Ok(browser) => browser,
         Err(SessionError::MissingCookie) => {
             return match wizard.0.session.visit(&headers, &origin, now) {
-                Ok(browser) if browser.access == BrowserAccess::Other => show_recovery(locale, &origin),
+                Ok(browser) if browser.access == BrowserAccess::Other => {
+                    with_browser_cookie(forbid_other_browser(locale, &origin, &browser), &browser)
+                }
                 Ok(_) => session_error(locale, &origin, SessionError::Forbidden, None),
                 Err(error) => session_error(locale, &origin, error, None),
             };
         }
         Err(error) => return session_error(locale, &origin, error, None),
     };
-    if browser.access == BrowserAccess::Other {
-        return show_recovery(locale, &origin);
-    }
-    if browser.access == BrowserAccess::Code {
+    if browser.access != BrowserAccess::Owner {
+        if form.step != Step::Code || form.intent != Intent::Continue {
+            return if browser.access == BrowserAccess::Other {
+                forbid_other_browser(locale, &origin, &browser)
+            } else {
+                session_error(locale, &origin, SessionError::Forbidden, None)
+            };
+        }
         let chosen = match form.lang.as_str() {
             "fr" => Locale::Fr,
             "en" => Locale::En,
             _ => locale,
         };
-        if form.step != Step::Code || form.intent != Intent::Continue {
-            return session_error(chosen, &origin, SessionError::Forbidden, None);
-        }
         let code = form.code.as_ref().map_or("", |value| value.expose());
-        if let Err(error) = wizard.0.session.redeem(&browser, code, now) {
-            return session_error(chosen, &origin, error, Some(&browser));
-        }
-        let Ok(owner) = wizard.0.session.check_form(&headers, &origin, &form.csrf_token, now) else {
-            return session_error(chosen, &origin, SessionError::Unavailable, None);
+        let expires_at = match wizard.0.session.redeem(&browser, code, now) {
+            Ok(expires_at) => expires_at,
+            Err(error) => return session_error(chosen, &origin, error, Some(&browser)),
         };
-        draft.locale = Some(chosen);
-        draft.settings.public_url = Some(request.url);
-        if let Some(proxies) = wizard.0.control.source().environment_trusted_proxies() {
-            draft.startup_proxies = proxies.to_vec();
-        } else {
-            draft.detected_proxy = request.proxy;
+        if browser.access == BrowserAccess::Code {
+            draft.start(&wizard.0.control, request, chosen);
+            wizard.expire_draft(&mut draft, now, expires_at);
         }
-        draft.move_forward(Step::Role);
-        wizard.expire_draft(&mut draft, now, owner.expires_at);
         return Redirect::to("/setup").into_response();
     }
     if form.step != draft.step {
+        return Redirect::to("/setup").into_response();
+    }
+    if form.intent == Intent::Restart {
+        let locale = draft.locale.unwrap_or(locale);
+        draft.start(&wizard.0.control, request, locale);
         return Redirect::to("/setup").into_response();
     }
     if form.intent == Intent::Edit {
@@ -432,6 +433,7 @@ async fn submit(
             (None, _) => Err(CollectorSetupError::Storage),
         };
         if let Err(error) = result {
+            draft.collector_url = form.display_server_url();
             return show_step(
                 &draft,
                 locale,
@@ -553,6 +555,7 @@ async fn finish(
                 csrf: None,
                 notice: None,
                 status: StatusCode::OK,
+                resume: false,
                 values: BTreeMap::new(),
                 summary: vec![],
                 furthest_step: Step::Review,
@@ -591,6 +594,7 @@ fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Opt
         SessionError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, Feedback::Unavailable),
         SessionError::RateLimited(wait) => (StatusCode::TOO_MANY_REQUESTS, Feedback::RateLimited(wait)),
     };
+    let browser = browser.filter(|_| matches!(notice, Feedback::InvalidCode | Feedback::RateLimited(_)));
     let mut response = render_feedback(locale, origin, status, notice, browser);
     if let Feedback::RateLimited(wait) = notice {
         if let Ok(value) = HeaderValue::from_str(&wait.to_string()) {
@@ -600,8 +604,14 @@ fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Opt
     response
 }
 
-fn show_recovery(locale: Locale, origin: &str) -> Response {
-    render_feedback(locale, origin, StatusCode::FORBIDDEN, Feedback::OtherBrowser, None)
+fn forbid_other_browser(locale: Locale, origin: &str, browser: &Browser) -> Response {
+    render_feedback(
+        locale,
+        origin,
+        StatusCode::FORBIDDEN,
+        Feedback::OtherBrowser,
+        Some(browser),
+    )
 }
 
 fn with_browser_cookie(mut response: Response, browser: &Browser) -> Response {
@@ -625,6 +635,7 @@ fn render_feedback(
         csrf: browser.map(|browser| browser.csrf.expose()),
         notice: Some(notice),
         status,
+        resume: browser.is_some_and(|browser| browser.access == BrowserAccess::Other),
         values: BTreeMap::new(),
         summary: vec![],
         furthest_step: Step::Code,
@@ -665,6 +676,7 @@ fn show_step(
         csrf: Some(browser.csrf.expose()),
         notice,
         status,
+        resume: false,
         values,
         summary,
         furthest_step: draft.furthest_step,
@@ -678,6 +690,23 @@ fn show_step(
 }
 
 impl Draft {
+    fn start(&mut self, control: &PlatformControl, request: SetupRequest, locale: Locale) {
+        let proxies = control.source().environment_trusted_proxies();
+        *self = Self {
+            step: Step::Role,
+            furthest_step: Step::Role,
+            expiry: self.expiry.take(),
+            locale: Some(locale),
+            settings: PlatformSettings {
+                public_url: Some(request.url),
+                ..PlatformSettings::default()
+            },
+            detected_proxy: request.proxy.filter(|_| proxies.is_none()),
+            startup_proxies: proxies.unwrap_or_default().to_vec(),
+            ..Self::default()
+        };
+    }
+
     fn move_forward(&mut self, step: Step) {
         self.step = step;
         if step.index() > self.furthest_step.index() {
@@ -694,6 +723,9 @@ impl Draft {
             ]),
             Step::Organisation => {
                 values.insert("organisation", self.organisation.clone());
+            }
+            Step::Collector => {
+                values.insert("server_url", self.collector_url.clone());
             }
             _ => {}
         }
