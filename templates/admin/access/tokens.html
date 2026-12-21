@@ -4,11 +4,11 @@
 {% block content %}
 {% call ui::page_header() %}
   <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("access.tokens.intro") }}</p></div>
-  {% call ui::link_button("#token-new", shell.page.text("access.tokens.new"), "primary") %}{% endcall %}
+  {% if can_issue %}{% call ui::link_button("#token-new", shell.page.text("access.tokens.new"), "primary") %}{% endcall %}{% endif %}
 {% endcall %}
 <div class="stack-lg">
   {% call ui::notice(notice) %}{% endcall %}
-  {% call ui::section("panel") %}
+  {% if can_read %}{% call ui::section("panel") %}
     <header class="panel-head"><h2>{{ shell.page.text("access.tokens.active") }}</h2></header>
     {% if tokens.is_empty() %}
     <p class="pad muted">{{ shell.page.text("access.tokens.empty") }}</p>
@@ -20,7 +20,7 @@
           <th scope="col" role="columnheader">{{ shell.page.text("access.tokens.scope") }}</th>
           <th scope="col" role="columnheader">{{ shell.page.text("access.tokens.expiry") }}</th>
           <th scope="col" role="columnheader">{{ shell.page.text("access.tokens.used") }}</th>
-          <th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>
+          {% if can_revoke %}<th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>{% endif %}
         </tr></thead>
         <tbody role="rowgroup">
           {% for row in tokens %}
@@ -29,17 +29,17 @@
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.scope") }}</span>{{ row.scope_label }}{% if let Some(name) = row.token.monitor_name %} · {{ name }}{% endif %}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.expiry") }}</span>{% if let Some(date) = row.expiry %}{% call ui::date(date.iso, date.label) %}{% endcall %}{% else if row.token.expires_at.is_some() %}—{% else %}{{ shell.page.text("access.none") }}{% endif %}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.tokens.used") }}</span>{% if let Some(date) = row.last_used %}{% call ui::date(date.iso, date.label) %}{% endcall %}{% else if row.token.last_used_at.is_some() %}—{% else %}{{ shell.page.text("access.tokens.never_used") }}{% endif %}</td>
-            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+            {% if can_revoke %}<td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
               {% call ui::confirmation(shell.page, (root ~ "/tokens/" ~ row.token.id ~ "/revoke"), row.token.name, shell.page.text("access.revoke"), shell.page.text("access.tokens.revoke_help"), shell.page.text("access.tokens.revoke_confirm")) %}{% endcall %}
-            </td>
+            </td>{% endif %}
           </tr>
           {% endfor %}
         </tbody>
       {% endcall %}
     {% if let Some(cursor) = next %}<div class="pad">{% call ui::link_button(("?cursor=" ~ cursor), shell.page.text("access.next"), "", true) %}{% endcall %}</div>{% endif %}
     {% endif %}
-  {% endcall %}
-  {% call ui::section("panel pad stack content-narrow", "", "token-new") %}
+  {% endcall %}{% endif %}
+  {% if can_issue %}{% call ui::section("panel pad stack content-narrow", "", "token-new") %}
     <h2>{{ shell.page.text("access.tokens.new") }}</h2>
     <form class="stack" action="{{ root }}/tokens" method="post">
       {% call ui::csrf(shell.page) %}{% endcall %}
@@ -77,6 +77,6 @@
       </fieldset>
       {% if fresh %}<div>{% call ui::button(shell.page.text("access.tokens.generate"), "primary") %}{% endcall %}</div>{% endif %}
     </form>
-  {% endcall %}
+  {% endcall %}{% endif %}
 </div>
 {% endblock %}

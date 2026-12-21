@@ -65,7 +65,7 @@
               <span class="muted">{{ shell.page.text("access.none") }}</span>
             {% else %}
               {% for membership in row.user.organisations %}
-                <p>{{ membership.name }} · {{ self.role_label(membership.role) }}</p>
+                <p>{{ membership.name }} · {{ self.role_label(membership) }}</p>
               {% endfor %}
             {% endif %}
           </td>

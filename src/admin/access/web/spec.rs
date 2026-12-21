@@ -1,16 +1,104 @@
-use super::api::{AUDIT, INVITATION, INVITATIONS, MEMBER, MEMBERS, ORGANISATION, ORGANISATIONS, RESEND, TOKEN, TOKENS};
-use crate::http::admin::OpenApiOperation;
+use super::super::roles::{MAX_DESCRIPTION, MAX_NAME};
+use super::api::{
+    ASSIGNABLE_ROLES, AUDIT, DUPLICATE_ROLE, INVITATION, INVITATIONS, MEMBER, MEMBERS, ORGANISATION, ORGANISATIONS,
+    RESEND, ROLE, ROLES, TOKEN, TOKENS,
+};
+use crate::http::admin::{OpenApiOperation, Permission};
 use axum::http::Method;
 use serde_json::json;
 
 const PUSH: &str = "/api/v1/monitors/{id}/heartbeats";
 
 pub fn openapi() -> Vec<OpenApiOperation> {
-    let member_roles = json!({"type": "string", "enum": ["owner", "admin", "editor", "viewer"]});
-    let role = json!({"type": "object", "required": ["role"], "properties": {"role": member_roles}});
-    let invite = json!({"type": "object", "required": ["email", "role"], "properties": {
-        "email": {"type": "string", "format": "email"}, "role": member_roles
-    }});
+    let role_key = json!({"$ref": "#/components/schemas/OrganisationRoleKey"});
+    let role_change = json!({"type": "object", "required": ["role"], "additionalProperties": false,
+        "properties": {"role": role_key}});
+    let invite = json!({"type": "object", "required": ["email", "role"], "additionalProperties": false,
+        "properties": {"email": {"type": "string", "format": "email"}, "role": role_key}
+    });
+    let role_name = json!({"type": "string", "minLength": 1, "maxLength": MAX_NAME});
+    let editable_permissions = Permission::DELEGABLE.iter().map(|permission| permission.as_str());
+    let role_input = json!({"type": "object", "required": ["name", "permissions"], "additionalProperties": false,
+        "properties": {
+            "name": role_name,
+            "description": {"type": ["string", "null"], "maxLength": MAX_DESCRIPTION},
+            "permissions": {
+                "type": "array",
+                "description": "Read is always included. The caller must hold all supplied permissions.",
+                "items": {"enum": editable_permissions.chain(["read"]).collect::<Vec<_>>()}
+            }
+        }
+    });
+    let duplicate = json!({"type": "object", "required": ["name"], "additionalProperties": false,
+        "properties": {"name": role_name}
+    });
+    let role_definition = json!({"type": "object",
+        "required": ["key", "name", "description", "permissions", "members", "invitations", "predefined"],
+        "properties": {
+            "key": role_key,
+            "name": {"type": "string"},
+            "description": {"type": ["string", "null"]},
+            "permissions": {"type": "array", "items": {"enum": Permission::ALL}},
+            "members": {"type": "integer", "minimum": 0},
+            "invitations": {"type": "integer", "minimum": 0, "description": "Pending, unexpired invitations."},
+            "predefined": {"type": "boolean"}
+        }
+    });
+    let role_option = json!({"type": "object", "required": ["key", "name"],
+        "properties": {"key": role_key, "name": {"type": "string"}}
+    });
+    let member_view = json!({"type": "object",
+        "required": ["account_id", "email", "role", "created_at", "active"],
+        "properties": {
+            "account_id": {"type": "integer"},
+            "email": {"type": "string", "format": "email"},
+            "role": role_key,
+            "role_name": {"type": "string", "description": "Custom role name, when applicable."},
+            "created_at": {"type": "integer"},
+            "active": {"type": "boolean"}
+        }
+    });
+    let invitation_view = json!({"type": "object",
+        "required": ["id", "email", "role", "created_at", "expires_at", "accepted_at", "revoked_at"],
+        "properties": {
+            "id": {"type": "integer"},
+            "email": {"type": "string", "format": "email"},
+            "role": role_key,
+            "role_name": {"type": "string", "description": "Custom role name, when available."},
+            "created_at": {"type": "integer"},
+            "expires_at": {"type": "integer"},
+            "accepted_at": {"type": ["integer", "null"]},
+            "revoked_at": {"type": ["integer", "null"]}
+        }
+    });
+    let audit_view = json!({"type": "object",
+        "required": ["id", "actor_kind", "actor_id", "resource", "resource_id", "action", "occurred_at"],
+        "properties": {
+            "id": {"type": "integer"},
+            "actor_kind": {"enum": ["account", "token"]},
+            "actor_id": {"type": "integer"},
+            "resource": {"type": "string"},
+            "resource_id": {"type": ["integer", "null"]},
+            "action": {"type": "string"},
+            "occurred_at": {"type": "integer"},
+            "provider": {"type": "string"},
+            "detail": {"oneOf": [
+                {"type": "object", "required": ["kind", "name", "before", "after"], "properties": {
+                    "kind": {"const": "role_changed"},
+                    "name": {"type": "string"},
+                    "before": {"type": "array", "items": {"enum": Permission::ALL}},
+                    "after": {"type": "array", "items": {"enum": Permission::ALL}}
+                }},
+                {"type": "object", "required": ["kind", "before", "after"], "properties": {
+                    "kind": {"const": "role_assigned"},
+                    "before": {"oneOf": [role_key, {"type": "null"}]},
+                    "after": {"oneOf": [role_key, {"type": "null"}]},
+                    "before_name": {"type": "string", "description": "Previous custom role name, when applicable."},
+                    "after_name": {"type": "string", "description": "New custom role name, when applicable."}
+                }}
+            ]}
+        }
+    });
     let prefs = json!({"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 128},
         "slug": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(?:-+[a-z0-9]+)*$"},
@@ -69,6 +157,13 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             false,
             Some(confirm),
         ),
+        (Method::GET, ROLES, "List predefined and organisation roles", 200, false, None),
+        (Method::POST, ROLES, "Create an organisation role", 201, false, Some(role_input.clone())),
+        (Method::GET, ASSIGNABLE_ROLES, "List roles the caller can assign", 200, false, None),
+        (Method::GET, ROLE, "Read an organisation role", 200, false, None),
+        (Method::PATCH, ROLE, "Replace an organisation role's definition", 200, false, Some(role_input)),
+        (Method::DELETE, ROLE, "Delete an unused organisation role", 204, false, None),
+        (Method::POST, DUPLICATE_ROLE, "Duplicate an organisation or predefined role", 201, false, Some(duplicate)),
         (Method::GET, MEMBERS, "List members", 200, true, None),
         (Method::GET, MEMBER, "Read a membership", 200, false, None),
         (
@@ -77,7 +172,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             "Change a member's role",
             200,
             false,
-            Some(role.clone()),
+            Some(role_change.clone()),
         ),
         (Method::DELETE, MEMBER, "Remove a member", 204, false, None),
         (Method::GET, INVITATIONS, "List invitations", 200, true, None),
@@ -96,7 +191,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             "Change the role offered by an invitation",
             200,
             false,
-            Some(role),
+            Some(role_change),
         ),
         (Method::DELETE, INVITATION, "Revoke an invitation", 204, false, None),
         (
@@ -138,8 +233,10 @@ pub fn openapi() -> Vec<OpenApiOperation> {
     ]
     .into_iter()
     .map(|(method, path, summary, status, paginated, body)| {
-        let reauthentication =
-            (path == ORGANISATION && method == Method::DELETE) || (path == TOKENS && method == Method::POST);
+        let role_management = matches!(path, ROLES | ROLE | DUPLICATE_ROLE);
+        let reauthentication = (path == ORGANISATION && method == Method::DELETE)
+            || (path == TOKENS && method == Method::POST)
+            || (path == ROLE && (method == Method::PATCH || method == Method::DELETE));
         let creating_organisation = path == ORGANISATIONS;
         let mut parameters = Vec::new();
         if !creating_organisation {
@@ -153,6 +250,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         }
         if path.contains("{id}") {
             parameters.push(json!({"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}));
+        }
+        if path.contains("{role}") {
+            parameters.push(json!({"in": "path", "name": "role", "required": true, "schema": role_key}));
         }
         if paginated {
             parameters.push(json!({"in": "query", "name": "limit", "schema": {
@@ -182,9 +282,23 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         if let Some(schema) = body {
             operation["requestBody"] = json!({"required": true, "content": {"application/json": {"schema": schema}}});
         }
-        if reauthentication {
+        if role_management {
+            operation["security"] = json!([{"sessionAuth": []}]);
+            operation["description"] = json!(match path {
+                ROLE if reauthentication =>
+                    "Requires Manage roles and recent reauthentication. Only custom roles whose permissions the caller holds may be changed or deleted.",
+                ROLES if method == Method::POST =>
+                    "Requires Manage roles. The caller must hold all supplied permissions.",
+                DUPLICATE_ROLE =>
+                    "Requires Manage roles. Owner-only permissions are omitted and the caller must hold the copied permissions.",
+                _ => "Requires Manage roles."
+            });
+        } else if reauthentication {
             operation["security"] = json!([{"sessionAuth": []}]);
             operation["description"] = json!("Requires verified recent reauthentication.");
+        }
+        if path == ASSIGNABLE_ROLES {
+            operation["description"] = json!("Requires Manage members. Returns roles whose full permissions are held by the caller.");
         }
         if creating_organisation {
             operation["security"] = json!([{"sessionAuth": []}]);
@@ -193,6 +307,16 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         if path == PUSH {
             operation["security"] = json!([{"bearerAuth": []}]);
             operation["description"] = json!("Requires a Push credential bound to the addressed monitor.");
+        }
+        if path == ROLE && method == Method::DELETE {
+            operation["responses"]["409"] = json!({
+                "description": "Role still in use, or a predefined role",
+                "content": {"application/problem+json": {"schema": {"type": "object", "properties": {
+                    "code": {"enum": ["role_in_use", "predefined_role", "idempotency_conflict"]},
+                    "members": {"type": "integer", "minimum": 0, "description": "Present when role_in_use."},
+                    "invitations": {"type": "integer", "minimum": 0, "description": "Present when role_in_use."}
+                }}}}
+            });
         }
         let payload = if creating_organisation {
             Some(json!({"type": "object", "required": [
@@ -206,9 +330,15 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 "default_channel_id": {"type": ["integer", "null"]}
             }}))
         } else if paginated {
+            let item = match path {
+                MEMBERS => member_view.clone(),
+                INVITATIONS => invitation_view.clone(),
+                AUDIT => audit_view.clone(),
+                _ => json!({"type": "object"}),
+            };
             Some(
                 json!({"type": "object", "required": ["items", "next_cursor"], "properties": {
-                    "items": {"type": "array", "items": {"type": "object"}},
+                    "items": {"type": "array", "items": item},
                     "next_cursor": {"type": ["string", "null"]}
                 }}),
             )
@@ -220,7 +350,14 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         } else if status == 204 {
             None
         } else {
-            Some(json!({"type": "object"}))
+            Some(match path {
+                ROLES if method == Method::GET => json!({"type": "array", "items": role_definition}),
+                ROLES | ROLE | DUPLICATE_ROLE => role_definition.clone(),
+                ASSIGNABLE_ROLES => json!({"type": "array", "items": role_option}),
+                MEMBER => member_view.clone(),
+                INVITATIONS | INVITATION | RESEND => invitation_view.clone(),
+                _ => json!({"type": "object"}),
+            })
         };
         if let Some(schema) = payload {
             operation["responses"][status.to_string()]["content"] = json!({"application/json": {"schema": schema}});

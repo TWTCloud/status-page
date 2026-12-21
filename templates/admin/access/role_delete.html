@@ -1,0 +1,28 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <div><h1>{{ shell.page.text("access.roles.delete") }}</h1><p>{{ name }}</p></div>
+{% endcall %}
+{% call ui::section("panel pad stack content-narrow") %}
+  {% if in_use %}
+  <p>{{ shell.page.text("access.error.role_in_use") }}</p>
+  <dl class="list-detail stacked">
+    <div><dt>{{ shell.page.text("nav.members") }}</dt><dd>{{ members }}</dd></div>
+    <div><dt>{{ shell.page.text("access.roles.invitations") }}</dt><dd>{{ invitations }}</dd></div>
+  </dl>
+  <div>{% call ui::link_button(back, shell.page.text("access.back")) %}{% endcall %}</div>
+  {% else %}
+  <p>{{ shell.page.text("access.roles.delete_help") }}</p>
+  <form class="cluster form-actions" method="post" action="{{ action }}">
+    {% call ui::csrf(shell.page) %}{% endcall %}
+    {% if needs_reauth %}
+      {% if let Some(url) = reauth %}{% call ui::link_button(url, shell.page.text("access.reauthenticate"), "primary") %}{% endcall %}{% endif %}
+    {% else %}
+      {% call ui::button(shell.page.text("access.roles.delete_action"), "danger") %}{% endcall %}
+    {% endif %}
+    {% call ui::link_button(back, shell.page.text("access.create.cancel")) %}{% endcall %}
+  </form>
+  {% endif %}
+{% endcall %}
+{% endblock %}

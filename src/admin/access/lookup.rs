@@ -1,6 +1,8 @@
-use super::super::contract::{AccessLookup, AdapterFuture, Membership, Organisation, Role, TokenIdentity, TokenScope};
+use super::super::contract::{
+    AccessLookup, AdapterFuture, Membership, Organisation, Role, RoleKey, TokenIdentity, TokenScope,
+};
 use crate::error::{Error, Result};
-use crate::http::admin::{Actor, ActorId, ApiProblem, Permission};
+use crate::http::admin::{Actor, ActorId, ApiProblem, Permission, Permissions};
 use crate::store::{OrgScope, Store};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -58,13 +60,25 @@ impl AccessLookup for Access {
     }
 }
 
-pub(in super::super) fn read_role(row: &Row<'_>, index: usize) -> rusqlite::Result<Role> {
-    match row.get_ref(index)?.as_str()? {
-        "owner" => Ok(Role::Owner),
-        "admin" => Ok(Role::Admin),
-        "editor" => Ok(Role::Editor),
-        "viewer" => Ok(Role::Viewer),
-        _ => Err(rusqlite::Error::InvalidQuery),
+pub(crate) fn read_role(row: &Row<'_>, key: usize, mask: usize) -> rusqlite::Result<Role> {
+    let key = row
+        .get_ref(key)?
+        .as_str()?
+        .parse::<RoleKey>()
+        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    if let RoleKey::Custom(id) = key {
+        let permissions = Permissions::from_mask(row.get(mask)?).ok_or(rusqlite::Error::InvalidQuery)?;
+        Ok(Role::Custom { id, permissions })
+    } else {
+        key.builtin().ok_or(rusqlite::Error::InvalidQuery)
+    }
+}
+
+pub(crate) fn read_optional_role(row: &Row<'_>, key: usize, mask: usize) -> rusqlite::Result<Option<Role>> {
+    if matches!(row.get_ref(key)?, rusqlite::types::ValueRef::Null) {
+        Ok(None)
+    } else {
+        read_role(row, key, mask).map(Some)
     }
 }
 
@@ -91,15 +105,16 @@ pub(super) fn read_organisation(row: &Row<'_>) -> rusqlite::Result<Organisation>
 pub(super) fn membership(conn: &Connection, account_id: i64, slug: &str) -> Result<Option<Membership>> {
     Ok(conn
         .query_row(
-            "SELECT o.id, o.slug, o.name, m.role FROM organization o
+            "SELECT o.id, o.slug, o.name, m.role, r.permissions FROM organization o
          JOIN membership m ON m.org_id = o.id AND m.account_id = ?1
          JOIN account a ON a.id = m.account_id AND a.disabled_at IS NULL
+         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          WHERE o.slug = ?2 AND o.suspended_at IS NULL",
             params![account_id, slug],
             |row| {
                 Ok(Membership {
                     organisation: read_organisation(row)?,
-                    role: read_role(row, 3)?,
+                    role: read_role(row, 3, 4)?,
                 })
             },
         )
@@ -114,9 +129,10 @@ struct Token {
 fn live_token(conn: &Connection, digest: &[u8; 32], scope: Option<OrgScope>, now: i64) -> Result<Option<Token>> {
     let candidate = conn
         .query_row(
-            "SELECT o.id, o.slug, o.name, t.id, t.scope, m.role, t.last_used_at, t.hash
+            "SELECT o.id, o.slug, o.name, t.id, t.scope, m.role, t.last_used_at, t.hash, r.permissions
          FROM api_token t JOIN organization o ON o.id = t.org_id
          LEFT JOIN membership m ON m.org_id = t.org_id AND m.account_id = t.issued_by
+         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          LEFT JOIN account a ON a.id = t.issued_by
          LEFT JOIN monitor p ON p.org_id = t.org_id AND p.id = t.monitor_id AND p.kind = 'push'
          WHERE t.hash = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2) AND t.revoked_at IS NULL
@@ -124,19 +140,14 @@ fn live_token(conn: &Connection, digest: &[u8; 32], scope: Option<OrgScope>, now
            AND t.scope IN ('read', 'write', 'admin', 'push', 'pages', 'agent')
            AND (t.scope <> 'push' OR (p.id IS NOT NULL AND p.active = 1))
            AND ((t.issued_by IS NULL AND t.scope = 'push')
-                OR (a.id IS NOT NULL AND a.disabled_at IS NULL AND m.role IS NOT NULL
-                    AND (t.scope <> 'push' OR m.role IN ('owner', 'admin'))))",
+                OR (a.id IS NOT NULL AND a.disabled_at IS NULL AND m.role IS NOT NULL))",
             params![digest.as_slice(), now, scope.map(|scope| scope.org_id)],
             |row| {
                 let identity = TokenIdentity {
                     organisation: read_organisation(row)?,
                     id: row.get(3)?,
                     scope: read_token_scope(row, 4)?,
-                    issuer_role: if matches!(row.get_ref(5)?, rusqlite::types::ValueRef::Null) {
-                        None
-                    } else {
-                        Some(read_role(row, 5)?)
-                    },
+                    issuer_role: read_optional_role(row, 5, 8)?,
                 };
                 Ok((
                     Token {
@@ -148,7 +159,38 @@ fn live_token(conn: &Connection, digest: &[u8; 32], scope: Option<OrgScope>, now
             },
         )
         .optional()?;
-    Ok(candidate.and_then(|(token, stored)| verify_slices_are_equal(&stored, digest).is_ok().then_some(token)))
+    Ok(candidate.and_then(|(token, stored)| {
+        let identity = &token.identity;
+        let issuer_allows = !matches!(identity.scope, TokenScope::Push)
+            || identity.issuer_role.is_none_or(|role| role.allows(Permission::IssueTokens));
+        (issuer_allows && verify_slices_are_equal(&stored, digest).is_ok()).then_some(token)
+    }))
+}
+
+/// Intersect the live authority with the request's authority before writing.
+pub(super) fn current_permissions(
+    conn: &Connection,
+    actor: &Actor,
+    now: i64,
+) -> std::result::Result<Permissions, ApiProblem> {
+    let organisation = actor.organisation();
+    let permissions = match actor.id() {
+        ActorId::Account(id) => {
+            membership(conn, id, &organisation.slug)?
+                .filter(|m| m.organisation.scope == organisation.scope)
+                .ok_or_else(ApiProblem::not_found)?
+                .role
+                .permissions()
+        }
+        ActorId::Token(id) => {
+            let digest = actor.token_digest().ok_or_else(ApiProblem::internal)?;
+            let token = live_token(conn, digest, Some(organisation.scope), now)?
+                .filter(|token| token.identity.id == id && token.identity.organisation.slug == organisation.slug)
+                .ok_or_else(ApiProblem::unauthorized)?;
+            token.identity.scope.permissions(token.identity.issuer_role)
+        }
+    };
+    Ok(permissions.intersect(actor.permissions()))
 }
 
 /// Recheck authorisation in the writer after looking up any requested resource.
@@ -158,24 +200,10 @@ pub(crate) fn require_current(
     permission: Permission,
     now: i64,
 ) -> std::result::Result<(), ApiProblem> {
-    let organisation = actor.organisation();
-    let role = match actor.id() {
-        ActorId::Account(id) => {
-            membership(conn, id, &organisation.slug)?
-                .filter(|m| m.organisation.scope == organisation.scope)
-                .ok_or_else(ApiProblem::not_found)?
-                .role
-        }
-        ActorId::Token(id) => {
-            let digest = actor.token_digest().ok_or_else(ApiProblem::internal)?;
-            live_token(conn, digest, Some(organisation.scope), now)?
-                .filter(|token| token.identity.id == id && token.identity.organisation.slug == organisation.slug)
-                .and_then(|token| token.identity.issuer_role)
-                .ok_or_else(ApiProblem::unauthorized)?
-        }
-    };
-    actor.require(permission)?;
-    role.allows(permission).then_some(()).ok_or_else(ApiProblem::forbidden)
+    current_permissions(conn, actor, now)?
+        .contains(permission)
+        .then_some(())
+        .ok_or_else(ApiProblem::forbidden)
 }
 
 pub(super) fn scoped<T>(row: rusqlite::Result<T>) -> Result<T> {

@@ -67,6 +67,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0016_update_preferences.sql")),
     M::up(include_str!("migrations/0017_platform_users.sql")),
     M::up(include_str!("migrations/0018_page_branding.sql")),
+    M::up(include_str!("migrations/0019_organisation_roles.sql")).foreign_key_check(),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -330,6 +331,76 @@ pub(crate) fn backup_to(source: &Connection, path: &Path, replace: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn organisation_roles_migration_preserves_members_invites_and_tokens() {
+        fn snapshot(conn: &Connection) -> Result<Vec<Vec<String>>> {
+            [
+                "SELECT json_array(org_id, account_id, role, created_at)
+                 FROM membership ORDER BY org_id, account_id",
+                "SELECT json_array(id, org_id, email, role, hex(code_hash), created_at, expires_at, accepted_at, revoked_at)
+                 FROM invitation ORDER BY id",
+                "SELECT json_array(id, org_id, hex(hash), name, scope, monitor_id, last_used_at, expires_at,
+                                    issued_by, created_at, revoked_at)
+                 FROM api_token ORDER BY id",
+            ]
+            .into_iter()
+            .map(|sql| {
+                let mut query = conn.prepare(sql)?;
+                let rows = query.query_map([], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .collect()
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..18])
+            .await
+            .unwrap();
+        previous.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO account (id, email, password_hash, created_at)
+                 VALUES (1, 'fixture-owner@example.test', 'fixture', 100),
+                        (2, 'fixture-admin@example.test', 'fixture', 100),
+                        (3, 'fixture-editor@example.test', 'fixture', 100),
+                        (4, 'fixture-viewer@example.test', 'fixture', 100);
+                 INSERT INTO membership VALUES
+                     (1, 1, 'owner', 100), (1, 2, 'admin', 102), (1, 3, 'editor', 104), (1, 4, 'viewer', 106);
+                 INSERT INTO invitation (id, org_id, email, role, code_hash, created_at, expires_at, accepted_at, revoked_at)
+                 VALUES (1, 1, 'invited-owner@example.test', 'owner', CAST(printf('%032d', 1) AS BLOB), 100, 800, NULL, NULL),
+                        (2, 1, 'invited-admin@example.test', 'admin', CAST(printf('%032d', 2) AS BLOB), 100, 800, 200, NULL),
+                        (3, 1, 'invited-editor@example.test', 'editor', CAST(printf('%032d', 3) AS BLOB), 100, 800, NULL, 200),
+                        (4, 1, 'invited-viewer@example.test', 'viewer', CAST(printf('%032d', 4) AS BLOB), 100, 800, NULL, NULL),
+                        (8, 1, 'deleted-invite@example.test', 'viewer', CAST(printf('%032d', 8) AS BLOB), 100, 800, NULL, NULL);
+                 DELETE FROM invitation WHERE id = 8;
+                 INSERT INTO api_token (org_id, hash, name, scope, issued_by, created_at, last_used_at, expires_at)
+                 VALUES (1, CAST(printf('%032d', 1) AS BLOB), 'Example owner token', 'admin', 1, 109, 112, 800),
+                        (1, CAST(printf('%032d', 2) AS BLOB), 'Example admin token', 'admin', 2, 109, NULL, 800),
+                        (1, CAST(printf('%032d', 3) AS BLOB), 'Example editor token', 'write', 3, 109, 114, NULL),
+                        (1, CAST(printf('%032d', 4) AS BLOB), 'Example viewer token', 'read', 4, 109, NULL, NULL);",
+            )?;
+            Ok(())
+        }).await.unwrap();
+        let before = previous.read(snapshot).await.unwrap();
+        drop(previous);
+
+        let current = Store::open(&data).await.unwrap();
+        assert_eq!(current.read(snapshot).await.unwrap(), before);
+        current
+            .write(|tx| {
+                let id: i64 = tx.query_row(
+                    "INSERT INTO invitation (org_id, email, role, code_hash, created_at, expires_at)
+                 VALUES (1, 'next-invite@example.test', 'viewer', zeroblob(32), 110, 800) RETURNING id",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(id, 9);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn platform_users_migration_preserves_existing_accounts_memberships_and_credentials() {

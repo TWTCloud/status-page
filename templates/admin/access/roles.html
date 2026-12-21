@@ -1,0 +1,53 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% macro group(heading, rows) %}
+{% call ui::section("panel") %}
+  <header class="panel-head"><h2>{{ heading }}</h2></header>
+  {% if rows.is_empty() %}
+  <p class="pad muted">{{ shell.page.text("access.roles.empty") }}</p>
+  {% else %}
+  {% call ui::table("data-table", heading, true) %}
+    <thead role="rowgroup"><tr role="row">
+      <th role="columnheader" scope="col">{{ shell.page.text("access.role") }}</th>
+      <th role="columnheader" scope="col">{{ shell.page.text("nav.members") }}</th>
+      <th role="columnheader" scope="col">{{ shell.page.text("access.roles.invitations") }}</th>
+      <th role="columnheader" scope="col">{{ shell.page.text("access.action") }}</th>
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for row in rows %}
+      <tr role="row">
+        <td role="cell">
+          <strong>{{ row.name }}</strong>
+          {% if let Some(description) = row.description %}<p class="small muted">{{ description }}</p>{% endif %}
+        </td>
+        <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("nav.members") }}</span>{{ row.members }}</td>
+        <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.roles.invitations") }}</span>{{ row.invitations }}</td>
+        <td role="cell">
+          <span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+          {% if row.can_edit || row.can_duplicate %}
+          <div class="cluster">
+            {% if row.can_edit %}{% call ui::link_button((base ~ "/" ~ row.key ~ "/edit"), shell.page.text("access.roles.edit_action"), "", true) %}{% endcall %}{% endif %}
+            {% if row.can_duplicate %}{% call ui::link_button((base ~ "/" ~ row.key ~ "/duplicate"), shell.page.text("access.roles.duplicate_action"), "", true) %}{% endcall %}{% endif %}
+            {% if row.can_edit %}{% call ui::link_button((base ~ "/" ~ row.key ~ "/delete"), shell.page.text("access.roles.delete_action"), "", true) %}{% endcall %}{% endif %}
+          </div>
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  {% endcall %}
+  {% endif %}
+{% endcall %}
+{% endmacro %}
+
+{% block content %}
+{% call ui::page_header() %}
+  <div><h1>{{ shell.page.title }}</h1></div>
+  {% call ui::link_button((base ~ "/new"), shell.page.text("access.roles.new"), "primary") %}{% endcall %}
+{% endcall %}
+<div class="stack-lg">
+  {% call ui::notice(notice) %}{% endcall %}
+  {% call group(shell.page.text("access.roles.predefined"), predefined) %}{% endcall %}
+  {% call group(shell.page.text("access.roles.custom"), custom) %}{% endcall %}
+</div>
+{% endblock %}

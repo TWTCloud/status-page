@@ -21,7 +21,7 @@
     <li class="choice-row">
       <div>
         <h2>{{ choice.membership.organisation.name }}</h2>
-        <p class="muted small">{{ self.role(choice.membership.role) }}{% if choice.preferred %} · {{ shell.page.text("access.choose.current") }}{% endif %}</p>
+        <p class="muted small">{{ self.role(choice) }}{% if choice.preferred %} · {{ shell.page.text("access.choose.current") }}{% endif %}</p>
       </div>
       <form method="post" action="/app/organisations">
         {% call ui::csrf(shell.page) %}{% endcall %}

@@ -22,7 +22,7 @@ pub(super) async fn items(
     state: &AdminState,
     actor: &Actor,
     has_monitor: bool,
-) -> Result<Option<[Item; 6]>, ApiProblem> {
+) -> Result<Option<Vec<Item>>, ApiProblem> {
     if !eligible(actor) {
         return Ok(None);
     }
@@ -64,37 +64,40 @@ pub(super) async fn items(
 
     let root = format!("/app/o/{}", actor.organisation().slug);
     let items = [
-        Item {
+        (true, Item {
             label: "monitors.getting_started.monitor",
             href: format!("{root}/monitors/new"),
             done: has_monitor,
-        },
-        Item {
+        }),
+        (actor.allows(Permission::ManageOrganisation) && actor.allows(Permission::IssueTokens), Item {
             label: "monitors.getting_started.collector",
             href: format!("{root}/collectors/new"),
             done: has_collector,
-        },
-        Item {
+        }),
+        (actor.allows(Permission::ManagePages), Item {
             label: "monitors.getting_started.page",
             href: format!("{root}/pages"),
             done: has_page,
-        },
-        Item {
+        }),
+        (true, Item {
             label: "monitors.getting_started.smtp",
             href: "/platform/settings#platform-smtp-heading".into(),
             done: state.smtp_configured,
-        },
-        Item {
+        }),
+        (actor.allows(Permission::ManageChannels), Item {
             label: "monitors.getting_started.telegram",
             href: format!("{root}/notifications#new-channel"),
             done: has_telegram,
-        },
-        Item {
+        }),
+        (true, Item {
             label: "monitors.getting_started.oidc",
             href: "/platform/settings#platform-oidc-heading".into(),
             done: state.oidc_configured,
-        },
-    ];
+        }),
+    ]
+    .into_iter()
+    .filter_map(|(allowed, item)| allowed.then_some(item))
+    .collect::<Vec<_>>();
     Ok(items.iter().any(|item| !item.done).then_some(items))
 }
 

@@ -4,6 +4,7 @@ mod ui;
 
 pub use spec::openapi;
 
+use super::super::contract::RoleKey;
 use super::super::{list_audit, AdminState, AuditEntry, AuditFilter, PageSize};
 use super::CommandResult;
 use crate::error::Result;
@@ -33,6 +34,23 @@ impl FromRequestParts<AdminState> for Id {
             .get("id")
             .and_then(|id| id.parse::<i64>().ok())
             .filter(|id| *id > 0)
+            .map(Self)
+            .ok_or_else(ApiProblem::not_found)
+    }
+}
+
+struct RolePath(RoleKey);
+
+impl FromRequestParts<AdminState> for RolePath {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> CommandResult<Self> {
+        let Path(values) = Path::<std::collections::HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiProblem::not_found())?;
+        values
+            .get("role")
+            .and_then(|key| key.parse().ok())
             .map(Self)
             .ok_or_else(ApiProblem::not_found)
     }

@@ -1,6 +1,6 @@
-use super::super::super::contract::Role;
-use super::super::{members, organisations, tokens, CommandResult};
-use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
+use super::super::super::contract::{Role, RoleKey};
+use super::super::{members, organisations, roles, tokens, CommandResult};
+use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters, RolePath};
 use crate::http::admin::{
     write_once, Actor, AdminState, ApiJson, ApiProblem, IdempotencyRequest, MutationResponse, OrgRequest, Permission,
     SessionRequest,
@@ -17,6 +17,10 @@ use serde_json::json;
 
 pub(super) const ORGANISATION: &str = "/api/v1/organisation";
 pub(super) const ORGANISATIONS: &str = "/api/v1/organisations";
+pub(super) const ROLES: &str = "/api/v1/roles";
+pub(super) const ROLE: &str = "/api/v1/roles/{role}";
+pub(super) const ASSIGNABLE_ROLES: &str = "/api/v1/roles/assignable";
+pub(super) const DUPLICATE_ROLE: &str = "/api/v1/roles/{role}/duplicate";
 pub(super) const MEMBERS: &str = "/api/v1/members";
 pub(super) const MEMBER: &str = "/api/v1/members/{id}";
 pub(super) const INVITATIONS: &str = "/api/v1/invitations";
@@ -33,6 +37,10 @@ pub(super) fn routes() -> Router<AdminState> {
             ORGANISATION,
             get(settings).patch(update_settings).delete(delete_settings),
         )
+        .route(ROLES, get(list_roles).post(create_role))
+        .route(ASSIGNABLE_ROLES, get(assignable_roles))
+        .route(ROLE, get(role).patch(update_role).delete(delete_role))
+        .route(DUPLICATE_ROLE, axum::routing::post(duplicate_role))
         .route(MEMBERS, get(list_members))
         .route(MEMBER, get(member).patch(change_role).delete(remove_member))
         .route(INVITATIONS, get(list_invitations).post(invite))
@@ -156,6 +164,144 @@ async fn delete_settings(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn load_roles(state: &AdminState, actor: &Actor) -> CommandResult<Vec<roles::RoleDefinition>> {
+    let now = state.now();
+    scoped_read(state, actor, move |conn, scope| roles::list(conn, scope, now)).await
+}
+
+async fn list_roles(
+    State(state): State<AdminState>,
+    request: OrgRequest,
+) -> CommandResult<Json<Vec<roles::RoleDefinition>>> {
+    let actor = request.actor();
+    actor.require(Permission::ManageRoles)?;
+    Ok(Json(load_roles(&state, actor).await?))
+}
+
+#[derive(Serialize)]
+struct RoleOption {
+    key: RoleKey,
+    name: String,
+}
+
+async fn assignable_roles(
+    State(state): State<AdminState>,
+    request: OrgRequest,
+) -> CommandResult<Json<Vec<RoleOption>>> {
+    let actor = request.actor();
+    actor.require(Permission::ManageMembers)?;
+    let choices = load_roles(&state, actor)
+        .await?
+        .into_iter()
+        .filter(|role| roles::can_delegate(actor, role.role))
+        .map(|role| RoleOption {
+            key: role.key,
+            name: role.name,
+        })
+        .collect();
+    Ok(Json(choices))
+}
+
+async fn role(
+    State(state): State<AdminState>,
+    request: OrgRequest,
+    RolePath(key): RolePath,
+) -> CommandResult<Json<roles::RoleDefinition>> {
+    let actor = request.actor();
+    let now = state.now();
+    let role = scoped_read(&state, actor, move |conn, scope| roles::get(conn, scope, key, now)).await?;
+    actor.require(Permission::ManageRoles)?;
+    Ok(Json(role))
+}
+
+async fn resolve_role(state: &AdminState, actor: &Actor, key: RoleKey) -> CommandResult<Role> {
+    scoped_read(state, actor, move |conn, scope| roles::resolve(conn, scope, key)).await
+}
+
+fn require_delegable(actor: &Actor, role: Role) -> CommandResult<()> {
+    roles::can_delegate(actor, role)
+        .then_some(())
+        .ok_or_else(ApiProblem::forbidden)
+}
+
+fn require_input_permissions(actor: &Actor, input: &roles::Input) -> CommandResult<()> {
+    actor.require(Permission::ManageRoles)?;
+    for permission in &input.permissions {
+        if Permission::DELEGABLE.contains(permission) {
+            actor.require(*permission)?;
+        }
+    }
+    Ok(())
+}
+
+async fn create_role(State(state): State<AdminState>, request: Mutation<roles::Input>) -> CommandResult<Response> {
+    require_input_permissions(&request.actor, request.body()?)?;
+    request
+        .run(&state, |tx, actor, body, now| {
+            reply(StatusCode::CREATED, roles::create(tx, actor, input(body)?, now)?)
+        })
+        .await
+}
+
+async fn update_role(
+    State(state): State<AdminState>,
+    RolePath(key): RolePath,
+    request: Mutation<roles::Input>,
+) -> CommandResult<Response> {
+    let current = resolve_role(&state, &request.actor, key).await?;
+    require_input_permissions(&request.actor, request.body()?)?;
+    require_delegable(&request.actor, current)?;
+    request.actor.require_recent_reauthentication(state.now())?;
+    request
+        .run(&state, move |tx, actor, body, now| {
+            reply(StatusCode::OK, roles::update(tx, actor, key, input(body)?, now)?)
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DuplicateRole {
+    name: String,
+}
+
+async fn duplicate_role(
+    State(state): State<AdminState>,
+    RolePath(key): RolePath,
+    request: Mutation<DuplicateRole>,
+) -> CommandResult<Response> {
+    let source = resolve_role(&state, &request.actor, key).await?;
+    request.actor.require(Permission::ManageRoles)?;
+    if !roles::can_duplicate(&request.actor, source) {
+        return Err(ApiProblem::forbidden());
+    }
+    request
+        .run(&state, move |tx, actor, body, now| {
+            reply(
+                StatusCode::CREATED,
+                roles::duplicate(tx, actor, key, input(body)?.name, now)?,
+            )
+        })
+        .await
+}
+
+async fn delete_role(
+    State(state): State<AdminState>,
+    RolePath(key): RolePath,
+    request: Mutation<()>,
+) -> CommandResult<Response> {
+    let current = resolve_role(&state, &request.actor, key).await?;
+    request.actor.require(Permission::ManageRoles)?;
+    require_delegable(&request.actor, current)?;
+    request.actor.require_recent_reauthentication(state.now())?;
+    request
+        .run(&state, move |tx, actor, _, now| {
+            roles::delete(tx, actor, key, now)?;
+            Ok(MutationResponse::no_content())
+        })
+        .await
+}
+
 async fn list_members(
     State(state): State<AdminState>,
     request: OrgRequest,
@@ -193,7 +339,7 @@ async fn member(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RoleChange {
-    role: Role,
+    role: RoleKey,
 }
 
 async fn change_role(
@@ -202,9 +348,12 @@ async fn change_role(
     request: Mutation<RoleChange>,
 ) -> CommandResult<Response> {
     let current = load_member(&state, &request.actor, id).await?;
-    request
-        .actor
-        .require(members::role_permission(current.role, Some(request.body()?.role)))?;
+    request.actor.require(Permission::ManageMembers)?;
+    require_delegable(&request.actor, current.role)?;
+    require_delegable(
+        &request.actor,
+        resolve_role(&state, &request.actor, request.body()?.role).await?,
+    )?;
     request
         .run(&state, move |tx, actor, body, now| {
             reply(
@@ -217,7 +366,8 @@ async fn change_role(
 
 async fn remove_member(State(state): State<AdminState>, Id(id): Id, request: Mutation<()>) -> CommandResult<Response> {
     let current = load_member(&state, &request.actor, id).await?;
-    request.actor.require(members::role_permission(current.role, None))?;
+    request.actor.require(Permission::ManageMembers)?;
+    require_delegable(&request.actor, current.role)?;
     request
         .run(&state, move |tx, actor, _, now| {
             members::remove_member(tx, actor, id, now)?;
@@ -260,9 +410,11 @@ async fn invitation(
 }
 
 async fn invite(State(state): State<AdminState>, request: Mutation<members::Invite>) -> CommandResult<Response> {
-    request
-        .actor
-        .require(members::role_permission(request.body()?.role, None))?;
+    request.actor.require(Permission::ManageMembers)?;
+    require_delegable(
+        &request.actor,
+        resolve_role(&state, &request.actor, request.body()?.role).await?,
+    )?;
     let mail = state.mail_queue.clone();
     request
         .run(&state, move |tx, actor, body, now| {
@@ -280,9 +432,12 @@ async fn revise_invitation(
     request: Mutation<RoleChange>,
 ) -> CommandResult<Response> {
     let current = load_invite(&state, &request.actor, id).await?;
-    request
-        .actor
-        .require(members::role_permission(current.role, Some(request.body()?.role)))?;
+    request.actor.require(Permission::ManageMembers)?;
+    require_delegable(&request.actor, current.role)?;
+    require_delegable(
+        &request.actor,
+        resolve_role(&state, &request.actor, request.body()?.role).await?,
+    )?;
     request
         .run(&state, move |tx, actor, body, now| {
             reply(
@@ -299,7 +454,8 @@ async fn resend_invitation(
     request: Mutation<()>,
 ) -> CommandResult<Response> {
     let current = load_invite(&state, &request.actor, id).await?;
-    request.actor.require(members::role_permission(current.role, None))?;
+    request.actor.require(Permission::ManageMembers)?;
+    require_delegable(&request.actor, current.role)?;
     let mail = state.mail_queue.clone();
     request
         .run(&state, move |tx, actor, _, now| {
@@ -317,7 +473,8 @@ async fn revoke_invitation(
     request: Mutation<()>,
 ) -> CommandResult<Response> {
     let current = load_invite(&state, &request.actor, id).await?;
-    request.actor.require(members::role_permission(current.role, None))?;
+    request.actor.require(Permission::ManageMembers)?;
+    require_delegable(&request.actor, current.role)?;
     request
         .run(&state, move |tx, actor, _, now| {
             members::revoke_invitation(tx, actor, id, now)?;

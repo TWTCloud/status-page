@@ -628,27 +628,29 @@ impl Default for PageSize {
     }
 }
 
-pub(crate) use mutations::append_audit_for;
 pub use mutations::{
-    append_audit, append_identity_audit, list_audit, prune_audit, write_once, AuditAction, AuditEntry, AuditFilter,
-    AuditPage, AuditResource, IdempotencyRequest, MutationOutcome, MutationResponse,
+    append_audit, append_identity_audit, list_audit, prune_audit, write_once, AuditAction, AuditDetail, AuditEntry,
+    AuditFilter, AuditPage, AuditResource, IdempotencyRequest, MutationOutcome, MutationResponse,
 };
+pub(crate) use mutations::{append_audit_detail, append_audit_for};
 
 mod mutations {
     use super::{fingerprint, PageSize};
     use crate::error::{Error, Result};
-    use crate::http::admin::{single_header, Actor, ActorId, ApiProblem};
+    use crate::http::admin::contract::RoleKey;
+    use crate::http::admin::{single_header, Actor, ActorId, ApiProblem, Permission};
     use crate::store::{OrgScope, Store};
     use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
     use axum::response::{IntoResponse, Response};
     use axum::Json;
     use rusqlite::{params, OptionalExtension, Transaction};
-    use serde::Serialize;
+    use serde::{Deserialize, Serialize};
     use serde_json::Value;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum AuditResource {
         Organisation,
+        Role,
         Membership,
         Invitation,
         Token,
@@ -668,6 +670,7 @@ mod mutations {
         fn code(self) -> &'static str {
             match self {
                 Self::Organisation => "organisation",
+                Self::Role => "role",
                 Self::Membership => "membership",
                 Self::Invitation => "invitation",
                 Self::Token => "token",
@@ -722,8 +725,7 @@ mod mutations {
         }
     }
 
-    /// Audit rows contain only fixed codes and numeric identifiers. Write in
-    /// the same transaction as the action so it is recorded only on commit.
+    /// Write in the same transaction as the action so it is recorded only on commit.
     pub fn append_audit(
         tx: &Transaction<'_>,
         actor: &Actor,
@@ -752,10 +754,53 @@ mod mutations {
         action: AuditAction,
         occurred_at: i64,
     ) -> Result<()> {
+        insert_audit(tx, scope, actor, (resource, resource_id), action, occurred_at, None)
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum AuditDetail {
+        RoleChanged {
+            name: String,
+            before: Vec<Permission>,
+            after: Vec<Permission>,
+        },
+        RoleAssigned {
+            before: Option<RoleKey>,
+            after: Option<RoleKey>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            before_name: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            after_name: Option<String>,
+        },
+    }
+
+    pub(crate) fn append_audit_detail(
+        tx: &Transaction<'_>,
+        scope: OrgScope,
+        actor: ActorId,
+        target: (AuditResource, Option<i64>),
+        action: AuditAction,
+        occurred_at: i64,
+        detail: AuditDetail,
+    ) -> Result<()> {
+        let detail = serde_json::to_string(&detail).map_err(|_| Error::Code("cannot encode audit detail"))?;
+        insert_audit(tx, scope, actor, target, action, occurred_at, Some(&detail))
+    }
+
+    fn insert_audit(
+        tx: &Transaction<'_>,
+        scope: OrgScope,
+        actor: ActorId,
+        (resource, resource_id): (AuditResource, Option<i64>),
+        action: AuditAction,
+        occurred_at: i64,
+        detail: Option<&str>,
+    ) -> Result<()> {
         let (actor_kind, actor_id) = actor.parts();
         tx.execute(
-            "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 scope.org_id,
                 actor_kind,
@@ -763,7 +808,8 @@ mod mutations {
                 resource.code(),
                 resource_id,
                 action.code(),
-                occurred_at
+                occurred_at,
+                detail
             ],
         )?;
         Ok(())
@@ -823,6 +869,8 @@ mod mutations {
         /// The identity provider of an identity event.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub provider: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub detail: Option<AuditDetail>,
     }
 
     pub struct AuditPage {
@@ -842,7 +890,7 @@ mod mutations {
                 let resource = filter.resource.map(AuditResource::code);
                 let action = filter.action.map(AuditAction::code);
                 let mut query = conn.prepare(
-                    "SELECT id, actor_kind, actor_id, resource, resource_id, action, occurred_at, provider
+                    "SELECT id, actor_kind, actor_id, resource, resource_id, action, occurred_at, provider, detail
                  FROM audit_event WHERE org_id = ?1 AND (?2 IS NULL OR id < ?2)
                    AND (?3 IS NULL OR resource = ?3) AND (?4 IS NULL OR action = ?4)
                  ORDER BY id DESC LIMIT ?5",
@@ -859,6 +907,18 @@ mod mutations {
                             action: row.get(5)?,
                             occurred_at: row.get(6)?,
                             provider: row.get(7)?,
+                            detail: row
+                                .get::<_, Option<String>>(8)?
+                                .map(|detail| {
+                                    serde_json::from_str(&detail).map_err(|error| {
+                                        rusqlite::Error::FromSqlConversionFailure(
+                                            8,
+                                            rusqlite::types::Type::Text,
+                                            Box::new(error),
+                                        )
+                                    })
+                                })
+                                .transpose()?,
                         })
                     },
                 )?;

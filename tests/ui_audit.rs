@@ -32,6 +32,8 @@ use uuid::Uuid;
 
 #[path = "ui_audit/appearance.rs"]
 mod appearance;
+#[path = "ui_audit/roles.rs"]
+mod roles;
 #[path = "ui_audit/scenarios.rs"]
 mod scenarios;
 #[path = "ui_audit/setup.rs"]
@@ -438,6 +440,7 @@ async fn serve_ui_audit() {
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
+    roles::prepare(&mut fixture, &store, &password).await;
     users::prepare(&mut fixture, &store).await;
     updates::prepare(&mut fixture, &settings, &store, &key, &phase3, &platform).await;
     prepare_provider_sign_in(&mut fixture, settings, &key).await;

@@ -1,10 +1,10 @@
-use super::super::contract::{AccountMail, MailKind, MailQueue, Role};
-use super::super::{append_audit, AuditAction, AuditResource, Locale, PageSize};
-use super::lookup::{read_role, require_current, scoped};
-use super::{random_secret, CommandResult};
+use super::super::contract::{AccountMail, MailKind, MailQueue, Role, RoleKey};
+use super::super::{append_audit, append_audit_detail, AuditAction, AuditDetail, AuditResource, Locale, PageSize};
+use super::lookup::{current_permissions, read_role, scoped};
+use super::{random_secret, roles, CommandResult};
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
-use crate::http::admin::{credential_digest, Actor, ApiProblem, Permission};
+use crate::http::admin::{credential_digest, Actor, ActorId, ApiProblem, Permission, Permissions};
 use crate::store::OrgScope;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
@@ -18,6 +18,8 @@ pub(super) struct Member {
     pub account_id: i64,
     pub email: String,
     pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
     pub created_at: i64,
     pub active: bool,
 }
@@ -26,7 +28,8 @@ fn read_member(row: &Row<'_>) -> rusqlite::Result<Member> {
     Ok(Member {
         account_id: row.get(0)?,
         email: row.get(1)?,
-        role: read_role(row, 2)?,
+        role: read_role(row, 2, 5)?,
+        role_name: row.get(6)?,
         created_at: row.get(3)?,
         active: row.get(4)?,
     })
@@ -34,8 +37,9 @@ fn read_member(row: &Row<'_>) -> rusqlite::Result<Member> {
 
 pub(super) fn member(conn: &Connection, scope: OrgScope, id: i64) -> Result<Member> {
     scoped(conn.query_row(
-        "SELECT m.account_id, a.email, m.role, m.created_at, a.disabled_at IS NULL
+        "SELECT m.account_id, a.email, m.role, m.created_at, a.disabled_at IS NULL, r.permissions, r.name
          FROM membership m JOIN account a ON a.id = m.account_id
+         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          WHERE m.org_id = ?1 AND m.account_id = ?2",
         params![scope.org_id, id],
         read_member,
@@ -44,8 +48,9 @@ pub(super) fn member(conn: &Connection, scope: OrgScope, id: i64) -> Result<Memb
 
 pub(super) fn list_members(conn: &Connection, scope: OrgScope, after: i64, size: PageSize) -> Result<Vec<Member>> {
     let mut statement = conn.prepare(
-        "SELECT m.account_id, a.email, m.role, m.created_at, a.disabled_at IS NULL
+        "SELECT m.account_id, a.email, m.role, m.created_at, a.disabled_at IS NULL, r.permissions, r.name
          FROM membership m JOIN account a ON a.id = m.account_id
+         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          WHERE m.org_id = ?1 AND m.account_id > ?2 ORDER BY m.account_id LIMIT ?3",
     )?;
     let rows = statement.query_map(params![scope.org_id, after, size.get() + 1], read_member)?;
@@ -53,22 +58,36 @@ pub(super) fn list_members(conn: &Connection, scope: OrgScope, after: i64, size:
 }
 
 pub(super) fn role_permission(current: Role, desired: Option<Role>) -> Permission {
-    if current == Role::Owner || desired == Some(Role::Owner) {
+    if current.allows(Permission::GrantOwner) || desired.is_some_and(|role| role.allows(Permission::GrantOwner)) {
         Permission::GrantOwner
     } else {
         Permission::ManageMembers
     }
 }
 
+fn require_assignment(
+    tx: &Transaction<'_>,
+    actor: &Actor,
+    current: Role,
+    desired: Option<Role>,
+    now: i64,
+) -> CommandResult<()> {
+    let rights = current_permissions(tx, actor, now)?;
+    let may_assign = rights.contains(role_permission(current, desired))
+        && current.permissions().is_subset_of(rights)
+        && desired.is_none_or(|role| role.permissions().is_subset_of(rights));
+    may_assign.then_some(()).ok_or_else(ApiProblem::forbidden)
+}
+
 fn preserve_owner(tx: &Transaction<'_>, scope: OrgScope, member: &Member) -> CommandResult<()> {
-    if member.role != Role::Owner {
+    if !member.role.allows(Permission::GrantOwner) {
         return Ok(());
     }
     let another_owner = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM membership m JOIN account a ON a.id = m.account_id
-         WHERE m.org_id = ?1 AND m.role = 'owner' AND m.account_id <> ?2 AND a.disabled_at IS NULL)",
-            params![scope.org_id, member.account_id],
+         WHERE m.org_id = ?1 AND m.role = ?3 AND m.account_id <> ?2 AND a.disabled_at IS NULL)",
+            params![scope.org_id, member.account_id, member.role.key()],
             |row| row.get::<_, bool>(0),
         )
         .map_err(Error::from)?;
@@ -86,36 +105,49 @@ fn revoke_sessions(tx: &Transaction<'_>, account_id: i64, now: i64) -> Result<()
     Ok(())
 }
 
-pub(super) fn change_role(tx: &Transaction<'_>, actor: &Actor, id: i64, role: Role, now: i64) -> CommandResult<Member> {
+pub(super) fn change_role(
+    tx: &Transaction<'_>,
+    actor: &Actor,
+    id: i64,
+    key: RoleKey,
+    now: i64,
+) -> CommandResult<Member> {
     let scope = actor.scope();
-    let mut current = member(tx, scope, id)?;
-    require_current(tx, actor, role_permission(current.role, Some(role)), now)?;
-    if role == current.role {
+    let current = member(tx, scope, id)?;
+    let role = roles::resolve(tx, scope, key)?;
+    require_assignment(tx, actor, current.role, Some(role), now)?;
+    if key == current.role.key() {
         return Ok(current);
     }
     preserve_owner(tx, scope, &current)?;
     tx.execute(
         "UPDATE membership SET role = ?3 WHERE org_id = ?1 AND account_id = ?2",
-        params![scope.org_id, id, role.as_str()],
+        params![scope.org_id, id, key],
     )
     .map_err(Error::from)?;
     revoke_sessions(tx, id, now)?;
-    append_audit(
+    let updated = member(tx, scope, id)?;
+    append_audit_detail(
         tx,
-        actor,
-        AuditResource::Membership,
-        Some(id),
+        scope,
+        actor.id(),
+        (AuditResource::Membership, Some(id)),
         AuditAction::Updated,
         now,
+        AuditDetail::RoleAssigned {
+            before: Some(current.role.key()),
+            after: Some(key),
+            before_name: current.role_name,
+            after_name: updated.role_name.clone(),
+        },
     )?;
-    current.role = role;
-    Ok(current)
+    Ok(updated)
 }
 
 pub(super) fn remove_member(tx: &Transaction<'_>, actor: &Actor, id: i64, now: i64) -> CommandResult<()> {
     let scope = actor.scope();
     let current = member(tx, scope, id)?;
-    require_current(tx, actor, role_permission(current.role, None), now)?;
+    require_assignment(tx, actor, current.role, None, now)?;
     preserve_owner(tx, scope, &current)?;
     tx.execute(
         "DELETE FROM membership WHERE org_id = ?1 AND account_id = ?2",
@@ -129,13 +161,19 @@ pub(super) fn remove_member(tx: &Transaction<'_>, actor: &Actor, id: i64, now: i
     )
     .map_err(Error::from)?;
     revoke_sessions(tx, id, now)?;
-    append_audit(
+    append_audit_detail(
         tx,
-        actor,
-        AuditResource::Membership,
-        Some(id),
+        scope,
+        actor.id(),
+        (AuditResource::Membership, Some(id)),
         AuditAction::Deleted,
         now,
+        AuditDetail::RoleAssigned {
+            before: Some(current.role.key()),
+            after: None,
+            before_name: current.role_name,
+            after_name: None,
+        },
     )?;
     Ok(())
 }
@@ -144,7 +182,7 @@ pub(super) fn remove_member(tx: &Transaction<'_>, actor: &Actor, id: i64, now: i
 #[serde(deny_unknown_fields)]
 pub(super) struct Invite {
     pub email: String,
-    pub role: Role,
+    pub role: RoleKey,
 }
 
 #[derive(Serialize)]
@@ -152,6 +190,10 @@ pub(super) struct Invitation {
     pub id: i64,
     pub email: String,
     pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    #[serde(skip)]
+    pub role_available: bool,
     pub created_at: i64,
     pub expires_at: i64,
     pub accepted_at: Option<i64>,
@@ -165,10 +207,20 @@ impl Invitation {
 }
 
 fn read_invitation(row: &Row<'_>) -> rusqlite::Result<Invitation> {
+    let unavailable_role = row.get::<_, Option<i64>>(9)?;
+    let role = match unavailable_role {
+        Some(id) => Role::Custom {
+            id,
+            permissions: Permissions::from_permissions([Permission::Read]),
+        },
+        None => read_role(row, 2, 7)?,
+    };
     Ok(Invitation {
         id: row.get(0)?,
         email: row.get(1)?,
-        role: read_role(row, 2)?,
+        role,
+        role_name: row.get(8)?,
+        role_available: unavailable_role.is_none(),
         created_at: row.get(3)?,
         expires_at: row.get(4)?,
         accepted_at: row.get(5)?,
@@ -178,8 +230,10 @@ fn read_invitation(row: &Row<'_>) -> rusqlite::Result<Invitation> {
 
 pub(super) fn invitation(conn: &Connection, scope: OrgScope, id: i64) -> Result<Invitation> {
     scoped(conn.query_row(
-        "SELECT id, email, role, created_at, expires_at, accepted_at, revoked_at
-         FROM invitation WHERE org_id = ?1 AND id = ?2",
+        "SELECT i.id, i.email, i.role, i.created_at, i.expires_at, i.accepted_at, i.revoked_at, r.permissions,
+                coalesce(r.name, i.role_name), CASE WHEN r.id IS NULL THEN i.custom_role_id END
+         FROM invitation i LEFT JOIN organization_role r ON r.org_id = i.org_id AND r.id = i.custom_role_id
+         WHERE i.org_id = ?1 AND i.id = ?2",
         params![scope.org_id, id],
         read_invitation,
     ))
@@ -192,8 +246,10 @@ pub(super) fn list_invitations(
     size: PageSize,
 ) -> Result<Vec<Invitation>> {
     let mut statement = conn.prepare(
-        "SELECT id, email, role, created_at, expires_at, accepted_at, revoked_at
-         FROM invitation WHERE org_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3",
+        "SELECT i.id, i.email, i.role, i.created_at, i.expires_at, i.accepted_at, i.revoked_at, r.permissions,
+                coalesce(r.name, i.role_name), CASE WHEN r.id IS NULL THEN i.custom_role_id END
+         FROM invitation i LEFT JOIN organization_role r ON r.org_id = i.org_id AND r.id = i.custom_role_id
+         WHERE i.org_id = ?1 AND i.id > ?2 ORDER BY i.id LIMIT ?3",
     )?;
     let rows = statement.query_map(params![scope.org_id, after, size.get() + 1], read_invitation)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -206,8 +262,9 @@ pub(super) fn invite(
     mail: &dyn MailQueue,
     now: i64,
 ) -> CommandResult<Invitation> {
-    require_current(tx, actor, role_permission(input.role, None), now)?;
     let scope = actor.scope();
+    let role = roles::resolve(tx, scope, input.role)?;
+    require_assignment(tx, actor, role, None, now)?;
     let email = valid_email(&input.email).ok_or_else(|| invalid("email"))?;
     eligible_recipient(tx, scope, &email, None, now)?;
     let code = random_secret("")?;
@@ -217,26 +274,25 @@ pub(super) fn invite(
         .query_row(
             "INSERT INTO invitation (org_id, email, role, code_hash, created_at, expires_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
-            params![
-                scope.org_id,
-                email,
-                input.role.as_str(),
-                digest.as_slice(),
-                now,
-                expires_at
-            ],
+            params![scope.org_id, email, input.role, digest.as_slice(), now, expires_at],
             |row| row.get(0),
         )
         .map_err(Error::from)?;
     let invite = invitation(tx, scope, id)?;
     queue_invitation(tx, actor, mail, &invite, &code)?;
-    append_audit(
+    append_audit_detail(
         tx,
-        actor,
-        AuditResource::Invitation,
-        Some(id),
+        scope,
+        actor.id(),
+        (AuditResource::Invitation, Some(id)),
         AuditAction::Created,
         now,
+        AuditDetail::RoleAssigned {
+            before: None,
+            after: Some(input.role),
+            before_name: None,
+            after_name: invite.role_name.clone(),
+        },
     )?;
     Ok(invite)
 }
@@ -327,10 +383,10 @@ fn open_invitation(
     now: i64,
 ) -> CommandResult<Invitation> {
     let invite = invitation(tx, actor.scope(), id)?;
-    require_current(tx, actor, role_permission(invite.role, desired), now)?;
-    if !invite.open() {
+    if !invite.role_available || !invite.open() {
         return Err(ApiProblem::conflict("invitation_closed"));
     }
+    require_assignment(tx, actor, invite.role, desired, now)?;
     Ok(invite)
 }
 
@@ -338,27 +394,36 @@ pub(super) fn revise_invitation(
     tx: &Transaction<'_>,
     actor: &Actor,
     id: i64,
-    role: Role,
+    key: RoleKey,
     now: i64,
 ) -> CommandResult<Invitation> {
-    let mut invite = open_invitation(tx, actor, id, Some(role), now)?;
-    if invite.role != role {
-        tx.execute(
-            "UPDATE invitation SET role = ?3 WHERE org_id = ?1 AND id = ?2",
-            params![actor.scope().org_id, id, role.as_str()],
-        )
-        .map_err(Error::from)?;
-        append_audit(
-            tx,
-            actor,
-            AuditResource::Invitation,
-            Some(id),
-            AuditAction::Updated,
-            now,
-        )?;
-        invite.role = role;
+    let scope = actor.scope();
+    let role = roles::resolve(tx, scope, key)?;
+    let invite = open_invitation(tx, actor, id, Some(role), now)?;
+    if invite.role.key() == key {
+        return Ok(invite);
     }
-    Ok(invite)
+    tx.execute(
+        "UPDATE invitation SET role = ?3 WHERE org_id = ?1 AND id = ?2",
+        params![scope.org_id, id, key],
+    )
+    .map_err(Error::from)?;
+    let updated = invitation(tx, scope, id)?;
+    append_audit_detail(
+        tx,
+        scope,
+        actor.id(),
+        (AuditResource::Invitation, Some(id)),
+        AuditAction::Updated,
+        now,
+        AuditDetail::RoleAssigned {
+            before: Some(invite.role.key()),
+            after: Some(key),
+            before_name: invite.role_name,
+            after_name: updated.role_name.clone(),
+        },
+    )?;
+    Ok(updated)
 }
 
 pub(super) fn resend_invitation(
@@ -399,19 +464,25 @@ pub(super) fn resend_invitation(
 }
 
 pub(super) fn revoke_invitation(tx: &Transaction<'_>, actor: &Actor, id: i64, now: i64) -> CommandResult<()> {
-    open_invitation(tx, actor, id, None, now)?;
+    let invite = open_invitation(tx, actor, id, None, now)?;
     tx.execute(
         "UPDATE invitation SET revoked_at = ?3 WHERE org_id = ?1 AND id = ?2",
         params![actor.scope().org_id, id, now],
     )
     .map_err(Error::from)?;
-    append_audit(
+    append_audit_detail(
         tx,
-        actor,
-        AuditResource::Invitation,
-        Some(id),
+        actor.scope(),
+        actor.id(),
+        (AuditResource::Invitation, Some(id)),
         AuditAction::Revoked,
         now,
+        AuditDetail::RoleAssigned {
+            before: Some(invite.role.key()),
+            after: None,
+            before_name: invite.role_name,
+            after_name: None,
+        },
     )?;
     Ok(())
 }
@@ -453,23 +524,26 @@ pub fn accept_invitation(
     // An invite code, like a bearer digest, bootstraps the scope for this lookup.
     let candidate = tx
         .query_row(
-            "SELECT i.org_id, i.id, i.role, i.code_hash FROM invitation i
+            "SELECT i.org_id, i.id, i.role, i.code_hash, r.permissions, r.name FROM invitation i
          JOIN organization o ON o.id = i.org_id AND o.suspended_at IS NULL
          JOIN account a ON a.id = ?1 AND a.email = i.email AND a.email_verified_at IS NOT NULL AND a.disabled_at IS NULL
+         LEFT JOIN organization_role r ON r.org_id = i.org_id AND r.id = i.custom_role_id
          WHERE i.email = ?2 AND i.code_hash = ?3 AND i.expires_at > ?4
-           AND i.accepted_at IS NULL AND i.revoked_at IS NULL",
+           AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+           AND (i.custom_role_id IS NULL OR r.id IS NOT NULL)",
             params![account_id, email, code_digest.as_slice(), now],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
-                    read_role(row, 2)?,
+                    read_role(row, 2, 4)?.key(),
                     row.get::<_, Vec<u8>>(3)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             },
         )
         .optional()?;
-    let Some((org_id, id, role, stored)) = candidate else {
+    let Some((org_id, id, key, stored, role_name)) = candidate else {
         return Ok(false);
     };
     if verify_slices_are_equal(&stored, &code_digest).is_err() {
@@ -478,7 +552,7 @@ pub fn accept_invitation(
     let written = tx.execute(
         "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(org_id, account_id) DO NOTHING",
-        params![org_id, account_id, role.as_str(), now],
+        params![org_id, account_id, key, now],
     )?;
     if written == 0 {
         return Ok(false);
@@ -487,10 +561,19 @@ pub fn accept_invitation(
         "UPDATE invitation SET accepted_at = ?3 WHERE org_id = ?1 AND id = ?2",
         params![org_id, id, now],
     )?;
-    tx.execute(
-        "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at)
-         VALUES (?1, 'account', ?2, 'invitation', ?3, 'accepted', ?4)",
-        params![org_id, account_id, id, now],
+    append_audit_detail(
+        tx,
+        OrgScope { org_id },
+        ActorId::Account(account_id),
+        (AuditResource::Invitation, Some(id)),
+        AuditAction::Accepted,
+        now,
+        AuditDetail::RoleAssigned {
+            before: None,
+            after: Some(key),
+            before_name: None,
+            after_name: role_name,
+        },
     )?;
     Ok(true)
 }

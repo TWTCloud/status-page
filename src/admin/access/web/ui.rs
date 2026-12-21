@@ -1,13 +1,15 @@
-use super::super::super::contract::{Role, TokenScope};
-use super::super::{members, organisations, random_secret, tokens, CommandResult};
+mod role_views;
+
+use super::super::super::contract::{RoleKey, TokenScope};
+use super::super::{members, organisations, random_secret, roles, tokens, CommandResult};
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
 use crate::error::{invalid, Result};
 use crate::http::admin::status_admin::{DisplayDate, StatusNavigation, StatusSection};
 use crate::http::admin::{
-    embedded_asset, expiry_midnight, time_zone_names, write_once, Actor, AdminState, ApiProblem, AppShell, BrowserForm,
-    IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest, Shell, Zone,
-    ZoneName, REGISTERED_FEATURES,
+    embedded_asset, expiry_midnight, time_zone_names, write_once, Actor, AdminState, ApiProblem, AppShell, AuditDetail,
+    BrowserForm, IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest,
+    Shell, Zone, ZoneName, REGISTERED_FEATURES,
 };
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, OriginalUri, State};
@@ -33,11 +35,13 @@ pub(super) fn routes() -> Router<AdminState> {
         .route("/app/o/{slug}/members/role", post(change_role))
         .route("/app/o/{slug}/members/{id}/remove", post(remove_member))
         .route("/app/o/{slug}/invitations", post(invite))
+        .route("/app/o/{slug}/invitations/{id}/role", post(revise_invitation))
         .route("/app/o/{slug}/invitations/{id}/resend", post(resend))
         .route("/app/o/{slug}/invitations/{id}/revoke", post(revoke_invite))
         .route("/app/o/{slug}/tokens", get(tokens).post(issue))
         .route("/app/o/{slug}/tokens/{id}/revoke", post(revoke_token))
         .route("/app/o/{slug}/audit", get(audit))
+        .merge(role_views::routes())
         .route(
             "/assets/admin/access.js",
             get(|| async {
@@ -55,6 +59,7 @@ enum Section {
     Home,
     Settings,
     Members,
+    Roles,
     Tokens,
     Audit,
 }
@@ -65,6 +70,7 @@ impl Section {
             Self::Home => "access.home",
             Self::Settings => "access.settings.title",
             Self::Members => "access.members.title",
+            Self::Roles => "access.roles.title",
             Self::Tokens => "nav.tokens",
             Self::Audit => "nav.audit",
         }
@@ -75,6 +81,7 @@ impl Section {
             Self::Home => None,
             Self::Settings => Some(StatusSection::Settings),
             Self::Members => Some(StatusSection::Members),
+            Self::Roles => Some(StatusSection::Roles),
             Self::Tokens => Some(StatusSection::Tokens),
             Self::Audit => Some(StatusSection::Audit),
         }
@@ -85,6 +92,7 @@ impl Section {
             Self::Home => "",
             Self::Settings => "/settings",
             Self::Members => "/members",
+            Self::Roles => "/roles",
             Self::Tokens => "/tokens",
             Self::Audit => "/audit",
         }
@@ -96,6 +104,9 @@ impl Section {
 #[serde(rename_all = "snake_case")]
 enum Notice {
     RoleChanged,
+    RoleSaved,
+    RoleDeleted,
+    InvitationRoleChanged,
     MemberRemoved,
     Invited,
     Resent,
@@ -108,6 +119,9 @@ impl Notice {
     fn code(self) -> &'static str {
         match self {
             Self::RoleChanged => "role_changed",
+            Self::RoleSaved => "role_saved",
+            Self::RoleDeleted => "role_deleted",
+            Self::InvitationRoleChanged => "invitation_role_changed",
             Self::MemberRemoved => "member_removed",
             Self::Invited => "invited",
             Self::Resent => "resent",
@@ -182,21 +196,16 @@ impl Context {
         DisplayDate::new(self.locale(), zone, at)
     }
 
-    fn role_options(&self) -> Vec<(&'static str, &'static str)> {
-        [Role::Viewer, Role::Editor, Role::Admin, Role::Owner]
-            .into_iter()
-            .filter(|role| *role != Role::Owner || self.actor.allows(Permission::GrantOwner))
-            .map(|role| (role.as_str(), self.locale().text(organisations::role_label(role))))
-            .collect()
-    }
-
     fn identity_routes(&self) -> bool {
         REGISTERED_FEATURES.contains(&"identity")
     }
 
     fn reauthentication(&self, section: Section) -> Option<String> {
-        self.identity_routes()
-            .then(|| format!("{REAUTH}?return_to={}{}", self.root, section.path()))
+        self.reauthentication_for(&format!("{}{}", self.root, section.path()))
+    }
+
+    fn reauthentication_for(&self, path: &str) -> Option<String> {
+        self.identity_routes().then(|| format!("{REAUTH}?return_to={path}"))
     }
 
     fn confirm(&self, section: Section, notice: Notice) -> Response {
@@ -303,8 +312,12 @@ struct Chooser<'a> {
 }
 
 impl Chooser<'_> {
-    fn role(&self, role: &Role) -> &str {
-        self.shell.page.text(organisations::role_label(*role))
+    fn role<'a>(&self, choice: &'a organisations::Choice) -> &'a str {
+        organisations::role_label(
+            self.shell.page.locale,
+            choice.membership.role,
+            choice.role_name.as_deref(),
+        )
     }
 }
 
@@ -454,11 +467,16 @@ async fn home(State(state): State<AdminState>, request: OrgRequest) -> CommandRe
         return Ok(Redirect::to(&format!("{}/monitors", context.root)).into_response());
     }
     let role = context.actor.role().ok_or_else(ApiProblem::unauthorized)?;
+    let now = state.now();
+    let role = scoped_read(&state, &context.actor, move |conn, scope| {
+        roles::get(conn, scope, role.key(), now)
+    })
+    .await?;
     context.render(Section::Home, |shell, _| {
         Home {
             shell,
             name: &context.actor.organisation().name,
-            role: context.locale().text(organisations::role_label(role)),
+            role: role_views::label(context.locale(), &role),
         }
         .render()
     })
@@ -480,33 +498,47 @@ struct Members<'a> {
     root: &'a str,
     members: &'a [MemberRow],
     invites: &'a [InviteRow],
-    options: &'a [(&'static str, &'static str)],
+    options: &'a [(String, String)],
     next_members: Option<String>,
     next_invitations: Option<String>,
     identity: bool,
     notice: Option<&'a str>,
     forms: &'a MemberForms,
     refusal: Option<&'a Refusal>,
+    manage_roles: bool,
 }
 
 /// The values shown in the invitation and role forms.
-#[derive(Default)]
 struct MemberForms {
     email: String,
-    invite_role: &'static str,
+    invite_role: String,
     account_id: Option<i64>,
-    role: &'static str,
+    role: String,
+}
+
+impl Default for MemberForms {
+    fn default() -> Self {
+        Self {
+            email: String::new(),
+            invite_role: RoleKey::Viewer.to_string(),
+            account_id: None,
+            role: String::new(),
+        }
+    }
 }
 
 struct MemberRow {
     member: members::Member,
-    role: &'static str,
+    role: String,
+    role_key: String,
     editable: bool,
 }
 
 struct InviteRow {
     invite: members::Invitation,
-    role: &'static str,
+    role: String,
+    role_key: String,
+    pending: bool,
     status: &'static str,
     editable: bool,
 }
@@ -562,12 +594,24 @@ async fn members_page(
     )
     .await?;
     let now = state.now();
+    let options = scoped_read(state, &context.actor, move |conn, scope| roles::list(conn, scope, now))
+        .await?
+        .into_iter()
+        .filter(|definition| roles::can_delegate(&context.actor, definition.role))
+        .map(|definition| {
+            (
+                definition.key.to_string(),
+                role_views::label(context.locale(), &definition).to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
     let members = member_page
         .items
         .into_iter()
         .map(|member| MemberRow {
-            role: context.locale().text(organisations::role_label(member.role)),
-            editable: context.actor.allows(members::role_permission(member.role, None)),
+            role: organisations::role_label(context.locale(), member.role, member.role_name.as_deref()).to_owned(),
+            role_key: member.role.key().to_string(),
+            editable: roles::can_delegate(&context.actor, member.role),
             member,
         })
         .collect::<Vec<_>>();
@@ -575,7 +619,9 @@ async fn members_page(
         .items
         .into_iter()
         .map(|invite| InviteRow {
-            role: context.locale().text(organisations::role_label(invite.role)),
+            role: organisations::role_label(context.locale(), invite.role, invite.role_name.as_deref()).to_owned(),
+            role_key: invite.role.key().to_string(),
+            pending: invite.open() && invite.expires_at > now,
             status: if invite.accepted_at.is_some() {
                 "access.members.accepted"
             } else if invite.revoked_at.is_some() {
@@ -585,7 +631,7 @@ async fn members_page(
             } else {
                 "access.members.pending"
             },
-            editable: invite.open() && context.actor.allows(members::role_permission(invite.role, None)),
+            editable: invite.open() && invite.role_available && roles::can_delegate(&context.actor, invite.role),
             invite,
         })
         .collect::<Vec<_>>();
@@ -618,13 +664,14 @@ async fn members_page(
             root,
             members: &members,
             invites: &invites,
-            options: &context.role_options(),
+            options: &options,
             next_members,
             next_invitations,
             identity: context.identity_routes(),
             notice: context.notice(notice),
             forms,
             refusal,
+            manage_roles: context.actor.allows(Permission::ManageRoles),
         }
         .render()
     })
@@ -633,7 +680,7 @@ async fn members_page(
 #[derive(Deserialize)]
 struct ChangeRole {
     account_id: i64,
-    role: Role,
+    role: RoleKey,
 }
 
 async fn change_role(
@@ -642,7 +689,7 @@ async fn change_role(
 ) -> CommandResult<Response> {
     let forms = MemberForms {
         account_id: Some(form.account_id),
-        role: form.role.as_str(),
+        role: form.role.to_string(),
         ..MemberForms::default()
     };
     members_command(state, guard, Notice::RoleChanged, Some(forms), move |tx, actor, now| {
@@ -669,12 +716,32 @@ async fn invite(
     let mail = state.mail_queue.clone();
     let forms = MemberForms {
         email: form.email.clone(),
-        invite_role: form.role.as_str(),
+        invite_role: form.role.to_string(),
         ..MemberForms::default()
     };
     members_command(state, guard, Notice::Invited, Some(forms), move |tx, actor, now| {
         members::invite(tx, actor, form, mail.as_ref(), now).map(|_| ())
     })
+    .await
+}
+
+#[derive(Deserialize)]
+struct ReviseInvitation {
+    role: RoleKey,
+}
+
+async fn revise_invitation(
+    State(state): State<AdminState>,
+    Id(id): Id,
+    BrowserForm { guard, form }: BrowserForm<OrgRequest, ReviseInvitation>,
+) -> CommandResult<Response> {
+    members_command(
+        state,
+        guard,
+        Notice::InvitationRoleChanged,
+        None,
+        move |tx, actor, now| members::revise_invitation(tx, actor, id, form.role, now).map(|_| ()),
+    )
     .await
 }
 
@@ -905,6 +972,9 @@ struct Tokens<'a> {
     form: &'a TokenForm,
     notice: Option<&'a str>,
     refusal: Option<&'a Refusal>,
+    can_read: bool,
+    can_issue: bool,
+    can_revoke: bool,
 }
 
 impl Tokens<'_> {
@@ -959,19 +1029,33 @@ async fn tokens_page(
 ) -> CommandResult<Response> {
     let state = &context.state;
     let now = state.now();
-    let result = page(
-        state,
-        &context.actor,
-        "tokens",
-        Permission::ReadTokens,
-        p,
-        move |conn, scope, after, size| tokens::list_tokens(conn, scope, now, after, size),
-        |token| token.id,
-    )
-    .await?;
-    let monitors = tokens::push_monitors(&state.store, context.actor.scope()).await?;
-    let rows = result
-        .items
+    let can_read = context.actor.allows(Permission::ReadTokens);
+    let can_issue = context.actor.allows(Permission::IssueTokens);
+    let can_revoke = context.actor.allows(Permission::RevokeTokens);
+    if !can_read && !can_issue {
+        return Err(ApiProblem::forbidden());
+    }
+    let (items, next) = if can_read {
+        let result = page(
+            state,
+            &context.actor,
+            "tokens",
+            Permission::ReadTokens,
+            p,
+            move |conn, scope, after, size| tokens::list_tokens(conn, scope, now, after, size),
+            |token| token.id,
+        )
+        .await?;
+        (result.items, result.next_cursor)
+    } else {
+        (Vec::new(), None)
+    };
+    let monitors = if can_issue {
+        tokens::push_monitors(&state.store, context.actor.scope()).await?
+    } else {
+        Vec::new()
+    };
+    let rows = items
         .into_iter()
         .map(|token| TokenRow {
             scope_label: context.locale().text(scope_key(token.scope)),
@@ -992,7 +1076,7 @@ async fn tokens_page(
             shell,
             root,
             tokens: &rows,
-            next: result.next_cursor.as_deref(),
+            next: next.as_deref(),
             scopes: &scopes,
             push_monitors: &monitors,
             fresh: context.actor.require_recent_reauthentication(now).is_ok(),
@@ -1001,6 +1085,9 @@ async fn tokens_page(
             form,
             notice: context.notice(notice),
             refusal,
+            can_read,
+            can_issue,
+            can_revoke,
         }
         .render()
     })
@@ -1130,6 +1217,13 @@ struct AuditRow {
     author: String,
     resource: String,
     action: String,
+    detail: Option<AuditRowDetail>,
+}
+
+struct AuditRowDetail {
+    name: Option<String>,
+    before: String,
+    after: String,
 }
 
 async fn audit(
@@ -1149,6 +1243,24 @@ async fn audit(
     })
     .await?;
     let locale = context.locale();
+    let role_name = |key: Option<RoleKey>| match key {
+        None => "—".to_owned(),
+        Some(key) => key.builtin().map_or_else(
+            || key.to_string(),
+            |role| organisations::role_label(locale, role, None).to_owned(),
+        ),
+    };
+    let permission_names = |permissions: Vec<Permission>| {
+        if permissions.is_empty() {
+            "—".to_owned()
+        } else {
+            permissions
+                .into_iter()
+                .map(|permission| locale.text(role_views::permission_label(permission)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
     let label = |field: &str, code: &str| {
         locale
             .messages()
@@ -1177,6 +1289,23 @@ async fn audit(
                     None => label("resource", resource),
                 },
                 action: label("action", &entry.action),
+                detail: entry.detail.map(|detail| match detail {
+                    AuditDetail::RoleChanged { name, before, after } => AuditRowDetail {
+                        name: Some(name),
+                        before: permission_names(before),
+                        after: permission_names(after),
+                    },
+                    AuditDetail::RoleAssigned {
+                        before,
+                        after,
+                        before_name,
+                        after_name,
+                    } => AuditRowDetail {
+                        name: None,
+                        before: before_name.unwrap_or_else(|| role_name(before)),
+                        after: after_name.unwrap_or_else(|| role_name(after)),
+                    },
+                }),
             }
         })
         .collect::<Vec<_>>();

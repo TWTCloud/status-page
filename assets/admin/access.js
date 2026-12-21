@@ -14,10 +14,18 @@
   }
 
   const memberSelect = document.querySelector('[data-access-member-select]');
-  if (memberSelect) {
+  const memberRole = document.querySelector('[data-access-member-role]');
+  if (memberSelect && memberRole) {
+    const roles = new Map();
+    const showCurrentRole = () => {
+      memberRole.value = roles.get(memberSelect.value) ?? '';
+    };
+    memberSelect.addEventListener('change', showCurrentRole);
     for (const link of document.querySelectorAll('[data-access-member]')) {
+      roles.set(link.dataset.accessMember, link.dataset.accessRole);
       link.addEventListener('click', () => {
         memberSelect.value = link.dataset.accessMember;
+        showCurrentRole();
       });
     }
   }

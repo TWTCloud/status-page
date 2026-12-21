@@ -133,7 +133,7 @@ impl Fixture {
                 )?;
                 tx.execute(
                     "INSERT INTO membership VALUES (?1, ?2, ?3, ?4)",
-                    params![LOCAL.org_id, account, role.as_str(), now],
+                    params![LOCAL.org_id, account, role.key(), now],
                 )?;
                 tx.execute(
                     "INSERT INTO account_session (account_id, token_hash, authenticated_at, created_at, last_seen_at)
