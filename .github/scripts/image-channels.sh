@@ -107,8 +107,11 @@ platform_digest() {
   '
 }
 
-image_config() {
-  docker buildx imagetools inspect "$1" --format '{{json .Image}}'
+runtime_config() {
+  local arch="$1" reference="$2"
+  # Docker's config includes fields such as Healthcheck that OCI decoding drops.
+  docker pull --platform "linux/$arch" "$reference" >&2
+  docker image inspect "$reference" --format '{{json .Config}}'
 }
 
 derive_stable_index() {
@@ -136,12 +139,12 @@ verify_stable_derivative() {
     after_layers="$(registry_manifest "$after" | jq -ce '[.layers[].digest]')"
     [[ "$before_layers" == "$after_layers" ]] ||
       fail "The Stable linux/$arch layer digests differ from Test in $image."
-    expected_config="$(image_config "$before" | jq -ecS --arg version "$version" '
-      .config | .Env |= (map(select((startswith("STATUS_PAGE_CHANNEL=") or
+    expected_config="$(runtime_config "$arch" "$before" | jq -ecS --arg version "$version" '
+      .Env |= (map(select((startswith("STATUS_PAGE_CHANNEL=") or
         startswith("STATUS_PAGE_RELEASE_VERSION=")) | not)) +
       ["STATUS_PAGE_CHANNEL=stable", "STATUS_PAGE_RELEASE_VERSION=" + $version] | sort)
     ')"
-    actual_config="$(image_config "$after" | jq -ecS '.config | .Env |= sort')"
+    actual_config="$(runtime_config "$arch" "$after" | jq -ecS '.Env |= sort')"
     [[ "$expected_config" == "$actual_config" ]] ||
       fail "The Stable linux/$arch config differs from the intended metadata change in $image."
   done
