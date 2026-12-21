@@ -421,7 +421,6 @@ pub(super) async fn install(fixture: &mut Fixture, pairing: &Fixture, store: &St
         Screen::admin("organisation-settings", format!("{ADMIN}/settings")),
         Screen::admin("members", format!("{ADMIN}/members")),
         Screen::admin("tokens", format!("{ADMIN}/tokens")),
-        Screen::admin("audit-log", format!("{ADMIN}/audit")),
         Screen::admin("monitors", format!("{ADMIN}/monitors")),
         Screen::admin("monitors-preview", format!("{ADMIN}/monitors?preview={monitor}")),
         Screen::new("monitors-reader", format!("{ADMIN}/monitors")).session("viewer"),
@@ -507,6 +506,11 @@ pub(super) async fn install(fixture: &mut Fixture, pairing: &Fixture, store: &St
             format!("{ADMIN}/monitors/new?kind={kind}"),
         )
     }));
+    // Keep the existing audit-log example separate from the import scenarios.
+    let audit_log = fixture.get(&format!("{ADMIN}/audit"), Some(&fresh)).await;
+    fixture
+        .prepared("audit-log", audit_log, StatusCode::OK, |html| html)
+        .await;
     appearance::prepare(fixture, draft_page).await;
 }
 
