@@ -1,0 +1,7 @@
+{
+  "version": "1.3.0-test.363",
+  "revision": "74cd3ffa4dcd1b56b244e864d54a247d7cfd31a4",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:22baf612d0c7e616b9bab42955d98eb731ce66a9398996ac798b914629e6756c",
+  "notes": "Expliquer les blocages des mises à jour Docker (#157)\n\nDonner une action et un lien vers le guide dans la langue du compte. Placer l’avertissement au moment de configurer l’accès à Docker.\n\nCo-authored-by: William BOGLIETTI <williamboglietti@mac-mini.corp.boglietti.org>"
+}
