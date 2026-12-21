@@ -174,6 +174,7 @@ pub struct UpdateService(Arc<UpdateState>);
 impl UpdateService {
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
         let channel = installed_channel();
+        let data_dir = data_dir.canonicalize().unwrap_or(data_dir);
         let checking_locked = matches!(std::env::var("STATUS_PAGE_UPDATE_CHECK").as_deref(), Ok("0" | "false"));
         Self(Arc::new(UpdateState {
             store,
