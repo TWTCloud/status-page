@@ -114,6 +114,16 @@ pub(super) async fn prepare(
             "Impossible de vérifier les mises à jour",
         ),
         (
+            "updates-unsupported-docker",
+            checked(),
+            DockerAvailability {
+                reason: Some("unsupported_container"),
+                ..with_docker()
+            },
+            None,
+            "Cette configuration Docker ne permet pas la mise à jour depuis l’interface.",
+        ),
+        (
             "updates-rollback",
             checked(),
             with_docker(),
@@ -142,6 +152,10 @@ pub(super) async fn prepare(
         fixture
             .prepared(id, response, StatusCode::OK, |html| {
                 assert!(html.contains(expected), "{id} did not render {expected}");
+                if id == "updates-unsupported-docker" {
+                    assert!(!html.contains("server-update-command"));
+                    assert!(!html.contains("<details class=\"update-confirm\">"));
+                }
                 if id == "updates-available" {
                     assert!(html.contains("<details class=\"update-confirm\">"));
                     html.replace(

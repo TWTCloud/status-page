@@ -48,7 +48,6 @@
   "updates.refresh_result": "Actualiser le suivi de la mise à jour",
   "updates.manual": "Mettre à jour depuis un terminal",
   "updates.manual_help": "Exécutez cette commande sur l’hôte Docker du serveur.",
-  "updates.manual_unavailable": "Une image vérifiée est nécessaire pour générer la commande.",
   "updates.copy": "Copier la commande",
   "updates.server_command": "Commande de mise à jour du serveur",
   "updates.collector_command": "Commande de mise à jour du collecteur",

@@ -48,7 +48,6 @@
   "updates.refresh_result": "Refresh the update status",
   "updates.manual": "Update from a terminal",
   "updates.manual_help": "Run this command on the server’s Docker host.",
-  "updates.manual_unavailable": "A verified image is needed to generate the command.",
   "updates.copy": "Copy command",
   "updates.server_command": "Server update command",
   "updates.collector_command": "Collector update command",

@@ -24,6 +24,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const REMOVE: Method = Method::DELETE;
 const POST: Method = Method::POST;
 const GET: Method = Method::GET;
+pub(crate) const UNSUPPORTED_CONTAINER: &str = "unsupported_container";
+pub(crate) const INVALID_CONFIGURATION: Error = Error::Code("unsupported Docker container configuration");
 
 #[derive(Debug, Clone)]
 pub struct DockerAvailability {
@@ -142,7 +144,10 @@ impl Docker {
     }
 
     async fn container(&self, id: &str) -> Result<Value> {
-        self.read(&format!("/containers/{id}/json")).await
+        match self.read(&format!("/containers/{id}/json")).await {
+            Err(Error::Code("invalid Docker response")) => Err(INVALID_CONFIGURATION),
+            result => result,
+        }
     }
 
     async fn lookup(&self, name: &str) -> Result<Option<Value>> {
@@ -210,6 +215,52 @@ async fn decode(response: reqwest::Response) -> Result<Value> {
 
 fn array(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn readable_array(value: &Value, entry_is_valid: impl Fn(&Value) -> bool) -> bool {
+    value.is_null() || value.as_array().is_some_and(|items| items.iter().all(entry_is_valid))
+}
+
+fn validate_configuration(container: &Value) -> Result<()> {
+    let config = &container["Config"];
+    let host = &container["HostConfig"];
+    let network = &container["NetworkSettings"];
+    let is_string = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());
+    let is_optional_object = |value: &Value| value.is_null() || value.is_object();
+    if !config.is_object()
+        || !host.is_object()
+        || !readable_array(&config["Env"], Value::is_string)
+        || !is_optional_object(&config["Labels"])
+        || !readable_array(&host["Binds"], is_string)
+        || !readable_array(&host["Mounts"], |mount| {
+            is_string(&mount["Type"])
+                && is_string(&mount["Target"])
+                && if mount["Type"] == "bind" {
+                    is_string(&mount["Source"])
+                } else {
+                    mount["Source"].is_null() || mount["Source"].is_string()
+                }
+        })
+        || !readable_array(&container["Mounts"], |mount| {
+            is_string(&mount["Destination"])
+                && match mount["Type"].as_str() {
+                    Some("bind") => is_string(&mount["Source"]),
+                    Some("volume") => is_string(&mount["Name"]),
+                    Some(kind) => !kind.is_empty(),
+                    None => false,
+                }
+        })
+        || !is_optional_object(&host["RestartPolicy"])
+        || !readable_array(&host["GroupAdd"], is_string)
+        || !readable_array(&host["VolumesFrom"], is_string)
+        || !readable_array(&host["Links"], is_string)
+        || !is_optional_object(network)
+        || !is_optional_object(&network["Ports"])
+        || !is_optional_object(&network["Networks"])
+    {
+        return Err(INVALID_CONFIGURATION);
+    }
+    Ok(())
 }
 
 fn is_id(value: &str) -> bool {
@@ -306,6 +357,13 @@ fn data_mount<'a>(container: &'a Value, data_dir: &Path) -> Option<&'a Value> {
     (mount["RW"] == true && matches!(mount["Type"].as_str(), Some("bind" | "volume"))).then_some(mount)
 }
 
+fn container_name(container: &Value) -> Option<&str> {
+    container["Name"]
+        .as_str()
+        .and_then(|name| name.strip_prefix('/'))
+        .filter(|name| is_name(name))
+}
+
 fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option<&'static str> {
     let label_has = |prefix| {
         container["Config"]["Labels"]
@@ -318,7 +376,10 @@ fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option
     if label_has("io.kubernetes.") {
         return Some("kubernetes");
     }
-    if container["HostConfig"]["AutoRemove"] == true
+    if validate_configuration(container).is_err()
+        || container_name(container).is_none()
+        || !container["Id"].as_str().is_some_and(is_id)
+        || container["HostConfig"]["AutoRemove"] == true
         || container["HostConfig"]["NetworkMode"]
             .as_str()
             .is_some_and(|mode| mode.starts_with("container:"))
@@ -329,7 +390,7 @@ fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option
         || container["State"]["Restarting"] == true
         || (server_settings_args(container).is_none() && !(manual && agent_data_dir(container) == Some(data_dir)))
     {
-        return Some("unsupported_container");
+        return Some(UNSUPPORTED_CONTAINER);
     }
     if data_mount(container, data_dir).is_none() {
         return Some("data_not_mounted");
@@ -376,17 +437,18 @@ async fn inspect_current(data_dir: &Path) -> (DockerAvailability, Option<Value>)
     let Some(id) = own_container(&mountinfo) else {
         unavailable!("container_unknown");
     };
-    let Ok(container) = docker.container(id).await else {
-        unavailable!("container_unknown");
+    let container = match docker.container(id).await {
+        Ok(container) => container,
+        Err(INVALID_CONFIGURATION) => unavailable!(UNSUPPORTED_CONTAINER),
+        Err(_) => unavailable!("container_unknown"),
     };
+    if !container["Id"].as_str().is_some_and(is_id) {
+        unavailable!(UNSUPPORTED_CONTAINER);
+    }
     if container["Id"] != id {
         unavailable!("container_unknown");
     }
-    availability.container_name = container["Name"]
-        .as_str()
-        .and_then(|name| name.strip_prefix('/'))
-        .filter(|name| is_name(name))
-        .map(str::to_owned);
+    availability.container_name = container_name(&container).map(str::to_owned);
     availability.swarm_service = container["Config"]["Labels"]["com.docker.swarm.service.name"]
         .as_str()
         .filter(|name| is_name(name))
@@ -466,15 +528,11 @@ struct Job {
 
 impl Job {
     fn for_container(id: String, container: &Value, target: &str) -> Result<Self> {
-        let name = container["Name"]
-            .as_str()
-            .and_then(|name| name.strip_prefix('/'))
-            .filter(|name| is_name(name))
-            .ok_or(Error::Code("cannot identify the current container"))?;
+        let name = container_name(container).ok_or(INVALID_CONFIGURATION)?;
         let old_id = container["Id"]
             .as_str()
             .filter(|id| is_id(id))
-            .ok_or(Error::Code("invalid Docker container ID"))?;
+            .ok_or(INVALID_CONFIGURATION)?;
         let settings_args = server_settings_args(container);
         Ok(Self {
             id,
@@ -530,18 +588,19 @@ fn mount_request(mount: &Value, destination: &str) -> Value {
 }
 
 fn helper_mount_request(container: &Value, mount: &Value, destination: &str) -> Value {
-    let Some(explicit) = array(&container["HostConfig"]["Mounts"])
+    let Some(mut request) = array(&container["HostConfig"]["Mounts"])
         .iter()
         .find(|request| request["Type"] == mount["Type"] && request["Target"] == mount["Destination"])
+        .and_then(Value::as_object)
+        .cloned()
     else {
         return mount_request(mount, destination);
     };
-    let mut request = explicit.clone();
-    request["Target"] = json!(destination);
-    if request["Source"].as_str().is_none_or(str::is_empty) && mount["Type"] == "volume" {
-        request["Source"] = mount["Name"].clone();
+    request.insert("Target".into(), json!(destination));
+    if request.get("Source").and_then(Value::as_str).is_none_or(str::is_empty) && mount["Type"] == "volume" {
+        request.insert("Source".into(), mount["Name"].clone());
     }
-    request
+    request.into()
 }
 
 fn server_settings_args(container: &Value) -> Option<Vec<String>> {
@@ -586,18 +645,23 @@ fn paired_collector(data_dir: &Path) -> bool {
 }
 
 fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value> {
-    let mut config = container["Config"].clone();
-    let mut host = container["HostConfig"].clone();
-    let host_options = host
-        .as_object_mut()
-        .ok_or(Error::Code("invalid Docker host configuration"))?;
-    config["Image"] = json!(pinned);
-    if config["Hostname"] == id[..12] {
-        config["Hostname"] = Value::String(String::new());
+    validate_configuration(container)?;
+    let mut config = container["Config"].as_object().cloned().ok_or(INVALID_CONFIGURATION)?;
+    let mut host = container["HostConfig"]
+        .as_object()
+        .cloned()
+        .ok_or(INVALID_CONFIGURATION)?;
+    config.insert("Image".into(), json!(pinned));
+    if config
+        .get("Hostname")
+        .and_then(Value::as_str)
+        .is_some_and(|name| Some(name) == id.get(..12))
+    {
+        config.insert("Hostname".into(), Value::String(String::new()));
     }
     // Let the target image supply its identity. Operational environment
     // overrides (including a configured update channel) still belong to the deployment.
-    if let Some(environment) = config["Env"].as_array_mut() {
+    if let Some(environment) = config.get_mut("Env").and_then(Value::as_array_mut) {
         environment.retain(|entry| {
             let key = entry
                 .as_str()
@@ -606,25 +670,34 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
             !matches!(key, Some("STATUS_PAGE_CHANNEL" | "STATUS_PAGE_RELEASE_VERSION"))
         });
     }
-    if let Some(labels) = config["Labels"].as_object_mut() {
+    if let Some(labels) = config.get_mut("Labels").and_then(Value::as_object_mut) {
         labels.remove("org.opencontainers.image.version");
         labels.remove("org.opencontainers.image.revision");
     }
 
     // Binds and explicit mounts already retain their options, including propagation
     // and security labels. Convert implicit volumes to named mounts by the same ID.
-    let mut mounts = array(&host_options["Mounts"]).to_vec();
-    let mut binds = array(&host_options["Binds"]).to_vec();
+    let mut mounts = match host.remove("Mounts") {
+        Some(Value::Array(mounts)) => mounts,
+        _ => Vec::new(),
+    };
+    let mut binds = match host.remove("Binds") {
+        Some(Value::Array(binds)) => binds,
+        _ => Vec::new(),
+    };
     for mount in array(&container["Mounts"])
         .iter()
         .filter(|mount| mount["Type"] == "volume")
     {
-        let Some(destination) = mount["Destination"].as_str() else {
-            continue;
-        };
-        if let Some(explicit) = mounts.iter_mut().find(|item| item["Target"] == destination) {
-            if explicit["Source"].as_str().is_none_or(str::is_empty) {
-                explicit["Source"] = mount["Name"].clone();
+        let destination = mount["Destination"].as_str().ok_or(INVALID_CONFIGURATION)?;
+        let source = mount["Name"].as_str().ok_or(INVALID_CONFIGURATION)?;
+        if let Some(explicit) = mounts
+            .iter_mut()
+            .find(|item| item["Target"] == destination)
+            .and_then(Value::as_object_mut)
+        {
+            if explicit.get("Source").and_then(Value::as_str).is_none_or(str::is_empty) {
+                explicit.insert("Source".into(), json!(source));
             }
             continue;
         }
@@ -634,9 +707,6 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
                     && !bind.split(':').nth(1).is_some_and(|second| second.starts_with('/'))
             })
         }) {
-            let source = mount["Name"]
-                .as_str()
-                .ok_or(Error::Code("missing Docker volume name"))?;
             *anonymous = json!(format!("{source}:{}", anonymous.as_str().unwrap_or_default()));
             continue;
         }
@@ -649,8 +719,8 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
         }
         mounts.push(mount_request(mount, destination));
     }
-    host_options.insert("Mounts".into(), json!(mounts));
-    host_options.insert("Binds".into(), json!(binds));
+    host.insert("Mounts".into(), json!(mounts));
+    host.insert("Binds".into(), json!(binds));
 
     // Bindings requested with an ephemeral host port must keep the actual port across replacement.
     if let Some(ports) = container["NetworkSettings"]["Ports"].as_object() {
@@ -660,7 +730,7 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         if !bindings.is_empty() {
-            host_options.insert("PortBindings".into(), json!(bindings));
+            host.insert("PortBindings".into(), json!(bindings));
         }
     }
     let mut endpoints = Map::new();
@@ -681,9 +751,9 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
             endpoints.insert(name.clone(), endpoint.into());
         }
     }
-    config["HostConfig"] = host;
-    config["NetworkingConfig"] = json!({"EndpointsConfig": endpoints});
-    Ok(config)
+    config.insert("HostConfig".into(), host.into());
+    config.insert("NetworkingConfig".into(), json!({"EndpointsConfig": endpoints}));
+    Ok(config.into())
 }
 
 pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Result<()> {
@@ -692,6 +762,9 @@ pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Res
         .canonicalize()
         .or_code("cannot locate Docker update data directory")?;
     let (availability, container) = inspect_current(&data_dir).await;
+    if availability.reason == Some(UNSUPPORTED_CONTAINER) {
+        return Err(INVALID_CONFIGURATION);
+    }
     if availability.reason.is_some() {
         return Err(Error::Code("automatic Docker updates are unavailable"));
     }
@@ -838,9 +911,7 @@ pub async fn run_helper(data_dir: &Path, job_id: &str) -> Result<()> {
             .as_str()
             .ok_or(Error::Code("invalid Docker helper image"))?;
         let original = docker.container(target).await?;
-        if deployment_reason(&original, data_dir, true).is_some() {
-            return Err(Error::Code("manual Docker updates are unavailable for this container"));
-        }
+        check_manual_deployment(&original, data_dir)?;
         let mut job = Job::for_container(job_id.to_owned(), &original, image)?;
         job.collector = agent_data_dir(&original) == Some(data_dir) || paired_collector(data_dir);
         write_json(&state, "job.json", &job)?;
@@ -892,9 +963,7 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
         return Err(Error::Code("standalone Docker Engine is required"));
     }
     let original = docker.container(name).await?;
-    if deployment_reason(&original, data_dir, true).is_some() {
-        return Err(Error::Code("manual Docker updates are unavailable for this container"));
-    }
+    check_manual_deployment(&original, data_dir)?;
     let job = Job::for_container(new_job_id(), &original, image)?;
     docker.pull(image).await?;
     let socket = json!({"Type": "bind", "Source": SOCKET, "Target": SOCKET});
@@ -931,6 +1000,14 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
     result
 }
 
+fn check_manual_deployment(container: &Value, data_dir: &Path) -> Result<()> {
+    match deployment_reason(container, data_dir, true) {
+        Some(UNSUPPORTED_CONTAINER) => Err(INVALID_CONFIGURATION),
+        Some(_) => Err(Error::Code("manual Docker updates are unavailable for this container")),
+        None => Ok(()),
+    }
+}
+
 async fn wait_for_helper(docker: &Docker, id: &str) -> Result<i64> {
     let response = docker
         .request(
@@ -950,7 +1027,9 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
     let mut replacement_id = None;
     let mut touched = false;
     let mut may_have_written = false;
+    let no_restart = json!({"Name": "no", "MaximumRetryCount": 0});
     let policy = &job.replacement["HostConfig"]["RestartPolicy"];
+    let policy = if policy.is_null() { &no_restart } else { policy };
     let result = async {
         let original = docker.container(&job.old_id).await?;
         if original["Name"] != format!("/{}", job.name) || original["State"]["Running"] != true {
@@ -960,9 +1039,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
         touched = true;
         // Even `always` must not restart the predecessor after a daemon restart
         // while the candidate has exclusive access to shared storage.
-        docker
-            .restart_policy(&job.old_id, &json!({"Name": "no", "MaximumRetryCount": 0}))
-            .await?;
+        docker.restart_policy(&job.old_id, &no_restart).await?;
         docker
             .change(
                 POST,
@@ -1076,13 +1153,13 @@ async fn restore_previous_container(docker: &Docker, job: &Job, policy: &Value) 
             .as_str()
             .filter(|image| image.strip_prefix("sha256:").is_some_and(is_id))
             .ok_or(Error::Code("invalid original Docker image ID"))?;
-        let mut config = job.replacement.clone();
-        config["Image"] = json!(image);
+        let mut config = job.replacement.as_object().cloned().ok_or(INVALID_CONFIGURATION)?;
+        config.insert("Image".into(), json!(image));
         for field in ["Env", "Hostname", "Labels"] {
-            config[field] = original["Config"][field].clone();
+            config.insert(field.into(), original["Config"][field].clone());
         }
         let id = docker
-            .create("/containers/create", &[("name", &job.rollback_name())], &config)
+            .create("/containers/create", &[("name", &job.rollback_name())], &config.into())
             .await?;
         rename(docker, &id, &job.name).await?;
         id
@@ -1282,6 +1359,124 @@ mod tests {
         let socket = helper_mount_request(&container, &bind, SOCKET);
         assert_eq!(socket["Target"], SOCKET);
         assert_eq!(socket["BindOptions"]["Propagation"], "rslave");
+    }
+
+    fn inspected_container(id: &str, host: Value) -> Value {
+        json!({
+            "Id": id,
+            "Name": "/status-page-example",
+            "State": {"Running": true, "Paused": false, "Restarting": false},
+            "Config": {"Cmd": ["server"], "Image": "example.test/status-page:previous", "Env": null},
+            "HostConfig": host,
+            "Mounts": [
+                {"Type": "volume", "Name": "status-data", "Source": "/var/lib/docker/volumes/status-data/_data",
+                 "Destination": "/var/lib/status-page", "Driver": "local", "Mode": "z", "RW": true, "Propagation": ""},
+                {"Type": "bind", "Source": SOCKET, "Destination": SOCKET,
+                 "Mode": "rw", "RW": true, "Propagation": "rprivate"}
+            ],
+            "NetworkSettings": {
+                "Ports": {"8787/tcp": [{"HostIp": "192.0.2.10", "HostPort": "49152"}], "8788/tcp": null},
+                "Networks": {"bridge": {"IPAMConfig": null, "Aliases": null}}
+            }
+        })
+    }
+
+    #[test]
+    fn replacement_preserves_volume_and_socket_across_docker_mount_syntaxes() {
+        let id = "a".repeat(64);
+        let target = "example.test/status-page:next";
+        let volume_bind = "status-data:/var/lib/status-page";
+        let socket_bind = "/var/run/docker.sock:/var/run/docker.sock:rw";
+        let volume_mount = json!({"Type": "volume", "Source": "status-data", "Target": "/var/lib/status-page",
+            "VolumeOptions": {"NoCopy": true}});
+        let socket_mount = json!({"Type": "bind", "Source": SOCKET, "Target": SOCKET,
+            "BindOptions": {"Propagation": "rprivate"}});
+        for (mount_options, binds, mounts) in [
+            (
+                json!({"Binds": [volume_bind, socket_bind]}),
+                json!([volume_bind, socket_bind]),
+                json!([]),
+            ),
+            (
+                json!({"Binds": null, "Mounts": [volume_mount, socket_mount]}),
+                json!([]),
+                json!([volume_mount, socket_mount]),
+            ),
+            (
+                json!({"Binds": [socket_bind], "Mounts": [volume_mount]}),
+                json!([socket_bind]),
+                json!([volume_mount]),
+            ),
+        ] {
+            let mut host = json!({
+                "GroupAdd": ["45678"], "SecurityOpt": ["no-new-privileges:true"], "ReadonlyRootfs": true,
+                "RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0},
+                "PortBindings": {"8787/tcp": [{"HostIp": "192.0.2.10", "HostPort": ""}]}
+            });
+            host.as_object_mut()
+                .unwrap()
+                .extend(mount_options.as_object().unwrap().clone());
+            let container = inspected_container(&id, host);
+            let data_dir = Path::new("/var/lib/status-page");
+            assert_eq!(deployment_reason(&container, data_dir, false), None);
+            assert!(check_manual_deployment(&container, data_dir).is_ok());
+            let replacement = replacement_config(&container, target, &id).unwrap();
+            assert_eq!(replacement["Image"], target);
+            assert_eq!(replacement["HostConfig"]["Binds"], binds);
+            assert_eq!(replacement["HostConfig"]["Mounts"], mounts);
+            for key in ["GroupAdd", "SecurityOpt", "ReadonlyRootfs", "RestartPolicy"] {
+                assert_eq!(replacement["HostConfig"][key], container["HostConfig"][key], "{key}");
+            }
+            assert_eq!(
+                replacement["HostConfig"]["PortBindings"]["8787/tcp"][0]["HostPort"],
+                "49152"
+            );
+        }
+    }
+
+    #[test]
+    fn absent_or_null_optional_fields_are_accepted() {
+        let id = "a".repeat(64);
+        let container = json!({"Config": {"Labels": null}, "HostConfig": {"Mounts": null}, "Mounts": null});
+        let replacement = replacement_config(&container, "example.test/status-page:next", &id).unwrap();
+        assert_eq!(replacement["HostConfig"]["Mounts"], json!([]));
+        assert_eq!(replacement["HostConfig"]["Binds"], json!([]));
+        assert_eq!(replacement["NetworkingConfig"]["EndpointsConfig"], json!({}));
+    }
+
+    #[test]
+    fn malformed_docker_configuration_is_unavailable_through_both_paths() {
+        let id = "a".repeat(64);
+        let valid = inspected_container(
+            &id,
+            json!({"Binds": ["status-data:/var/lib/status-page"], "Mounts": []}),
+        );
+        for (pointer, value) in [
+            ("/Config", json!([])),
+            ("/HostConfig", Value::Null),
+            ("/HostConfig/Binds", json!({})),
+            (
+                "/HostConfig/Mounts",
+                json!([{"Type": "bind", "Target": SOCKET, "Source": null}]),
+            ),
+            ("/Mounts/0/Name", Value::Null),
+        ] {
+            let mut container = valid.clone();
+            *container.pointer_mut(pointer).unwrap() = value;
+            let data_dir = Path::new("/var/lib/status-page");
+            assert_eq!(
+                replacement_config(&container, "example.test/status-page:next", &id),
+                Err(INVALID_CONFIGURATION)
+            );
+            assert_eq!(
+                deployment_reason(&container, data_dir, false),
+                Some(UNSUPPORTED_CONTAINER)
+            );
+            assert_eq!(
+                check_manual_deployment(&container, data_dir),
+                Err(INVALID_CONFIGURATION)
+            );
+        }
     }
 
     #[tokio::test]
