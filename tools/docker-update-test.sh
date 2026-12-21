@@ -8,21 +8,30 @@ work="$(mktemp -d)"
 suffix="$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')"
 prefix="status-page-upd-$suffix"
 registry_name="$prefix-registry"
+repository=
 container=
 volume=
 mixed_volume="$prefix-mixed-data"
 binds_volume="$prefix-binds-data"
+legacy_volume="$prefix-legacy-data"
+feed_volume="$prefix-feed-data"
 primary="$prefix-primary"
 secondary="$prefix-secondary"
 unhealthy="$prefix:unhealthy"
+launcher="$prefix:launcher"
+feed_name="$prefix-feed"
 fixture_label="status-page.docker-update-test=$prefix"
+origin=https://example.test
+fixture_email=owner@example.test
+fixture_password='A fictitious Docker fixture password'
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 original_ids=()
 
 cleanup() {
   local status=$?
   if ((status != 0)); then
     [[ -z "$container" ]] || docker logs "$container" >&2 || true
-    docker ps -a --filter 'name=status-page-update-' >&2 || true
+    docker ps -a --filter "label=$fixture_label" >&2 || true
   fi
   local id helper
   for id in ${original_ids[@]+"${original_ids[@]}"}; do
@@ -38,35 +47,14 @@ cleanup() {
   done < <(docker ps -aq --filter "label=$fixture_label")
   docker rm -fv "$registry_name" >/dev/null 2>&1 || true
   docker network rm "$primary" "$secondary" >/dev/null 2>&1 || true
-  docker volume rm "$mixed_volume" "$binds_volume" >/dev/null 2>&1 || true
+  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$feed_volume" >/dev/null 2>&1 || true
+  if [[ -n "$repository" ]]; then
+    docker image rm "$repository:candidate" "$repository:unhealthy" >/dev/null 2>&1 || true
+  fi
+  docker image rm "$launcher" "$unhealthy" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
-
-# This image starts the real maintenance helper. Only its replacement server
-# writes a divergent row and stays offline so the /healthz deadline expires.
-docker build --build-arg "CANDIDATE=$candidate" -t "$unhealthy" -f - "$work" <<'DOCKERFILE'
-# syntax=docker/dockerfile:1
-ARG CANDIDATE=status-page/docker-update-ci:candidate
-FROM ${CANDIDATE} AS candidate
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache sqlite
-COPY --from=candidate /usr/local/bin/status-page /usr/local/bin/status-page.real
-COPY <<'WRAPPER' /usr/local/bin/status-page
-#!/bin/sh
-set -eu
-if [ "$1" = server ]; then
-    sqlite3 /var/lib/status-page/status-page.sqlite3 "UPDATE docker_update_fixture SET value = 'failed replacement'"
-    touch /var/lib/status-page/failed-health-wrote-data
-    exec sleep 120
-fi
-exec /usr/local/bin/status-page.real "$@"
-WRAPPER
-RUN chmod 755 /usr/local/bin/status-page
-USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/status-page"]
-CMD ["server"]
-DOCKERFILE
 
 docker run -d --name "$registry_name" -p 127.0.0.1::5000 "$registry" >/dev/null
 address="$(docker port "$registry_name" 5000/tcp)"
@@ -76,13 +64,95 @@ for ((attempt = 0; attempt < 30; attempt++)); do
   fi
   sleep 1
 done
+repository="$address/$prefix"
 publish_fixture() {
-  local image="$1" label="$2" repository="$address/$prefix-$2"
+  local image="$1" label="$2"
   docker tag "$image" "$repository:$label"
   docker push "$repository:$label" >&2
   docker image inspect --format "{{range .RepoDigests}}{{println .}}{{end}}" "$repository:$label" |
     awk -v prefix="$repository@" 'index($0, prefix) == 1 {print; exit}'
 }
+# The local launcher runs the real HTTP handler, feed parser and Docker client.
+# Only this temporary build knows the isolated registry and feed. Its
+# replacement_config would panic if the request tried to prepare a replacement.
+mkdir "$work/launcher-context"
+git -C "$repo_dir" ls-files -z --cached --others --exclude-standard |
+  python3 -c '
+from pathlib import Path
+import shutil
+import sys
+
+repo, context = map(Path, sys.argv[1:])
+inputs = ("src/", "templates/admin/", "assets/admin/", "web/public-status/")
+for entry in filter(None, sys.stdin.buffer.read().decode().split("\0")):
+    if entry.startswith(inputs) or entry in {
+        ".dockerignore", "Dockerfile", "Cargo.toml", "Cargo.lock", "build.rs", "LICENSE-APACHE", "LICENSE-MIT",
+    }:
+        destination = context / entry
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(repo / entry, destination)
+' "$repo_dir" "$work/launcher-context"
+python3 - "$work/launcher-context" "$repository" "$feed_name" <<'PY'
+from pathlib import Path
+import sys
+
+root, repository, feed = sys.argv[1:]
+docker = Path(root) / "src/update_docker.rs"
+source = docker.read_text()
+official = 'pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";'
+replacement = 'fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value> {'
+assert source.count(official) == source.count(replacement) == 1
+source = source.replace(official, f'pub const OFFICIAL_IMAGE: &str = "{repository}";')
+source = source.replace(replacement, replacement + """
+    assert!(std::env::var_os("DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION").is_none(),
+        "the update launcher must not prepare a replacement");
+""")
+docker.write_text(source)
+updates = Path(root) / "src/updates.rs"
+source = updates.read_text()
+endpoint = "https://raw.githubusercontent.com/TWTCloud/status-page/refs/heads/update-channels"
+assert source.count(endpoint) == 1
+updates.write_text(source.replace(endpoint, f"http://{feed}:8080"))
+PY
+docker build --build-arg VERSION=1.3.0-test.1 --tag "$launcher" "$work/launcher-context"
+
+# The replacement server writes a divergent row and stays offline. A marker
+# requests a separate failure during preparation, before any server teardown.
+docker build --build-arg "CANDIDATE=$launcher" -t "$unhealthy" -f - "$work" <<'DOCKERFILE'
+# syntax=docker/dockerfile:1
+ARG CANDIDATE=status-page/docker-update-ci:candidate
+FROM ${CANDIDATE} AS candidate
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+RUN apk add --no-cache sqlite busybox-extras
+COPY --from=candidate /usr/local/bin/status-page /usr/local/bin/status-page.real
+COPY <<'WRAPPER' /usr/local/bin/status-page
+#!/bin/sh
+set -eu
+if [ "$1" = server ]; then
+    sqlite3 /var/lib/status-page/status-page.sqlite3 "UPDATE docker_update_fixture SET value = 'failed replacement'"
+    touch /var/lib/status-page/failed-health-wrote-data
+    exec sleep 120
+fi
+if [ "$1" = docker-update-helper ] && [ -f "$2/abort-preparation" ]; then
+    touch "$2/preparation-started"
+    for attempt in $(seq 1 200); do
+        if [ -f "$2/finish-preparation" ]; then
+            ulimit -c 0
+            export DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1
+            exec /usr/local/bin/status-page.real "$@"
+        fi
+        sleep 0.1
+    done
+    exit 1
+fi
+exec /usr/local/bin/status-page.real "$@"
+WRAPPER
+RUN chmod 755 /usr/local/bin/status-page
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/status-page"]
+CMD ["server"]
+DOCKERFILE
+
 target="$(publish_fixture "$candidate" candidate)"
 bad_target="$(publish_fixture "$unhealthy" unhealthy)"
 [[ "$target" == *@sha256:* && "$bad_target" == *@sha256:* ]]
@@ -93,6 +163,10 @@ docker network rm "$primary" >/dev/null
 docker network create --subnet "$subnet" "$primary" >/dev/null
 static_ip="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_network(sys.argv[1])[-6])' "$subnet")"
 docker network create "$secondary" >/dev/null
+docker volume create "$feed_volume" >/dev/null
+docker run -d --name "$feed_name" --label "$fixture_label" --network "$primary" \
+  --mount "type=volume,source=$feed_volume,target=/feed,readonly" \
+  --entrypoint /bin/busybox-extras "$unhealthy" httpd -f -p 8080 -h /feed >/dev/null
 socket_group="$(docker run --rm --entrypoint stat \
   --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
   "$unhealthy" -c '%g' /var/run/docker.sock)"
@@ -100,11 +174,15 @@ cat > "$work/settings.json" <<'JSON'
 {"listen": "0.0.0.0:8787", "public_url": "https://example.test"}
 JSON
 
+health() {
+  curl --fail --silent --max-time 2 "http://$host_port/healthz" | python3 -c \
+    'import json,sys; assert json.load(sys.stdin)["database"] == "ok"' 2>/dev/null
+}
+
 wait_health() {
   local attempt
   for ((attempt = 0; attempt < 40; attempt++)); do
-    if curl --fail --silent --max-time 2 "http://$host_port/healthz" | python3 -c \
-      'import json,sys; assert json.loads(sys.stdin.read() or "{}").get("database") == "ok"' 2>/dev/null; then
+    if health; then
       return 0
     fi
     sleep 1
@@ -112,21 +190,115 @@ wait_health() {
   echo "The /healthz endpoint for $container never became healthy." >&2
   return 1
 }
+fixture_data() {
+  docker run --rm -i --entrypoint "$1" --user 65532:65532 \
+    --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+    "$unhealthy" "${@:2}"
+}
+
 query() {
-  docker run --rm --entrypoint sqlite3 --user 65532:65532 \
-    --mount "type=volume,source=$volume,target=/var/lib/status-page" \
-    "$unhealthy" /var/lib/status-page/status-page.sqlite3 "$1"
+  fixture_data sqlite3 /var/lib/status-page/status-page.sqlite3 "$1"
 }
-run_update() {
-  DOCKER_UPDATE_FIXTURE_CONTAINER="$container" \
-    DOCKER_UPDATE_FIXTURE_IMAGE="$1" DOCKER_UPDATE_FIXTURE_RESULT="$2" DOCKER_UPDATE_FIXTURE_SOCKET_GROUP="$socket_group" \
-    cargo test --locked --lib update_docker::tests::docker_engine_fixture_update -- --ignored --exact
+
+create_fixture_admin() {
+  local -a mounts=(
+    --mount "type=volume,source=$volume,target=/var/lib/status-page"
+    --mount "type=bind,source=$work/settings.json,target=/etc/status-page/fixture.json,readonly"
+  )
+  docker run --rm "${mounts[@]}" "$launcher" migrate --settings /etc/status-page/fixture.json
+  printf '%s\n' "$fixture_password" |
+    fixture_data sh -c 'umask 077; cat > /var/lib/status-page/fixture-password'
+  docker run --rm "${mounts[@]}" "$launcher" \
+    create-admin --settings /etc/status-page/fixture.json --email "$fixture_email" \
+    --password-file /var/lib/status-page/fixture-password
+  fixture_data rm /var/lib/status-page/fixture-password
 }
+
+sign_in() {
+  session="$(python3 - "$host_port" "$origin" "$fixture_email" "$fixture_password" <<'PY'
+from http.client import HTTPConnection
+from http.cookies import SimpleCookie
+import json
+import sys
+
+host, origin, email, password = sys.argv[1:]
+client = HTTPConnection(host, timeout=10)
+
+def cookie(response, name):
+    cookies = SimpleCookie()
+    for header, value in response.getheaders():
+        if header.lower() == "set-cookie":
+            cookies.load(value)
+    return f"{name}={cookies[name].value}"
+
+client.request("GET", "/api/v1/auth/pre-session")
+response = client.getresponse()
+assert response.status == 200, response.status
+pre_session = cookie(response, "__Host-sp_pre_session")
+csrf = json.load(response)["csrf_token"]
+client.request("POST", "/api/v1/auth/sign-in", json.dumps({"email": email, "password": password}), {
+    "Content-Type": "application/json",
+    "Cookie": pre_session,
+    "Origin": origin,
+    "X-CSRF-Token": csrf,
+})
+response = client.getresponse()
+assert response.status == 200, response.status
+print(cookie(response, "__Host-sp_session"))
+PY
+)"
+}
+
+update_request() {
+  local digest="${1#*@}" csrf response
+  python3 - "$repository" "$digest" <<'PY' |
+import json
+import sys
+
+image, digest = sys.argv[1:]
+print(json.dumps({"image": image, "digest": digest, "version": "1.3.0-test.999", "notes": "Docker fixture"}))
+PY
+    docker run --rm -i --network none --user 0:0 --entrypoint sh \
+      --mount "type=volume,source=$feed_volume,target=/feed" "$unhealthy" \
+      -ec 'umask 022; cat > /feed/next.json; mv /feed/next.json /feed/test.json'
+  csrf="$(curl --fail --silent --show-error --max-time 10 -b "$session" "http://$host_port/app/platform/updates" |
+    python3 -c 'import re,sys; print(re.search(r"name=\"csrf_token\" value=\"([^\"]+)\"", sys.stdin.read())[1])')"
+  response="$(curl --silent --show-error --max-time 15 -b "$session" -H "Origin: $origin" \
+    --data-urlencode "csrf_token=$csrf" --output /dev/null --write-out '%{http_code}' \
+    "http://$host_port/app/platform/updates/check")"
+  [[ "$response" == 303 ]] || { echo "Update check returned HTTP $response." >&2; return 1; }
+  curl --fail --silent --show-error --max-time 10 -b "$session" \
+    "http://$host_port/app/platform/updates?checked=1" > "$work/updates.html"
+  if ! grep -Fq "name=\"digest\" value=\"$digest\"" "$work/updates.html"; then
+    echo "The page did not offer to install $digest." >&2
+    grep -E 'id="update-(check-feedback|docker-reason)"' "$work/updates.html" >&2 || true
+    return 1
+  fi
+  response="$(curl --silent --show-error --max-time 15 -b "$session" -H "Origin: $origin" \
+    --data-urlencode "csrf_token=$csrf" --data-urlencode "digest=$digest" --data 'confirm=true' \
+    --output /dev/null --write-out '%{http_code}' "http://$host_port/app/platform/updates/apply")"
+  [[ "$response" == 303 ]] || { echo "Update confirmation returned HTTP $response." >&2; return 1; }
+}
+
 read_progress() {
-  docker run --rm --entrypoint cat --user 65532:65532 \
-    --mount "type=volume,source=$volume,target=/var/lib/status-page" \
-    "$unhealthy" /var/lib/status-page/.docker-update/progress.json |
+  fixture_data cat /var/lib/status-page/.docker-update/progress.json |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["stage"])'
+}
+
+wait_stage() {
+  local attempt stage
+  for ((attempt = 0; attempt < 120; attempt++)); do
+    stage="$(read_progress 2>/dev/null || true)"
+    if [[ "$stage" == "$1" ]]; then
+      return
+    fi
+    case "$stage" in
+      failed|rollback_failed) break ;;
+    esac
+    sleep 1
+  done
+  echo "Expected $1 for $container, observed ${stage:-no progress}." >&2
+  return 1
 }
 
 assert_replacement_config() {
@@ -142,13 +314,15 @@ def load(path):
 before, after, target = map(load, sys.argv[1:4])
 mode, volume = sys.argv[4:]
 if mode == "binds":
-    expected_binds = sorted([
+    expected_binds = [
         f"{volume}:/var/lib/status-page",
         "/var/run/docker.sock:/var/run/docker.sock",
-    ])
+    ]
     for item in (before, after):
         assert not item["HostConfig"].get("Mounts"), item["HostConfig"]["Mounts"]
-        assert sorted(item["HostConfig"]["Binds"]) == expected_binds
+        settings_binds = [bind for bind in item["HostConfig"]["Binds"] if bind.endswith(":/etc/status-page/fixture.json:ro")]
+        assert len(settings_binds) == 1
+        assert sorted(item["HostConfig"]["Binds"]) == sorted(expected_binds + settings_binds)
 for key in ("Cmd", "Entrypoint", "Hostname", "User"):
     assert before["Config"][key] == after["Config"][key], key
 identity_keys = {"STATUS_PAGE_CHANNEL", "STATUS_PAGE_RELEASE_VERSION"}
@@ -186,39 +360,42 @@ PY
 }
 
 docker image inspect "$target" > "$work/target.json"
-for mode in mixed binds; do
+for mode in mixed binds legacy; do
   container="$prefix-$mode"
   volume="$container-data"
   docker volume create "$volume" >/dev/null
+  image="$launcher"
+  if [[ "$mode" == legacy ]]; then
+    image="$baseline"
+  else
+    create_fixture_admin
+  fi
   if [[ "$mode" == mixed ]]; then
     # Also exercise a static IP, an inherited anonymous volume and multiple network aliases.
-    description="mixed-mount"
     deployment_args=(
       --network "$primary" --network-alias status-fixture-primary --ip "$static_ip"
       --mount "type=volume,source=$volume,target=/var/lib/status-page"
       --mount "type=bind,source=$work/settings.json,target=/etc/status-page/fixture.json,readonly"
+      --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
       --volume /fixture-data
     )
-    server_args=(server --settings /etc/status-page/fixture.json)
   else
     # Docker can omit HostConfig.Mounts when all mounts use -v.
-    description="-v-only"
     deployment_args=(
+      --network "$primary"
       -v "$volume:/var/lib/status-page"
       -v /var/run/docker.sock:/var/run/docker.sock
-      --group-add "$socket_group"
-      --env STATUS_PAGE_DOCKER_UPDATES=1
+      -v "$work/settings.json:/etc/status-page/fixture.json:ro"
     )
-    server_args=(server)
   fi
   docker run -d --name "$container" --hostname docker-update-fixture \
     --restart unless-stopped --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --sysctl 'net.ipv4.ping_group_range=65532 65532' \
-    --group-add 45678 --label "$fixture_label" --label 'com.docker.compose.project=status-test' \
+    --group-add 45678 --group-add "$socket_group" --label "$fixture_label" --label 'com.docker.compose.project=status-test' \
     --label 'com.docker.compose.service=status' --env 'FIXTURE_VALUE=fictitious' \
-    --env STATUS_PAGE_UPDATE_CHECK=0 \
+    --env STATUS_PAGE_DOCKER_UPDATES=1 --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
     --env STATUS_PAGE_CHANNEL=test --env STATUS_PAGE_RELEASE_VERSION=9.9.9 \
-    "${deployment_args[@]}" -p 127.0.0.1::8787 "$baseline" "${server_args[@]}" >/dev/null
+    "${deployment_args[@]}" -p 127.0.0.1::8787 "$image" server --settings /etc/status-page/fixture.json >/dev/null
   if [[ "$mode" == mixed ]]; then
     docker network connect --alias status-fixture-secondary "$secondary" "$container"
   fi
@@ -228,12 +405,20 @@ for mode in mixed binds; do
   old_id="$(docker inspect --format '{{.Id}}' "$container")"
   original_ids+=("$old_id")
   query "CREATE TABLE docker_update_fixture (value TEXT NOT NULL); INSERT INTO docker_update_fixture VALUES ('original fixture');"
+  if [[ "$mode" != legacy ]]; then
+    sign_in
+  fi
 
   if [[ "$mode" == mixed ]]; then
     old_image="$(docker inspect --format '{{.Image}}' "$container")"
-    run_update "$bad_target" failure
+    if docker run --rm --user 0:0 --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
+      --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+      "$bad_target" docker-update-container "$container" "$bad_target" /var/lib/status-page; then
+      echo "The terminal update returned success for the unhealthy replacement." >&2
+      exit 1
+    fi
+    wait_stage rolled_back
     wait_health
-    [[ "$(read_progress)" == rolled_back ]]
     [[ "$(docker inspect --format '{{.Image}}' "$container")" == "$old_image" ]]
     rollback_id="$(docker inspect --format '{{.Id}}' "$container")"
     original_ids+=("$rollback_id")
@@ -245,11 +430,68 @@ for mode in mixed binds; do
     [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
     old_id="$rollback_id"
     echo "Docker restored the original database after a failed health check."
+  elif [[ "$mode" == binds ]]; then
+    fixture_data touch /var/lib/status-page/abort-preparation
+    health
+    update_request "$bad_target"
+    for ((attempt = 0; attempt < 30; attempt++)); do
+      health
+      if fixture_data test -f /var/lib/status-page/preparation-started; then
+        break
+      fi
+      sleep 1
+    done
+    fixture_data test -f /var/lib/status-page/preparation-started
+    [[ "$(read_progress)" == preparing ]]
+    fixture_data cat /var/lib/status-page/.docker-update/job.json | python3 -c \
+      'import json,sys; assert set(json.load(sys.stdin)) == {"id", "name", "target"}'
+    health
+    fixture_data touch /var/lib/status-page/finish-preparation
+    for ((attempt = 0; attempt < 30; attempt++)); do
+      health
+      if [[ "$(read_progress)" == failed ]]; then
+        break
+      fi
+      sleep 1
+    done
+    [[ "$(read_progress)" == failed ]]
+    health
+    [[ "$(docker inspect --format '{{.Id}} {{.RestartCount}}' "$container")" == "$old_id 0" ]]
+    [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
+    curl --fail --silent --show-error --max-time 10 -b "$session" \
+      "http://$host_port/app/platform/updates" > "$work/updates.html"
+    grep -Fq 'The update failed. Check the update helper logs on the host.' "$work/updates.html"
+    docker logs "$container" 2>&1 | grep -F 'Docker helper exited during update preparation'
+    fixture_data rm /var/lib/status-page/{abort-preparation,preparation-started,finish-preparation}
+    echo "The update helper aborted during preparation. /healthz stayed healthy and the updates page reported failure."
   fi
 
-  run_update "$target" success
+  if [[ "$mode" == legacy ]]; then
+    job_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+    python3 - "$job_id" "$container" "$target" <<'PY' |
+import json
+import sys
+
+id, name, target = sys.argv[1:]
+print(json.dumps({
+    "id": id, "name": name, "target": target,
+    "old_id": "0" * 64, "replacement": {"Image": "example.test/obsolete:old"},
+    "settings_args": ["--settings", "/obsolete.json"], "collector": True,
+}))
+PY
+      fixture_data sh -c 'umask 077; mkdir /var/lib/status-page/.docker-update; cat > /var/lib/status-page/.docker-update/job.json'
+    docker run --rm --name "status-page-update-$job_id" \
+      --label "io.twtcloud.status-page.update-target=$old_id" \
+      --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+      --group-add "$socket_group" \
+      --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+      --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+      "$target" docker-update-helper /var/lib/status-page "$job_id"
+  else
+    update_request "$target"
+  fi
+  wait_stage succeeded
   wait_health
-  [[ "$(read_progress)" == succeeded ]]
   [[ "$(docker inspect --format '{{.Config.Image}}' "$container")" == "$target" ]]
   [[ "$(docker inspect --format '{{.Id}}' "$container")" != "$old_id" ]]
   if docker container inspect "$old_id" >/dev/null 2>&1; then
@@ -258,5 +500,9 @@ for mode in mixed binds; do
   fi
   [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
   assert_replacement_config "$mode"
-  echo "Docker recreated the $description fixture at the advertised digest."
+  case "$mode" in
+    mixed) echo "The update button recreated the --mount fixture at the advertised digest." ;;
+    binds) echo "The update button recreated the -v-only fixture at the advertised digest." ;;
+    legacy) echo "The helper recalculated the legacy job from inspection and recreated the fixture at the advertised digest." ;;
+  esac
 done

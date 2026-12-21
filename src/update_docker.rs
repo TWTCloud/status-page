@@ -17,6 +17,7 @@ pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";
 
 const SOCKET: &str = "/var/run/docker.sock";
 const BINARY: &str = "/usr/local/bin/status-page";
+const TARGET_LABEL: &str = "io.twtcloud.status-page.update-target";
 const STATE_DIR: &str = ".docker-update";
 const DATABASE: &str = "status-page.sqlite3";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -516,65 +517,90 @@ fn write_json(directory: &Path, name: &str, value: &impl Serialize) -> Result<()
 }
 
 #[derive(Serialize, Deserialize)]
-struct Job {
+struct JobRequest {
     id: String,
-    old_id: String,
     name: String,
     target: String,
+}
+
+impl JobRequest {
+    fn for_container(id: String, container: &Value, target: &str) -> Result<Self> {
+        let name = container_name(container).ok_or(INVALID_CONFIGURATION)?;
+        Ok(Self {
+            id,
+            name: name.to_owned(),
+            target: target.to_owned(),
+        })
+    }
+
+    fn read(state: &Path, id: &str, target: &str) -> Result<Self> {
+        // Old launchers also persisted the replacement and its derived settings.
+        // The helper only needs the request and derives everything else again.
+        let request: Self = read_json(&state.join("job.json"))?;
+        if request.id != id || !is_name(&request.name) || request.target != target {
+            return Err(Error::Code("invalid Docker update job"));
+        }
+        Ok(request)
+    }
+}
+
+struct Job {
+    request: JobRequest,
+    old_id: String,
     replacement: Value,
     settings_args: Option<Vec<String>>,
     collector: bool,
 }
 
 impl Job {
-    fn for_container(id: String, container: &Value, target: &str) -> Result<Self> {
-        let name = container_name(container).ok_or(INVALID_CONFIGURATION)?;
-        let old_id = container["Id"]
-            .as_str()
-            .filter(|id| is_id(id))
-            .ok_or(INVALID_CONFIGURATION)?;
-        let settings_args = server_settings_args(container);
+    fn prepare(request: JobRequest, original: &Value, original_id: &str, data_dir: &Path) -> Result<Self> {
+        if original["Id"] != original_id || container_name(original) != Some(&request.name) {
+            return Err(Error::Code("the original Docker container changed"));
+        }
+        check_manual_deployment(original, data_dir)?;
         Ok(Self {
-            id,
-            old_id: old_id.to_owned(),
-            name: name.to_owned(),
-            target: target.to_owned(),
-            replacement: replacement_config(container, target, old_id)?,
-            settings_args,
-            collector: false,
+            old_id: original_id.to_owned(),
+            replacement: replacement_config(original, &request.target, original_id)?,
+            settings_args: server_settings_args(original),
+            collector: agent_data_dir(original) == Some(data_dir) || paired_collector(data_dir),
+            request,
         })
     }
 
     fn update(&self, state: &Path, stage: UpdateStage) -> Result<()> {
-        write_json(
-            state,
-            "progress.json",
-            &UpdateProgress {
-                stage,
-                target: self.target.clone(),
-            },
-        )
-    }
-
-    fn helper_name(&self) -> String {
-        format!("status-page-update-{}", self.id)
+        write_progress(state, stage, &self.request.target)
     }
 
     fn old_name(&self) -> String {
-        format!("status-page-before-update-{}", self.id)
+        format!("status-page-before-update-{}", self.request.id)
     }
 
     fn new_name(&self) -> String {
-        format!("status-page-after-update-{}", self.id)
+        format!("status-page-after-update-{}", self.request.id)
     }
 
     fn rollback_name(&self) -> String {
-        format!("status-page-rollback-{}", self.id)
+        format!("status-page-rollback-{}", self.request.id)
     }
 
     fn backup_path(&self, state: &Path) -> PathBuf {
-        state.join(format!("before-{}.sqlite3", self.id))
+        state.join(format!("before-{}.sqlite3", self.request.id))
     }
+}
+
+fn write_progress(state: &Path, stage: UpdateStage, target: &str) -> Result<()> {
+    write_json(
+        state,
+        "progress.json",
+        &UpdateProgress {
+            stage,
+            target: target.to_owned(),
+        },
+    )
+}
+
+fn helper_name(job_id: &str) -> String {
+    format!("status-page-update-{job_id}")
 }
 
 fn mount_request(mount: &Value, destination: &str) -> Value {
@@ -774,30 +800,29 @@ pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Res
     let lock = files::open_private(&state.join("launch.lock"), true)?;
     lock.try_lock().or_code("a Docker update is already active")?;
     ensure_idle(&data_dir)?;
-    let job = Job::for_container(new_job_id(), &container, image)?;
+    let request = JobRequest::for_container(new_job_id(), &container, image)?;
     let docker = Docker::new()?;
     let socket = socket_mount(&container).ok_or(Error::Code("missing Docker socket mount"))?;
     let helper = helper_config(
         &container,
         &data_dir,
         image,
-        &job.id,
+        &request.id,
         helper_mount_request(&container, socket, SOCKET),
         None,
     )?;
-    job.update(&state, UpdateStage::Pulling)?;
+    write_progress(&state, UpdateStage::Pulling, image)?;
     tokio::spawn(async move {
         let _lock = lock;
-        let result = start_helper(&docker, &job, &state, &helper).await;
-        if let Err(error) = result {
-            tracing::warn!(%error, "could not launch Docker update helper");
-            let _ = job.update(&state, UpdateStage::Failed);
-            let _ = fs::remove_file(state.join("job.json"));
-        } else if let Ok(id) = result {
-            let _ = wait_for_helper(&docker, &id).await;
-            if progress(&data_dir).is_some_and(|progress| progress.stage == UpdateStage::Preparing) {
-                let _ = job.update(&state, UpdateStage::Failed);
-                let _ = fs::remove_file(state.join("job.json"));
+        match start_helper(&docker, &request, &state, &helper).await {
+            Ok(id) => monitor_helper(&docker, &id, &data_dir, &state, &request.target).await,
+            Err(error) => {
+                tracing::warn!(%error, "could not launch Docker update helper");
+                if progress(&data_dir)
+                    .is_some_and(|progress| matches!(progress.stage, UpdateStage::Pulling | UpdateStage::Preparing))
+                {
+                    fail_preparation(&state, &request.target);
+                }
             }
         }
     });
@@ -840,7 +865,7 @@ fn helper_config(
         "Entrypoint": [BINARY],
         "Cmd": ["docker-update-helper", data_dir, job_argument],
         "Healthcheck": {"Test": ["NONE"]},
-        "Labels": {"io.twtcloud.status-page.update-target": container["Id"]},
+        "Labels": {(TARGET_LABEL): container["Id"]},
         "User": container["Config"]["User"],
         "HostConfig": {
             "AutoRemove": manual_socket_group.is_none(),
@@ -855,12 +880,12 @@ fn helper_config(
     }))
 }
 
-async fn start_helper(docker: &Docker, job: &Job, state: &Path, helper: &Value) -> Result<String> {
-    docker.pull(&job.target).await?;
-    job.update(state, UpdateStage::Preparing)?;
-    write_json(state, "job.json", job)?;
+async fn start_helper(docker: &Docker, request: &JobRequest, state: &Path, helper: &Value) -> Result<String> {
+    docker.pull(&request.target).await?;
+    write_json(state, "job.json", request)?;
+    write_progress(state, UpdateStage::Preparing, &request.target)?;
     let id = docker
-        .create("/containers/create", &[("name", &job.helper_name())], helper)
+        .create("/containers/create", &[("name", &helper_name(&request.id))], helper)
         .await?;
     if let Err(error) = docker
         .change(
@@ -886,6 +911,37 @@ async fn start_helper(docker: &Docker, job: &Job, state: &Path, helper: &Value) 
     Ok(id)
 }
 
+fn fail_preparation(state: &Path, target: &str) {
+    let _ = fs::remove_file(state.join("job.json"));
+    if let Err(error) = write_progress(state, UpdateStage::Failed, target) {
+        tracing::warn!(%error, "could not record Docker update failure");
+    }
+}
+
+async fn monitor_helper(docker: &Docker, id: &str, data_dir: &Path, state: &Path, target: &str) {
+    loop {
+        // An auto-removed helper can exit before Docker receives the wait request.
+        let exit = wait_for_helper(docker, id).await;
+        if !progress(data_dir).is_some_and(|progress| progress.stage == UpdateStage::Preparing) {
+            return;
+        }
+        let exited = exit.is_ok()
+            || docker
+                .lookup(id)
+                .await
+                .is_ok_and(|container| container.is_none_or(|container| container["State"]["Running"] == false));
+        if exited {
+            if progress(data_dir).is_some_and(|progress| progress.stage == UpdateStage::Preparing) {
+                tracing::warn!(exit_code = exit.ok(), "Docker helper exited during update preparation");
+                fail_preparation(state, target);
+            }
+            return;
+        }
+        // Leave preparation active on a transient Docker connection failure.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 pub async fn run_helper(data_dir: &Path, job_id: &str) -> Result<()> {
     let (job_id, manual_target) = match job_id.split_once(':') {
         Some((job_id, target)) if is_id(target) => (job_id, Some(target)),
@@ -903,28 +959,48 @@ pub async fn run_helper(data_dir: &Path, job_id: &str) -> Result<()> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").or_code("cannot inspect Docker helper mounts")?;
     let helper_id = own_container(&mountinfo).ok_or(Error::Code("cannot identify this Docker helper"))?;
     let helper = docker.container(helper_id).await?;
-    let job: Job = if let Some(target) = manual_target {
-        let launch_lock = files::open_private(&state.join("launch.lock"), true)?;
-        launch_lock.try_lock().or_code("a Docker update is already active")?;
-        ensure_idle(data_dir)?;
-        let image = helper["Config"]["Image"]
-            .as_str()
-            .ok_or(Error::Code("invalid Docker helper image"))?;
-        let original = docker.container(target).await?;
-        check_manual_deployment(&original, data_dir)?;
-        let mut job = Job::for_container(job_id.to_owned(), &original, image)?;
-        job.collector = agent_data_dir(&original) == Some(data_dir) || paired_collector(data_dir);
-        write_json(&state, "job.json", &job)?;
-        job.update(&state, UpdateStage::Preparing)?;
-        job
-    } else {
-        read_json(&state.join("job.json"))?
-    };
-    if job.id != job_id || !is_name(&job.name) || !is_id(&job.old_id) {
-        return Err(Error::Code("invalid Docker update job"));
+    let target = helper["Config"]["Image"]
+        .as_str()
+        .ok_or(Error::Code("invalid Docker helper image"))?;
+    if helper["Name"] != format!("/{}", helper_name(job_id)) {
+        return Err(Error::Code("invalid Docker helper name"));
     }
-    if helper["Name"] != format!("/{}", job.helper_name()) || helper["Config"]["Image"] != job.target {
-        return Err(Error::Code("Docker helper is not running from the selected image"));
+    let original_id = helper["Config"]["Labels"][TARGET_LABEL]
+        .as_str()
+        .filter(|id| is_id(id))
+        .ok_or(Error::Code("invalid Docker helper target"))?;
+    let _launch_lock = if let Some(manual_target) = manual_target {
+        if manual_target != original_id {
+            return Err(Error::Code("invalid Docker helper target"));
+        }
+        let lock = files::open_private(&state.join("launch.lock"), true)?;
+        lock.try_lock().or_code("a Docker update is already active")?;
+        ensure_idle(data_dir)?;
+        Some(lock)
+    } else {
+        None
+    };
+    let prepared = async {
+        let original = docker.container(original_id).await?;
+        let request = if manual_target.is_some() {
+            JobRequest::for_container(job_id.to_owned(), &original, target)?
+        } else {
+            JobRequest::read(&state, job_id, target)?
+        };
+        Job::prepare(request, &original, original_id, data_dir)
+    }
+    .await;
+    let job = match prepared {
+        Ok(job) => job,
+        Err(error) => {
+            fail_preparation(&state, target);
+            return Err(error);
+        }
+    };
+    if manual_target.is_some() {
+        // The terminal starter cannot repair progress if preparation aborts.
+        // Publish it once preparation succeeds, while the launch lock is held.
+        job.update(&state, UpdateStage::Preparing)?;
     }
     let result = apply(&docker, &job, data_dir, &state).await;
     if !progress(data_dir).is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed) {
@@ -964,13 +1040,14 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
     }
     let original = docker.container(name).await?;
     check_manual_deployment(&original, data_dir)?;
-    let job = Job::for_container(new_job_id(), &original, image)?;
+    let job_id = new_job_id();
+    let original_id = original["Id"].as_str().ok_or(INVALID_CONFIGURATION)?;
     docker.pull(image).await?;
     let socket = json!({"Type": "bind", "Source": SOCKET, "Target": SOCKET});
-    let argument = format!("{}:{}", job.id, job.old_id);
+    let argument = format!("{job_id}:{original_id}");
     let helper = helper_config(&original, data_dir, image, &argument, socket, Some(socket_group))?;
     let id = docker
-        .create("/containers/create", &[("name", &job.helper_name())], &helper)
+        .create("/containers/create", &[("name", &helper_name(&job_id))], &helper)
         .await?;
     let result = async {
         docker
@@ -1032,7 +1109,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
     let policy = if policy.is_null() { &no_restart } else { policy };
     let result = async {
         let original = docker.container(&job.old_id).await?;
-        if original["Name"] != format!("/{}", job.name) || original["State"]["Running"] != true {
+        if original["Name"] != format!("/{}", job.request.name) || original["State"]["Running"] != true {
             return Err(Error::Code("the original Docker container changed"));
         }
         job.update(state, UpdateStage::Stopping)?;
@@ -1068,13 +1145,13 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
                 candidate["Id"]
                     .as_str()
                     .filter(|id| is_id(id))
-                    .filter(|_| candidate["Config"]["Image"] == job.target)
+                    .filter(|_| candidate["Config"]["Image"] == job.request.target)
                     .ok_or(error)?
                     .to_owned()
             }
         };
         replacement_id = Some(id.clone());
-        rename(docker, &id, &job.name).await?;
+        rename(docker, &id, &job.request.name).await?;
         may_have_written = true;
         docker
             .change(
@@ -1140,7 +1217,7 @@ fn ephemeral_ports(container: &Value) -> bool {
 
 async fn restore_previous_container(docker: &Docker, job: &Job, policy: &Value) -> Result<()> {
     let original = docker.container(&job.old_id).await?;
-    let was_renamed = original["Name"] != format!("/{}", job.name);
+    let was_renamed = original["Name"] != format!("/{}", job.request.name);
     // Engine picks a new ephemeral port on every container start. Recreate
     // from the original immutable local image in this case, retaining the
     // already captured host port and the original deployment identity.
@@ -1161,11 +1238,11 @@ async fn restore_previous_container(docker: &Docker, job: &Job, policy: &Value) 
         let id = docker
             .create("/containers/create", &[("name", &job.rollback_name())], &config.into())
             .await?;
-        rename(docker, &id, &job.name).await?;
+        rename(docker, &id, &job.request.name).await?;
         id
     } else {
         if was_renamed {
-            rename(docker, &job.old_id, &job.name).await?;
+            rename(docker, &job.old_id, &job.request.name).await?;
         }
         docker.restart_policy(&job.old_id, policy).await?;
         job.old_id.clone()
@@ -1382,6 +1459,113 @@ mod tests {
     }
 
     #[test]
+    fn launcher_records_only_the_job_identity_and_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = new_job_id();
+        let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        let mut container = inspected_container(&"b".repeat(64), json!({}));
+        container["Config"]["Env"] = json!(["EXAMPLE_VALUE=fictitious"]);
+        let request = JobRequest::for_container(id.clone(), &container, &target).unwrap();
+        write_json(directory.path(), "job.json", &request).unwrap();
+        let saved: Value = read_json(&directory.path().join("job.json")).unwrap();
+        assert_eq!(
+            saved,
+            json!({"id": id, "name": "status-page-example", "target": target})
+        );
+    }
+
+    #[test]
+    fn helper_recomputes_a_legacy_job_from_the_original_container() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = new_job_id();
+        let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        let original_id = "b".repeat(64);
+        write_json(
+            directory.path(),
+            "job.json",
+            &json!({
+                "id": id, "name": "status-page-example", "target": target,
+                "old_id": "c".repeat(64), "replacement": {"Image": "example.test/stale"},
+                "settings_args": ["--settings", "/stale.json"], "collector": true,
+            }),
+        )
+        .unwrap();
+        let original = inspected_container(&original_id, json!({"Binds": ["status-data:/var/lib/status-page"]}));
+        let data_dir = Path::new("/var/lib/status-page");
+        let request = JobRequest::read(directory.path(), &id, &target).unwrap();
+        let prepared = Job::prepare(request, &original, &original_id, data_dir).unwrap();
+        assert_eq!(prepared.old_id, original_id);
+        assert_eq!(prepared.replacement["Image"], target);
+        assert_eq!(
+            prepared.replacement["HostConfig"]["Binds"],
+            original["HostConfig"]["Binds"]
+        );
+        assert_eq!(prepared.settings_args, Some(Vec::new()));
+        assert!(!prepared.collector);
+
+        let mut renamed = original.clone();
+        renamed["Name"] = json!("/renamed-example");
+        let request = JobRequest::read(directory.path(), &id, &target).unwrap();
+        assert!(Job::prepare(request, &renamed, &original_id, data_dir).is_err());
+    }
+
+    #[test]
+    fn helper_identifies_a_headless_collector_from_its_command() {
+        let id = "b".repeat(64);
+        let mut original = inspected_container(&id, json!({}));
+        original["Config"]["Cmd"] = json!([
+            "agent",
+            "--data-dir",
+            "/var/lib/status-page",
+            "--server-url",
+            "https://example.test",
+        ]);
+        let data_dir = Path::new("/var/lib/status-page");
+        let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        let request = JobRequest::for_container(new_job_id(), &original, &target).unwrap();
+        let prepared = Job::prepare(request, &original, &id, data_dir).unwrap();
+        assert!(prepared.collector);
+        assert_eq!(prepared.settings_args, None);
+        assert_eq!(prepared.replacement["Cmd"], original["Config"]["Cmd"]);
+    }
+
+    #[tokio::test]
+    async fn monitor_records_an_auto_removed_helper_as_failed_during_preparation() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join(STATE_DIR);
+        files::private_dir(&state).unwrap();
+        let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        write_json(&state, "job.json", &json!({})).unwrap();
+        write_progress(&state, UpdateStage::Preparing, &target).unwrap();
+
+        let socket = directory.path().join("d");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let engine = tokio::spawn(async move {
+            let app = axum::Router::new().fallback(|| async { StatusCode::NOT_FOUND });
+            axum::serve(listener, app).await.unwrap();
+        });
+        let docker = Docker(
+            Client::builder()
+                .tls_backend_preconfigured(crate::probe::tls::client_config(false))
+                .unix_socket(socket)
+                .no_proxy()
+                .build()
+                .unwrap(),
+        );
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            monitor_helper(&docker, &"b".repeat(64), directory.path(), &state, &target),
+        )
+        .await
+        .unwrap();
+        engine.abort();
+
+        assert_eq!(progress(directory.path()).unwrap().stage, UpdateStage::Failed);
+        assert!(!state.join("job.json").exists());
+        assert!(ensure_idle(directory.path()).is_ok());
+    }
+
+    #[test]
     fn replacement_preserves_volume_and_socket_across_docker_mount_syntaxes() {
         let id = "a".repeat(64);
         let target = "example.test/status-page:next";
@@ -1476,32 +1660,6 @@ mod tests {
                 check_manual_deployment(&container, data_dir),
                 Err(INVALID_CONFIGURATION)
             );
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "requires the isolated Docker Engine fixture created by tools/docker-update-test.sh"]
-    async fn docker_engine_fixture_update() {
-        let name = std::env::var("DOCKER_UPDATE_FIXTURE_CONTAINER").unwrap();
-        let image = std::env::var("DOCKER_UPDATE_FIXTURE_IMAGE").unwrap();
-        assert!(image.starts_with("127.0.0.1:"));
-        let success = std::env::var("DOCKER_UPDATE_FIXTURE_RESULT").unwrap() == "success";
-        let group = std::env::var("DOCKER_UPDATE_FIXTURE_SOCKET_GROUP")
-            .unwrap()
-            .parse()
-            .unwrap();
-        let result = manual_on_engine(
-            &Docker::new().unwrap(),
-            &name,
-            &image,
-            Path::new("/var/lib/status-page"),
-            group,
-        )
-        .await;
-        if success {
-            result.unwrap();
-        } else {
-            assert!(result.is_err());
         }
     }
 }
