@@ -39,6 +39,8 @@ struct UserMembership {
     name: String,
     slug: String,
     role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -151,7 +153,9 @@ fn account(conn: &Connection, id: i64) -> Result<User> {
 fn load_memberships(conn: &Connection, user: &mut User) -> Result<()> {
     let Some(id) = user.id else { return Ok(()) };
     let mut statement = conn.prepare(
-        "SELECT o.id, o.name, o.slug, m.role FROM membership m JOIN organization o ON o.id = m.org_id
+        "SELECT o.id, o.name, o.slug, m.role, r.permissions, r.name
+         FROM membership m JOIN organization o ON o.id = m.org_id
+         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          WHERE m.account_id = ?1 ORDER BY o.name COLLATE NOCASE, o.id",
     )?;
     user.organisations = statement
@@ -160,7 +164,8 @@ fn load_memberships(conn: &Connection, user: &mut User) -> Result<()> {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 slug: row.get(2)?,
-                role: read_role(row, 3)?,
+                role: read_role(row, 3, 4)?,
+                role_name: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

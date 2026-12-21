@@ -4,12 +4,15 @@
 use super::Locale;
 use crate::crypto::Secret;
 use crate::error::Result;
+use crate::http::admin::Permissions;
 use crate::monitor::Monitor;
 use crate::store::OrgScope;
-use rusqlite::Transaction;
-use serde::{Deserialize, Serialize};
+use rusqlite::{ToSql, Transaction};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::str::FromStr;
 
 pub use crate::collector_contract::CollectorAdministration;
 
@@ -26,23 +29,118 @@ pub struct SessionIdentity {
     pub reauthenticated_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Owner,
     Admin,
     Editor,
     Viewer,
+    Custom { id: i64, permissions: Permissions },
 }
 
 impl Role {
-    pub const fn as_str(self) -> &'static str {
+    pub const BUILT_INS: [Self; 4] = [Self::Owner, Self::Admin, Self::Editor, Self::Viewer];
+
+    pub const fn key(self) -> RoleKey {
         match self {
-            Self::Owner => "owner",
-            Self::Admin => "admin",
-            Self::Editor => "editor",
-            Self::Viewer => "viewer",
+            Self::Owner => RoleKey::Owner,
+            Self::Admin => RoleKey::Admin,
+            Self::Editor => RoleKey::Editor,
+            Self::Viewer => RoleKey::Viewer,
+            Self::Custom { id, .. } => RoleKey::Custom(id),
         }
+    }
+}
+
+impl Serialize for Role {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.key().serialize(serializer)
+    }
+}
+
+/// Stable API and storage identifier. A custom key must be resolved in the
+/// active organisation before it is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleKey {
+    Owner,
+    Admin,
+    Editor,
+    Viewer,
+    Custom(i64),
+}
+
+impl RoleKey {
+    pub const fn builtin(self) -> Option<Role> {
+        match self {
+            Self::Owner => Some(Role::Owner),
+            Self::Admin => Some(Role::Admin),
+            Self::Editor => Some(Role::Editor),
+            Self::Viewer => Some(Role::Viewer),
+            Self::Custom(_) => None,
+        }
+    }
+
+    pub const fn as_builtin_str(self) -> Option<&'static str> {
+        match self {
+            Self::Owner => Some("owner"),
+            Self::Admin => Some("admin"),
+            Self::Editor => Some("editor"),
+            Self::Viewer => Some("viewer"),
+            Self::Custom(_) => None,
+        }
+    }
+}
+
+impl FromStr for RoleKey {
+    type Err = &'static str;
+
+    fn from_str(key: &str) -> std::result::Result<Self, Self::Err> {
+        let role = match key {
+            "owner" => Self::Owner,
+            "admin" => Self::Admin,
+            "editor" => Self::Editor,
+            "viewer" => Self::Viewer,
+            _ => {
+                let id = key
+                    .strip_prefix("role-")
+                    .filter(|id| {
+                        id.starts_with(|c: char| ('1'..='9').contains(&c)) && id.bytes().all(|b| b.is_ascii_digit())
+                    })
+                    .and_then(|id| id.parse().ok())
+                    .ok_or("invalid role key")?;
+                Self::Custom(id)
+            }
+        };
+        Ok(role)
+    }
+}
+
+impl fmt::Display for RoleKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Custom(id) => write!(formatter, "role-{id}"),
+            key => formatter.write_str(key.as_builtin_str().expect("predefined role key")),
+        }
+    }
+}
+
+impl Serialize for RoleKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for RoleKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl ToSql for RoleKey {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(rusqlite::types::ToSqlOutput::Owned(self.to_string().into()))
     }
 }
 

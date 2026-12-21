@@ -156,6 +156,7 @@ pub enum StatusSection {
     Notifications,
     Collectors,
     Members,
+    Roles,
     Tokens,
     Settings,
     Audit,
@@ -251,9 +252,15 @@ impl StatusNavigation {
                     StatusSection::Members,
                 ),
                 (
+                    scoped("roles"),
+                    "access.roles.title",
+                    installed("access") && allows(Permission::ManageRoles),
+                    StatusSection::Roles,
+                ),
+                (
                     scoped("tokens"),
                     "nav.tokens",
-                    installed("access") && allows(Permission::ReadTokens),
+                    installed("access") && (allows(Permission::ReadTokens) || allows(Permission::IssueTokens)),
                     StatusSection::Tokens,
                 ),
                 (

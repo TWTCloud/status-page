@@ -5,7 +5,7 @@ use crate::collector_contract::{
 };
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
-use crate::http::admin::access::{random_secret, require_current};
+use crate::http::admin::access::{random_secret, read_optional_role, require_current};
 use crate::http::admin::identity::session_in;
 use crate::http::admin::{
     append_audit, credential_digest, fingerprint, valid_timestamp, Actor, ApiProblem, AuditAction, AuditResource,
@@ -257,6 +257,9 @@ fn apply(
         if found.is_none() {
             return Err(ApiProblem::not_found());
         }
+    }
+    if matches!(command, CollectorCommand::CreateAndPair { .. }) {
+        actor.require(tx, now, Permission::ManageOrganisation, false)?;
     }
     let (permission, reauthenticate) = match command {
         CollectorCommand::CreateAndPair { .. }
@@ -530,21 +533,27 @@ fn clear_pairing_code(tx: &Transaction<'_>, id: i64) -> Result<()> {
 
 fn pairing_binding(conn: &Connection, hash: [u8; 32], now: i64) -> Result<(i64, Option<i64>, i64)> {
     conn.query_row(
-        "SELECT l.id, l.org_id, c.issued_by
+        "SELECT l.id, l.org_id, c.issued_by, m.role, r.permissions
          FROM collector_pairing_code c
          JOIN location l ON l.id = c.collector_id AND l.kind = 'agent' AND l.suspended_at IS NULL
          JOIN account a ON a.id = c.issued_by AND a.disabled_at IS NULL
+         LEFT JOIN organization o ON o.id = l.org_id AND o.suspended_at IS NULL
+         LEFT JOIN membership m ON m.org_id = o.id AND m.account_id = a.id
+         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          WHERE c.hash = ?1 AND c.key_hash IS NULL AND c.expires_at > ?2 AND (
-            (l.org_id IS NULL AND a.platform_admin = 1) OR EXISTS (
-                SELECT 1 FROM organization o
-                JOIN membership m ON m.org_id = o.id AND m.account_id = a.id AND m.role IN ('owner', 'admin')
-                WHERE o.id = l.org_id AND o.suspended_at IS NULL
-            )
+            (l.org_id IS NULL AND a.platform_admin = 1) OR m.account_id IS NOT NULL
          )",
         params![hash.as_slice(), now],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| {
+            let org = row.get::<_, Option<i64>>(1)?;
+            let authorised = org.is_none()
+                || read_optional_role(row, 3, 4)?.is_some_and(|role| role.allows(Permission::IssueTokens));
+            Ok((row.get(0)?, org, row.get(2)?, authorised))
+        },
     )
     .optional()?
+    .filter(|(_, _, _, authorised)| *authorised)
+    .map(|(id, org, issuer, _)| (id, org, issuer))
     .ok_or(Error::NotFound)
 }
 

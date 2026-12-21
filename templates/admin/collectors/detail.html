@@ -64,12 +64,13 @@
     {% endcall %}
     {% endif %}
   {% endcall %}
-  {% if can_manage %}
+  {% if can_pair || can_revoke %}
   {% call ui::section("panel pad stack", "collector-credentials") %}
     <h2 id="collector-credentials">{{ shell.page.text("collectors.credential") }}</h2>
     {% if !fresh %}
     <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate?return_to={{ href }}">{{ shell.page.text("access.reauthenticate") }}</a></p>
     {% else %}
+    {% if can_pair %}
     <form class="stack" action="{{ href }}/pair" method="post" autocomplete="off">
       {% call ui::csrf(shell.page) %}{% endcall %}
       <input type="hidden" name="request_key" value="{{ request_key }}">
@@ -77,6 +78,7 @@
       <noscript><p class="callout">{{ shell.page.text("collectors.enable_script") }}</p></noscript>
       <div><button type="submit" class="{% call ui::button_class() %}{% endcall %}" disabled data-enable-pairing>{{ shell.page.text("collectors.pair") }}</button></div>
     </form>
+    {% endif %}
     {% if can_revoke %}
     <form action="{{ href }}/revoke" method="post">
       {% call ui::csrf(shell.page) %}{% endcall %}
@@ -85,6 +87,8 @@
     {% endif %}
     {% endif %}
   {% endcall %}
+  {% endif %}
+  {% if can_manage %}
   {% call ui::section("panel pad stack", "collector-deletion") %}
     <h2 id="collector-deletion">{{ shell.page.text("collectors.delete") }}</h2>
     {% if !can_remove %}
@@ -94,6 +98,8 @@
       {% call ui::csrf(shell.page) %}{% endcall %}
       {% call ui::button(shell.page.text("collectors.delete"), "danger") %}{% endcall %}
     </form>
+    {% else if !can_pair && !can_revoke %}
+    <p class="callout">{{ shell.page.text("collectors.error.reauthenticate") }} <a href="/app/account/reauthenticate?return_to={{ href }}">{{ shell.page.text("access.reauthenticate") }}</a></p>
     {% endif %}
   {% endcall %}
   {% endif %}

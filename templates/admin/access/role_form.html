@@ -1,0 +1,55 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <div><h1>{{ shell.page.text(title) }}</h1>
+    {% if let Some(name) = source %}<p>{{ name }}</p>{% endif %}
+  </div>
+{% endcall %}
+{% call ui::section("panel pad stack content-narrow") %}
+  {% if needs_reauth %}
+  <div class="stack">
+    <p>{{ shell.page.text("access.error.reauthentication_required") }}</p>
+    {% if let Some(url) = reauth %}
+    <div>{% call ui::link_button(url, shell.page.text("access.reauthenticate"), "primary") %}{% endcall %}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+  <form class="stack-lg" action="{{ action }}" method="post">
+    {% call ui::csrf(shell.page) %}{% endcall %}
+    <fieldset class="stack-lg"{% if needs_reauth %} disabled{% endif %}>
+      <div class="stack">
+        {% call ui::field("role-name", shell.page.text("access.name")) %}
+          <input id="role-name" name="name" value="{{ values.name }}" maxlength="64" required{% call ui::validation_attributes(refusal, "name") %}{% endcall %}>
+          {% call ui::validation_message(refusal, "name") %}{% endcall %}
+        {% endcall %}
+        {% if !duplicate %}
+        {% call ui::field("role-description", shell.page.text("access.roles.description")) %}
+          <textarea id="role-description" name="description" rows="2" maxlength="240"{% call ui::validation_attributes(refusal, "description") %}{% endcall %}>{{ values.description }}</textarea>
+          {% call ui::validation_message(refusal, "description") %}{% endcall %}
+        {% endcall %}
+        {% endif %}
+      </div>
+      <div class="stack">
+        <h2>{{ shell.page.text("access.roles.permissions") }}</h2>
+        <p class="muted small">{{ shell.page.text("access.roles.read_included") }}</p>
+        {% call ui::validation_message(refusal, "permissions") %}{% endcall %}
+        <div class="form-grid">
+          {% for group in groups %}
+          <fieldset class="stack inline-rule"{% if duplicate %} disabled{% endif %}>
+            <legend><strong>{{ shell.page.text(group.label) }}</strong></legend>
+            {% for choice in group.choices %}
+            {% call ui::checkbox("permissions", shell.page.text(choice.label), choice.checked, "", choice.key) %}{% endcall %}
+            {% endfor %}
+          </fieldset>
+          {% endfor %}
+        </div>
+      </div>
+    </fieldset>
+    <div class="cluster form-actions">
+      {% if !needs_reauth %}{% call ui::button(shell.page.text("access.save"), "primary") %}{% endcall %}{% endif %}
+      {% call ui::link_button(back, shell.page.text("access.create.cancel")) %}{% endcall %}
+    </div>
+  </form>
+{% endcall %}
+{% endblock %}

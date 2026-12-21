@@ -106,7 +106,8 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
                         "id": {"type": "integer"},
                         "name": {"type": "string"},
                         "slug": {"type": "string"},
-                        "role": {"enum": ["owner", "admin", "editor", "viewer"]}
+                        "role": {"$ref": "#/components/schemas/OrganisationRoleKey"},
+                        "role_name": {"type": "string", "description": "Custom role name, when applicable."}
                     }
                 }
             }

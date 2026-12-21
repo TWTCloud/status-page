@@ -110,6 +110,10 @@ impl Page {
             .is_ok()
     }
 
+    fn can_create_and_pair(&self) -> bool {
+        self.caller.allows(Permission::ManageOrganisation) && self.caller.allows(Permission::IssueTokens)
+    }
+
     fn time(&self, time: Option<i64>) -> Option<Time> {
         let timestamp = time?;
         Some(Time {
@@ -291,7 +295,7 @@ async fn list(State(state): State<AdminState>, caller: Caller) -> Result<Respons
             platform: page.caller.scope().is_none(),
             rows,
             events,
-            can_create: page.caller.allows(Permission::ManageOrganisation),
+            can_create: page.can_create_and_pair(),
         }
         .render()
     })
@@ -344,6 +348,7 @@ struct Detail<'a> {
     show_details: bool,
     paired: bool,
     can_revoke: bool,
+    can_pair: bool,
     can_manage: bool,
     can_remove: bool,
     fresh: bool,
@@ -400,7 +405,8 @@ async fn show(State(state): State<AdminState>, caller: Caller, resource: Resourc
             probes,
             show_details,
             paired,
-            can_revoke,
+            can_revoke: can_revoke && page.caller.allows(Permission::RevokeTokens),
+            can_pair: show_details && page.caller.allows(Permission::IssueTokens),
             can_manage,
             can_remove: can_manage && summary.assignment_count == 0,
             fresh: page.fresh(now),
@@ -530,7 +536,7 @@ fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Resu
 
 async fn create_form(State(state): State<AdminState>, caller: Caller) -> Result<Response, ApiProblem> {
     let page = Page::new(&state, caller).await?;
-    if !page.caller.allows(Permission::ManageOrganisation) {
+    if !page.can_create_and_pair() {
         return Err(ApiProblem::forbidden());
     }
     render_create(&page, state.now(), &Form::default(), StatusCode::OK)
@@ -541,7 +547,7 @@ async fn create(
     OriginalUri(uri): OriginalUri,
     FormPost(page, form): FormPost,
 ) -> Result<Response, ApiProblem> {
-    if !page.caller.allows(Permission::ManageOrganisation) {
+    if !page.can_create_and_pair() {
         return Err(ApiProblem::forbidden());
     }
     let now = state.now();

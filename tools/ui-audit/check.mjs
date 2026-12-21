@@ -143,6 +143,24 @@ async function appearance(page, fixture, width) {
   }
 }
 
+async function organisationRoles(page, fixture, width) {
+  for (const id of ['roles', 'role-edit', 'role-duplicate', 'role-delete', 'role-delete-in-use', 'members', 'platform-users']) {
+    const { path } = fixture.screens.find(screen => screen.id === id);
+    await page.visit(path, 200, 'main');
+    await fits(page, width, id);
+  }
+  const { path } = fixture.screens.find(screen => screen.id === 'role-create');
+  await page.visit(path, 200, '#role-name');
+  await fits(page, width, 'Role creation');
+  const name = `Keyboard support ${width}`;
+  await type(page, '#role-name', name);
+  await tabTo(page, 'input[name="permissions"][value="manage_incidents"]');
+  await key(page, ' ', 32);
+  assert.ok(await page.evaluate('document.activeElement.checked'), 'The incident permission can be selected');
+  await activate(page, 'form[action$="/roles/new"] button[type="submit"]');
+  await page.waitFor(`location.pathname.endsWith('/roles') && document.querySelector('main')?.textContent.includes(${quoted(name)})`);
+}
+
 async function signIn(page, account, width) {
   await page.visit('/app/sign-in', 200, '#email');
   await fits(page, width, 'Sign-in');
@@ -505,6 +523,7 @@ await withFixture(binary, async fixture => {
         await signIn(page, fixture.account, width);
         await platformSettings(page, width);
         await platformUsers(page, width);
+        await organisationRoles(page, fixture, width);
         await platformUpdates(page, fixture, width);
         await appearance(page, fixture, width);
         await collectorPairing(page, fixture, width);

@@ -41,6 +41,7 @@ pub struct ApiProblem {
     status: StatusCode,
     code: &'static str,
     fields: Vec<ProblemField>,
+    role_usage: Option<(i64, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,6 +56,7 @@ impl ApiProblem {
             status,
             code,
             fields: Vec::new(),
+            role_usage: None,
         }
     }
 
@@ -91,6 +93,15 @@ impl ApiProblem {
         Self::new(StatusCode::CONFLICT, code)
     }
 
+    pub(crate) fn with_role_usage(mut self, members: i64, invitations: i64) -> Self {
+        self.role_usage = Some((members, invitations));
+        self
+    }
+
+    pub(crate) fn role_usage(&self) -> Option<(i64, i64)> {
+        self.role_usage
+    }
+
     pub fn unavailable() -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
     }
@@ -107,6 +118,7 @@ impl From<Error> for ApiProblem {
             Error::Validation(fields) => Self {
                 status: StatusCode::UNPROCESSABLE_ENTITY,
                 code: "validation_failed",
+                role_usage: None,
                 fields: fields
                     .into_iter()
                     .map(|f| ProblemField {
@@ -131,6 +143,10 @@ impl IntoResponse for ApiProblem {
             code: &'static str,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             errors: Vec<ProblemField>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            members: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            invitations: Option<i64>,
         }
 
         let code = ProblemCode(self.code);
@@ -140,6 +156,8 @@ impl IntoResponse for ApiProblem {
             status: self.status.as_u16(),
             code: self.code,
             errors: self.fields,
+            members: self.role_usage.map(|(members, _)| members),
+            invitations: self.role_usage.map(|(_, invitations)| invitations),
         };
         let mut response = (self.status, Json(body)).into_response();
         let headers = response.headers_mut();
@@ -234,47 +252,240 @@ impl<T: DeserializeOwned> FromRequest<AdminState> for ApiJson<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
 pub enum Permission {
-    Read,
-    OperateMonitors,
-    ManageMonitors,
-    ManageMaintenance,
-    ManagePages,
-    ManageIncidents,
-    ManageChannels,
-    ManageOrganisation,
-    ManageMembers,
-    GrantOwner,
-    ReadTokens,
-    IssueTokens,
-    RevokeTokens,
-    ReadAudit,
-    DeleteOrganisation,
+    // Discriminants are bits in persisted custom roles. Keep them stable.
+    Read = 0,
+    OperateMonitors = 1,
+    ManageMonitors = 2,
+    ManageMaintenance = 3,
+    ManagePages = 4,
+    ManageIncidents = 5,
+    ManageChannels = 6,
+    ManageOrganisation = 7,
+    ManageMembers = 8,
+    GrantOwner = 9,
+    ReadTokens = 10,
+    IssueTokens = 11,
+    RevokeTokens = 12,
+    ReadAudit = 13,
+    DeleteOrganisation = 14,
+    ManageRoles = 15,
 }
 
-impl Role {
-    pub fn allows(self, permission: Permission) -> bool {
-        use Permission::*;
-        match permission {
-            Read => true,
-            OperateMonitors | ManageMaintenance | ManagePages | ManageIncidents => self != Self::Viewer,
-            ManageMonitors | ManageChannels | ManageOrganisation | ManageMembers | ReadTokens | IssueTokens
-            | RevokeTokens | ReadAudit => matches!(self, Self::Owner | Self::Admin),
-            GrantOwner | DeleteOrganisation => self == Self::Owner,
+impl Permission {
+    pub const DELEGABLE: [Self; 13] = [
+        Self::OperateMonitors,
+        Self::ManageMonitors,
+        Self::ManageMaintenance,
+        Self::ManagePages,
+        Self::ManageIncidents,
+        Self::ManageChannels,
+        Self::ManageOrganisation,
+        Self::ManageMembers,
+        Self::ReadTokens,
+        Self::IssueTokens,
+        Self::RevokeTokens,
+        Self::ReadAudit,
+        Self::ManageRoles,
+    ];
+
+    const ALL: [Self; 16] = [
+        Self::Read,
+        Self::OperateMonitors,
+        Self::ManageMonitors,
+        Self::ManageMaintenance,
+        Self::ManagePages,
+        Self::ManageIncidents,
+        Self::ManageChannels,
+        Self::ManageOrganisation,
+        Self::ManageMembers,
+        Self::GrantOwner,
+        Self::ReadTokens,
+        Self::IssueTokens,
+        Self::RevokeTokens,
+        Self::ReadAudit,
+        Self::DeleteOrganisation,
+        Self::ManageRoles,
+    ];
+
+    const fn bit(self) -> i64 {
+        1 << (self as u8)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::OperateMonitors => "operate_monitors",
+            Self::ManageMonitors => "manage_monitors",
+            Self::ManageMaintenance => "manage_maintenance",
+            Self::ManagePages => "manage_pages",
+            Self::ManageIncidents => "manage_incidents",
+            Self::ManageChannels => "manage_channels",
+            Self::ManageOrganisation => "manage_organisation",
+            Self::ManageMembers => "manage_members",
+            Self::GrantOwner => "grant_owner",
+            Self::ReadTokens => "read_tokens",
+            Self::IssueTokens => "issue_tokens",
+            Self::RevokeTokens => "revoke_tokens",
+            Self::ReadAudit => "read_audit",
+            Self::DeleteOrganisation => "delete_organisation",
+            Self::ManageRoles => "manage_roles",
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permissions(i64);
+
+impl Permissions {
+    const NONE: Self = Self(0);
+
+    pub fn from_mask(mask: i64) -> Option<Self> {
+        let all = Self::from_permissions(Permission::ALL);
+        Self(mask).is_subset_of(all).then_some(Self(mask))
+    }
+
+    pub const fn mask(self) -> i64 {
+        self.0
+    }
+
+    pub fn from_permissions(permissions: impl IntoIterator<Item = Permission>) -> Self {
+        permissions.into_iter().fold(Self::NONE, Self::including)
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Permission> {
+        Permission::ALL
+            .into_iter()
+            .filter(move |permission| self.contains(*permission))
+    }
+
+    pub const fn contains(self, permission: Permission) -> bool {
+        self.0 & permission.bit() != 0
+    }
+
+    pub const fn is_subset_of(self, other: Self) -> bool {
+        self.0 & !other.0 == 0
+    }
+
+    pub const fn intersect(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    pub const fn delegable(self) -> Self {
+        self.without(Permission::Read)
+            .without(Permission::GrantOwner)
+            .without(Permission::DeleteOrganisation)
+    }
+
+    const fn including(self, permission: Permission) -> Self {
+        Self(self.0 | permission.bit())
+    }
+
+    const fn without(self, permission: Permission) -> Self {
+        Self(self.0 & !permission.bit())
+    }
+}
+
+impl Role {
+    pub fn permissions(self) -> Permissions {
+        use Permission::*;
+        match self {
+            Self::Owner => Permissions::from_permissions(Permission::ALL),
+            Self::Admin => Permissions::from_permissions(Permission::DELEGABLE).including(Read),
+            Self::Editor => {
+                Permissions::from_permissions([Read, OperateMonitors, ManageMaintenance, ManagePages, ManageIncidents])
+            }
+            Self::Viewer => Permissions::from_permissions([Read]),
+            Self::Custom { permissions, .. } => permissions.delegable().including(Read),
+        }
+    }
+
+    pub fn allows(self, permission: Permission) -> bool {
+        self.permissions().contains(permission)
+    }
+}
+
 impl TokenScope {
-    fn allows(self, issuer_role: Option<Role>, permission: Permission) -> bool {
+    pub(crate) fn permissions(self, issuer_role: Option<Role>) -> Permissions {
         let ceiling = match self {
-            Self::Read => Role::Viewer,
-            Self::Write => Role::Editor,
-            Self::Admin if permission != Permission::IssueTokens => Role::Admin,
-            Self::Admin | Self::Pages | Self::Agent | Self::Push => return false,
+            Self::Read => Role::Viewer.permissions(),
+            Self::Write => Role::Editor.permissions(),
+            Self::Admin => Role::Admin
+                .permissions()
+                .without(Permission::IssueTokens)
+                .without(Permission::ManageRoles),
+            Self::Pages | Self::Agent | Self::Push => Permissions::NONE,
         };
-        ceiling.allows(permission) && issuer_role.is_some_and(|role| role.allows(permission))
+        issuer_role.map_or(Permissions::NONE, |role| ceiling.intersect(role.permissions()))
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn predefined_permissions_match_their_contract() {
+        use Permission::*;
+        // Order is owner, admin, editor, viewer. Spell out each permission so
+        // changes to the predefined permission groups cannot change the oracle.
+        let expected = [
+            (Read, [true, true, true, true]),
+            (OperateMonitors, [true, true, true, false]),
+            (ManageMonitors, [true, true, false, false]),
+            (ManageMaintenance, [true, true, true, false]),
+            (ManagePages, [true, true, true, false]),
+            (ManageIncidents, [true, true, true, false]),
+            (ManageChannels, [true, true, false, false]),
+            (ManageOrganisation, [true, true, false, false]),
+            (ManageMembers, [true, true, false, false]),
+            (GrantOwner, [true, false, false, false]),
+            (ReadTokens, [true, true, false, false]),
+            (IssueTokens, [true, true, false, false]),
+            (RevokeTokens, [true, true, false, false]),
+            (ReadAudit, [true, true, false, false]),
+            (DeleteOrganisation, [true, false, false, false]),
+            (ManageRoles, [true, true, false, false]),
+        ];
+        assert_eq!(expected.map(|(permission, _)| permission), Permission::ALL);
+        for (permission, allowed) in expected {
+            assert_eq!(
+                Role::BUILT_INS.map(|role| role.allows(permission)),
+                allowed,
+                "{permission:?}"
+            );
+            assert_eq!(serde_json::to_value(permission).unwrap(), permission.as_str());
+        }
+    }
+
+    #[test]
+    fn custom_role_grants_and_token_ceiling_are_intersected() {
+        use Permission::*;
+        let role = Role::Custom {
+            id: 1,
+            permissions: Permissions::from_permissions([
+                ManageIncidents,
+                ManageRoles,
+                IssueTokens,
+                GrantOwner,
+                DeleteOrganisation,
+            ]),
+        };
+        assert_eq!(
+            role.permissions().iter().collect::<Vec<_>>(),
+            [Read, ManageIncidents, IssueTokens, ManageRoles]
+        );
+        for (scope, allowed) in [
+            (TokenScope::Read, &[Read][..]),
+            (TokenScope::Write, &[Read, ManageIncidents]),
+            (TokenScope::Admin, &[Read, ManageIncidents]),
+            (TokenScope::Push, &[]),
+        ] {
+            assert_eq!(scope.permissions(Some(role)).iter().collect::<Vec<_>>(), allowed);
+        }
     }
 }
 
@@ -352,9 +563,13 @@ impl Actor {
     }
 
     pub fn allows(&self, permission: Permission) -> bool {
+        self.permissions().contains(permission)
+    }
+
+    pub fn permissions(&self) -> Permissions {
         match self.authority {
-            Authority::Session { role, .. } => role.allows(permission),
-            Authority::Token { scope, issuer_role, .. } => scope.allows(issuer_role, permission),
+            Authority::Session { role, .. } => role.permissions(),
+            Authority::Token { scope, issuer_role, .. } => scope.permissions(issuer_role),
         }
     }
 
@@ -915,13 +1130,31 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
             .insert(method.as_str().to_ascii_lowercase(), operation);
         assert!(previous.is_none(), "duplicate OpenAPI operation for {method} {path}");
     }
-    let schemas = if paths.contains_key("/api/v1/monitors") {
-        json!({
-            "MonitorProbeWrite": crate::collector_contract::schemas::admin_probe(),
-            "MonitorProbeView": crate::collector_contract::schemas::admin_probe_view()
-        })
+    let mut schemas = Map::new();
+    if paths.contains_key("/api/v1/monitors") {
+        schemas.insert(
+            "MonitorProbeWrite".into(),
+            crate::collector_contract::schemas::admin_probe(),
+        );
+        schemas.insert(
+            "MonitorProbeView".into(),
+            crate::collector_contract::schemas::admin_probe_view(),
+        );
+    }
+    if paths.contains_key("/api/v1/roles") || paths.contains_key("/api/v1/platform/users") {
+        schemas.insert(
+            "OrganisationRoleKey".into(),
+            json!({"type": "string", "oneOf": [
+                {"enum": Role::BUILT_INS.map(Role::key)},
+                {"pattern": "^role-[1-9][0-9]*$", "description": "A custom role belonging to the addressed organisation"}
+            ]}),
+        );
+    }
+    let responses = if paths.contains_key("/api/v1/roles") {
+        schemas.extend(access::openapi_schemas());
+        access::openapi_responses()
     } else {
-        json!({})
+        Map::new()
     };
     json!({
         "openapi": "3.1.0",
@@ -930,6 +1163,7 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
         "security": [{"bearerAuth": []}, {"sessionAuth": []}],
         "components": {
             "schemas": schemas,
+            "responses": responses,
             "securitySchemes": {
                 "bearerAuth": {"type": "http", "scheme": "bearer"},
                 "sessionAuth": {"type": "apiKey", "in": "cookie", "name": SESSION_COOKIE},

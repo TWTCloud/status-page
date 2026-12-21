@@ -463,7 +463,7 @@ async fn probe(
 struct Dashboard<'a> {
     shell: AppShell<'a>,
     base: &'a str,
-    getting_started: Option<[getting_started::Item; 6]>,
+    getting_started: Option<Vec<getting_started::Item>>,
     events_href: String,
     counts: Vec<CountView>,
     total: String,

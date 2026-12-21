@@ -21,7 +21,15 @@
           <td role="cell">{% if let Some(date) = event.date %}{% call ui::date(date.iso, date.label) %}{% endcall %}{% else %}—{% endif %}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.author") }}</span>{{ event.author }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>{{ event.action }}</td>
-          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.resource") }}</span>{{ event.resource }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.resource") }}</span>{{ event.resource }}
+            {% if let Some(detail) = event.detail %}
+              {% if let Some(name) = detail.name %}<p><strong>{{ name }}</strong></p>{% endif %}
+              <dl class="small list-detail stacked">
+                <div><dt>{{ shell.page.text("access.audit.before") }}</dt><dd>{{ detail.before }}</dd></div>
+                <div><dt>{{ shell.page.text("access.audit.after") }}</dt><dd>{{ detail.after }}</dd></div>
+              </dl>
+            {% endif %}
+          </td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.outcome") }}</span>{{ shell.page.text("access.audit.success") }}</td>
         </tr>
       {% endfor %}</tbody>

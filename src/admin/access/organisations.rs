@@ -1,5 +1,5 @@
 use super::super::contract::{Membership, Role};
-use super::super::{append_audit, append_audit_for, AuditAction, AuditResource};
+use super::super::{append_audit, append_audit_detail, append_audit_for, AuditAction, AuditDetail, AuditResource};
 use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::platform::permissions;
@@ -63,6 +63,7 @@ pub(super) async fn create(
                 .map_err(Error::from)?
                 .ok_or_else(|| ApiProblem::conflict("slug_in_use"))?;
             let account_id = session.identity.account_id;
+            let role = Role::Owner.key();
             tx.execute(
                 "INSERT INTO organization_preference (org_id, time_zone) VALUES (?1, ?2)",
                 params![org_id, time_zone.name()],
@@ -70,7 +71,7 @@ pub(super) async fn create(
             .map_err(Error::from)?;
             tx.execute(
                 "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![org_id, account_id, Role::Owner.as_str(), now],
+                params![org_id, account_id, role, now],
             )
             .map_err(Error::from)?;
             let scope = OrgScope { org_id };
@@ -84,14 +85,19 @@ pub(super) async fn create(
                 AuditAction::Created,
                 now,
             )?;
-            append_audit_for(
+            append_audit_detail(
                 tx,
                 scope,
                 actor,
-                AuditResource::Membership,
-                Some(account_id),
+                (AuditResource::Membership, Some(account_id)),
                 AuditAction::Created,
                 now,
+                AuditDetail::RoleAssigned {
+                    before: None,
+                    after: Some(role),
+                    before_name: None,
+                    after_name: None,
+                },
             )?;
             Ok(settings(tx, scope)?)
         })
@@ -300,6 +306,7 @@ pub(super) async fn delete(
 
 pub(super) struct Choice {
     pub membership: Membership,
+    pub role_name: Option<String>,
     pub preferred: bool,
 }
 
@@ -311,9 +318,10 @@ async fn live_choices(store: &Store, id: i64, digest: [u8; 32]) -> Result<Vec<Ch
     store
         .read(move |conn| {
             let mut query = conn.prepare(
-                "SELECT o.id, o.slug, o.name, m.role, coalesce(o.id = s.preferred_org_id, 0)
+                "SELECT o.id, o.slug, o.name, m.role, coalesce(o.id = s.preferred_org_id, 0), r.permissions, r.name
              FROM membership m JOIN organization o ON o.id = m.org_id
              JOIN account a ON a.id = m.account_id AND a.disabled_at IS NULL
+             LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
              LEFT JOIN account_session s ON s.account_id = m.account_id AND s.token_hash = ?2
                                         AND s.revoked_at IS NULL
              WHERE m.account_id = ?1 AND o.suspended_at IS NULL
@@ -323,9 +331,10 @@ async fn live_choices(store: &Store, id: i64, digest: [u8; 32]) -> Result<Vec<Ch
                 Ok(Choice {
                     membership: Membership {
                         organisation: read_organisation(row)?,
-                        role: read_role(row, 3)?,
+                        role: read_role(row, 3, 5)?,
                     },
                     preferred: row.get(4)?,
+                    role_name: row.get(6)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -389,13 +398,16 @@ pub(super) async fn channels(store: &Store, scope: OrgScope) -> Result<Vec<(i64,
         .await
 }
 
-pub(in super::super) fn role_label(role: Role) -> &'static str {
-    match role {
-        Role::Owner => "access.role.owner",
-        Role::Admin => "access.role.admin",
-        Role::Editor => "access.role.editor",
-        Role::Viewer => "access.role.viewer",
-    }
+pub(in super::super) fn role_label(locale: Locale, role: Role, name: Option<&str>) -> &str {
+    name.unwrap_or_else(|| {
+        locale.text(match role {
+            Role::Owner => "access.role.owner",
+            Role::Admin => "access.role.admin",
+            Role::Editor => "access.role.editor",
+            Role::Viewer => "access.role.viewer",
+            Role::Custom { .. } => "access.role.deleted",
+        })
+    })
 }
 
 impl Access {

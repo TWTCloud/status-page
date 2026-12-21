@@ -1,8 +1,8 @@
-use super::{invite, list, set_enabled, update_rights, Rights, User, UserStatus};
+use super::{invite, list, set_enabled, update_rights, Rights, User, UserMembership, UserStatus};
 use crate::http::admin::status_admin::StatusSection;
 use crate::http::admin::{
     access::{role_label, workspace_navigation},
-    AdminState, ApiProblem, AppShell, BrowserForm, NavigationLink, Role, SessionRequest, Shell,
+    AdminState, ApiProblem, AppShell, BrowserForm, NavigationLink, SessionRequest, Shell,
 };
 use askama::Template;
 use axum::extract::{Path, State};
@@ -117,8 +117,8 @@ struct Screen<'a> {
 }
 
 impl Screen<'_> {
-    fn role_label(&self, role: &Role) -> &'static str {
-        self.shell.page.text(role_label(*role))
+    fn role_label<'a>(&self, membership: &'a UserMembership) -> &'a str {
+        role_label(self.shell.page.locale, membership.role, membership.role_name.as_deref())
     }
 }
 
