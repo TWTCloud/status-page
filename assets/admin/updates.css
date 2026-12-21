@@ -1,0 +1,67 @@
+.update-versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-control);
+}
+
+.update-versions > div {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-compact);
+  min-inline-size: 0;
+  padding: var(--space-inline) var(--space-control);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+
+.update-versions dt {
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+
+.update-versions dd {
+  margin: 0;
+}
+
+.update-versions code {
+  font-size: var(--text-subheading);
+  font-weight: 600;
+}
+
+.update-wrap,
+.update-command,
+.update-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.update-command {
+  margin: 0;
+  padding: var(--space-inline) var(--space-control);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  font-size: var(--text-label);
+}
+
+.update-collectors {
+  padding: 0;
+  list-style: none;
+}
+
+.update-docker-warning {
+  border-inline-start-color: var(--warn-bar);
+  color: var(--warn-ink);
+  background: var(--warn-wash);
+  font-weight: 600;
+}
+
+.update-confirm[open] > form {
+  margin-block-start: var(--space-inline);
+  padding: var(--space-control);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

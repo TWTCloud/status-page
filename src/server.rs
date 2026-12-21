@@ -16,6 +16,7 @@ use status_page::platform_control::{PlatformChange, PlatformControl};
 use status_page::platform_settings::{setup_available, PlatformSettings};
 use status_page::settings::SettingsSource;
 use status_page::store::Store;
+use status_page::updates::UpdateService;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -46,12 +47,14 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
         .as_ref()
         .map(|config| BackupJob::new(config, &base.data_dir, base.snapshot_bucket()).map(Arc::new))
         .transpose()?;
+    let updates = UpdateService::new(store.clone(), base.data_dir.clone());
     let (control, mut changes) = PlatformControl::new(source, store.clone(), key.clone());
     let instance = Instance {
         control,
         store,
         key,
         backup,
+        updates: updates.clone(),
     };
     let prepared = instance.prepare(&persisted).await?;
     let directory = &instance.control.source().base().data_dir;
@@ -86,6 +89,8 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
     let mut collector = None;
     let (stop, requested) = watch::channel(false);
     let (backup_stop, backup_requested) = watch::channel(false);
+    let update_requested = backup_requested.clone();
+    let updates_worker = tokio::spawn(async move { updates.run_scheduled(update_requested).await });
     let backup_worker = instance.backup.clone().map(|job| {
         let store = instance.store.clone();
         let key = instance.key.clone();
@@ -154,6 +159,9 @@ pub async fn run(store: Store, key: Key, mut source: SettingsSource, shutdown: i
             tracing::warn!("backup worker failed");
         }
     }
+    if updates_worker.await.is_err() {
+        tracing::warn!("update check worker failed");
+    }
     let mut failed = exit.is_some_and(|result| !matches!(result, Ok(Ok(()))));
     while let Some(result) = servers.join_next().await {
         failed |= !matches!(result, Ok(Ok(())));
@@ -178,6 +186,7 @@ struct Instance {
     store: Store,
     key: Key,
     backup: Option<Arc<BackupJob>>,
+    updates: UpdateService,
 }
 
 impl Instance {
@@ -199,6 +208,7 @@ impl Instance {
         .await?
         .with_public_url_source(config.sources.public_url)
         .with_shutdown(requested)
+        .with_updates(self.updates.clone())
         .with_platform_control(self.control.clone());
         let app = runtime.router_with_phase3(&phase3)?.layer(Extension(ProjectionHealth {
             phase3: phase3.clone(),

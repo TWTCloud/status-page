@@ -175,3 +175,61 @@ deployment, publish `127.0.0.1:8787:8787` when a proxy on the Docker host
 terminates HTTPS, and use the preserved `create-admin` command to create the
 first account. Settings set by the file display their source and are read-only
 in the browser. See [settings and storage](../../README.md#settings-and-storage).
+
+## Docker updates
+
+Open **Platform → Updates** as a platform administrator to see the running
+build, the latest version for its channel and the release notes. The `:main`
+and `:test` tags follow Test, which publishes a build such as `1.3.0-test.42`
+after each merge. The `:stable` tag becomes available after the first manual
+promotion. Stable keeps the promoted Test image's layers and displays a
+release version such as `1.3.0`. To switch channels, recreate the container
+with the other image tag and keep its volume and settings. With Compose, set
+`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable` to follow Stable.
+
+The server checks the public channel feed at startup and once a day, with no
+account, token or instance ID. Use **Check now** for an on-demand check.
+Disable checks on the page or set `STATUS_PAGE_UPDATE_CHECK=0` when launching
+the server to disable scheduled and on-demand checks. If the check fails, the
+server continues running and the page reports the failure.
+
+Without browser updates, run the command shown on the Docker host. It launches
+the official image by digest as a temporary updater with access to the Docker
+socket. Set `STATUS_PAGE_CONTAINER_NAME` on the server if you changed its
+container name. For a collector, run its command on that collector's host.
+Use the collector's actual container name and data path if you changed them.
+
+### Enable updates in the browser
+
+**This container will control Docker and therefore the entire host.** Enable
+this only on a trusted installation. On the Docker host, get the socket group
+ID with `stat -c '%g' /var/run/docker.sock`. Add these options to the existing
+`docker run` command before the image name, substituting the numeric group ID
+for `$socket_gid`. [Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
+
+```bash
+--env STATUS_PAGE_DOCKER_UPDATES=1 \
+--group-add "$socket_gid" \
+--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
+```
+
+For Compose, add `STATUS_PAGE_DOCKER_UPDATES: "1"` under the service's
+`environment`, `group_add: ["${DOCKER_SOCKET_GID}"]` and
+`/var/run/docker.sock:/var/run/docker.sock` under `volumes`. Set
+`DOCKER_SOCKET_GID` to the group ID on the host. Recreate the service with its
+existing data volume. From the page, confirm **Update** and wait for the
+result. The server stops during the SQLite backup and container replacement.
+If the replacement fails `/healthz`, the updater restores the old container
+and database. The result appears when the page reconnects.
+If Docker Engine or the helper stops during replacement, recovery may require
+access to the host. The helper keeps its SQLite snapshot under `.docker-update`
+in the data directory.
+
+The button requires standalone Docker Engine, a writable socket mount and a
+writable bind mount or volume for the data directory. For a read-only socket,
+run the command from the Docker host. On Swarm, run the command from a manager
+and set `STATUS_PAGE_SWARM_SERVICE` if the page cannot find the service name.
+On Kubernetes, set `STATUS_PAGE_KUBE_WORKLOAD` to a resource such as
+`deployment/status-page` and use the container name from the workload in the
+command. Back up the data before applying an orchestrated or Podman update and
+record the new image in the deployment configuration.

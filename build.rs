@@ -14,6 +14,7 @@ const FEATURES: &[&str] = &[
     "incidents",
     "maintenance_announcements",
     "platform",
+    "updates",
 ];
 
 fn main() {

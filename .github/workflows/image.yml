@@ -1,8 +1,8 @@
 name: image
 
 # Pull requests: build and test the image on both architectures, publish
-# nothing. main: publish `main` and a commit-specific tag for collector pairing.
-# v* tags: semver tags and `latest`.
+# nothing. main: publish a numbered Test image, `main`, and a commit-specific
+# tag for collector pairing. Stable promotion reuses a published Test digest.
 # Registries: GHCR always, Docker Hub when DOCKERHUB_NAMESPACE and
 # DOCKERHUB_USERNAME (variables) and DOCKERHUB_TOKEN (secret) are all set.
 
@@ -10,16 +10,16 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
 
 permissions: {}
 
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PHASE5_IMAGE_FEATURES: probe-snmp,probe-mysql,probe-postgres,probe-sqlserver,probe-mongodb,probe-redis,probe-grpc-keyword,probe-mqtt,probe-rabbitmq,probe-kafka-producer
+  TEST_VERSION: 1.3.0-test.${{ github.event_name == 'push' && github.run_number || '0' }}
 
 jobs:
   test:
@@ -41,10 +41,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: status-page
       - name: Build the release candidate
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -57,7 +53,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
+            VERSION=${{ env.TEST_VERSION }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
             STATUS_PAGE_COLLECTOR_IMAGE=status-page:candidate
@@ -80,7 +76,10 @@ jobs:
       - name: Test the image
         env:
           ARCH: ${{ matrix.arch }}
-        run: bash .github/scripts/test-image.sh status-page:candidate "$ARCH"
+          STATUS_PAGE_EXPECTED_VERSION: ${{ env.TEST_VERSION }}
+        run: |
+          test "$(docker run --rm status-page:candidate --version)" = "$TEST_VERSION"
+          bash .github/scripts/test-image.sh status-page:candidate "$ARCH"
       - name: Exercise phase 5 probes in both image roles
         shell: bash
         env:
@@ -162,7 +161,7 @@ jobs:
 
   publish:
     name: publish (${{ matrix.arch }})
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'TWTCloud/status-page'
     needs: test
     strategy:
       fail-fast: true
@@ -200,13 +199,6 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: status-page
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}}
       - id: build
         name: Build and push by digest
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -217,10 +209,10 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
+            VERSION=${{ env.TEST_VERSION }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
-            STATUS_PAGE_COLLECTOR_IMAGE=${{ steps.registries.outputs.ghcr }}:${{ github.ref == 'refs/heads/main' && format('sha-{0}', github.sha) || steps.meta.outputs.version }}
+            STATUS_PAGE_COLLECTOR_IMAGE=${{ steps.registries.outputs.ghcr }}:sha-${{ github.sha }}
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
       - name: Export the digest
@@ -237,17 +229,18 @@ jobs:
           retention-days: 1
 
   manifest:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'TWTCloud/status-page'
     needs: publish
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    concurrency:
+      group: official-image-channels
+      queue: max
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - id: registries
         name: Registries
         env:
@@ -272,20 +265,9 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ steps.registries.outputs.images }}
-          flavor: latest=auto
-          tags: |
-            type=ref,event=branch,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=sha-${{ github.sha }},enable=${{ github.ref == 'refs/heads/main' }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-      - name: Create the multi-architecture manifests
+      - name: Publish the numbered Test image and advance the channel
         env:
           NAMES: ${{ steps.registries.outputs.names }}
-          TAGS: ${{ steps.meta.outputs.tags }}
           DIGESTS: ${{ runner.temp }}/digests
+          OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
         run: bash .github/scripts/manifest.sh

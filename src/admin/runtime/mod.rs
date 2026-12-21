@@ -189,6 +189,11 @@ impl Runtime {
         self
     }
 
+    pub fn with_updates(mut self, updates: crate::updates::UpdateService) -> Self {
+        self.admin = self.admin.with_updates(updates);
+        self
+    }
+
     fn router_extensions(&self, router: Router) -> Router {
         let router = router
             .layer(Extension(self.identity.clone()))

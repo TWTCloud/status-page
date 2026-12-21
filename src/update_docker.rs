@@ -1,0 +1,1312 @@
+//! Opt-in updates of a standalone Docker container through the local Engine socket.
+
+use crate::error::{Context, Error, Result};
+use crate::files;
+use reqwest::{Client, Method, StatusCode};
+use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tempfile::NamedTempFile;
+
+pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";
+
+const SOCKET: &str = "/var/run/docker.sock";
+const BINARY: &str = "/usr/local/bin/status-page";
+const STATE_DIR: &str = ".docker-update";
+const DATABASE: &str = "status-page.sqlite3";
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+const REMOVE: Method = Method::DELETE;
+const POST: Method = Method::POST;
+const GET: Method = Method::GET;
+
+#[derive(Debug, Clone)]
+pub struct DockerAvailability {
+    pub container_name: Option<String>,
+    pub swarm_service: Option<String>,
+    pub image_ref: Option<String>,
+    pub image_id: Option<String>,
+    pub repo_digests: Vec<String>,
+    pub socket_mounted: bool,
+    pub reason: Option<&'static str>,
+}
+
+impl Default for DockerAvailability {
+    fn default() -> Self {
+        Self {
+            container_name: None,
+            swarm_service: None,
+            image_ref: None,
+            image_id: None,
+            repo_digests: Vec::new(),
+            socket_mounted: false,
+            reason: Some("disabled"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStage {
+    Pulling,
+    Preparing,
+    Stopping,
+    BackingUp,
+    Recreating,
+    CheckingHealth,
+    RollingBack,
+    Succeeded,
+    RolledBack,
+    Failed,
+    RollbackFailed,
+}
+
+impl UpdateStage {
+    pub fn is_active(self) -> bool {
+        !matches!(
+            self,
+            Self::Succeeded | Self::RolledBack | Self::Failed | Self::RollbackFailed
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateProgress {
+    pub stage: UpdateStage,
+    pub target: String,
+}
+
+struct Docker(Client);
+
+impl Docker {
+    fn new() -> Result<Self> {
+        Client::builder()
+            .tls_backend_preconfigured(crate::probe::tls::client_config(false))
+            .unix_socket(SOCKET)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map(Self)
+            .or_code("cannot configure Docker client")
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<reqwest::Response> {
+        let mut url = url::Url::parse(&format!("http://localhost{path}")).or_code("invalid Docker API path")?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query.iter().copied());
+        }
+        let request = self.0.request(method, url).timeout(timeout);
+        let request = match body {
+            Some(data) => request
+                .header("Content-Type", "application/json")
+                .body(data.to_string()),
+            None => request,
+        };
+        request.send().await.or_code("Docker request failed")
+    }
+
+    async fn read(&self, path: &str) -> Result<Value> {
+        let response = self.request(GET, path, &[], None, REQUEST_TIMEOUT).await?;
+        decode(response).await
+    }
+
+    async fn create(&self, path: &str, query: &[(&str, &str)], body: &Value) -> Result<String> {
+        let result = decode(self.request(POST, path, query, Some(body), REQUEST_TIMEOUT).await?).await?;
+        result["Id"]
+            .as_str()
+            .filter(|id| is_id(id))
+            .map(str::to_owned)
+            .ok_or(Error::Code("invalid Docker ID"))
+    }
+
+    async fn change(&self, method: Method, path: &str, query: &[(&str, &str)], accepted: &[StatusCode]) -> Result<()> {
+        let response = self.request(method, path, query, None, Duration::from_secs(90)).await?;
+        if response.status().is_success() || accepted.contains(&response.status()) {
+            Ok(())
+        } else {
+            Err(Error::Code("Docker rejected the container operation"))
+        }
+    }
+
+    async fn container(&self, id: &str) -> Result<Value> {
+        self.read(&format!("/containers/{id}/json")).await
+    }
+
+    async fn lookup(&self, name: &str) -> Result<Option<Value>> {
+        let response = self
+            .request(GET, &format!("/containers/{name}/json"), &[], None, REQUEST_TIMEOUT)
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        decode(response).await.map(Some)
+    }
+
+    async fn restart_policy(&self, id: &str, policy: &Value) -> Result<()> {
+        decode(
+            self.request(
+                POST,
+                &format!("/containers/{id}/update"),
+                &[],
+                Some(&json!({"RestartPolicy": policy})),
+                REQUEST_TIMEOUT,
+            )
+            .await?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn image(&self, image: &str) -> Result<Value> {
+        self.read(&format!("/images/{image}/json")).await
+    }
+
+    async fn pull(&self, pinned: &str) -> Result<()> {
+        let mut response = self
+            .request(
+                POST,
+                "/images/create",
+                &[("fromImage", pinned)],
+                None,
+                Duration::from_secs(600),
+            )
+            .await?;
+        if !response.status().is_success() {
+            return Err(Error::Code("Docker rejected the image pull"));
+        }
+        // Pull streams progress and late errors. Inspect the final immutable reference
+        // after the stream ends to verify that Engine resolved the advertised digest.
+        while response.chunk().await.or_code("Docker image pull failed")?.is_some() {}
+        if !digest_list(&self.image(pinned).await?)
+            .iter()
+            .any(|digest| digest == pinned)
+        {
+            return Err(Error::Code("Docker image digest does not match the advertised digest"));
+        }
+        Ok(())
+    }
+}
+
+async fn decode(response: reqwest::Response) -> Result<Value> {
+    if !response.status().is_success() {
+        return Err(Error::Code("Docker rejected the inspection or creation"));
+    }
+    let bytes = response.bytes().await.or_code("cannot read Docker response")?;
+    serde_json::from_slice(&bytes).or_code("invalid Docker response")
+}
+
+fn array(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn is_id(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 255
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+pub fn validate_target(image: &str, announced_digest: &str) -> Result<()> {
+    if announced_digest.strip_prefix("sha256:").is_some_and(is_id)
+        && image
+            .strip_prefix(OFFICIAL_IMAGE)
+            .and_then(|image| image.strip_prefix('@'))
+            == Some(announced_digest)
+    {
+        Ok(())
+    } else {
+        Err(Error::Code(
+            "Docker update image must match the advertised official image digest",
+        ))
+    }
+}
+
+fn own_container(mountinfo: &str) -> Option<&str> {
+    for line in mountinfo.lines() {
+        let fields: Vec<_> = line.split_ascii_whitespace().take(6).collect();
+        if let [_, _, _, source, "/etc/hostname", _] = fields.as_slice() {
+            let Some((parent, "hostname")) = source.rsplit_once('/') else {
+                continue;
+            };
+            let Some((prefix, id)) = parent.rsplit_once('/') else {
+                continue;
+            };
+            if prefix.ends_with("/containers") && is_id(id) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+fn read_only_socket(mountinfo: &str) -> bool {
+    // The usual `/var/run` path resolves to `/run` in the official image.
+    mountinfo.lines().any(|line| {
+        let fields: Vec<_> = line.split_ascii_whitespace().take(6).collect();
+        matches!(fields.as_slice(), [_, _, _, _, "/var/run/docker.sock" | "/run/docker.sock", options]
+            if options.split(',').any(|option| option == "ro"))
+    })
+}
+
+fn digest_list(image: &Value) -> Vec<String> {
+    array(&image["RepoDigests"])
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn enabled() -> bool {
+    std::env::var("STATUS_PAGE_DOCKER_UPDATES").is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
+}
+
+fn socket_mount(container: &Value) -> Option<&Value> {
+    array(&container["Mounts"])
+        .iter()
+        .find(|mount| matches!(mount["Destination"].as_str(), Some(SOCKET | "/run/docker.sock")))
+}
+
+fn data_mount<'a>(container: &'a Value, data_dir: &Path) -> Option<&'a Value> {
+    let path = |mount: &'a Value| mount["Destination"].as_str().map(Path::new);
+    let mounts = array(&container["Mounts"]);
+    let containing_mount = mounts
+        .iter()
+        .filter_map(|mount| {
+            path(mount)
+                .filter(|path| data_dir.starts_with(path))
+                .map(|path| (path, mount))
+        })
+        .max_by_key(|(path, _)| path.components().count())?;
+    if mounts
+        .iter()
+        .filter_map(path)
+        .any(|dest| dest != containing_mount.0 && dest.starts_with(data_dir))
+    {
+        return None;
+    }
+    let mount = containing_mount.1;
+    (mount["RW"] == true && matches!(mount["Type"].as_str(), Some("bind" | "volume"))).then_some(mount)
+}
+
+fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option<&'static str> {
+    let label_has = |prefix| {
+        container["Config"]["Labels"]
+            .as_object()
+            .is_some_and(|labels| labels.keys().any(|name| name.starts_with(prefix)))
+    };
+    if label_has("com.docker.swarm.") {
+        return Some("swarm");
+    }
+    if label_has("io.kubernetes.") {
+        return Some("kubernetes");
+    }
+    if container["HostConfig"]["AutoRemove"] == true
+        || container["HostConfig"]["NetworkMode"]
+            .as_str()
+            .is_some_and(|mode| mode.starts_with("container:"))
+        || !array(&container["HostConfig"]["VolumesFrom"]).is_empty()
+        || !array(&container["HostConfig"]["Links"]).is_empty()
+        || !container["State"]["Running"].as_bool().unwrap_or(false)
+        || container["State"]["Paused"] == true
+        || container["State"]["Restarting"] == true
+        || (server_settings_args(container).is_none() && !(manual && agent_data_dir(container) == Some(data_dir)))
+    {
+        return Some("unsupported_container");
+    }
+    if data_mount(container, data_dir).is_none() {
+        return Some("data_not_mounted");
+    }
+    None
+}
+
+async fn inspect_current(data_dir: &Path) -> (DockerAvailability, Option<Value>) {
+    let mut availability = DockerAvailability {
+        socket_mounted: fs::metadata(SOCKET).is_ok_and(|metadata| metadata.file_type().is_socket()),
+        ..DockerAvailability::default()
+    };
+    macro_rules! unavailable {
+        ($reason:expr) => {{
+            availability.reason = Some($reason);
+            return (availability, None);
+        }};
+    }
+    if std::env::var_os("KUBERNETES_SERVICE_HOST").is_some()
+        || Path::new("/var/run/secrets/kubernetes.io/serviceaccount").is_dir()
+        || fs::read_to_string("/proc/self/cgroup").is_ok_and(|cgroup| cgroup.contains("kubepods"))
+    {
+        unavailable!("kubernetes");
+    }
+    if !availability.socket_mounted {
+        if enabled() {
+            unavailable!("no_socket");
+        }
+        return (availability, None);
+    }
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    if read_only_socket(&mountinfo) {
+        unavailable!("socket_read_only");
+    }
+    let Ok(docker) = Docker::new() else {
+        unavailable!("socket_unavailable");
+    };
+    let Ok(version) = docker.read("/version").await else {
+        unavailable!("socket_unavailable");
+    };
+    if !is_docker(&version) {
+        unavailable!("not_docker");
+    }
+    let Some(id) = own_container(&mountinfo) else {
+        unavailable!("container_unknown");
+    };
+    let Ok(container) = docker.container(id).await else {
+        unavailable!("container_unknown");
+    };
+    if container["Id"] != id {
+        unavailable!("container_unknown");
+    }
+    availability.container_name = container["Name"]
+        .as_str()
+        .and_then(|name| name.strip_prefix('/'))
+        .filter(|name| is_name(name))
+        .map(str::to_owned);
+    availability.swarm_service = container["Config"]["Labels"]["com.docker.swarm.service.name"]
+        .as_str()
+        .filter(|name| is_name(name))
+        .map(str::to_owned);
+    availability.image_ref = container["Config"]["Image"].as_str().map(str::to_owned);
+    availability.image_id = container["Image"].as_str().map(str::to_owned);
+    if let Some(id) = availability
+        .image_id
+        .as_ref()
+        .and_then(|id| id.strip_prefix("sha256:"))
+        .filter(|id| is_id(id))
+    {
+        if let Ok(image) = docker.image(id).await {
+            availability.repo_digests = digest_list(&image);
+        }
+    }
+    availability.reason = deployment_reason(&container, data_dir, false)
+        .or_else(|| {
+            (!socket_mount(&container).is_some_and(|mount| mount["Type"] == "bind" && mount["RW"] == true))
+                .then_some("socket_read_only")
+        })
+        .or_else(|| (!enabled()).then_some("disabled"));
+    (availability, Some(container))
+}
+
+fn is_docker(version: &Value) -> bool {
+    version["Os"] == "linux"
+        && array(&version["Components"])
+            .iter()
+            .any(|component| component["Name"] == "Engine")
+}
+
+pub async fn inspect(data_dir: &Path) -> DockerAvailability {
+    let absolute = data_dir.canonicalize().unwrap_or_else(|_| data_dir.to_owned());
+    inspect_current(&absolute).await.0
+}
+
+pub fn progress(data_dir: &Path) -> Option<UpdateProgress> {
+    let state = data_dir.join(STATE_DIR);
+    let mut progress: UpdateProgress = read_json(&state.join("progress.json")).ok()?;
+    if progress.stage == UpdateStage::Pulling
+        && files::open_private(&state.join("launch.lock"), false).is_ok_and(|lock| lock.try_lock().is_ok())
+    {
+        // A server restart can interrupt the download before any helper exists.
+        progress.stage = UpdateStage::Failed;
+    }
+    Some(progress)
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let file = files::open_private(path, false)?;
+    serde_json::from_reader(file).or_code("cannot read Docker update state")
+}
+
+fn write_json(directory: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let mut file = NamedTempFile::new_in(directory).or_code("cannot prepare Docker update state")?;
+    serde_json::to_writer(&mut file, value).or_code("cannot write Docker update state")?;
+    file.flush().or_code("cannot flush Docker update state")?;
+    file.as_file().sync_all().or_code("cannot sync Docker update state")?;
+    file.persist(directory.join(name))
+        .or_code("cannot publish Docker update state")?;
+    File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .or_code("cannot sync Docker update directory")
+}
+
+#[derive(Serialize, Deserialize)]
+struct Job {
+    id: String,
+    old_id: String,
+    name: String,
+    target: String,
+    replacement: Value,
+    settings_args: Option<Vec<String>>,
+    collector: bool,
+}
+
+impl Job {
+    fn for_container(id: String, container: &Value, target: &str) -> Result<Self> {
+        let name = container["Name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix('/'))
+            .filter(|name| is_name(name))
+            .ok_or(Error::Code("cannot identify the current container"))?;
+        let old_id = container["Id"]
+            .as_str()
+            .filter(|id| is_id(id))
+            .ok_or(Error::Code("invalid Docker container ID"))?;
+        let settings_args = server_settings_args(container);
+        Ok(Self {
+            id,
+            old_id: old_id.to_owned(),
+            name: name.to_owned(),
+            target: target.to_owned(),
+            replacement: replacement_config(container, target, old_id)?,
+            settings_args,
+            collector: false,
+        })
+    }
+
+    fn update(&self, state: &Path, stage: UpdateStage) -> Result<()> {
+        write_json(
+            state,
+            "progress.json",
+            &UpdateProgress {
+                stage,
+                target: self.target.clone(),
+            },
+        )
+    }
+
+    fn helper_name(&self) -> String {
+        format!("status-page-update-{}", self.id)
+    }
+
+    fn old_name(&self) -> String {
+        format!("status-page-before-update-{}", self.id)
+    }
+
+    fn new_name(&self) -> String {
+        format!("status-page-after-update-{}", self.id)
+    }
+
+    fn rollback_name(&self) -> String {
+        format!("status-page-rollback-{}", self.id)
+    }
+
+    fn backup_path(&self, state: &Path) -> PathBuf {
+        state.join(format!("before-{}.sqlite3", self.id))
+    }
+}
+
+fn mount_request(mount: &Value, destination: &str) -> Value {
+    let source_field = if mount["Type"] == "volume" { "Name" } else { "Source" };
+    json!({
+        "Type": mount["Type"],
+        "Source": mount[source_field],
+        "Target": destination,
+        "ReadOnly": mount["RW"] != true,
+    })
+}
+
+fn helper_mount_request(container: &Value, mount: &Value, destination: &str) -> Value {
+    let Some(explicit) = array(&container["HostConfig"]["Mounts"])
+        .iter()
+        .find(|request| request["Type"] == mount["Type"] && request["Target"] == mount["Destination"])
+    else {
+        return mount_request(mount, destination);
+    };
+    let mut request = explicit.clone();
+    request["Target"] = json!(destination);
+    if request["Source"].as_str().is_none_or(str::is_empty) && mount["Type"] == "volume" {
+        request["Source"] = mount["Name"].clone();
+    }
+    request
+}
+
+fn server_settings_args(container: &Value) -> Option<Vec<String>> {
+    let command = container["Config"]["Cmd"].as_array()?;
+    match command.as_slice() {
+        [server] if server == "server" => Some(Vec::new()),
+        [server, flag, value] if server == "server" && flag == "--settings" => {
+            Some(vec!["--settings".into(), value.as_str()?.to_owned()])
+        }
+        _ => None,
+    }
+}
+
+fn agent_data_dir(container: &Value) -> Option<&Path> {
+    let command = container["Config"]["Cmd"].as_array()?;
+    let (agent, args) = command.split_first()?;
+    if agent != "agent" {
+        return None;
+    }
+    let mut data_dir = None;
+    let mut server_url = None;
+    let mut token_file = None;
+    let (pairs, remainder) = args.as_chunks::<2>();
+    for pair in pairs {
+        let value = pair[1].as_str().filter(|value| !value.is_empty())?;
+        match pair[0].as_str()? {
+            "--data-dir" if data_dir.is_none() => data_dir = Some(Path::new(value)),
+            "--server-url" if server_url.is_none() => server_url = Some(value),
+            "--token-file" if token_file.is_none() => token_file = Some(value),
+            _ => return None,
+        }
+    }
+    server_url?;
+    remainder.is_empty().then_some(data_dir).flatten()
+}
+
+fn paired_collector(data_dir: &Path) -> bool {
+    // The local-browser collector uses the same server command, but owns a
+    // private paired installation instead of a server database.
+    fs::symlink_metadata(data_dir.join(DATABASE)).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        && files::open_private(&data_dir.join("collector.json"), false).is_ok()
+}
+
+fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value> {
+    let mut config = container["Config"].clone();
+    let mut host = container["HostConfig"].clone();
+    let host_options = host
+        .as_object_mut()
+        .ok_or(Error::Code("invalid Docker host configuration"))?;
+    config["Image"] = json!(pinned);
+    if config["Hostname"] == id[..12] {
+        config["Hostname"] = Value::String(String::new());
+    }
+    // Let the target image supply its identity. Operational environment
+    // overrides (including a configured update channel) still belong to the deployment.
+    if let Some(environment) = config["Env"].as_array_mut() {
+        environment.retain(|entry| {
+            let key = entry
+                .as_str()
+                .and_then(|entry| entry.split_once('='))
+                .map(|(key, _)| key);
+            !matches!(key, Some("STATUS_PAGE_CHANNEL" | "STATUS_PAGE_RELEASE_VERSION"))
+        });
+    }
+    if let Some(labels) = config["Labels"].as_object_mut() {
+        labels.remove("org.opencontainers.image.version");
+        labels.remove("org.opencontainers.image.revision");
+    }
+
+    // Binds and explicit mounts already retain their options, including propagation
+    // and security labels. Convert implicit volumes to named mounts by the same ID.
+    let mut mounts = array(&host_options["Mounts"]).to_vec();
+    let mut binds = array(&host_options["Binds"]).to_vec();
+    for mount in array(&container["Mounts"])
+        .iter()
+        .filter(|mount| mount["Type"] == "volume")
+    {
+        let Some(destination) = mount["Destination"].as_str() else {
+            continue;
+        };
+        if let Some(explicit) = mounts.iter_mut().find(|item| item["Target"] == destination) {
+            if explicit["Source"].as_str().is_none_or(str::is_empty) {
+                explicit["Source"] = mount["Name"].clone();
+            }
+            continue;
+        }
+        if let Some(anonymous) = binds.iter_mut().find(|bind| {
+            bind.as_str().is_some_and(|bind| {
+                bind.split(':').next() == Some(destination)
+                    && !bind.split(':').nth(1).is_some_and(|second| second.starts_with('/'))
+            })
+        }) {
+            let source = mount["Name"]
+                .as_str()
+                .ok_or(Error::Code("missing Docker volume name"))?;
+            *anonymous = json!(format!("{source}:{}", anonymous.as_str().unwrap_or_default()));
+            continue;
+        }
+        if binds
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|bind| bind.split(':').nth(1) == Some(destination))
+        {
+            continue;
+        }
+        mounts.push(mount_request(mount, destination));
+    }
+    host_options.insert("Mounts".into(), json!(mounts));
+    host_options.insert("Binds".into(), json!(binds));
+
+    // Bindings requested with an ephemeral host port must keep the actual port across replacement.
+    if let Some(ports) = container["NetworkSettings"]["Ports"].as_object() {
+        let bindings: Map<_, _> = ports
+            .iter()
+            .filter(|(_, port)| port.is_array())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !bindings.is_empty() {
+            host_options.insert("PortBindings".into(), json!(bindings));
+        }
+    }
+    let mut endpoints = Map::new();
+    if let Some(networks) = container["NetworkSettings"]["Networks"].as_object() {
+        for (name, network) in networks {
+            let mut endpoint = Map::new();
+            for key in ["IPAMConfig", "Links", "Aliases", "DriverOpts", "GwPriority"] {
+                if let Some(option) = network.get(key) {
+                    endpoint.insert(key.into(), option.clone());
+                }
+            }
+            // Docker's default bridge has no user-configurable endpoint settings.
+            if !matches!(name.as_str(), "bridge" | "host" | "none") {
+                if let Some(mac) = network["MacAddress"].as_str().filter(|mac| !mac.is_empty()) {
+                    endpoint.insert("MacAddress".into(), json!(mac));
+                }
+            }
+            endpoints.insert(name.clone(), endpoint.into());
+        }
+    }
+    config["HostConfig"] = host;
+    config["NetworkingConfig"] = json!({"EndpointsConfig": endpoints});
+    Ok(config)
+}
+
+pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Result<()> {
+    validate_target(image, announced_digest)?;
+    let data_dir = data_dir
+        .canonicalize()
+        .or_code("cannot locate Docker update data directory")?;
+    let (availability, container) = inspect_current(&data_dir).await;
+    if availability.reason.is_some() {
+        return Err(Error::Code("automatic Docker updates are unavailable"));
+    }
+    let container = container.ok_or(Error::Code("cannot inspect the current container"))?;
+    let state = data_dir.join(STATE_DIR);
+    files::private_dir(&state)?;
+    let lock = files::open_private(&state.join("launch.lock"), true)?;
+    lock.try_lock().or_code("a Docker update is already active")?;
+    ensure_idle(&data_dir)?;
+    let job = Job::for_container(new_job_id(), &container, image)?;
+    let docker = Docker::new()?;
+    let socket = socket_mount(&container).ok_or(Error::Code("missing Docker socket mount"))?;
+    let helper = helper_config(
+        &container,
+        &data_dir,
+        image,
+        &job.id,
+        helper_mount_request(&container, socket, SOCKET),
+        None,
+    )?;
+    job.update(&state, UpdateStage::Pulling)?;
+    tokio::spawn(async move {
+        let _lock = lock;
+        let result = start_helper(&docker, &job, &state, &helper).await;
+        if let Err(error) = result {
+            tracing::warn!(%error, "could not launch Docker update helper");
+            let _ = job.update(&state, UpdateStage::Failed);
+            let _ = fs::remove_file(state.join("job.json"));
+        } else if let Ok(id) = result {
+            let _ = wait_for_helper(&docker, &id).await;
+            if progress(&data_dir).is_some_and(|progress| progress.stage == UpdateStage::Preparing) {
+                let _ = job.update(&state, UpdateStage::Failed);
+                let _ = fs::remove_file(state.join("job.json"));
+            }
+        }
+    });
+    Ok(())
+}
+
+fn new_job_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+fn ensure_idle(data_dir: &Path) -> Result<()> {
+    if progress(data_dir).is_some_and(|progress| {
+        !matches!(progress.stage, UpdateStage::Pulling)
+            && (progress.stage.is_active() || progress.stage == UpdateStage::RollbackFailed)
+    }) {
+        Err(Error::Code("a Docker update is already active or needs recovery"))
+    } else {
+        Ok(())
+    }
+}
+
+fn helper_config(
+    container: &Value,
+    data_dir: &Path,
+    image: &str,
+    job_argument: &str,
+    socket: Value,
+    manual_socket_group: Option<u32>,
+) -> Result<Value> {
+    let data_mount = data_mount(container, data_dir).ok_or(Error::Code("missing Docker data mount"))?;
+    let destination = data_mount["Destination"]
+        .as_str()
+        .ok_or(Error::Code("invalid Docker data mount"))?;
+    let mut groups = array(&container["HostConfig"]["GroupAdd"]).to_vec();
+    if let Some(group) = manual_socket_group {
+        groups.push(json!(group.to_string()));
+    }
+    Ok(json!({
+        "Image": image,
+        "Entrypoint": [BINARY],
+        "Cmd": ["docker-update-helper", data_dir, job_argument],
+        "Healthcheck": {"Test": ["NONE"]},
+        "Labels": {"io.twtcloud.status-page.update-target": container["Id"]},
+        "User": container["Config"]["User"],
+        "HostConfig": {
+            "AutoRemove": manual_socket_group.is_none(),
+            "CapDrop": ["ALL"],
+            "GroupAdd": groups,
+            "Mounts": [helper_mount_request(container, data_mount, destination), socket],
+            "NetworkMode": "none",
+            "ReadonlyRootfs": true,
+            "SecurityOpt": ["no-new-privileges"],
+            "UsernsMode": container["HostConfig"]["UsernsMode"],
+        }
+    }))
+}
+
+async fn start_helper(docker: &Docker, job: &Job, state: &Path, helper: &Value) -> Result<String> {
+    docker.pull(&job.target).await?;
+    job.update(state, UpdateStage::Preparing)?;
+    write_json(state, "job.json", job)?;
+    let id = docker
+        .create("/containers/create", &[("name", &job.helper_name())], helper)
+        .await?;
+    if let Err(error) = docker
+        .change(
+            POST,
+            &format!("/containers/{id}/start"),
+            &[],
+            &[StatusCode::NOT_MODIFIED],
+        )
+        .await
+    {
+        // A timeout may happen after a successful start. Never remove a running helper.
+        let running = docker
+            .container(&id)
+            .await
+            .is_ok_and(|container| container["State"]["Running"] == true);
+        if !running {
+            let _ = docker
+                .change(REMOVE, &format!("/containers/{id}"), &[], &[StatusCode::NOT_FOUND])
+                .await;
+            return Err(error);
+        }
+    }
+    Ok(id)
+}
+
+pub async fn run_helper(data_dir: &Path, job_id: &str) -> Result<()> {
+    let (job_id, manual_target) = match job_id.split_once(':') {
+        Some((job_id, target)) if is_id(target) => (job_id, Some(target)),
+        _ => (job_id, None),
+    };
+    if job_id.len() != 32 || uuid::Uuid::parse_str(job_id).is_err() || !data_dir.is_absolute() {
+        return Err(Error::Code("invalid Docker update job arguments"));
+    }
+    let state = data_dir.join(STATE_DIR);
+    files::private_dir(&state)?;
+    let lock = files::open_private(&state.join("helper.lock"), true)?;
+    lock.try_lock()
+        .or_code("a Docker maintenance helper is already active")?;
+    let docker = Docker::new()?;
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").or_code("cannot inspect Docker helper mounts")?;
+    let helper_id = own_container(&mountinfo).ok_or(Error::Code("cannot identify this Docker helper"))?;
+    let helper = docker.container(helper_id).await?;
+    let job: Job = if let Some(target) = manual_target {
+        let launch_lock = files::open_private(&state.join("launch.lock"), true)?;
+        launch_lock.try_lock().or_code("a Docker update is already active")?;
+        ensure_idle(data_dir)?;
+        let image = helper["Config"]["Image"]
+            .as_str()
+            .ok_or(Error::Code("invalid Docker helper image"))?;
+        let original = docker.container(target).await?;
+        if deployment_reason(&original, data_dir, true).is_some() {
+            return Err(Error::Code("manual Docker updates are unavailable for this container"));
+        }
+        let mut job = Job::for_container(job_id.to_owned(), &original, image)?;
+        job.collector = agent_data_dir(&original) == Some(data_dir) || paired_collector(data_dir);
+        write_json(&state, "job.json", &job)?;
+        job.update(&state, UpdateStage::Preparing)?;
+        job
+    } else {
+        read_json(&state.join("job.json"))?
+    };
+    if job.id != job_id || !is_name(&job.name) || !is_id(&job.old_id) {
+        return Err(Error::Code("invalid Docker update job"));
+    }
+    if helper["Name"] != format!("/{}", job.helper_name()) || helper["Config"]["Image"] != job.target {
+        return Err(Error::Code("Docker helper is not running from the selected image"));
+    }
+    let result = apply(&docker, &job, data_dir, &state).await;
+    if !progress(data_dir).is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed) {
+        let _ = fs::remove_file(state.join("job.json"));
+    }
+    result
+}
+
+/// Run from a one-shot container explicitly launched by the host Docker operator.
+pub async fn run_manual(name: &str, image: &str, data_dir: &Path) -> Result<()> {
+    let digest = image.split_once('@').map(|(_, digest)| digest).unwrap_or_default();
+    validate_target(image, digest)?;
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").or_code("cannot inspect Docker starter mounts")?;
+    if read_only_socket(&mountinfo) {
+        return Err(Error::Code("the Docker socket mount is read-only"));
+    }
+    let docker = Docker::new()?;
+    let own_id = own_container(&mountinfo).ok_or(Error::Code("cannot identify this Docker starter"))?;
+    if docker.container(own_id).await?["Config"]["Image"] != image {
+        return Err(Error::Code(
+            "the Docker starter must run from the selected official image",
+        ));
+    }
+    let group = fs::metadata(SOCKET)
+        .or_code("cannot inspect Docker socket group")?
+        .gid();
+    manual_on_engine(&docker, name, image, data_dir, group).await
+}
+
+async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &Path, socket_group: u32) -> Result<()> {
+    use std::path::Component;
+    if !is_name(name) || !data_dir.is_absolute() || data_dir.components().any(|part| part == Component::ParentDir) {
+        return Err(Error::Code("invalid Docker container name or data directory"));
+    }
+    if !is_docker(&docker.read("/version").await?) {
+        return Err(Error::Code("standalone Docker Engine is required"));
+    }
+    let original = docker.container(name).await?;
+    if deployment_reason(&original, data_dir, true).is_some() {
+        return Err(Error::Code("manual Docker updates are unavailable for this container"));
+    }
+    let job = Job::for_container(new_job_id(), &original, image)?;
+    docker.pull(image).await?;
+    let socket = json!({"Type": "bind", "Source": SOCKET, "Target": SOCKET});
+    let argument = format!("{}:{}", job.id, job.old_id);
+    let helper = helper_config(&original, data_dir, image, &argument, socket, Some(socket_group))?;
+    let id = docker
+        .create("/containers/create", &[("name", &job.helper_name())], &helper)
+        .await?;
+    let result = async {
+        docker
+            .change(
+                POST,
+                &format!("/containers/{id}/start"),
+                &[],
+                &[StatusCode::NOT_MODIFIED],
+            )
+            .await?;
+        if wait_for_helper(docker, &id).await? == 0 {
+            Ok(())
+        } else {
+            Err(Error::Code(
+                "Docker update failed; check the application progress or the helper logs",
+            ))
+        }
+    }
+    .await;
+    // If the caller was interrupted, the maintenance helper continues independently.
+    // Removal without force can only clean up a stopped helper. Keep failed logs.
+    if result.is_ok() {
+        let _ = docker
+            .change(REMOVE, &format!("/containers/{id}"), &[], &[StatusCode::NOT_FOUND])
+            .await;
+    }
+    result
+}
+
+async fn wait_for_helper(docker: &Docker, id: &str) -> Result<i64> {
+    let response = docker
+        .request(
+            POST,
+            &format!("/containers/{id}/wait"),
+            &[("condition", "not-running")],
+            None,
+            Duration::from_secs(600),
+        )
+        .await?;
+    decode(response).await?["StatusCode"]
+        .as_i64()
+        .ok_or(Error::Code("invalid Docker helper result"))
+}
+
+async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Result<()> {
+    let mut replacement_id = None;
+    let mut touched = false;
+    let mut may_have_written = false;
+    let policy = &job.replacement["HostConfig"]["RestartPolicy"];
+    let result = async {
+        let original = docker.container(&job.old_id).await?;
+        if original["Name"] != format!("/{}", job.name) || original["State"]["Running"] != true {
+            return Err(Error::Code("the original Docker container changed"));
+        }
+        job.update(state, UpdateStage::Stopping)?;
+        touched = true;
+        // Even `always` must not restart the predecessor after a daemon restart
+        // while the candidate has exclusive access to shared storage.
+        docker
+            .restart_policy(&job.old_id, &json!({"Name": "no", "MaximumRetryCount": 0}))
+            .await?;
+        docker
+            .change(
+                POST,
+                &format!("/containers/{}/stop", job.old_id),
+                &[],
+                &[StatusCode::NOT_MODIFIED],
+            )
+            .await?;
+        if !job.collector {
+            job.update(state, UpdateStage::BackingUp)?;
+            database_task(data_dir, job.backup_path(state), false).await?;
+        }
+        job.update(state, UpdateStage::Recreating)?;
+        rename(docker, &job.old_id, &job.old_name()).await?;
+        let id = match docker
+            .create("/containers/create", &[("name", &job.new_name())], &job.replacement)
+            .await
+        {
+            Ok(id) => id,
+            Err(error) => {
+                // A failed HTTP response does not imply the daemon skipped creation.
+                // The operation-specific temporary name cannot match the production name.
+                let Some(candidate) = docker.lookup(&job.new_name()).await? else {
+                    return Err(error);
+                };
+                candidate["Id"]
+                    .as_str()
+                    .filter(|id| is_id(id))
+                    .filter(|_| candidate["Config"]["Image"] == job.target)
+                    .ok_or(error)?
+                    .to_owned()
+            }
+        };
+        replacement_id = Some(id.clone());
+        rename(docker, &id, &job.name).await?;
+        may_have_written = true;
+        docker
+            .change(
+                POST,
+                &format!("/containers/{id}/start"),
+                &[],
+                &[StatusCode::NOT_MODIFIED],
+            )
+            .await?;
+        job.update(state, UpdateStage::CheckingHealth)?;
+        wait_for_health(docker, &id, job).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(%error, "Docker update failed");
+        if !touched {
+            job.update(state, UpdateStage::Failed)?;
+            return Err(error);
+        }
+        let _ = job.update(state, UpdateStage::RollingBack);
+        let rollback = async {
+            if let Some(id) = replacement_id {
+                docker
+                    .change(
+                        REMOVE,
+                        &format!("/containers/{id}"),
+                        &[("force", "true")],
+                        &[StatusCode::NOT_FOUND],
+                    )
+                    .await?;
+                if may_have_written && !job.collector {
+                    database_task(data_dir, job.backup_path(state), true).await?;
+                }
+            }
+            restore_previous_container(docker, job, policy).await
+        }
+        .await;
+        if let Err(error) = rollback {
+            tracing::error!(%error, "Docker update rollback failed");
+            job.update(state, UpdateStage::RollbackFailed)?;
+            return Err(error);
+        }
+        job.update(state, UpdateStage::RolledBack)?;
+        return Err(error);
+    }
+    // Keep the new container even if cleanup of the stopped predecessor fails.
+    job.update(state, UpdateStage::Succeeded)?;
+    remove_predecessor(docker, &job.old_id).await;
+    Ok(())
+}
+
+fn ephemeral_ports(container: &Value) -> bool {
+    let host = &container["HostConfig"];
+    host["PublishAllPorts"] == true
+        || host["PortBindings"].as_object().is_some_and(|ports| {
+            ports
+                .values()
+                .flat_map(array)
+                .any(|binding| matches!(binding["HostPort"].as_str(), Some("" | "0")))
+        })
+}
+
+async fn restore_previous_container(docker: &Docker, job: &Job, policy: &Value) -> Result<()> {
+    let original = docker.container(&job.old_id).await?;
+    let was_renamed = original["Name"] != format!("/{}", job.name);
+    // Engine picks a new ephemeral port on every container start. Recreate
+    // from the original immutable local image in this case, retaining the
+    // already captured host port and the original deployment identity.
+    let recreate = original["State"]["Running"] == false && ephemeral_ports(&original);
+    let id = if recreate {
+        if !was_renamed {
+            rename(docker, &job.old_id, &job.old_name()).await?;
+        }
+        let image = original["Image"]
+            .as_str()
+            .filter(|image| image.strip_prefix("sha256:").is_some_and(is_id))
+            .ok_or(Error::Code("invalid original Docker image ID"))?;
+        let mut config = job.replacement.clone();
+        config["Image"] = json!(image);
+        for field in ["Env", "Hostname", "Labels"] {
+            config[field] = original["Config"][field].clone();
+        }
+        let id = docker
+            .create("/containers/create", &[("name", &job.rollback_name())], &config)
+            .await?;
+        rename(docker, &id, &job.name).await?;
+        id
+    } else {
+        if was_renamed {
+            rename(docker, &job.old_id, &job.name).await?;
+        }
+        docker.restart_policy(&job.old_id, policy).await?;
+        job.old_id.clone()
+    };
+    docker
+        .change(
+            POST,
+            &format!("/containers/{id}/start"),
+            &[],
+            &[StatusCode::NOT_MODIFIED],
+        )
+        .await?;
+    wait_for_health(docker, &id, job).await?;
+    if recreate {
+        remove_predecessor(docker, &job.old_id).await;
+    }
+    Ok(())
+}
+
+async fn rename(docker: &Docker, id: &str, name: &str) -> Result<()> {
+    docker
+        .change(POST, &format!("/containers/{id}/rename"), &[("name", name)], &[])
+        .await
+}
+
+async fn remove_predecessor(docker: &Docker, id: &str) {
+    if let Err(error) = docker
+        .change(REMOVE, &format!("/containers/{id}"), &[], &[StatusCode::NOT_FOUND])
+        .await
+    {
+        tracing::warn!(%error, "could not remove the stopped predecessor after Docker update");
+    }
+}
+
+async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
+    if job.collector {
+        // Headless collectors have no local HTTP health endpoint. Verify the
+        // launched process remains running and has not entered a restart loop.
+        for _ in 0..5 {
+            let state = docker.container(id).await?;
+            if state["State"]["Running"] != true || state["State"]["Restarting"] == true || state["RestartCount"] != 0 {
+                return Err(Error::Code("Docker collector did not stay running"));
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        return Ok(());
+    }
+    let settings = job
+        .settings_args
+        .as_deref()
+        .ok_or(Error::Code("unsupported Docker server command"))?;
+    let deadline = tokio::time::Instant::now() + HEALTH_TIMEOUT;
+    let command: Vec<_> = [BINARY, "healthcheck"]
+        .into_iter()
+        .chain(settings.iter().map(String::as_str))
+        .collect();
+    let health = async {
+        loop {
+            let state = docker.container(id).await?;
+            if state["State"]["Running"] == false && state["State"]["Restarting"] != true {
+                return Err(Error::Code("Docker server exited before becoming healthy"));
+            }
+            if state["State"]["Running"] == true && state["State"]["Restarting"] != true {
+                let exec = docker
+                    .create(&format!("/containers/{id}/exec"), &[], &json!({"Cmd": command}))
+                    .await;
+                if let Ok(exec) = exec {
+                    let response = docker
+                        .request(
+                            POST,
+                            &format!("/exec/{exec}/start"),
+                            &[],
+                            Some(&json!({"Detach": true, "Tty": false})),
+                            REQUEST_TIMEOUT,
+                        )
+                        .await?;
+                    if response.status().is_success() {
+                        loop {
+                            let state = docker.read(&format!("/exec/{exec}/json")).await?;
+                            if state["Running"] == false {
+                                if state["ExitCode"] == 0 {
+                                    return Ok(());
+                                }
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    tokio::time::timeout_at(deadline, health)
+        .await
+        .or_code("Docker server health check timed out")?
+}
+
+async fn database_task(data_dir: &Path, snapshot: PathBuf, restore: bool) -> Result<()> {
+    let data_dir = data_dir.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let lock = files::open_private(&data_dir.join(".database-lock"), true)?;
+        lock.try_lock().or_code("database is still in use")?;
+        let database = data_dir.join(DATABASE);
+        if restore {
+            let backup = files::open_private(&snapshot, false)?;
+            let mut copy = NamedTempFile::new_in(&data_dir).or_code("cannot stage Docker database rollback")?;
+            io::copy(&mut &backup, &mut copy).or_code("cannot copy Docker database rollback")?;
+            copy.as_file()
+                .sync_all()
+                .or_code("cannot sync Docker database rollback")?;
+            for suffix in ["-wal", "-shm", "-journal"] {
+                match fs::remove_file(data_dir.join(format!("{DATABASE}{suffix}"))) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(Error::Code("cannot remove SQLite sidecar after failed update")),
+                }
+            }
+            copy.persist(database)
+                .or_code("cannot install Docker database rollback")?;
+        } else {
+            files::open_private(&database, false)?;
+            let source = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            crate::store::backup_to(&source, &snapshot, false)?;
+        }
+        File::open(&data_dir)
+            .and_then(|dir| dir.sync_all())
+            .or_code("cannot sync Docker data directory")
+    })
+    .await
+    .or_code("Docker database maintenance task failed")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_announced_official_digest_is_accepted() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let other = format!("sha256:{}", "b".repeat(64));
+        assert!(validate_target(&format!("{OFFICIAL_IMAGE}@{digest}"), &digest).is_ok());
+        assert!(validate_target(&format!("{OFFICIAL_IMAGE}@{other}"), &digest).is_err());
+        assert!(validate_target(&format!("ghcr.io/third-party/status-page@{digest}"), &digest).is_err());
+        assert!(validate_target(&format!("{OFFICIAL_IMAGE}-fake@{digest}"), &digest).is_err());
+        assert!(validate_target(&format!("{OFFICIAL_IMAGE}:main"), &digest).is_err());
+    }
+
+    #[test]
+    fn discovers_the_full_container_id_and_read_only_socket() {
+        let id = "a".repeat(64);
+        let mountinfo = format!("200 100 0:38 /docker/containers/{id}/hostname /etc/hostname rw - ext4 /dev/vda rw\n201 100 0:38 /run/docker.sock /run/docker.sock ro - tmpfs tmpfs rw");
+        assert_eq!(own_container(&mountinfo), Some(id.as_str()));
+        assert!(read_only_socket(&mountinfo));
+        assert!(own_container("200 100 0:38 /tmp/hostname /etc/hostname rw").is_none());
+    }
+
+    #[test]
+    fn interrupted_pull_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join(STATE_DIR);
+        files::private_dir(&state).unwrap();
+        let lock = files::open_private(&state.join("launch.lock"), true).unwrap();
+        lock.try_lock().unwrap();
+        write_json(
+            &state,
+            "progress.json",
+            &UpdateProgress {
+                stage: UpdateStage::Pulling,
+                target: OFFICIAL_IMAGE.to_owned(),
+            },
+        )
+        .unwrap();
+        assert_eq!(progress(directory.path()).unwrap().stage, UpdateStage::Pulling);
+        drop(lock);
+        assert_eq!(progress(directory.path()).unwrap().stage, UpdateStage::Failed);
+        assert!(ensure_idle(directory.path()).is_ok());
+    }
+
+    #[test]
+    fn helper_uses_the_same_subpath_and_bind_propagation() {
+        let volume = json!({"Type":"volume", "Name":"anonymous-id", "Destination":"/data", "RW":true});
+        let bind = json!({"Type":"bind", "Source":"/host/socket", "Destination":"/run/docker.sock", "RW":true});
+        let container = json!({"HostConfig":{"Mounts":[
+            {"Type":"volume", "Source":"", "Target":"/data", "VolumeOptions":{"Subpath":"server"}},
+            {"Type":"bind", "Source":"/host/socket", "Target":"/run/docker.sock", "BindOptions":{"Propagation":"rslave"}}
+        ]}});
+        let data = helper_mount_request(&container, &volume, "/data");
+        assert_eq!(data["Source"], "anonymous-id");
+        assert_eq!(data["VolumeOptions"]["Subpath"], "server");
+        let socket = helper_mount_request(&container, &bind, SOCKET);
+        assert_eq!(socket["Target"], SOCKET);
+        assert_eq!(socket["BindOptions"]["Propagation"], "rslave");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated Docker Engine fixture created by tools/docker-update-test.sh"]
+    async fn docker_engine_fixture_update() {
+        let name = std::env::var("DOCKER_UPDATE_FIXTURE_CONTAINER").unwrap();
+        let image = std::env::var("DOCKER_UPDATE_FIXTURE_IMAGE").unwrap();
+        assert!(image.starts_with("127.0.0.1:"));
+        let success = std::env::var("DOCKER_UPDATE_FIXTURE_RESULT").unwrap() == "success";
+        let group = std::env::var("DOCKER_UPDATE_FIXTURE_SOCKET_GROUP")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let result = manual_on_engine(
+            &Docker::new().unwrap(),
+            &name,
+            &image,
+            Path::new("/var/lib/status-page"),
+            group,
+        )
+        .await;
+        if success {
+            result.unwrap();
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}

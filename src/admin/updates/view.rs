@@ -1,0 +1,103 @@
+use crate::http::admin::{embedded_asset, AdminState, AppShell};
+use askama::Template;
+use axum::{routing::get, Router};
+
+#[derive(Template)]
+#[template(path = "admin/platform/updates.html")]
+pub(super) struct Screen<'a> {
+    pub(super) shell: AppShell<'a>,
+    pub(super) updates: ViewModel,
+}
+
+pub(super) struct ViewModel {
+    pub(super) installed_version: String,
+    pub(super) channel_key: &'static str,
+    pub(super) latest: Option<ReleaseView>,
+    pub(super) check_state_key: &'static str,
+    pub(super) last_check: Option<String>,
+    pub(super) checking_enabled: bool,
+    pub(super) checking_locked: bool,
+    pub(super) can_apply: bool,
+    pub(super) docker_access: bool,
+    pub(super) docker_reason_key: Option<&'static str>,
+    pub(super) manual_command: String,
+    pub(super) operation: Option<OperationView>,
+    pub(super) collectors: Vec<CollectorView>,
+    pub(super) feedback_key: Option<&'static str>,
+}
+
+pub(super) struct ReleaseView {
+    pub(super) version: String,
+    pub(super) digest: String,
+    pub(super) notes: String,
+    pub(super) update_available: bool,
+}
+
+pub(super) struct OperationView {
+    pub(super) status_key: &'static str,
+    pub(super) in_progress: bool,
+}
+
+pub(super) struct CollectorView {
+    pub(super) name: String,
+    pub(super) version: String,
+    pub(super) command: String,
+}
+
+impl Screen<'_> {
+    fn applicable_release(&self) -> Option<&ReleaseView> {
+        self.updates
+            .latest
+            .as_ref()
+            .filter(|release| self.updates.can_apply && release.update_available)
+    }
+
+    fn check_tone(&self) -> &'static str {
+        match self.updates.check_state_key {
+            "updates.check.available" => "maintenance",
+            "updates.check.current" => "up",
+            "updates.check.failed" => "down",
+            _ => "paused",
+        }
+    }
+
+    fn feedback_role(&self) -> &'static str {
+        if self.updates.feedback_key == Some("updates.feedback.saved") {
+            "status"
+        } else {
+            "alert"
+        }
+    }
+
+    fn disabled_reason(&self) -> &'static str {
+        self.updates.docker_reason_key.unwrap_or_else(|| {
+            if self.updates.operation.as_ref().is_some_and(|op| op.in_progress) {
+                "updates.docker.in_progress"
+            } else {
+                "updates.docker.no_update"
+            }
+        })
+    }
+}
+
+pub(super) fn asset_routes() -> Router<AdminState> {
+    Router::new()
+        .route(
+            "/assets/admin/updates.css",
+            get(|| async {
+                embedded_asset(
+                    "text/css; charset=utf-8",
+                    include_bytes!("../../../assets/admin/updates.css"),
+                )
+            }),
+        )
+        .route(
+            "/assets/admin/updates.js",
+            get(|| async {
+                embedded_asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../../../assets/admin/updates.js"),
+                )
+            }),
+        )
+}

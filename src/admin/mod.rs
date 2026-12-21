@@ -170,6 +170,7 @@ pub struct AdminState {
     pub mail_queue: Arc<dyn MailQueue>,
     pub channel_delivery: Arc<dyn ChannelDelivery>,
     pub collectors: Arc<dyn CollectorAdministration>,
+    updates: Option<crate::updates::UpdateService>,
     smtp_configured: bool,
     oidc_configured: bool,
     platform_settings_available: bool,
@@ -195,6 +196,7 @@ impl AdminState {
             mail_queue: disabled.clone(),
             channel_delivery: disabled.clone(),
             collectors: disabled,
+            updates: None,
             smtp_configured: false,
             oidc_configured: false,
             platform_settings_available: false,
@@ -210,6 +212,11 @@ impl AdminState {
     pub fn with_security(mut self, key: Key, public_url: Url) -> Self {
         self.security = Some((key, public_url));
         self.public_url_configured = true;
+        self
+    }
+
+    pub fn with_updates(mut self, updates: crate::updates::UpdateService) -> Self {
+        self.updates = Some(updates);
         self
     }
 

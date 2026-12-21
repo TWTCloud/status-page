@@ -3,6 +3,9 @@ name: status-page
 services:
   status-page:
     image: "${STATUS_PAGE_IMAGE:-ghcr.io/twtcloud/status-page:main}"
+    environment:
+      STATUS_PAGE_CONTAINER_NAME: "${COMPOSE_PROJECT_NAME:-status-page}-status-page-1"
+      STATUS_PAGE_UPDATE_CHECK: "${STATUS_PAGE_UPDATE_CHECK:-1}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
