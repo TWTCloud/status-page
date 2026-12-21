@@ -1,0 +1,7 @@
+{
+  "version": "1.3.0-test.354",
+  "revision": "0a6c8e7229d9cdd06d0ad53f04ae510cda7d4372",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:8dcfaf9b24c43a7695c3b66a9bb46c3c133d98197c8705b591536c3ff7364e26",
+  "notes": "Gérer les utilisateurs et les droits de plateforme (#155)\n\nGérer les utilisateurs et les droits de plateforme"
+}
