@@ -41,16 +41,30 @@ to `/setup`. After server setup, the homepage takes you to `/app`.
    first administrator's email, a password of at least 12 characters and a
    time zone. Name the organisation.
 4. Review the details and finish setup. The assistant uses the origin you
-   opened in your browser as the default administration address. When a
+   opened at the start of setup as the default administration address. When a
    proxy is detected, **Trusted proxies** shows its address in CIDR form.
    Keep it to trust that proxy, edit the range, or clear the field to leave
    it unset. Then sign in with the account you created.
 
-Use the same browser and address to continue an existing setup. Each code can
-be used once and expires after 30 minutes. If you lose the session or the code
-expires, restart the container with `docker restart status-page` and read the
-latest `setup_code` event. With Compose, use
-`docker compose -f examples/compose.yaml restart status-page`.
+### Resume in another browser
+
+Open `/setup` over HTTPS and enter the same setup code from the logs. The
+assistant opens at the current step with your draft. The previous browser
+shows the same resume screen and can enter the code again to take over.
+This works for both Server and Collector setup.
+
+The assistant leaves password fields blank. If you already submitted a valid
+administrator password, you can continue without entering it again. In the
+browser currently in control, choose **Start over** to clear the draft and
+return to the role selection.
+
+Enter the code within 30 minutes of issue. You then have one hour from the
+first successful entry to finish setup, including after switching browsers
+or clearing the draft. Attempts share an instance-wide limit. The code becomes
+invalid when setup finishes.
+If the assistant says the code has expired, restart the container with
+`docker restart status-page` and read the latest `setup_code` event. With
+Compose, use `docker compose -f examples/compose.yaml restart status-page`.
 
 ### Verify the certificate from another machine
 
@@ -79,9 +93,10 @@ command's port mapping with `--publish 127.0.0.1:8786:8787`. The browser uses
 HTTPS to the proxy, and the proxy connects to the private HTTP port. Preserve
 the public `Host`, including its port if present, and overwrite
 `X-Forwarded-Proto` with the original scheme. The assistant accepts `https`
-on this HTTP listener. A plain HTTP request receives a message with an HTTPS
-address. If you remap the direct HTTPS listener to a different port, use the
-published port for direct access.
+on this HTTP listener. A plain HTTP request receives a message showing the
+host with `https://` and pointing you to the published HTTPS port. The command
+in the README publishes port `8787`. Behind a proxy or tunnel, use its public
+HTTPS address.
 
 In an existing Nginx HTTPS virtual host for `status.example.test`, use this
 location block. [Nginx proxy directives](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)

@@ -79,15 +79,12 @@ struct Inner {
 }
 
 enum Phase {
-    Code {
+    Active {
         digest: [u8; 32],
+        owner: Option<BrowserKey>,
         deadline: i64,
         window_end: i64,
         attempts: u8,
-    },
-    Browser {
-        owner: BrowserKey,
-        deadline: i64,
     },
     Closed,
 }
@@ -116,12 +113,11 @@ pub struct Browser {
 impl Phase {
     fn browser_access(&self, key: &BrowserKey) -> SessionResult<(BrowserAccess, i64)> {
         match self {
-            Self::Code { deadline, .. } => Ok((BrowserAccess::Code, *deadline)),
-            Self::Browser { owner, deadline } => {
-                let access = if owner == key {
-                    BrowserAccess::Owner
-                } else {
-                    BrowserAccess::Other
+            Self::Active { owner, deadline, .. } => {
+                let access = match owner {
+                    None => BrowserAccess::Code,
+                    Some(owner) if owner == key => BrowserAccess::Owner,
+                    Some(_) => BrowserAccess::Other,
                 };
                 Ok((access, *deadline))
             }
@@ -141,7 +137,13 @@ impl SetupSession {
             _lock: lock,
             code_path,
             signing: hmac::Key::new(hmac::HMAC_SHA256, &*signing_key),
-            phase: Mutex::new(code_phase(&code, now, deadline)),
+            phase: Mutex::new(Phase::Active {
+                digest: credential_digest(code.expose()),
+                owner: None,
+                deadline,
+                window_end: now.saturating_add(ATTEMPT_WINDOW),
+                attempts: 0,
+            }),
         }));
         session.expire_after(CODE_LIFETIME, deadline);
         log_code(&code);
@@ -173,20 +175,21 @@ impl SetupSession {
         Ok(browser)
     }
 
-    pub fn redeem(&self, browser: &Browser, code: &str, now: i64) -> SessionResult<()> {
+    pub fn redeem(&self, browser: &Browser, code: &str, now: i64) -> SessionResult<i64> {
         let mut phase = self.phase(now)?;
-        if phase.browser_access(&browser.key)?.0 != BrowserAccess::Code {
-            return Err(SessionError::InvalidCode);
-        }
-        let Phase::Code {
+        let Phase::Active {
             digest,
+            owner,
+            deadline,
             window_end,
             attempts,
-            ..
         } = &mut *phase
         else {
-            unreachable!("only the code phase can grant access to the code form")
+            return Err(SessionError::Expired);
         };
+        if owner.as_ref() == Some(&browser.key) {
+            return Err(SessionError::InvalidCode);
+        }
         if *window_end <= now {
             *window_end = now.saturating_add(ATTEMPT_WINDOW);
             *attempts = 0;
@@ -198,21 +201,19 @@ impl SetupSession {
         if verify_slices_are_equal(digest, &credential_digest(code.trim())).is_err() {
             return Err(SessionError::InvalidCode);
         }
-        let deadline = now.saturating_add(SESSION_LIFETIME);
-        *phase = Phase::Browser {
-            owner: browser.key.clone(),
-            deadline,
-        };
-        remove_code(&self.0.code_path);
-        self.expire_after(SESSION_LIFETIME, deadline);
-        Ok(())
+        if owner.is_none() {
+            *deadline = now.saturating_add(SESSION_LIFETIME);
+            self.expire_after(SESSION_LIFETIME, *deadline);
+        }
+        *owner = Some(browser.key.clone());
+        Ok(*deadline)
     }
 
-    /// Close the browser grant after the first administrator transaction commits.
+    /// Close the setup session after configuration succeeds.
     pub fn complete(&self, browser: &Browser, now: i64) -> SessionResult<()> {
         let mut phase = self.phase(now)?;
         match &*phase {
-            Phase::Browser { owner, .. } if owner == &browser.key => {
+            Phase::Active { owner: Some(owner), .. } if owner == &browser.key => {
                 *phase = Phase::Closed;
                 remove_code(&self.0.code_path);
                 Ok(())
@@ -338,15 +339,6 @@ fn issue_code(path: &Path) -> Result<Secret> {
     Ok(code)
 }
 
-fn code_phase(code: &Secret, now: i64, deadline: i64) -> Phase {
-    Phase::Code {
-        digest: credential_digest(code.expose()),
-        deadline,
-        window_end: now.saturating_add(ATTEMPT_WINDOW),
-        attempts: 0,
-    }
-}
-
 fn log_code(code: &Secret) {
     tracing::info!(
         event = "setup_code",
@@ -359,7 +351,7 @@ fn log_code(code: &Secret) {
 impl Inner {
     fn expire(&self, phase: &mut Phase, now: i64) {
         match phase {
-            Phase::Code { deadline, .. } | Phase::Browser { deadline, .. } if *deadline <= now => {
+            Phase::Active { deadline, .. } if *deadline <= now => {
                 *phase = Phase::Closed;
                 remove_code(&self.code_path);
             }
@@ -399,12 +391,12 @@ fn single_header(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
 mod tests {
     use super::*;
 
-    const ORIGIN: &str = "https://127.0.0.1:8787";
+    const ORIGIN: &str = "https://status.example.test:8787";
     const NOW: i64 = 10_000;
 
     fn visit(session: &SetupSession, now: i64) -> (Browser, HeaderMap) {
         let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, "127.0.0.1:8787".parse().unwrap());
+        headers.insert(header::HOST, "status.example.test:8787".parse().unwrap());
         headers.insert(header::ORIGIN, ORIGIN.parse().unwrap());
         let browser = session.visit(&headers, ORIGIN, now).unwrap();
         let cookie = browser.cookie.as_ref().unwrap().to_str().unwrap();
@@ -415,7 +407,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn binds_one_browser_after_a_valid_code_and_invalidates_on_completion() {
+    async fn transfers_ownership_until_completion() {
         let directory = tempfile::tempdir().unwrap();
         let session = SetupSession::start(directory.path(), NOW).unwrap();
         let path = directory.path().join(CODE_FILE);
@@ -427,22 +419,30 @@ mod tests {
         assert_eq!(submitted.access, BrowserAccess::Code);
         assert_eq!(submitted.expires_at, NOW + CODE_LIFETIME);
         assert_eq!(session.redeem(&submitted, "bad", NOW), Err(SessionError::InvalidCode));
-        session.redeem(&submitted, &code, NOW).unwrap();
-        assert!(!path.exists());
+        let deadline = NOW + SESSION_LIFETIME;
+        assert_eq!(session.redeem(&submitted, &code, NOW), Ok(deadline));
+        assert!(path.exists());
         assert_eq!(session.redeem(&submitted, &code, NOW), Err(SessionError::InvalidCode));
-        assert_eq!(session.redeem(&second, &code, NOW), Err(SessionError::InvalidCode));
         let other_browser = session.check_form(&other, ORIGIN, second.csrf.expose(), NOW).unwrap();
         assert_eq!(other_browser.access, BrowserAccess::Other);
         let authorized = session.check_form(&headers, ORIGIN, first.csrf.expose(), NOW).unwrap();
         assert_eq!(authorized.access, BrowserAccess::Owner);
-        assert_eq!(authorized.expires_at, NOW + SESSION_LIFETIME);
-        assert_eq!(
-            session.visit(&headers, ORIGIN, NOW).unwrap().access,
-            BrowserAccess::Owner
-        );
+        assert_eq!(authorized.expires_at, deadline);
         assert_eq!(session.complete(&second, NOW), Err(SessionError::Forbidden));
-        session.complete(&authorized, NOW).unwrap();
-        assert_eq!(session.visit(&headers, ORIGIN, NOW).err(), Some(SessionError::Expired));
+        let later = NOW + CODE_LIFETIME;
+        assert_eq!(session.redeem(&other_browser, &code, later), Ok(deadline));
+        assert_eq!(
+            session.visit(&headers, ORIGIN, later).unwrap().access,
+            BrowserAccess::Other
+        );
+        assert_eq!(session.complete(&authorized, later), Err(SessionError::Forbidden));
+        session.complete(&other_browser, later).unwrap();
+        assert!(!path.exists());
+        assert_eq!(session.redeem(&authorized, &code, later), Err(SessionError::Expired));
+        assert_eq!(
+            session.visit(&headers, ORIGIN, later).err(),
+            Some(SessionError::Expired)
+        );
         assert!(SetupSession::clear_cookie().to_str().unwrap().contains("Max-Age=0"));
         SetupSession::clear_code(directory.path());
     }
@@ -480,6 +480,25 @@ mod tests {
         tokio::time::advance(Duration::from_secs(CODE_LIFETIME.unsigned_abs())).await;
         tokio::task::yield_now().await;
         assert!(!path.exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expires_an_active_code_at_the_first_owners_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = SetupSession::start(directory.path(), NOW).unwrap();
+        let path = directory.path().join(CODE_FILE);
+        let code = fs::read_to_string(&path).unwrap();
+        let (first, _) = visit(&session, NOW);
+        let (other, _) = visit(&session, NOW);
+        let deadline = session.redeem(&first, &code, NOW).unwrap();
+        tokio::time::advance(Duration::from_secs(CODE_LIFETIME.unsigned_abs())).await;
+        tokio::task::yield_now().await;
+        assert!(path.exists());
+        assert_eq!(session.redeem(&other, &code, NOW + CODE_LIFETIME), Ok(deadline));
+        tokio::time::advance(Duration::from_secs((SESSION_LIFETIME - CODE_LIFETIME) as u64)).await;
+        tokio::task::yield_now().await;
+        assert!(!path.exists());
+        assert_eq!(session.redeem(&first, &code, deadline), Err(SessionError::Expired));
     }
 
     #[tokio::test]

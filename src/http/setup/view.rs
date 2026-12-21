@@ -12,6 +12,7 @@ pub(super) struct View<'a> {
     pub csrf: Option<&'a str>,
     pub notice: Option<Feedback>,
     pub status: StatusCode,
+    pub resume: bool,
     pub values: BTreeMap<&'static str, String>,
     pub detected_proxy: Option<&'a str>,
     pub summary: Vec<ReviewGroup>,
@@ -156,13 +157,15 @@ struct SetupPage<'a> {
     detail: &'static str,
     progress: Option<String>,
     step: &'static str,
+    form_step: &'static str,
     fields: Vec<Field>,
     summary: Vec<ReviewGroup>,
     steps: Vec<StepItem>,
     alert: Option<String>,
     sign_in: Option<&'a str>,
-    https_setup: Option<String>,
+    https_host: Option<&'a str>,
     back: Option<&'static str>,
+    restart: bool,
     submit: &'static str,
 }
 
@@ -170,9 +173,8 @@ pub(super) fn render(view: View<'_>) -> Response {
     let locale = view.locale;
     let step = view.step;
     let is_completed = view.sign_in.is_some();
-    let is_recovery = matches!(view.notice, Some(Feedback::OtherBrowser));
     let open_https = matches!(view.notice, Some(Feedback::OpenHttps));
-    let has_step = !is_completed && !is_recovery && view.csrf.is_some();
+    let has_step = !is_completed && view.csrf.is_some();
     let mut fields = if has_step { fields(&view) } else { Vec::new() };
     let invalid = match &view.notice {
         Some(Feedback::Invalid(name)) => Some(*name),
@@ -188,8 +190,8 @@ pub(super) fn render(view: View<'_>) -> Response {
     let alert = feedback(locale, view.notice.as_ref(), field_error);
     let step_name = if is_completed {
         "completed"
-    } else if is_recovery {
-        "restart"
+    } else if view.resume {
+        "resume"
     } else if open_https {
         "https"
     } else {
@@ -197,7 +199,7 @@ pub(super) fn render(view: View<'_>) -> Response {
     };
     let title = text(locale, &format!("setup.step.{step_name}.title"), "Set up Status Page");
     let detail = text(locale, &format!("setup.step.{step_name}.detail"), "");
-    let progress = (has_step && step != Step::Collector).then(|| {
+    let progress = (has_step && !view.resume && step != Step::Collector).then(|| {
         locale
             .text("setup.progress")
             .replace("{step}", &step.index().to_string())
@@ -232,12 +234,13 @@ pub(super) fn render(view: View<'_>) -> Response {
         detail,
         progress,
         step: step_name,
+        form_step: step.name(),
         fields,
         summary: view.summary,
         steps,
         alert,
         sign_in: view.sign_in,
-        https_setup: open_https.then(|| format!("{}/setup", view.origin.trim_end_matches('/'))),
+        https_host: open_https.then_some(view.origin),
         back: if view.editing {
             Some(locale.text("setup.cancel_edit"))
         } else if matches!(
@@ -248,7 +251,9 @@ pub(super) fn render(view: View<'_>) -> Response {
         } else {
             None
         },
+        restart: has_step && step != Step::Code,
         submit: locale.text(match step {
+            Step::Code if view.resume => "setup.resume",
             Step::Code => "setup.unlock",
             Step::Collector => "setup.pair",
             Step::Review => "setup.apply",
@@ -308,15 +313,20 @@ fn fields(view: &View<'_>) -> Vec<Field> {
         password
     };
     match view.step {
-        Step::Code => vec![
-            field("code", "password", "")
+        Step::Code => {
+            let mut fields = vec![field("code", "password", "")
                 .required()
                 .autocomplete("one-time-code")
-                .limited(128),
-            field("lang", "select", view.locale.code())
-                .required()
-                .choices(vec![language("en", "English"), language("fr", "Français")]),
-        ],
+                .limited(128)];
+            if !view.resume {
+                fields.push(
+                    field("lang", "select", view.locale.code())
+                        .required()
+                        .choices(vec![language("en", "English"), language("fr", "Français")]),
+                );
+            }
+            fields
+        }
         Step::Collector => vec![
             field("server_url", "url", "").required().limited(1024),
             field("pairing_code", "password", "")

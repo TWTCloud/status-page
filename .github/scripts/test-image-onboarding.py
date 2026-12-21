@@ -233,7 +233,9 @@ def main(container):
         connection.request("GET", "/setup", headers={"Host": proxy_host})
         response = connection.getresponse()
         assert response.status == 403
-        assert f"https://{proxy_host}:8788/setup" in Forms(response.read()).links
+        refusal = response.read()
+        assert f"https://{proxy_host}".encode() in refusal and b"8787" in refusal
+        assert b"8788" not in refusal and f"https://{proxy_host}/setup".encode() not in refusal
 
     events = startup_fields(container)
     assert len(events.get("setup_code", [])) == 1, "Expected one first-start code in the container logs"
@@ -253,9 +255,28 @@ def main(container):
     first.step("code", lang="fr", code=code)
     first.step("role", role="server")
     first.server_details(email="discarded@example.test", organisation="Discarded organisation")
+    review_form = Forms(first.request("/setup")[1]).forms["/setup"]
+    assert review_form["step"] == "review"
 
     browser = Browser(origin, ForwardedHTTPSHandler(backend), "fr-FR,fr;q=0.9")
-    assert "/setup" not in Forms(browser.request("/setup", status=403)[1]).forms
+    resume = browser.request("/setup")[1]
+    assert b'data-setup-step="resume"' in resume and Forms(resume).forms["/setup"]["code"] == ""
+    retry = browser.step("code", status=403, code="invalid-setup-code")
+    assert retry.forms["/setup"]["code"] == ""
+    assert Forms(first.request("/setup")[1]).forms["/setup"]["step"] == "review"
+
+    browser.step("code", code=code)
+    stale_form = {"csrf_token": review_form["csrf_token"], "step": "review", "intent": "restart"}
+    stale = first.request("/setup", status=403, data=stale_form)[1]
+    assert b'data-setup-step="resume"' in stale
+    resumed_review = browser.request("/setup")[1]
+    assert Forms(resumed_review).forms["/setup"]["step"] == "review"
+    assert b"discarded@example.test" in resumed_review and b"Discarded organisation" in resumed_review
+    assert localhost.encode() in resumed_review and PASSWORD.encode() not in resumed_review
+    assert read_volume_file(container, "setup.code")[1].decode().strip() == code
+
+    first.step("code", code=code)
+    assert b'data-setup-step="resume"' in browser.request("/setup")[1]
     assert Forms(first.request("/setup")[1]).forms["/setup"]["step"] == "review"
     docker("restart", "--time", "10", container)
     wait_healthy(container)
@@ -306,7 +327,7 @@ def main(container):
     browser.sign_in("/app/sign-in")
     assert browser.connection_settings()["trusted_proxies"].strip() == PROXY_RANGE
     browser.getting_started()
-    print("The image completed four-step setup through the HTTP backend after starting on native TLS. Sign-in, settings and Getting started survived a restart.")
+    print("The image transferred setup between native TLS and the HTTP backend using the same code. Sign-in, settings and Getting started survived a restart.")
 
 
 def check_environment(container, configured_proxies):

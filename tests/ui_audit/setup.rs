@@ -192,7 +192,9 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
     fixture
         .prepared("setup-https", plain, StatusCode::FORBIDDEN, |html| {
             check_screen(&html, "https", &setup.code);
-            assert!(html.contains("href=\"https://192.0.2.10:8788/setup\""));
+            assert!(html.contains("<code>https://192.0.2.10</code>"));
+            assert!(html.contains("8787"));
+            assert!(!html.contains("8788"));
             html
         })
         .await;
@@ -234,11 +236,14 @@ pub(super) async fn prepare_captures(fixture: &mut Fixture, root: &Path) {
             .await;
         if step == "account" {
             let other_browser = request(&app, Method::GET, AUTHORITY, None, None).await;
+            // Keep the screen ID so the audit compares the replacement to the old recovery page.
             fixture
-                .prepared("setup-restart", other_browser, StatusCode::FORBIDDEN, |html| {
-                    check_screen(&html, "restart", &setup.code);
-                    assert!(!html.contains("<form"));
-                    html
+                .prepared("setup-restart", other_browser, StatusCode::OK, |html| {
+                    check_screen(&html, "resume", &setup.code);
+                    assert!(html.contains("name=\"step\" value=\"code\""));
+                    assert!(html.contains("name=\"code\""));
+                    let proof = csrf(&html);
+                    html.replace(proof, "fixture-proof")
                 })
                 .await;
         }
