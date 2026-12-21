@@ -1,0 +1,142 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+
+{% block head %}
+<link rel="stylesheet" href="/assets/admin/updates.css">
+<script defer src="/assets/admin/updates.js"></script>
+{% endblock %}
+
+{% macro command(id, value, label) -%}
+<div class="stack" data-update-command data-copy-success="{{ shell.page.text("collectors.copied") }}" data-copy-failed="{{ shell.page.text("collectors.copy_failed") }}">
+  <pre class="update-command" tabindex="0" aria-label="{{ label }}"><code id="{{ id }}">{{ value }}</code></pre>
+  <div class="cluster">
+    <button class="btn compact" type="button" data-update-copy="{{ id }}" hidden>{{ shell.page.text("updates.copy") }}</button>
+    <span class="small muted" role="status" data-update-copy-status></span>
+  </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% call ui::page_header() %}
+  <h1>{{ shell.page.title }}</h1>
+{% endcall %}
+<div class="stack-lg content-narrow">
+  {% if let Some(key) = updates.feedback_key %}
+  <p class="callout" role="{{ self.feedback_role() }}">{{ shell.page.text(key) }}</p>
+  {% endif %}
+
+  {% call ui::section("panel pad stack", "update-version-heading") %}
+    <h2 id="update-version-heading">{{ shell.page.text("updates.versions") }}</h2>
+    <dl class="update-versions">
+      <div>
+        <dt>{{ shell.page.text("updates.installed") }}</dt>
+        <dd><code>{{ updates.installed_version }}</code></dd>
+        <dd class="small muted">{{ shell.page.text("updates.channel") }} · {{ shell.page.text(updates.channel_key) }}</dd>
+      </div>
+      <div>
+        <dt>{{ shell.page.text("updates.latest") }}</dt>
+        <dd>{% if let Some(release) = updates.latest %}<code>{{ release.version }}</code>{% else %}<span class="muted">—</span>{% endif %}</dd>
+        <dd>{% call ui::badge(self.check_tone(), shell.page.text(updates.check_state_key)) %}{% endcall %}</dd>
+      </div>
+    </dl>
+    {% if let Some(release) = updates.latest %}
+    <div class="stack inline-rule">
+      <h3>{{ shell.page.text("updates.notes") }}</h3>
+      {% if release.notes.is_empty() %}
+      {% call ui::empty_state(shell.page.text("updates.no_notes")) %}{% endcall %}
+      {% else %}
+      <p class="update-notes">{{ release.notes }}</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    <div class="cluster inline-rule">
+      <form method="post" action="/app/platform/updates/check">
+        {% call ui::csrf(shell.page) %}{% endcall %}
+        <button class="btn" type="submit"{% if !updates.checking_enabled %} disabled aria-describedby="update-check-setting"{% endif %}>{{ shell.page.text("updates.check_now") }}</button>
+      </form>
+      {% if let Some(last) = updates.last_check %}
+      <span class="small muted">{{ shell.page.text("updates.last_check") }} · {{ last }}</span>
+      {% endif %}
+    </div>
+  {% endcall %}
+
+  {% call ui::section("panel pad stack", "update-install-heading") %}
+    <h2 id="update-install-heading">{{ shell.page.text("updates.install") }}</h2>
+    {% if updates.docker_access %}
+    <p class="callout update-docker-warning" id="update-docker-warning">{{ shell.page.text("updates.docker_warning") }}</p>
+    {% endif %}
+    {% if let Some(op) = updates.operation %}
+    <div class="callout stack" data-update-operation{% if op.in_progress %} data-update-poll="/app/platform/updates"{% endif %}>
+      <p role="status" aria-live="polite" aria-atomic="true" data-update-operation-status>{{ shell.page.text(op.status_key) }}</p>
+      {% if op.in_progress %}<a href="/app/platform/updates">{{ shell.page.text("updates.refresh_result") }}</a>{% endif %}
+    </div>
+    {% endif %}
+    {% if let Some(release) = self.applicable_release() %}
+      <details class="update-confirm">
+        <summary class="btn primary" aria-describedby="update-docker-warning">{{ shell.page.text("updates.apply") }}</summary>
+        <form class="stack" action="/app/platform/updates/apply" method="post">
+          {% call ui::csrf(shell.page) %}{% endcall %}
+          <input type="hidden" name="confirm" value="true">
+          <input type="hidden" name="digest" value="{{ release.digest }}">
+          <p><strong>{{ shell.page.text("updates.target") }} · <code>{{ release.version }}</code></strong></p>
+          <p class="small">{{ shell.page.text("updates.confirm_help") }}</p>
+          <div>{% call ui::button(shell.page.text("updates.confirm"), "danger") %}{% endcall %}</div>
+        </form>
+      </details>
+    {% else %}
+    <div class="stack">
+      <button class="btn" type="button" disabled aria-describedby="update-docker-reason">{{ shell.page.text("updates.apply") }}</button>
+      <p id="update-docker-reason" class="small muted">{{ shell.page.text(self.disabled_reason()) }}</p>
+    </div>
+    {% endif %}
+    <div class="stack inline-rule">
+      <h3>{{ shell.page.text("updates.manual") }}</h3>
+      {% if updates.manual_command.is_empty() %}
+      {% call ui::empty_state(shell.page.text("updates.manual_unavailable")) %}{% endcall %}
+      {% else %}
+      <p class="small muted">{{ shell.page.text("updates.manual_help") }}</p>
+      {% call command("server-update-command", updates.manual_command, shell.page.text("updates.server_command")) %}{% endcall %}
+      {% endif %}
+    </div>
+  {% endcall %}
+
+  {% call ui::section("panel pad stack", "update-check-setting") %}
+    <h2 id="update-check-setting">{{ shell.page.text("updates.settings") }}</h2>
+    <p class="small muted">{{ shell.page.text("updates.settings_help") }}</p>
+    {% if updates.checking_locked %}
+    <p>{{ shell.page.text("updates.check_locked") }}</p>
+    {% else %}
+    <form method="post" action="/app/platform/updates/settings">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% if updates.checking_enabled %}
+      <input type="hidden" name="enabled" value="false">
+      {% call ui::button(shell.page.text("updates.disable_check")) %}{% endcall %}
+      {% else %}
+      <input type="hidden" name="enabled" value="true">
+      {% call ui::button(shell.page.text("updates.enable_check")) %}{% endcall %}
+      {% endif %}
+    </form>
+    {% endif %}
+  {% endcall %}
+
+  {% call ui::section("panel pad stack", "update-collectors-heading") %}
+    <h2 id="update-collectors-heading">{{ shell.page.text("updates.collectors") }}</h2>
+    {% if updates.collectors.is_empty() %}
+      {% call ui::empty_state(shell.page.text("updates.collectors_current")) %}{% endcall %}
+    {% else %}
+    <p class="small muted">{{ shell.page.text("updates.collectors_help") }}</p>
+    <ul class="update-collectors stack">
+      {% for collector in updates.collectors %}
+      <li class="stack inline-rule">
+        <h3 class="update-wrap">{{ collector.name }}</h3>
+        <p class="small muted">{{ shell.page.text("updates.installed") }} · <code class="update-wrap">{{ collector.version }}</code></p>
+        {% if !collector.command.is_empty() %}
+        {% call command("collector-update-command-{}"|format(loop.index), collector.command, shell.page.text("updates.collector_command")) %}{% endcall %}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  {% endcall %}
+</div>
+{% endblock %}

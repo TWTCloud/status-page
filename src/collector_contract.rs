@@ -221,7 +221,7 @@ impl Capabilities {
         // All baseline probes are compiled into this binary. Push and group are
         // local server work and are never advertised as agent capabilities.
         Self {
-            binary_version: env!("CARGO_PKG_VERSION").into(),
+            binary_version: crate::updates::VERSION.into(),
             kinds: SHARED_PROBES
                 .iter()
                 .copied()

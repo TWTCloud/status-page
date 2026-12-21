@@ -655,8 +655,12 @@ fn public_origin(url: &Url, configured: bool) -> Result<String, ApiProblem> {
     Ok(url.origin().ascii_serialization())
 }
 
-fn shell_arg(value: &str) -> String {
+pub(in super::super) fn shell_arg(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub(in super::super) fn collector_container_name(id: i64) -> String {
+    format!("status-page-collector-{id}")
 }
 
 fn render_pairing(
@@ -668,7 +672,7 @@ fn render_pairing(
 ) -> Result<Response, ApiProblem> {
     let done = format!("{}/{id}", page.base);
     let status_href = format!("{done}/pairing-status?installation={installation}");
-    let name = format!("status-page-collector-{id}");
+    let name = collector_container_name(id);
     let image = COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/status-page:main");
     let command = Secret::new(
         [

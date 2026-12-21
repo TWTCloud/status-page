@@ -187,3 +187,64 @@ proxy HTTPS tourne sur l’hôte Docker, puis créez le premier compte avec
 `create-admin`. Les valeurs définies par le fichier affichent leur source
 et restent en lecture seule dans le navigateur. Voir les [réglages et le
 stockage dans le README](../../README.md#settings-and-storage).
+
+## Mises à jour Docker
+
+Ouvrez **Plateforme → Mises à jour** avec un compte administrateur de la
+plateforme pour voir la version installée, la dernière version de son canal
+et les nouveautés. Les étiquettes `:main` et `:test` suivent Test, qui publie
+une version telle que `1.3.0-test.42` après chaque fusion. L’étiquette `:stable`
+devient disponible après la première promotion manuelle. L’image conserve son
+numéro de compilation. Pour suivre Stable, utilisez `:stable` et définissez
+`STATUS_PAGE_UPDATE_CHANNEL=stable` sur le serveur. Avec l’exemple Compose,
+définissez aussi `STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable`.
+
+Le serveur consulte la source publique de son canal au démarrage puis une
+fois par jour, sans compte, jeton ni identifiant d’instance. **Vérifier
+maintenant** lance une vérification à la demande. Pour désactiver toutes les
+vérifications, utilisez la page ou définissez `STATUS_PAGE_UPDATE_CHECK=0`
+au lancement. Si une vérification échoue, le serveur continue de fonctionner
+et la page signale l’échec.
+
+Sans mise à jour par le navigateur, exécutez la commande affichée sur l’hôte
+Docker. Elle lance l’image officielle par digest dans un conteneur temporaire
+qui accède au socket Docker. Définissez `STATUS_PAGE_CONTAINER_NAME` sur le
+serveur si vous avez changé le nom du conteneur. Pour un collecteur, exécutez
+sa commande sur son hôte et adaptez le nom du conteneur et le répertoire de
+données si vous les avez personnalisés.
+
+### Activer la mise à jour depuis le navigateur
+
+**Ce conteneur contrôlera Docker, donc toute la machine.** Activez cet accès
+uniquement sur une installation de confiance. Sur l’hôte Docker, récupérez
+le groupe du socket avec `stat -c '%g' /var/run/docker.sock`. Ajoutez les
+options suivantes à la commande `docker run` existante avant le nom de
+l’image, avec le numéro de groupe à la place de `$socket_gid`.
+[Sécurité de Docker Engine](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
+
+```bash
+--env STATUS_PAGE_DOCKER_UPDATES=1 \
+--group-add "$socket_gid" \
+--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
+```
+
+Pour Compose, ajoutez `STATUS_PAGE_DOCKER_UPDATES: "1"` sous `environment`,
+`group_add: ["${DOCKER_SOCKET_GID}"]` et le montage
+`/var/run/docker.sock:/var/run/docker.sock` sous `volumes`. Renseignez le
+groupe dans `DOCKER_SOCKET_GID` sur l’hôte, puis recréez le service en gardant
+le volume de données. Sur la page, confirmez **Mettre à jour** et attendez
+le résultat. Le serveur s’arrête pendant la sauvegarde SQLite et le
+remplacement du conteneur. Si le nouveau conteneur échoue à `/healthz`,
+l’auxiliaire restaure l’ancien conteneur et sa base. La page affiche le
+résultat après la reconnexion.
+
+Le bouton nécessite Docker Engine autonome, un socket monté en lecture-écriture
+et un volume ou un montage de données accessible en écriture. Si le socket
+est monté en lecture seule, exécutez la commande depuis l’hôte Docker. Sur
+Swarm, lancez la commande depuis un nœud manager et renseignez
+`STATUS_PAGE_SWARM_SERVICE` si la page ne trouve pas le nom du service. Sur
+Kubernetes, renseignez `STATUS_PAGE_KUBE_WORKLOAD` avec une ressource comme
+`deployment/status-page` et utilisez le nom du conteneur de cette ressource
+dans la commande. Sauvegardez les données avant une mise à jour orchestrée
+ou sous Podman et reportez la nouvelle image dans la configuration de
+déploiement.

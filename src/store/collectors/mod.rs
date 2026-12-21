@@ -19,6 +19,21 @@ pub use episodes::{
     assignment_freshness_in, remote_observation_in, CollectorEvent, CollectorEventKind, RemoteObservation,
 };
 
+pub(crate) async fn version_mismatches(store: &Store, version: &'static str) -> Result<Vec<(i64, String, String)>> {
+    store
+        .read(move |conn| {
+            let mut query = conn.prepare(
+                "SELECT l.id, l.name, c.binary_version
+             FROM location l JOIN collector_contact c ON c.collector_id = l.id
+             WHERE l.kind = 'agent' AND c.binary_version <> ?1
+             ORDER BY l.name COLLATE NOCASE, l.id",
+            )?;
+            let rows = query.query_map([version], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+}
+
 #[derive(Clone)]
 pub struct CollectorStore {
     store: Store,

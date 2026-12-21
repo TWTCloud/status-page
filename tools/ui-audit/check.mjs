@@ -58,6 +58,49 @@ async function heading(page, text) {
   await page.waitFor(`document.querySelector('h1')?.textContent.trim().includes(${quoted(text)})`);
 }
 
+async function platformUpdates(page, fixture, width) {
+  const updates = '/app/platform/updates';
+  const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async text => { window.uiAuditCopiedUpdate = text; },
+    } });
+  ` });
+  try {
+    await page.visit(updates, 200, '#update-version-heading');
+    await fits(page, width, 'Platform updates without Docker');
+    assert.ok(await page.evaluate(`{
+      const active = document.querySelector('#app-sidebar a[aria-current="page"]');
+      active?.pathname === ${quoted(updates)} &&
+        document.querySelector('button[aria-describedby="update-docker-reason"]').disabled;
+    }`));
+    await activate(page, '[data-update-copy="server-update-command"]');
+    await page.waitFor(`window.uiAuditCopiedUpdate?.includes('status-page-demo') &&
+      window.uiAuditCopiedUpdate === document.querySelector('#server-update-command').textContent`);
+  } finally {
+    await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  }
+
+  for (const id of ['updates-docker', 'updates-check-failed', 'updates-rollback']) {
+    const { path } = fixture.screens.find(screen => screen.id === id);
+    await page.visit(path, 200, '#update-version-heading');
+    await fits(page, width, id);
+  }
+  const { path } = fixture.screens.find(screen => screen.id === 'updates-available');
+  await page.visit(path, 200, '.update-confirm[open]');
+  await fits(page, width, 'Update confirmation');
+  await activate(page, '.update-confirm summary');
+  await page.waitFor('!document.querySelector(".update-confirm").open');
+  await key(page, 'Enter', 13);
+  await page.waitFor('document.querySelector(".update-confirm").open');
+  await tabTo(page, '.update-confirm button[type="submit"]');
+  assert.ok(await page.evaluate(`{
+    const form = document.activeElement.form;
+    form.elements.confirm.value === 'true' &&
+      /^sha256:[a-f0-9]{64}$/.test(form.elements.digest.value) &&
+      Boolean(form.elements.csrf_token.value);
+  }`), 'The update confirmation submits the specific digest with CSRF proof');
+}
+
 async function signIn(page, account, width) {
   await page.visit('/app/sign-in', 200, '#email');
   await fits(page, width, 'Sign-in');
@@ -374,6 +417,7 @@ await withFixture(binary, async fixture => {
       try {
         await signIn(page, fixture.account, width);
         await platformSettings(page, width);
+        await platformUpdates(page, fixture, width);
         await collectorPairing(page, fixture, width);
         await monitor(page, width);
         const results = fixture.screens.find(screen => screen.id === 'monitor-results');

@@ -888,7 +888,7 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
     };
     json!({
         "openapi": "3.1.0",
-        "info": {"title": "status-page API", "version": env!("CARGO_PKG_VERSION")},
+        "info": {"title": "status-page API", "version": crate::updates::VERSION},
         "paths": paths,
         "security": [{"bearerAuth": []}, {"sessionAuth": []}],
         "components": {

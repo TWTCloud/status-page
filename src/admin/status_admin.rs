@@ -161,6 +161,7 @@ pub enum StatusSection {
     Audit,
     PlatformSettings,
     PlatformCollectors,
+    PlatformUpdates,
 }
 
 /// Sidebar links shared by organisation, account, and platform screens.
@@ -286,6 +287,12 @@ impl StatusNavigation {
                 "nav.platform_collectors",
                 collectors,
                 StatusSection::PlatformCollectors,
+            ),
+            (
+                "/app/platform/updates",
+                "nav.platform_updates",
+                installed("updates") && state.updates.is_some(),
+                StatusSection::PlatformUpdates,
             ),
         ]
         .into_iter()

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent --server-url URL [--token-file PATH] --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR";
+const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent --server-url URL [--token-file PATH] --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR\n       status-page --version";
 
 enum Command {
     Server,
@@ -42,6 +42,16 @@ enum Command {
 }
 
 enum Args {
+    Version,
+    DockerUpdateHelper {
+        data_dir: PathBuf,
+        job_id: String,
+    },
+    DockerUpdateContainer {
+        name: String,
+        image: String,
+        data_dir: PathBuf,
+    },
     Agent {
         server_url: String,
         token_file: Option<PathBuf>,
@@ -99,6 +109,26 @@ fn parse_export_shell(mut args: impl Iterator<Item = OsString>) -> Option<Args> 
 fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     let first = args.next().unwrap_or_else(|| OsString::from("server"));
     let mut command = match first.to_str()? {
+        "--version" if args.next().is_none() => return Some(Args::Version),
+        "docker-update-helper" => {
+            let data_dir = args.next()?.into();
+            let job_id = args.next()?.into_string().ok()?;
+            return args
+                .next()
+                .is_none()
+                .then_some(Args::DockerUpdateHelper { data_dir, job_id });
+        }
+        "docker-update-container" => {
+            let name = args.next()?.into_string().ok()?;
+            let image = args.next()?.into_string().ok()?;
+            let data_dir = args
+                .next()
+                .map_or_else(|| PathBuf::from("/var/lib/status-page"), PathBuf::from);
+            return args
+                .next()
+                .is_none()
+                .then_some(Args::DockerUpdateContainer { name, image, data_dir });
+        }
         "agent" => return parse_agent(args),
         "export-shell" => return parse_export_shell(args),
         "server" => Command::Server,
@@ -183,6 +213,18 @@ async fn run_main() -> ExitCode {
 
 async fn run(args: Args) -> Result<()> {
     match args {
+        Args::Version => {
+            println!("{}", status_page::updates::VERSION);
+            Ok(())
+        }
+        Args::DockerUpdateHelper { data_dir, job_id } => {
+            init_tracing("info");
+            status_page::update_docker::run_helper(&data_dir, &job_id).await
+        }
+        Args::DockerUpdateContainer { name, image, data_dir } => {
+            init_tracing("info");
+            status_page::update_docker::run_manual(&name, &image, &data_dir).await
+        }
         Args::Agent {
             server_url,
             token_file,

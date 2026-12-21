@@ -18,6 +18,7 @@ use status_page::public_snapshot::Clock;
 use status_page::settings::Settings;
 use status_page::settings::SettingsSource;
 use status_page::store::{OrgScope, Store, StoreSink};
+use status_page::updates::{CheckState, Release, UpdateService, VERSION};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -176,7 +177,21 @@ impl Fixture {
             .await
             .unwrap();
         let (control, _changes) = PlatformControl::new(SettingsSource::default(), store.clone(), key.clone());
-        let runtime = runtime.with_platform_control(control);
+        let updates = UpdateService::new(store.clone(), settings.data_dir.clone()).with_fixture(
+            CheckState::Checked {
+                at: NOW,
+                release: Release {
+                    version: "99.0.0-test.42".into(),
+                    image: status_page::update_docker::OFFICIAL_IMAGE.into(),
+                    digest: format!("sha256:{}", "a".repeat(64)),
+                    notes: "Fictitious release notes".into(),
+                    revision: None,
+                },
+            },
+            status_page::update_docker::DockerAvailability::default(),
+            None,
+        );
+        let runtime = runtime.with_platform_control(control).with_updates(updates);
         let phase3 = Phase3::new(store.clone(), &key, origin.parse().unwrap(), vec![], None, clock).unwrap();
         let app = runtime.router_with_phase3(&phase3).unwrap();
         let mut f = Self {
@@ -316,7 +331,7 @@ async fn every_organisation_screen_shows_the_same_sidebar_for_a_role() {
             );
         }
         let links = expected.unwrap();
-        for path in ["/platform/settings", "/platform/collectors"] {
+        for path in ["/platform/settings", "/platform/collectors", "/app/platform/updates"] {
             let reply = send(&f.app, f.request(Method::GET, path, Some(role)), Body::empty()).await;
             if role == VIEWER {
                 assert_eq!(reply.status(), StatusCode::FORBIDDEN, "{path}");
@@ -351,6 +366,44 @@ async fn every_organisation_screen_shows_the_same_sidebar_for_a_role() {
     let nav = sidebar_navigation(&html);
     assert!(!nav.contains("nav-platform-heading"));
     assert!(sidebar_routes(nav).contains(&"/app/o/default/settings"));
+}
+
+#[tokio::test]
+async fn update_actions_require_a_platform_admin_and_csrf() {
+    let f = Fixture::new("https://example.com").await;
+    let path = "/app/platform/updates";
+    let response = send(&f.app, f.request(Method::GET, path, Some(OWNER)), Body::empty()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body(response).await;
+    assert!(html.contains(VERSION));
+    assert!(html.contains("Fictitious release notes"));
+
+    for (action, data) in [
+        ("check", ""),
+        ("settings", "enabled=false"),
+        ("apply", "confirm=true&digest=foreign"),
+    ] {
+        let path = format!("{path}/{action}");
+        let request = |account| {
+            f.request(Method::POST, &path, Some(account))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::ORIGIN, &f.origin)
+        };
+        let response = send(&f.app, request(OWNER), Body::from(data)).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{action} without CSRF");
+        let token = csrf_token(&f.credentials[VIEWER]);
+        let response = send(
+            &f.app,
+            request(VIEWER),
+            Body::from(format!("csrf_token={}&{data}", token.expose())),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{action} by an organisation viewer"
+        );
+    }
 }
 
 #[tokio::test]

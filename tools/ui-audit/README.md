@@ -39,6 +39,12 @@ follows the forms through sign-in in French. Chromium trusts the public key
 of the temporary fixture certificate for the run. The setup test keeps
 background workers stopped and uses no external services.
 
+The platform updates captures use the real admin page with fixture-only release
+and Docker state. They show terminal instructions, Docker access, confirmation
+of an available update, a failed release check and recovery after a failed
+health check. The keyboard check opens the confirmation and checks the named
+container command and update form.
+
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).
 

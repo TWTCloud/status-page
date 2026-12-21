@@ -1,0 +1,312 @@
+//! Platform administrator's update dashboard.
+
+pub mod view;
+
+use super::collectors::{collector_container_name, shell_arg};
+use super::status_admin::StatusSection;
+use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
+use crate::error::Error;
+use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
+use crate::store::collectors::version_mismatches;
+use crate::update_docker::{UpdateProgress, UpdateStage};
+use crate::updates::{Channel, CheckState, Release, UpdateService, OFFICIAL_IMAGE, VERSION};
+use askama::Template;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use serde::Deserialize;
+use std::path::Path;
+use view::{CollectorView, OperationView, ReleaseView, Screen, ViewModel};
+
+const WEB: &str = "/app/platform/updates";
+type Reply = Result<Response, ApiProblem>;
+
+pub fn routes() -> Router<AdminState> {
+    Router::new()
+        .route(WEB, get(show))
+        .route("/app/platform/updates/check", post(check))
+        .route("/app/platform/updates/settings", post(save_settings))
+        .route("/app/platform/updates/apply", post(apply))
+        .layer(DefaultBodyLimit::max(4096))
+        .merge(view::asset_routes())
+}
+
+pub fn openapi() -> Vec<OpenApiOperation> {
+    Vec::new()
+}
+
+fn service<'a>(state: &'a AdminState, session: &SessionRequest) -> Result<&'a UpdateService, ApiProblem> {
+    if !session.identity.platform_admin {
+        return Err(ApiProblem::forbidden());
+    }
+    state.updates.as_ref().ok_or_else(ApiProblem::not_found)
+}
+
+async fn show(State(state): State<AdminState>, session: SessionRequest) -> Reply {
+    let updates = service(&state, &session)?;
+    render(&state, &session, updates, StatusCode::OK, None).await
+}
+
+#[derive(Deserialize)]
+struct CheckForm {}
+
+async fn check(
+    State(state): State<AdminState>,
+    BrowserForm { guard, .. }: BrowserForm<SessionRequest, CheckForm>,
+) -> Reply {
+    service(&state, &guard)?.check().await?;
+    Ok(Redirect::to(WEB).into_response())
+}
+
+#[derive(Deserialize)]
+struct SettingsForm {
+    enabled: bool,
+}
+
+async fn save_settings(
+    State(state): State<AdminState>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, SettingsForm>,
+) -> Reply {
+    let updates = service(&state, &guard)?;
+    if updates.checking_locked() {
+        return Err(ApiProblem::forbidden());
+    }
+    updates.set_checking(form.enabled).await?;
+    render(&state, &guard, updates, StatusCode::OK, Some("updates.feedback.saved")).await
+}
+
+#[derive(Deserialize)]
+struct ApplyForm {
+    confirm: bool,
+    digest: String,
+}
+
+async fn apply(
+    State(state): State<AdminState>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, ApplyForm>,
+) -> Reply {
+    let updates = service(&state, &guard)?;
+    if !form.confirm {
+        return Err(ApiProblem::bad_request("update_confirmation_required"));
+    }
+    match updates.apply(&form.digest).await {
+        Ok(()) => Ok(Redirect::to(WEB).into_response()),
+        Err(Error::Code("update release changed")) => {
+            render(
+                &state,
+                &guard,
+                updates,
+                StatusCode::CONFLICT,
+                Some("updates.feedback.release_changed"),
+            )
+            .await
+        }
+        Err(_) => {
+            render(
+                &state,
+                &guard,
+                updates,
+                StatusCode::CONFLICT,
+                Some("updates.feedback.start_failed"),
+            )
+            .await
+        }
+    }
+}
+
+async fn render(
+    state: &AdminState,
+    session: &SessionRequest,
+    updates: &UpdateService,
+    status: StatusCode,
+    feedback_key: Option<&'static str>,
+) -> Reply {
+    let locale = session.identity.locale;
+    let csrf = session.csrf_token();
+    let navigation = super::access::workspace_navigation(
+        state,
+        session.identity.account_id,
+        session.credential_digest(),
+        true,
+        locale,
+        Some(StatusSection::PlatformUpdates),
+    )
+    .await?;
+    let title = locale.text("nav.platform_updates");
+    let breadcrumbs = [NavigationLink {
+        href: WEB,
+        label: title,
+        current: true,
+    }];
+    let shell = AppShell {
+        page: Shell {
+            locale,
+            title,
+            home_href: "/app/organisations",
+            csrf_token: Some(csrf.expose()),
+        },
+        navigation: &navigation,
+        breadcrumbs: &breadcrumbs,
+        account: Some(NavigationLink {
+            href: "/app/account",
+            label: locale.text("nav.account"),
+            current: false,
+        }),
+        sign_out: Some("/app/sign-out"),
+    };
+    let checking_enabled = updates.checking_enabled().await?;
+    let (release, check_state_key, at) = match (checking_enabled, updates.check_state().await) {
+        (false, _) => (None, "updates.check.disabled", None),
+        (true, CheckState::Pending) => (None, "updates.check.pending", None),
+        (true, CheckState::Failed { at }) => (None, "updates.check.failed", Some(at)),
+        (true, CheckState::Checked { at, release }) => {
+            let label = if release.is_newer() {
+                "updates.check.available"
+            } else {
+                "updates.check.current"
+            };
+            (Some(release), label, Some(at))
+        }
+    };
+    let (docker, progress) = updates.docker_status().await;
+    let operation = progress.as_ref().map(operation_view);
+    let can_apply = checking_enabled
+        && docker.reason.is_none()
+        && operation.as_ref().is_none_or(|operation| !operation.in_progress);
+    let docker_reason_key = docker.reason.map(docker_reason);
+    let container_name = docker
+        .container_name
+        .or_else(|| std::env::var("STATUS_PAGE_CONTAINER_NAME").ok())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "status-page".to_owned());
+    let manual_command = server_command(
+        &container_name,
+        updates.channel(),
+        release.as_ref(),
+        updates.data_dir(),
+        docker.reason,
+        docker.swarm_service.as_deref(),
+    );
+    let latest = release.map(|release| ReleaseView {
+        update_available: release.is_newer(),
+        version: release.version,
+        digest: release.digest,
+        notes: release.notes,
+    });
+    let collectors = version_mismatches(&state.store, VERSION)
+        .await?
+        .into_iter()
+        .map(|(id, name, version)| CollectorView {
+            name,
+            version,
+            command: collector_command(id, updates.channel()),
+        })
+        .collect();
+    let updates = ViewModel {
+        installed_version: VERSION.into(),
+        channel_key: match updates.channel() {
+            Channel::Test => "updates.channel.test",
+            Channel::Stable => "updates.channel.stable",
+        },
+        latest,
+        check_state_key,
+        last_check: at.and_then(|at| locale.format_datetime(at, Zone::UTC)),
+        checking_enabled,
+        checking_locked: updates.checking_locked(),
+        can_apply,
+        docker_access: docker.socket_mounted,
+        docker_reason_key,
+        manual_command,
+        operation,
+        collectors,
+        feedback_key,
+    };
+    let html = Screen { shell, updates }
+        .render()
+        .map_err(|_| ApiProblem::unavailable())?;
+    Ok((status, Html(html)).into_response())
+}
+
+fn docker_reason(reason: &str) -> &'static str {
+    match reason {
+        "disabled" => "updates.docker.disabled",
+        "no_socket" => "updates.docker.missing",
+        "socket_read_only" => "updates.docker.read_only",
+        "socket_unavailable" => "updates.docker.unreachable",
+        "swarm" => "updates.docker.swarm",
+        "kubernetes" => "updates.docker.kubernetes",
+        "not_docker" => "updates.docker.podman",
+        "container_unknown" => "updates.docker.container_unknown",
+        "data_not_mounted" => "updates.docker.data_not_mounted",
+        _ => "updates.docker.unsupported",
+    }
+}
+
+fn operation_view(progress: &UpdateProgress) -> OperationView {
+    let status_key = match progress.stage {
+        UpdateStage::Pulling => "updates.operation.pulling",
+        UpdateStage::Preparing => "updates.operation.preparing",
+        UpdateStage::Stopping => "updates.operation.stopping",
+        UpdateStage::BackingUp => "updates.operation.backing_up",
+        UpdateStage::Recreating => "updates.operation.recreating",
+        UpdateStage::CheckingHealth => "updates.operation.checking_health",
+        UpdateStage::RollingBack => "updates.operation.rolling_back",
+        UpdateStage::Succeeded => "updates.operation.succeeded",
+        UpdateStage::RolledBack => "updates.operation.rolled_back",
+        UpdateStage::Failed => "updates.operation.failed",
+        UpdateStage::RollbackFailed => "updates.operation.rollback_failed",
+    };
+    OperationView {
+        status_key,
+        in_progress: progress.stage.is_active(),
+    }
+}
+
+fn server_command(
+    name: &str,
+    channel: Channel,
+    release: Option<&Release>,
+    data_dir: &Path,
+    reason: Option<&str>,
+    swarm_service: Option<&str>,
+) -> String {
+    let image = format!("{OFFICIAL_IMAGE}:{}", channel.tag());
+    let target = release.map_or_else(|| shell_arg(&image), |release| shell_arg(&release.image_ref()));
+    let name = shell_arg(name);
+    match reason {
+        Some("swarm") => {
+            let service = swarm_service.map_or_else(
+                || "\"${STATUS_PAGE_SWARM_SERVICE:?Set the Swarm service name}\"".into(),
+                shell_arg,
+            );
+            format!("docker service update --image {target} {service}")
+        }
+        Some("kubernetes") => format!("kubectl set image \"${{STATUS_PAGE_KUBE_WORKLOAD:?Set the Kubernetes workload}}\" {name}={target}"),
+        Some("not_docker") => format!("podman pull {target} &&\npodman stop {name} &&\npodman rename {name} {name}-before-update &&\npodman container clone --run {name}-before-update {name} {target}"),
+        _ => docker_command(&name, &target, &shell_arg(&data_dir.to_string_lossy()), release.is_some()),
+    }
+}
+
+fn collector_command(id: i64, channel: Channel) -> String {
+    let container = collector_container_name(id);
+    let image = if VERSION.contains("-test.") {
+        format!("{OFFICIAL_IMAGE}:{VERSION}")
+    } else {
+        format!("{OFFICIAL_IMAGE}:{}", channel.tag())
+    };
+    docker_command(&container, &shell_arg(&image), "/var/lib/status-page", false)
+}
+
+fn docker_command(name: &str, target: &str, data_dir: &str, pinned: bool) -> String {
+    let (resolve, reference) = if pinned {
+        (String::new(), target)
+    } else {
+        (
+            format!("docker pull {target} &&\nref=$(docker image inspect --format '{{{{range .RepoDigests}}}}{{{{println .}}}}{{{{end}}}}' {target} |\n  sed -n '/^ghcr\\.io\\/twtcloud\\/status-page@sha256:/{{p;q;}}') &&\ntest -n \"$ref\" &&\n"),
+            "\"$ref\"",
+        )
+    };
+    format!("{resolve}docker run --rm --user 0:0 \\\n  --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \\\n  {reference} docker-update-container {name} {reference} {data_dir}")
+}

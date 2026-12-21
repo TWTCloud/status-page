@@ -36,6 +36,8 @@ mod scenarios;
 mod setup;
 #[path = "ui_audit/snapshots.rs"]
 mod snapshots;
+#[path = "ui_audit/updates.rs"]
+mod updates;
 
 const NOW_ISO: &str = "2026-12-14T10:00:00Z";
 const NOW: i64 = 1_797_242_400;
@@ -386,6 +388,7 @@ async fn serve_ui_audit() {
     let (platform, _changes) = PlatformControl::new(source, store.clone(), key.clone());
     let app = runtime
         .with_platform_control(platform.clone())
+        .with_updates(updates::without_docker(&store))
         .router_with_phase3(&phase3)
         .unwrap();
     // The browser fixture runs over loopback HTTP. Render the pairing form
@@ -396,7 +399,8 @@ async fn serve_ui_audit() {
         app: Runtime::new_with_clock(store.clone(), key.clone(), &pairing_settings, None, Arc::new(|| NOW))
             .await
             .unwrap()
-            .with_platform_control(platform)
+            .with_platform_control(platform.clone())
+            .with_updates(updates::without_docker(&store))
             .router_with_phase3(&phase3)
             .unwrap(),
         origin: pairing_settings.public_url.origin().ascii_serialization(),
@@ -422,6 +426,7 @@ async fn serve_ui_audit() {
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
+    updates::prepare(&mut fixture, &settings, &store, &key, &phase3, &platform).await;
     prepare_provider_sign_in(&mut fixture, settings, &key).await;
     setup::prepare_captures(&mut fixture, temp.path()).await;
     phase3.publish_snapshots_once().await.unwrap();

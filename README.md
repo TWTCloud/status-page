@@ -27,11 +27,10 @@ No build step is needed on the host. Choose a tag:
 
 | Tag | Follows |
 | --- | --- |
-| `1` | every 1.x release (recommended) |
-| `1.2`, `1.2.0` | one minor line, or one exact release |
-| `latest` | the newest release |
-| `main` | the main branch, including browser setup for a fresh instance |
-| `sha-<commit>` | a specific build from the main branch |
+| `main`, `test` | Test channel, published after each merge to `main` |
+| `1.3.0-test.N`, `sha-<commit>` | a specific Test build |
+| `stable` | Stable channel, available after the first manual promotion |
+| `latest`, `1`, `1.2`, `1.2.0` | existing release aliases |
 
 Use the `main` image and an empty volume for the browser setup.
 
@@ -78,9 +77,33 @@ Compose defaults to `ghcr.io/twtcloud/status-page:main` and publishes HTTPS on
 Deployments that use a mounted settings file or an earlier release use the
 HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 
-To upgrade, pull the new image and recreate the container on the same volume.
-The server applies database migrations at startup. Take a backup first (see
-[Import, export and backup](#import-export-and-backup)).
+### Updates
+
+Open **Platform → Updates** as a platform administrator to see the running
+version, the latest version for its channel, and the changes in that version.
+Test receives a new numbered build after every merge to `main`. Stable promotes
+one of those exact images by digest and publishes its release notes. The binary
+continues to report its original build number. When you select `:stable`, set
+`STATUS_PAGE_UPDATE_CHANNEL=stable` on the server to follow Stable, including
+when running the image by digest. `:main` installations follow Test by default.
+
+The server checks the public channel feed at startup and once a day. It sends
+no account, token or instance ID. Use **Check now** for a manual check, disable
+checks on the page, or set `STATUS_PAGE_UPDATE_CHECK=0` to disable them at
+startup. The page supplies a command to run on the Docker host. For a container
+named differently from the Docker quickstart or Compose example, set
+`STATUS_PAGE_CONTAINER_NAME` to its actual name.
+
+To enable **Update** in the browser, set `STATUS_PAGE_DOCKER_UPDATES=1`, bind
+`/var/run/docker.sock` into the container read-write, and add the socket's
+numeric group ID to the container's supplemental groups. **The container then
+controls Docker and therefore the entire host.** Grant this access only to a
+trusted installation. The updater backs up SQLite, recreates the container with
+its Docker configuration and rolls back both the container and the database if
+`/healthz` fails. The page lists collectors that report a different build.
+[English Docker update instructions](docs/operations/onboarding.en.md#docker-updates) ·
+[Mises à jour Docker en français](docs/operations/onboarding.fr.md#mises-à-jour-docker) ·
+[Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
 
 ## Settings and storage
 

@@ -16,7 +16,11 @@ COPY templates/admin ./templates/admin
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
 ARG STATUS_PAGE_COLLECTOR_IMAGE=ghcr.io/twtcloud/status-page:main
-RUN touch src/main.rs src/lib.rs \
+ARG VERSION
+ARG REVISION
+RUN if [ -n "$VERSION" ]; then export STATUS_PAGE_BUILD_VERSION="$VERSION"; fi \
+    && if [ -n "$REVISION" ]; then export STATUS_PAGE_BUILD_REVISION="$REVISION"; fi \
+    && touch src/main.rs src/lib.rs \
     && cargo build --release --locked --no-default-features --features "$PROBE_FEATURES" \
     && test -x ./target/release/status-page
 # The data directory must exist in the image, private to the runtime

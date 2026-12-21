@@ -22,6 +22,7 @@ const PLATFORM_WEB: &str = "/platform/collectors";
 const PLATFORM_API: &str = "/api/v1/platform/collectors";
 
 pub use api::openapi;
+pub(super) use web::{collector_container_name, shell_arg};
 
 pub fn routes() -> Router<AdminState> {
     api::routes()
