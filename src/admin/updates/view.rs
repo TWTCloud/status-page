@@ -1,5 +1,5 @@
 use crate::http::admin::status_admin::DisplayDate;
-use crate::http::admin::{embedded_asset, AdminState, AppShell};
+use crate::http::admin::{embedded_asset, AdminState, AppShell, Locale};
 use askama::Template;
 use axum::{routing::get, Router};
 
@@ -19,8 +19,8 @@ pub(super) struct ViewModel {
     pub(super) checking_enabled: bool,
     pub(super) checking_locked: bool,
     pub(super) can_apply: bool,
-    pub(super) docker_access: bool,
     pub(super) docker_reason_key: Option<&'static str>,
+    pub(super) docker_action_key: Option<&'static str>,
     pub(super) manual_command: String,
     pub(super) operation: Option<OperationView>,
     pub(super) collectors: Vec<CollectorView>,
@@ -79,6 +79,13 @@ impl Screen<'_> {
                 "updates.docker.no_update"
             }
         })
+    }
+
+    fn docker_guide_url(&self) -> &'static str {
+        match self.shell.page.locale {
+            Locale::En => "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.en.md#docker-updates",
+            Locale::Fr => "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker",
+        }
     }
 }
 

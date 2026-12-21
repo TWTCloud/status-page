@@ -1,8 +1,10 @@
-use super::{Fixture, Screen, NOW, OWNER};
+use super::{accounts, body, Fixture, Screen, NOW, OWNER};
 use axum::http::{header, StatusCode};
 use rusqlite::params;
+use serde_json::json;
 use status_page::crypto::Key;
 use status_page::http::admin::runtime::Runtime;
+use status_page::http::admin::Locale;
 use status_page::phase3::Phase3;
 use status_page::platform_control::PlatformControl;
 use status_page::settings::Settings;
@@ -62,6 +64,167 @@ fn with_docker() -> DockerAvailability {
     }
 }
 
+fn assert_no_docker_warning(html: &str) {
+    for warning in [
+        "update-docker-warning",
+        "updates.docker_warning",
+        "Ce conteneur contrôle Docker, donc toute la machine.",
+        "This container controls Docker and therefore the entire machine.",
+    ] {
+        assert!(!html.contains(warning), "rendered obsolete warning: {warning}");
+    }
+}
+
+#[tokio::test]
+async fn renders_localized_docker_update_help() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let store = Store::open(&data).await.unwrap();
+    let key = Key::from_bytes(&[13; 32]);
+    let password = uuid::Uuid::new_v4().to_string();
+    accounts(&store, &key, &password).await;
+    let origin = "http://status.example.test";
+    let settings = serde_json::from_value::<Settings>(json!({
+        "listen": "127.0.0.1:0", "public_url": origin, "data_dir": data,
+        "secret_key_file": temp.path().join("key"), "auth": {},
+    }))
+    .unwrap();
+    let runtime = || Runtime::new_with_clock(store.clone(), key.clone(), &settings, None, Arc::new(|| NOW));
+    let mut fixture = Fixture {
+        app: runtime().await.unwrap().router(),
+        origin: origin.into(),
+        sessions: Default::default(),
+        screens: Vec::new(),
+        prepared: axum::Router::new(),
+    };
+    fixture.sign_in("owner", OWNER, &password).await;
+
+    let blockers = [
+        ("disabled", "disabled"),
+        ("no_socket", "missing"),
+        ("socket_read_only", "read_only"),
+        ("socket_unavailable", "unreachable"),
+        ("swarm", "swarm"),
+        ("kubernetes", "kubernetes"),
+        ("not_docker", "podman"),
+        ("container_unknown", "container_unknown"),
+        ("data_not_mounted", "data_not_mounted"),
+        ("unsupported_container", "unsupported"),
+    ];
+    let states = [
+        (None, false, None, "no_update"),
+        (None, true, Some(UpdateStage::Pulling), "in_progress"),
+        (
+            Some("no_socket"),
+            true,
+            Some(UpdateStage::RollbackFailed),
+            "recovery_needed",
+        ),
+        (None, true, None, "available"),
+    ];
+    let cases = blockers
+        .into_iter()
+        .map(|(reason, key)| (Some(reason), true, None, key, true))
+        .chain(
+            states
+                .into_iter()
+                .map(|(reason, checked, stage, key)| (reason, checked, stage, key, false)),
+        );
+
+    for (reason, has_release, stage, expected, has_help) in cases {
+        let docker = DockerAvailability {
+            socket_mounted: !matches!(reason, Some("disabled" | "no_socket")),
+            reason,
+            ..with_docker()
+        };
+        let check = if has_release { checked() } else { CheckState::Pending };
+        let progress = stage.map(|stage| UpdateProgress {
+            stage,
+            target: TARGET.into(),
+        });
+        let updates = UpdateService::new(store.clone(), data.clone()).with_fixture(check, docker, progress);
+        fixture.app = runtime().await.unwrap().with_updates(updates).router();
+
+        for (locale, apply, guide_label, guide_path) in [
+            (
+                Locale::En,
+                "Update",
+                "Docker updates",
+                "onboarding.en.md#docker-updates",
+            ),
+            (
+                Locale::Fr,
+                "Mettre à jour",
+                "Mises à jour Docker",
+                "onboarding.fr.md#mises-%C3%A0-jour-docker",
+            ),
+        ] {
+            store
+                .write(move |tx| {
+                    tx.execute(
+                        "UPDATE account SET locale = ?1 WHERE email = ?2",
+                        [locale.code(), OWNER],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let response = fixture.get(PATH, Some(&fixture.sessions["owner"])).await;
+            assert_eq!(response.status(), StatusCode::OK, "{locale:?} {expected}");
+            let html = String::from_utf8(body(response).await.to_vec()).unwrap();
+            assert_no_docker_warning(&html);
+            assert!(!locale.messages().contains_key("updates.docker_warning"));
+
+            if expected == "available" {
+                assert!(html.contains(&format!(r#"<summary class="btn primary">{apply}</summary>"#)));
+                assert!(!html.contains("update-docker-reason"));
+                assert!(!html.contains("docs/operations/onboarding."));
+                continue;
+            }
+
+            let disabled = format!(r#" disabled aria-describedby="update-docker-reason">{apply}</button>"#);
+            assert!(
+                html.contains(&disabled),
+                "{locale:?} {expected}: missing described disabled button"
+            );
+            let (_, description) = html.split_once(r#"id="update-docker-reason""#).unwrap();
+            let (description, _) = description.split_once("</div>").unwrap();
+            let reason_key = format!("updates.docker.{expected}");
+            let reason = match (locale, expected) {
+                (Locale::En, "no_update") => "No verified update is available.",
+                (Locale::Fr, "no_update") => "Aucune mise à jour vérifiée n’est disponible.",
+                (Locale::En, "in_progress") => "An update is already in progress.",
+                (Locale::Fr, "in_progress") => "Une mise à jour est déjà en cours.",
+                (Locale::En, "recovery_needed") => {
+                    "Finish recovering the previous update on the Docker host before trying again."
+                }
+                (Locale::Fr, "recovery_needed") => {
+                    "Terminez la restauration précédente sur l’hôte Docker avant de réessayer."
+                }
+                _ => &locale.messages()[&reason_key],
+            };
+            assert!(
+                description.contains(&format!("<p>{reason}</p>")),
+                "{locale:?} {expected}: missing reason"
+            );
+            if has_help {
+                let action = &locale.messages()[&format!("{reason_key}.action")];
+                assert!(
+                    description.contains(&format!("<p>{action}</p>")),
+                    "{locale:?} {expected}: missing action"
+                );
+                let link = format!(
+                    r#"<a href="https://github.com/TWTCloud/status-page/blob/main/docs/operations/{guide_path}" target="_blank" rel="noopener">{guide_label}</a>"#
+                );
+                assert!(description.contains(&link), "{locale:?} {expected}: missing guide link");
+            } else {
+                assert_eq!(description.matches("<p>").count(), 1, "{locale:?} {expected}");
+                assert!(!html.contains("docs/operations/onboarding."), "{locale:?} {expected}");
+            }
+        }
+    }
+}
+
 pub(super) async fn prepare(
     fixture: &mut Fixture,
     settings: &Settings,
@@ -92,7 +255,8 @@ pub(super) async fn prepare(
     let no_docker = fixture.get(PATH, Some(&fixture.sessions["owner"])).await;
     fixture
         .prepared("updates-no-docker", no_docker, StatusCode::OK, |html| {
-            assert!(html.contains("La mise à jour depuis l’interface est désactivée."));
+            assert_no_docker_warning(&html);
+            assert!(html.contains(Locale::Fr.text("updates.docker.disabled")));
             assert!(html.contains(NAME));
             assert!(html.contains("Collecteur de démonstration"));
             html
@@ -106,7 +270,7 @@ pub(super) async fn prepare(
             with_docker(),
             None,
             None,
-            "Ce conteneur contrôle Docker, donc toute la machine.",
+            "Aucune mise à jour vérifiée n’est disponible.",
         ),
         (
             "updates-available",
@@ -205,6 +369,7 @@ pub(super) async fn prepare(
         };
         fixture
             .prepared(id, response, StatusCode::OK, |html| {
+                assert_no_docker_warning(&html);
                 if let Some(detail) = result_detail {
                     let (_, feedback) = html.split_once("id=\"update-check-feedback\"").unwrap();
                     let (message, _) = feedback.split_once("</p>").unwrap();

@@ -72,9 +72,6 @@
 
   {% call ui::section("panel pad stack", "update-install-heading") %}
     <h2 id="update-install-heading">{{ shell.page.text("updates.install") }}</h2>
-    {% if updates.docker_access %}
-    <p class="callout update-docker-warning" id="update-docker-warning">{{ shell.page.text("updates.docker_warning") }}</p>
-    {% endif %}
     {% if let Some(op) = updates.operation %}
     <div class="callout stack" data-update-operation{% if op.in_progress %} data-update-poll="/app/platform/updates"{% endif %}>
       <p role="status" aria-live="polite" aria-atomic="true" data-update-operation-status>{{ shell.page.text(op.status_key) }}</p>
@@ -83,7 +80,7 @@
     {% endif %}
     {% if let Some(release) = self.applicable_release() %}
       <details class="update-confirm">
-        <summary class="btn primary" aria-describedby="update-docker-warning">{{ shell.page.text("updates.apply") }}</summary>
+        <summary class="btn primary">{{ shell.page.text("updates.apply") }}</summary>
         <form class="stack" action="/app/platform/updates/apply" method="post">
           {% call ui::csrf(shell.page) %}{% endcall %}
           <input type="hidden" name="confirm" value="true">
@@ -96,7 +93,13 @@
     {% else %}
     <div class="stack">
       <button class="btn" type="button" disabled aria-describedby="update-docker-reason">{{ shell.page.text("updates.apply") }}</button>
-      <p id="update-docker-reason" class="small muted">{{ shell.page.text(self.disabled_reason()) }}</p>
+      <div id="update-docker-reason" class="small muted">
+        <p>{{ shell.page.text(self.disabled_reason()) }}</p>
+        {% if let Some(action) = updates.docker_action_key %}
+        <p>{{ shell.page.text(action) }}</p>
+        <p><a href="{{ self.docker_guide_url() }}" target="_blank" rel="noopener">{{ shell.page.text("updates.docker.guide") }}</a></p>
+        {% endif %}
+      </div>
     </div>
     {% endif %}
     {% if !updates.manual_command.is_empty() %}

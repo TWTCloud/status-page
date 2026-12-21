@@ -193,24 +193,36 @@ Disable checks on the page or set `STATUS_PAGE_UPDATE_CHECK=0` when launching
 the server to disable scheduled and on-demand checks. If the check fails, the
 server continues running and the page reports the failure.
 
-Without browser updates, run the command shown on the Docker host. It launches
-the official image by digest as a temporary updater with access to the Docker
-socket. Set `STATUS_PAGE_CONTAINER_NAME` on the server if you changed its
-container name. For a collector, run its command on that collector's host.
-Use the collector's actual container name and data path if you changed them.
+For standalone Docker Engine, you can also run the command shown on the
+Docker host. It launches the official image by digest as a temporary updater
+with access to the Docker socket. Set `STATUS_PAGE_CONTAINER_NAME` on the
+server if you changed its container name. For a collector, run its command
+on that collector's host. Use the collector's actual container name and data
+path if you changed them.
 
 ### Enable updates in the browser
 
+Use the following command on the Linux host running standalone Docker Engine.
+To recreate the instance from [Start the image](#start-the-image), back up
+its data, then stop and remove the old container while keeping the named
+volume. For a customised installation, keep your current name, port mapping,
+image tag, data mount and other settings.
+
 **This container will control Docker and therefore the entire host.** Enable
-this only on a trusted installation. On the Docker host, get the socket group
-ID with `stat -c '%g' /var/run/docker.sock`. Add these options to the existing
-`docker run` command before the image name, substituting the numeric group ID
-for `$socket_gid`. [Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
+this only on a trusted installation.
+[Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
 
 ```bash
---env STATUS_PAGE_DOCKER_UPDATES=1 \
---group-add "$socket_gid" \
---mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
+socket_gid=$(stat -Lc '%g' /var/run/docker.sock) && \
+  docker run -d --pull always --name status-page --restart unless-stopped \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --sysctl 'net.ipv4.ping_group_range=65532 65532' \
+    --publish 8787:8788 \
+    --mount type=volume,source=status-page-data,target=/var/lib/status-page \
+    --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+    --group-add "$socket_gid" \
+    --env STATUS_PAGE_DOCKER_UPDATES=1 \
+    ghcr.io/twtcloud/status-page:main
 ```
 
 For Compose, add `STATUS_PAGE_DOCKER_UPDATES: "1"` under the service's
@@ -225,11 +237,37 @@ If Docker Engine or the helper stops during replacement, recovery may require
 access to the host. The helper keeps its SQLite snapshot under `.docker-update`
 in the data directory.
 
-The button requires standalone Docker Engine, a writable socket mount and a
-writable bind mount or volume for the data directory. For a read-only socket,
-run the command from the Docker host. On Swarm, run the command from a manager
-and set `STATUS_PAGE_SWARM_SERVICE` if the page cannot find the service name.
-On Kubernetes, set `STATUS_PAGE_KUBE_WORKLOAD` to a resource such as
-`deployment/status-page` and use the container name from the workload in the
-command. Back up the data before applying an orchestrated or Podman update and
-record the new image in the deployment configuration.
+### If the Update button is unavailable
+
+- **Browser updates are disabled.** Recreate the container with
+  `STATUS_PAGE_DOCKER_UPDATES=1` and the Docker access shown above.
+- **The socket is missing.** Recreate the container with the host's Docker
+  socket mounted at `/var/run/docker.sock`.
+- **The socket is read-only.** Remove `readonly` from the bind mount or use
+  `:rw` with `-v` or Compose, then recreate the container.
+- **The socket is unreachable.** Check that `docker info` succeeds on the
+  Docker host. Check the socket path and use its numeric group ID with
+  `--group-add` or Compose's `group_add` when recreating the container.
+- **Status Page cannot identify its container.** Use the socket of the Docker
+  Engine that runs the container. Check that `docker inspect status-page`
+  on that host finds it, using its actual name. If the problem persists,
+  use the manual update command from the Docker host.
+- **The data directory lacks a writable mount.** Back up the SQLite database
+  and `instance.key`, then move the data directory to a writable Docker volume
+  or bind mount. Recreate the container with that directory mounted at its
+  configured data path (`/var/lib/status-page` by default).
+- **The Docker configuration cannot be recreated from the browser.** Update
+  using your deployment configuration and keep the data mount. Options such
+  as `--rm`, `--volumes-from` and `--network container:…` prevent browser updates.
+- **Swarm manages the container.** Run the displayed `docker service update`
+  command from a manager. Set `STATUS_PAGE_SWARM_SERVICE` if the page cannot
+  find the service name.
+- **Kubernetes manages the container.** Use `kubectl` or your deployment tool.
+  For the command on the page, set `STATUS_PAGE_KUBE_WORKLOAD` to a resource
+  such as `deployment/status-page` and use the container name from the workload.
+- **Podman manages the container.** Update it with Podman. Use the actual
+  container name in the command on the page, or change the image in the
+  deployment configuration that manages it.
+
+Back up the data before updating with an orchestrator or Podman, and record
+the new image in the deployment configuration.
