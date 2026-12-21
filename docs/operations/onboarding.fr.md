@@ -194,10 +194,11 @@ Ouvrez **Plateforme → Mises à jour** avec un compte administrateur de la
 plateforme pour voir la version installée, la dernière version de son canal
 et les nouveautés. Les étiquettes `:main` et `:test` suivent Test, qui publie
 une version telle que `1.3.0-test.42` après chaque fusion. L’étiquette `:stable`
-devient disponible après la première promotion manuelle. L’image conserve son
-numéro de compilation. Pour suivre Stable, utilisez `:stable` et définissez
-`STATUS_PAGE_UPDATE_CHANNEL=stable` sur le serveur. Avec l’exemple Compose,
-définissez aussi `STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable`.
+devient disponible après la première promotion manuelle. Stable conserve les
+couches de l’image Test promue et affiche une version telle que `1.3.0`. Pour
+changer de canal, recréez le conteneur avec l’autre étiquette en conservant
+son volume et ses réglages. Avec Compose, définissez
+`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable` pour suivre Stable.
 
 Le serveur consulte la source publique de son canal au démarrage puis une
 fois par jour, sans compte, jeton ni identifiant d’instance. **Vérifier
@@ -237,6 +238,9 @@ le résultat. Le serveur s’arrête pendant la sauvegarde SQLite et le
 remplacement du conteneur. Si le nouveau conteneur échoue à `/healthz`,
 l’auxiliaire restaure l’ancien conteneur et sa base. La page affiche le
 résultat après la reconnexion.
+Si Docker Engine ou l’auxiliaire s’arrête pendant le remplacement, la
+restauration peut nécessiter un accès à l’hôte. L’auxiliaire conserve sa copie
+SQLite sous `.docker-update` dans le répertoire de données.
 
 Le bouton nécessite Docker Engine autonome, un socket monté en lecture-écriture
 et un volume ou un montage de données accessible en écriture. Si le socket

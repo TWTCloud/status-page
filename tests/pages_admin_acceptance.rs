@@ -18,7 +18,7 @@ use status_page::public_snapshot::Clock;
 use status_page::settings::Settings;
 use status_page::settings::SettingsSource;
 use status_page::store::{OrgScope, Store, StoreSink};
-use status_page::updates::{CheckState, Release, UpdateService, VERSION};
+use status_page::updates::{installed_version, CheckState, Release, UpdateService};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -375,7 +375,7 @@ async fn update_actions_require_a_platform_admin_and_csrf() {
     let response = send(&f.app, f.request(Method::GET, path, Some(OWNER)), Body::empty()).await;
     assert_eq!(response.status(), StatusCode::OK);
     let html = body(response).await;
-    assert!(html.contains(VERSION));
+    assert!(html.contains(installed_version()));
     assert!(html.contains("Fictitious release notes"));
 
     for (action, data) in [

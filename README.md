@@ -81,11 +81,11 @@ HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 
 Open **Platform → Updates** as a platform administrator to see the running
 version, the latest version for its channel, and the changes in that version.
-Test receives a new numbered build after every merge to `main`. Stable promotes
-one of those exact images by digest and publishes its release notes. The binary
-continues to report its original build number. When you select `:stable`, set
-`STATUS_PAGE_UPDATE_CHANNEL=stable` on the server to follow Stable, including
-when running the image by digest. `:main` installations follow Test by default.
+Test receives a new numbered build after every merge to `main`. Stable reuses
+all the layers of a published Test image and adds its channel and release
+version to the image configuration. Each installation follows its image's
+channel. To switch, recreate the container with `:test` or `:stable`, keeping
+its configuration and data volume. `:main` installations continue to follow Test.
 
 The server checks the public channel feed at startup and once a day. It sends
 no account, token or instance ID. Use **Check now** for a manual check, disable

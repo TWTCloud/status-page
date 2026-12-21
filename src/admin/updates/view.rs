@@ -4,44 +4,44 @@ use axum::{routing::get, Router};
 
 #[derive(Template)]
 #[template(path = "admin/platform/updates.html")]
-pub struct Screen<'a> {
-    pub shell: AppShell<'a>,
-    pub updates: ViewModel,
+pub(super) struct Screen<'a> {
+    pub(super) shell: AppShell<'a>,
+    pub(super) updates: ViewModel,
 }
 
-pub struct ViewModel {
-    pub installed_version: String,
-    pub channel_key: &'static str,
-    pub latest: Option<ReleaseView>,
-    pub check_state_key: &'static str,
-    pub last_check: Option<String>,
-    pub checking_enabled: bool,
-    pub checking_locked: bool,
-    pub can_apply: bool,
-    pub docker_access: bool,
-    pub docker_reason_key: Option<&'static str>,
-    pub manual_command: String,
-    pub operation: Option<OperationView>,
-    pub collectors: Vec<CollectorView>,
-    pub feedback_key: Option<&'static str>,
+pub(super) struct ViewModel {
+    pub(super) installed_version: String,
+    pub(super) channel_key: &'static str,
+    pub(super) latest: Option<ReleaseView>,
+    pub(super) check_state_key: &'static str,
+    pub(super) last_check: Option<String>,
+    pub(super) checking_enabled: bool,
+    pub(super) checking_locked: bool,
+    pub(super) can_apply: bool,
+    pub(super) docker_access: bool,
+    pub(super) docker_reason_key: Option<&'static str>,
+    pub(super) manual_command: String,
+    pub(super) operation: Option<OperationView>,
+    pub(super) collectors: Vec<CollectorView>,
+    pub(super) feedback_key: Option<&'static str>,
 }
 
-pub struct ReleaseView {
-    pub version: String,
-    pub digest: String,
-    pub notes: String,
-    pub update_available: bool,
+pub(super) struct ReleaseView {
+    pub(super) version: String,
+    pub(super) digest: String,
+    pub(super) notes: String,
+    pub(super) update_available: bool,
 }
 
-pub struct OperationView {
-    pub status_key: &'static str,
-    pub in_progress: bool,
+pub(super) struct OperationView {
+    pub(super) status_key: &'static str,
+    pub(super) in_progress: bool,
 }
 
-pub struct CollectorView {
-    pub name: String,
-    pub version: String,
-    pub command: String,
+pub(super) struct CollectorView {
+    pub(super) name: String,
+    pub(super) version: String,
+    pub(super) command: String,
 }
 
 impl Screen<'_> {

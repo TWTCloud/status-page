@@ -17,9 +17,7 @@ COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
 ARG STATUS_PAGE_COLLECTOR_IMAGE=ghcr.io/twtcloud/status-page:main
 ARG VERSION
-ARG REVISION
 RUN if [ -n "$VERSION" ]; then export STATUS_PAGE_BUILD_VERSION="$VERSION"; fi \
-    && if [ -n "$REVISION" ]; then export STATUS_PAGE_BUILD_REVISION="$REVISION"; fi \
     && touch src/main.rs src/lib.rs \
     && cargo build --release --locked --no-default-features --features "$PROBE_FEATURES" \
     && test -x ./target/release/status-page
@@ -45,7 +43,7 @@ COPY --from=build /src/target/release/status-page /usr/local/bin/status-page
 COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/status-page/
 COPY --from=build /rootfs/ /
 USER 65532:65532
-ENV TMPDIR=/var/lib/status-page
+ENV TMPDIR=/var/lib/status-page STATUS_PAGE_CHANNEL=test
 VOLUME ["/var/lib/status-page"]
 EXPOSE 8787 8788
 HEALTHCHECK --interval=10s --timeout=5s CMD ["/usr/local/bin/status-page", "healthcheck"]

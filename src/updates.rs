@@ -7,11 +7,11 @@ use crate::store::Store;
 use crate::update_docker::{self, DockerAvailability, UpdateProgress};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{watch, Mutex, RwLock};
 
-pub const VERSION: &str = match option_env!("STATUS_PAGE_BUILD_VERSION") {
+const BUILD_VERSION: &str = match option_env!("STATUS_PAGE_BUILD_VERSION") {
     Some(version) if !version.is_empty() => version,
     _ => env!("CARGO_PKG_VERSION"),
 };
@@ -25,6 +25,34 @@ const MAX_FEED_BYTES: usize = 96 * 1024;
 pub(crate) enum Channel {
     Test,
     Stable,
+}
+
+fn image_identity(channel: Option<&str>, release: Option<String>) -> (Channel, String) {
+    if let Some(release) = release.filter(|release| {
+        channel == Some("stable") && parse_version(release).is_some_and(|(_, _, _, sequence)| sequence.is_none())
+    }) {
+        (Channel::Stable, release)
+    } else {
+        (Channel::Test, BUILD_VERSION.into())
+    }
+}
+
+fn installed_image() -> &'static (Channel, String) {
+    static INSTALLATION: OnceLock<(Channel, String)> = OnceLock::new();
+    INSTALLATION.get_or_init(|| {
+        image_identity(
+            std::env::var("STATUS_PAGE_CHANNEL").ok().as_deref(),
+            std::env::var("STATUS_PAGE_RELEASE_VERSION").ok(),
+        )
+    })
+}
+
+pub fn installed_version() -> &'static str {
+    &installed_image().1
+}
+
+pub(crate) fn installed_channel() -> Channel {
+    installed_image().0
 }
 
 impl Channel {
@@ -53,13 +81,14 @@ pub struct Release {
 }
 
 impl Release {
-    fn validate(self) -> Result<Self> {
+    fn validate(self, channel: Channel) -> Result<Self> {
         let valid = self.image == OFFICIAL_IMAGE
             && self
                 .digest
                 .strip_prefix("sha256:")
                 .is_some_and(|digest| lower_hex(digest, 64))
-            && parse_version(&self.version).is_some_and(|(_, _, _, sequence)| sequence.is_some())
+            && parse_version(&self.version)
+                .is_some_and(|(_, _, _, sequence)| sequence.is_some() == (channel == Channel::Test))
             && self.revision.as_deref().is_none_or(|revision| lower_hex(revision, 40));
         if valid {
             Ok(self)
@@ -69,7 +98,7 @@ impl Release {
     }
 
     pub(crate) fn is_newer(&self) -> bool {
-        match (parse_version(&self.version), parse_version(VERSION)) {
+        match (parse_version(&self.version), parse_version(installed_version())) {
             (Some((a, b, c, seq)), Some((x, y, z, installed))) => {
                 (a, b, c, seq.unwrap_or(u64::MAX)) > (x, y, z, installed.unwrap_or(u64::MAX))
             }
@@ -144,10 +173,7 @@ pub struct UpdateService(Arc<UpdateState>);
 
 impl UpdateService {
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
-        let channel = match std::env::var("STATUS_PAGE_UPDATE_CHANNEL").as_deref() {
-            Ok("stable") => Channel::Stable,
-            _ => Channel::Test,
-        };
+        let channel = installed_channel();
         let checking_locked = matches!(std::env::var("STATUS_PAGE_UPDATE_CHECK").as_deref(), Ok("0" | "false"));
         Self(Arc::new(UpdateState {
             store,
@@ -236,7 +262,7 @@ impl UpdateService {
         if self.0.fixture.is_some() {
             return;
         }
-        let release = fetch_release(&self.0.endpoint).await;
+        let release = fetch_release(&self.0.endpoint, self.0.channel).await;
         let at = clock::now();
         *self.0.check.write().await = match release {
             Ok(release) => CheckState::Checked { at, release },
@@ -293,7 +319,7 @@ impl UpdateService {
     }
 }
 
-async fn fetch_release(endpoint: &str) -> Result<Release> {
+async fn fetch_release(endpoint: &str, channel: Channel) -> Result<Release> {
     let client = restricted_client(tls::client_config(false)).or_code("cannot initialize update check")?;
     let mut response = client
         .get(endpoint)
@@ -313,7 +339,7 @@ async fn fetch_release(endpoint: &str) -> Result<Release> {
     }
     serde_json::from_slice::<Release>(&body)
         .or_code("invalid update feed")?
-        .validate()
+        .validate(channel)
 }
 
 #[cfg(test)]
@@ -333,7 +359,7 @@ mod tests {
 
     #[test]
     fn installation_requires_the_confirmed_official_digest() {
-        let official = release().validate().unwrap();
+        let official = release().validate(Channel::Test).unwrap();
         assert!(official.require_confirmation(&official.digest).is_ok());
         assert!(official
             .require_confirmation(&format!("sha256:{}", "b".repeat(64)))
@@ -342,16 +368,31 @@ mod tests {
             image: "example.org/unrelated/status-page".into(),
             ..release()
         }
-        .validate()
+        .validate(Channel::Test)
         .is_err());
         assert!(Release {
             digest: "sha256:abc123".into(),
             ..release()
         }
-        .validate()
+        .validate(Channel::Test)
         .is_err());
         assert!(parse_version("1.3.0-test.10") > parse_version("1.3.0-test.9"));
         assert!(parse_version("1.3.0-test.010").is_none());
+    }
+
+    #[test]
+    fn image_identity_selects_its_own_channel_and_version_format() {
+        let (channel, version) = image_identity(Some("stable"), Some("1.3.0".into()));
+        assert!(channel == Channel::Stable);
+        assert_eq!(version, "1.3.0");
+        let stable = Release { version, ..release() };
+        assert!(stable.clone().validate(Channel::Stable).is_ok());
+        assert!(stable.validate(Channel::Test).is_err());
+        assert!(release().validate(Channel::Stable).is_err());
+
+        let (channel, version) = image_identity(Some("test"), Some("1.3.0".into()));
+        assert!(channel == Channel::Test);
+        assert_eq!(version, BUILD_VERSION);
     }
 
     #[tokio::test]
@@ -373,8 +414,9 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         let temp = tempfile::tempdir().unwrap();
-        let store = Store::open(temp.path()).await.unwrap();
-        let mut service = UpdateService::new(store.clone(), temp.path().into());
+        let data = temp.path().join("data");
+        let store = Store::open(&data).await.unwrap();
+        let mut service = UpdateService::new(store.clone(), data.clone());
         let config = Arc::get_mut(&mut service.0).unwrap();
         config.endpoint = endpoint;
         config.checking_locked = true;
@@ -386,10 +428,7 @@ mod tests {
         service.set_checking(false).await.unwrap();
         service.check().await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(!UpdateService::new(store, temp.path().into())
-            .checking_enabled()
-            .await
-            .unwrap());
+        assert!(!UpdateService::new(store, data).checking_enabled().await.unwrap());
 
         service.set_checking(true).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);

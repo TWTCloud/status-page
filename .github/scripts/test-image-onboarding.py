@@ -8,6 +8,7 @@ from http.cookiejar import CookieJar
 from io import BytesIO
 from ipaddress import ip_network
 import json
+import os
 import re
 import ssl
 import subprocess
@@ -220,6 +221,13 @@ class Browser:
         links = Forms(dashboard).links
         for path in ("/monitors/new", "/pages", "/notifications", "/collectors"):
             assert any(link.startswith(f"/app/o/default{path}") for link in links), f"Missing checklist link to {path}"
+
+        version = os.environ.get("STATUS_PAGE_EXPECTED_VERSION")
+        if version:
+            path = "/app/platform/updates"
+            assert path in links
+            updates = self.request(path)[1]
+            assert f"<code>{version}</code>".encode() in updates, "Updates shows an unexpected installed version"
 
 
 def main(container):

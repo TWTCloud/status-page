@@ -182,10 +182,10 @@ Open **Platform → Updates** as a platform administrator to see the running
 build, the latest version for its channel and the release notes. The `:main`
 and `:test` tags follow Test, which publishes a build such as `1.3.0-test.42`
 after each merge. The `:stable` tag becomes available after the first manual
-promotion. The same image keeps its build number. To follow Stable, use
-`:stable` and set `STATUS_PAGE_UPDATE_CHANNEL=stable` on the server. With the
-Compose example, set `STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable`
-as well.
+promotion. Stable keeps the promoted Test image's layers and displays a
+release version such as `1.3.0`. To switch channels, recreate the container
+with the other image tag and keep its volume and settings. With Compose, set
+`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable` to follow Stable.
 
 The server checks the public channel feed at startup and once a day, with no
 account, token or instance ID. Use **Check now** for an on-demand check.
@@ -221,6 +221,9 @@ existing data volume. From the page, confirm **Update** and wait for the
 result. The server stops during the SQLite backup and container replacement.
 If the replacement fails `/healthz`, the updater restores the old container
 and database. The result appears when the page reconnects.
+If Docker Engine or the helper stops during replacement, recovery may require
+access to the host. The helper keeps its SQLite snapshot under `.docker-update`
+in the data directory.
 
 The button requires standalone Docker Engine, a writable socket mount and a
 writable bind mount or volume for the data directory. For a read-only socket,

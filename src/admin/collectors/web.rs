@@ -673,7 +673,14 @@ fn render_pairing(
     let done = format!("{}/{id}", page.base);
     let status_href = format!("{done}/pairing-status?installation={installation}");
     let name = collector_container_name(id);
-    let image = COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/status-page:main");
+    let image = match crate::updates::installed_channel() {
+        crate::updates::Channel::Stable => format!(
+            "{}:{}",
+            crate::updates::OFFICIAL_IMAGE,
+            crate::updates::installed_version()
+        ),
+        crate::updates::Channel::Test => COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/status-page:main").into(),
+    };
     let command = Secret::new(
         [
             "docker run -d --restart unless-stopped".into(),
@@ -685,7 +692,7 @@ fn render_pairing(
                 "  -e {}",
                 shell_arg(&format!("STATUS_PAGE_AGENT_PAIRING_CODE={}", code.expose()))
             ),
-            format!("  {} agent", shell_arg(image)),
+            format!("  {} agent", shell_arg(&image)),
             format!("  --server-url {} --data-dir /var/lib/status-page", shell_arg(origin)),
         ]
         .join(" \\\n"),

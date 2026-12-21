@@ -214,7 +214,7 @@ async fn run_main() -> ExitCode {
 async fn run(args: Args) -> Result<()> {
     match args {
         Args::Version => {
-            println!("{}", status_page::updates::VERSION);
+            println!("{}", status_page::updates::installed_version());
             Ok(())
         }
         Args::DockerUpdateHelper { data_dir, job_id } => {

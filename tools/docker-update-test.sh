@@ -5,7 +5,8 @@ candidate="${1:-status-page/docker-update-ci:candidate}"
 baseline='ghcr.io/twtcloud/status-page@sha256:08976288079b4f28e7fa3bf17dbc541a9c7d64ca456ae872d1d823628334da24'
 registry='registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a'
 work="$(mktemp -d)"
-prefix="status-page-upd-${work##*.}"
+suffix="$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')"
+prefix="status-page-upd-$suffix"
 registry_name="$prefix-registry"
 container="$prefix-server"
 volume="$prefix-data"
@@ -14,6 +15,7 @@ secondary="$prefix-secondary"
 unhealthy="$prefix:unhealthy"
 fixture_label="status-page.docker-update-test=$prefix"
 old_id=
+rollback_id=
 new_id=
 
 cleanup() {
@@ -23,9 +25,12 @@ cleanup() {
     docker ps -a --filter 'name=status-page-update-' >&2 || true
   fi
   local id helper
-  for id in "$old_id" "$new_id"; do
+  for id in "$old_id" "$rollback_id" "$new_id"; do
     if [[ -n "$id" ]]; then
       while read -r helper; do
+        if ((status != 0)) && [[ -n "$helper" ]]; then
+          docker logs "$helper" >&2 || true
+        fi
         [[ -z "$helper" ]] || docker rm -fv "$helper" >/dev/null 2>&1 || true
       done < <(docker ps -aq --filter "label=io.twtcloud.status-page.update-target=$id")
     fi
@@ -103,6 +108,7 @@ docker run -d --name "$container" --hostname docker-update-fixture \
   --group-add 45678 --label "$fixture_label" --label 'com.docker.compose.project=status-test' \
   --label 'com.docker.compose.service=status' --env 'FIXTURE_VALUE=fictitious' \
   --env STATUS_PAGE_UPDATE_CHECK=0 \
+  --env STATUS_PAGE_CHANNEL=test --env STATUS_PAGE_RELEASE_VERSION=9.9.9 \
   --mount "type=volume,source=$volume,target=/var/lib/status-page" \
   --mount "type=bind,source=$work/settings.json,target=/etc/status-page/fixture.json,readonly" \
   --volume /fixture-data -p 127.0.0.1::8787 \
@@ -147,16 +153,30 @@ read_progress() {
     python3 -c 'import json,sys; print(json.load(sys.stdin)["stage"])'
 }
 
+old_image="$(docker inspect --format '{{.Image}}' "$container")"
+run_update "$bad_target" failure
+wait_health
+[[ "$(read_progress)" == rolled_back ]]
+[[ "$(docker inspect --format '{{.Image}}' "$container")" == "$old_image" ]]
+rollback_id="$(docker inspect --format '{{.Id}}' "$container")"
+[[ "$rollback_id" != "$old_id" ]]
+[[ "$(docker port "$container" 8787/tcp)" == "$host_port" ]]
+docker run --rm --entrypoint test --user 65532:65532 \
+  --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+  "$unhealthy" -f /var/lib/status-page/failed-health-wrote-data
+[[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
+
 run_update "$target" success
 wait_health
 [[ "$(read_progress)" == succeeded ]]
 [[ "$(docker inspect --format '{{.Config.Image}}' "$container")" == "$target" ]]
 new_id="$(docker inspect --format '{{.Id}}' "$container")"
-[[ "$old_id" != "$new_id" ]]
-! docker container inspect "$old_id" >/dev/null 2>&1
+[[ "$rollback_id" != "$new_id" ]]
+! docker container inspect "$rollback_id" >/dev/null 2>&1
 [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
 docker inspect "$container" > "$work/after.json"
-python3 - "$work/before.json" "$work/after.json" <<'PY'
+docker image inspect "$target" > "$work/target.json"
+python3 - "$work/before.json" "$work/after.json" "$work/target.json" <<'PY'
 import json
 import sys
 
@@ -164,9 +184,20 @@ def load(path):
     with open(path) as file:
         return json.load(file)[0]
 
-before, after = map(load, sys.argv[1:])
-for key in ("Cmd", "Env", "Entrypoint", "Hostname", "Labels", "User"):
+before, after, target = map(load, sys.argv[1:])
+for key in ("Cmd", "Entrypoint", "Hostname", "User"):
     assert before["Config"][key] == after["Config"][key], key
+identity_keys = {"STATUS_PAGE_CHANNEL", "STATUS_PAGE_RELEASE_VERSION"}
+image_labels = {"org.opencontainers.image.version", "org.opencontainers.image.revision"}
+def env(item):
+    return dict(variable.split("=", 1) for variable in item["Config"]["Env"])
+
+before_env, after_env, target_env = map(env, (before, after, target))
+assert all(after_env.get(key) == value for key, value in before_env.items() if key not in identity_keys)
+assert all(after_env.get(key) == target_env.get(key) for key in identity_keys)
+old_labels, new_labels, target_labels = (item["Config"]["Labels"] for item in (before, after, target))
+assert all(new_labels.get(key) == value for key, value in old_labels.items() if key not in image_labels)
+assert all(new_labels.get(key) == target_labels.get(key) for key in image_labels)
 for key in ("ReadonlyRootfs", "CapDrop", "SecurityOpt", "Sysctls", "RestartPolicy", "GroupAdd"):
     assert before["HostConfig"][key] == after["HostConfig"][key], key
 assert before["NetworkSettings"]["Ports"] == after["NetworkSettings"]["Ports"]
@@ -180,12 +211,4 @@ for name in before_networks:
 assert sorted(before["Mounts"], key=lambda mount: mount["Destination"]) == sorted(after["Mounts"], key=lambda mount: mount["Destination"])
 PY
 
-run_update "$bad_target" failure
-wait_health
-[[ "$(read_progress)" == rolled_back ]]
-[[ "$(docker inspect --format '{{.Id}}' "$container")" == "$new_id" ]]
-docker run --rm --entrypoint test --user 65532:65532 \
-  --mount "type=volume,source=$volume,target=/var/lib/status-page" \
-  "$unhealthy" -f /var/lib/status-page/failed-health-wrote-data
-[[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
 echo "Docker recreated the configured container at the advertised digest and restored the original database after a failed health check."

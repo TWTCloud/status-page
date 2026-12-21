@@ -57,6 +57,7 @@ test_onboarding() {
   fi
   docker run -d --name "$target" "${options[@]}" \
     --sysctl 'net.ipv4.ping_group_range=65532 65532' --health-interval 1s \
+    --env STATUS_PAGE_UPDATE_CHECK=0 \
     --publish "127.0.0.1:$port:8788" \
     --publish "127.0.0.1::8787" \
     --mount "type=volume,source=$target,target=/var/lib/status-page" \

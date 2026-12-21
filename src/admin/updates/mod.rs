@@ -9,7 +9,7 @@ use crate::error::Error;
 use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::store::collectors::version_mismatches;
 use crate::update_docker::{UpdateProgress, UpdateStage};
-use crate::updates::{Channel, CheckState, Release, UpdateService, OFFICIAL_IMAGE, VERSION};
+use crate::updates::{installed_version, Channel, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
@@ -172,10 +172,16 @@ async fn render(
     };
     let (docker, progress) = updates.docker_status().await;
     let operation = progress.as_ref().map(operation_view);
+    let recovery_needed = progress.is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed);
     let can_apply = checking_enabled
         && docker.reason.is_none()
+        && !recovery_needed
         && operation.as_ref().is_none_or(|operation| !operation.in_progress);
-    let docker_reason_key = docker.reason.map(docker_reason);
+    let docker_reason_key = if recovery_needed {
+        Some("updates.docker.recovery_needed")
+    } else {
+        docker.reason.map(docker_reason)
+    };
     let container_name = docker
         .container_name
         .or_else(|| std::env::var("STATUS_PAGE_CONTAINER_NAME").ok())
@@ -195,7 +201,7 @@ async fn render(
         digest: release.digest,
         notes: release.notes,
     });
-    let collectors = version_mismatches(&state.store, VERSION)
+    let collectors = version_mismatches(&state.store, installed_version())
         .await?
         .into_iter()
         .map(|(id, name, version)| CollectorView {
@@ -205,7 +211,7 @@ async fn render(
         })
         .collect();
     let updates = ViewModel {
-        installed_version: VERSION.into(),
+        installed_version: installed_version().into(),
         channel_key: match updates.channel() {
             Channel::Test => "updates.channel.test",
             Channel::Stable => "updates.channel.stable",
@@ -291,8 +297,9 @@ fn server_command(
 
 fn collector_command(id: i64, channel: Channel) -> String {
     let container = collector_container_name(id);
-    let image = if VERSION.contains("-test.") {
-        format!("{OFFICIAL_IMAGE}:{VERSION}")
+    let version = installed_version();
+    let image = if channel == Channel::Stable || version.contains("-test.") {
+        format!("{OFFICIAL_IMAGE}:{version}")
     } else {
         format!("{OFFICIAL_IMAGE}:{}", channel.tag())
     };

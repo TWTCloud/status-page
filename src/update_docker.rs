@@ -86,6 +86,7 @@ struct Docker(Client);
 impl Docker {
     fn new() -> Result<Self> {
         Client::builder()
+            .tls_backend_preconfigured(crate::probe::tls::client_config(false))
             .unix_socket(SOCKET)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -348,6 +349,7 @@ async fn inspect_current(data_dir: &Path) -> (DockerAvailability, Option<Value>)
         }};
     }
     if std::env::var_os("KUBERNETES_SERVICE_HOST").is_some()
+        || Path::new("/var/run/secrets/kubernetes.io/serviceaccount").is_dir()
         || fs::read_to_string("/proc/self/cgroup").is_ok_and(|cgroup| cgroup.contains("kubepods"))
     {
         unavailable!("kubernetes");
@@ -423,7 +425,15 @@ pub async fn inspect(data_dir: &Path) -> DockerAvailability {
 }
 
 pub fn progress(data_dir: &Path) -> Option<UpdateProgress> {
-    read_json(&data_dir.join(STATE_DIR).join("progress.json")).ok()
+    let state = data_dir.join(STATE_DIR);
+    let mut progress: UpdateProgress = read_json(&state.join("progress.json")).ok()?;
+    if progress.stage == UpdateStage::Pulling
+        && files::open_private(&state.join("launch.lock"), false).is_ok_and(|lock| lock.try_lock().is_ok())
+    {
+        // A server restart can interrupt the download before any helper exists.
+        progress.stage = UpdateStage::Failed;
+    }
+    Some(progress)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
@@ -500,6 +510,10 @@ impl Job {
         format!("status-page-after-update-{}", self.id)
     }
 
+    fn rollback_name(&self) -> String {
+        format!("status-page-rollback-{}", self.id)
+    }
+
     fn backup_path(&self, state: &Path) -> PathBuf {
         state.join(format!("before-{}.sqlite3", self.id))
     }
@@ -535,8 +549,8 @@ fn agent_data_dir(container: &Value) -> Option<&Path> {
     let mut data_dir = None;
     let mut server_url = None;
     let mut token_file = None;
-    let mut pairs = args.chunks_exact(2);
-    for pair in &mut pairs {
+    let (pairs, remainder) = args.as_chunks::<2>();
+    for pair in pairs {
         let value = pair[1].as_str().filter(|value| !value.is_empty())?;
         match pair[0].as_str()? {
             "--data-dir" if data_dir.is_none() => data_dir = Some(Path::new(value)),
@@ -546,7 +560,7 @@ fn agent_data_dir(container: &Value) -> Option<&Path> {
         }
     }
     server_url?;
-    pairs.remainder().is_empty().then_some(data_dir).flatten()
+    remainder.is_empty().then_some(data_dir).flatten()
 }
 
 fn paired_collector(data_dir: &Path) -> bool {
@@ -565,6 +579,21 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
     config["Image"] = json!(pinned);
     if config["Hostname"] == id[..12] {
         config["Hostname"] = Value::String(String::new());
+    }
+    // Let the target image supply its identity. Operational environment
+    // overrides (including a configured update channel) still belong to the deployment.
+    if let Some(environment) = config["Env"].as_array_mut() {
+        environment.retain(|entry| {
+            let key = entry
+                .as_str()
+                .and_then(|entry| entry.split_once('='))
+                .map(|(key, _)| key);
+            !matches!(key, Some("STATUS_PAGE_CHANNEL" | "STATUS_PAGE_RELEASE_VERSION"))
+        });
+    }
+    if let Some(labels) = config["Labels"].as_object_mut() {
+        labels.remove("org.opencontainers.image.version");
+        labels.remove("org.opencontainers.image.revision");
     }
 
     // Binds and explicit mounts already retain their options, including propagation
@@ -676,6 +705,12 @@ pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Res
             tracing::warn!(%error, "could not launch Docker update helper");
             let _ = job.update(&state, UpdateStage::Failed);
             let _ = fs::remove_file(state.join("job.json"));
+        } else if let Ok(id) = result {
+            let _ = wait_for_helper(&docker, &id).await;
+            if progress(&data_dir).is_some_and(|progress| progress.stage == UpdateStage::Preparing) {
+                let _ = job.update(&state, UpdateStage::Failed);
+                let _ = fs::remove_file(state.join("job.json"));
+            }
         }
     });
     Ok(())
@@ -686,9 +721,10 @@ fn new_job_id() -> String {
 }
 
 fn ensure_idle(data_dir: &Path) -> Result<()> {
-    if progress(data_dir)
-        .is_some_and(|progress| progress.stage.is_active() || progress.stage == UpdateStage::RollbackFailed)
-    {
+    if progress(data_dir).is_some_and(|progress| {
+        !matches!(progress.stage, UpdateStage::Pulling)
+            && (progress.stage.is_active() || progress.stage == UpdateStage::RollbackFailed)
+    }) {
         Err(Error::Code("a Docker update is already active or needs recovery"))
     } else {
         Ok(())
@@ -731,7 +767,7 @@ fn helper_config(
     }))
 }
 
-async fn start_helper(docker: &Docker, job: &Job, state: &Path, helper: &Value) -> Result<()> {
+async fn start_helper(docker: &Docker, job: &Job, state: &Path, helper: &Value) -> Result<String> {
     docker.pull(&job.target).await?;
     job.update(state, UpdateStage::Preparing)?;
     write_json(state, "job.json", job)?;
@@ -759,7 +795,7 @@ async fn start_helper(docker: &Docker, job: &Job, state: &Path, helper: &Value) 
             return Err(error);
         }
     }
-    Ok(())
+    Ok(id)
 }
 
 pub async fn run_helper(data_dir: &Path, job_id: &str) -> Result<()> {
@@ -861,17 +897,7 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
                 &[StatusCode::NOT_MODIFIED],
             )
             .await?;
-        let response = docker
-            .request(
-                POST,
-                &format!("/containers/{id}/wait"),
-                &[("condition", "not-running")],
-                None,
-                Duration::from_secs(600),
-            )
-            .await?;
-        let result = decode(response).await?;
-        if result["StatusCode"] == 0 {
+        if wait_for_helper(docker, &id).await? == 0 {
             Ok(())
         } else {
             Err(Error::Code(
@@ -890,9 +916,23 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
     result
 }
 
+async fn wait_for_helper(docker: &Docker, id: &str) -> Result<i64> {
+    let response = docker
+        .request(
+            POST,
+            &format!("/containers/{id}/wait"),
+            &[("condition", "not-running")],
+            None,
+            Duration::from_secs(600),
+        )
+        .await?;
+    decode(response).await?["StatusCode"]
+        .as_i64()
+        .ok_or(Error::Code("invalid Docker helper result"))
+}
+
 async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Result<()> {
     let mut replacement_id = None;
-    let mut renamed = false;
     let mut touched = false;
     let mut may_have_written = false;
     let policy = &job.replacement["HostConfig"]["RestartPolicy"];
@@ -921,15 +961,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
             database_task(data_dir, job.backup_path(state), false).await?;
         }
         job.update(state, UpdateStage::Recreating)?;
-        renamed = true;
-        docker
-            .change(
-                POST,
-                &format!("/containers/{}/rename", job.old_id),
-                &[("name", &job.old_name())],
-                &[],
-            )
-            .await?;
+        rename(docker, &job.old_id, &job.old_name()).await?;
         let id = match docker
             .create("/containers/create", &[("name", &job.new_name())], &job.replacement)
             .await
@@ -950,9 +982,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
             }
         };
         replacement_id = Some(id.clone());
-        docker
-            .change(POST, &format!("/containers/{id}/rename"), &[("name", &job.name)], &[])
-            .await?;
+        rename(docker, &id, &job.name).await?;
         may_have_written = true;
         docker
             .change(
@@ -988,26 +1018,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
                     database_task(data_dir, job.backup_path(state), true).await?;
                 }
             }
-            if renamed && docker.container(&job.old_id).await?["Name"] != format!("/{}", job.name) {
-                docker
-                    .change(
-                        POST,
-                        &format!("/containers/{}/rename", job.old_id),
-                        &[("name", &job.name)],
-                        &[],
-                    )
-                    .await?;
-            }
-            docker.restart_policy(&job.old_id, policy).await?;
-            docker
-                .change(
-                    POST,
-                    &format!("/containers/{}/start", job.old_id),
-                    &[],
-                    &[StatusCode::NOT_MODIFIED],
-                )
-                .await?;
-            wait_for_health(docker, &job.old_id, job).await
+            restore_previous_container(docker, job, policy).await
         }
         .await;
         if let Err(error) = rollback {
@@ -1020,18 +1031,81 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
     }
     // Keep the new container even if cleanup of the stopped predecessor fails.
     job.update(state, UpdateStage::Succeeded)?;
-    if let Err(error) = docker
+    remove_predecessor(docker, &job.old_id).await;
+    Ok(())
+}
+
+fn ephemeral_ports(container: &Value) -> bool {
+    let host = &container["HostConfig"];
+    host["PublishAllPorts"] == true
+        || host["PortBindings"].as_object().is_some_and(|ports| {
+            ports
+                .values()
+                .flat_map(array)
+                .any(|binding| matches!(binding["HostPort"].as_str(), Some("" | "0")))
+        })
+}
+
+async fn restore_previous_container(docker: &Docker, job: &Job, policy: &Value) -> Result<()> {
+    let original = docker.container(&job.old_id).await?;
+    let was_renamed = original["Name"] != format!("/{}", job.name);
+    // Engine picks a new ephemeral port on every container start. Recreate
+    // from the original immutable local image in this case, retaining the
+    // already captured host port and the original deployment identity.
+    let recreate = original["State"]["Running"] == false && ephemeral_ports(&original);
+    let id = if recreate {
+        if !was_renamed {
+            rename(docker, &job.old_id, &job.old_name()).await?;
+        }
+        let image = original["Image"]
+            .as_str()
+            .filter(|image| image.strip_prefix("sha256:").is_some_and(is_id))
+            .ok_or(Error::Code("invalid original Docker image ID"))?;
+        let mut config = job.replacement.clone();
+        config["Image"] = json!(image);
+        for field in ["Env", "Hostname", "Labels"] {
+            config[field] = original["Config"][field].clone();
+        }
+        let id = docker
+            .create("/containers/create", &[("name", &job.rollback_name())], &config)
+            .await?;
+        rename(docker, &id, &job.name).await?;
+        id
+    } else {
+        if was_renamed {
+            rename(docker, &job.old_id, &job.name).await?;
+        }
+        docker.restart_policy(&job.old_id, policy).await?;
+        job.old_id.clone()
+    };
+    docker
         .change(
-            REMOVE,
-            &format!("/containers/{}", job.old_id),
+            POST,
+            &format!("/containers/{id}/start"),
             &[],
-            &[StatusCode::NOT_FOUND],
+            &[StatusCode::NOT_MODIFIED],
         )
+        .await?;
+    wait_for_health(docker, &id, job).await?;
+    if recreate {
+        remove_predecessor(docker, &job.old_id).await;
+    }
+    Ok(())
+}
+
+async fn rename(docker: &Docker, id: &str, name: &str) -> Result<()> {
+    docker
+        .change(POST, &format!("/containers/{id}/rename"), &[("name", name)], &[])
+        .await
+}
+
+async fn remove_predecessor(docker: &Docker, id: &str) {
+    if let Err(error) = docker
+        .change(REMOVE, &format!("/containers/{id}"), &[], &[StatusCode::NOT_FOUND])
         .await
     {
         tracing::warn!(%error, "could not remove the stopped predecessor after Docker update");
     }
-    Ok(())
 }
 
 async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
@@ -1155,6 +1229,28 @@ mod tests {
         assert_eq!(own_container(&mountinfo), Some(id.as_str()));
         assert!(read_only_socket(&mountinfo));
         assert!(own_container("200 100 0:38 /tmp/hostname /etc/hostname rw").is_none());
+    }
+
+    #[test]
+    fn interrupted_pull_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join(STATE_DIR);
+        files::private_dir(&state).unwrap();
+        let lock = files::open_private(&state.join("launch.lock"), true).unwrap();
+        lock.try_lock().unwrap();
+        write_json(
+            &state,
+            "progress.json",
+            &UpdateProgress {
+                stage: UpdateStage::Pulling,
+                target: OFFICIAL_IMAGE.to_owned(),
+            },
+        )
+        .unwrap();
+        assert_eq!(progress(directory.path()).unwrap().stage, UpdateStage::Pulling);
+        drop(lock);
+        assert_eq!(progress(directory.path()).unwrap().stage, UpdateStage::Failed);
+        assert!(ensure_idle(directory.path()).is_ok());
     }
 
     #[tokio::test]

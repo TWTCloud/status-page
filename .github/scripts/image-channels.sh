@@ -11,6 +11,10 @@ valid_test_version() {
   [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-test\.[1-9][0-9]*$ ]]
 }
 
+valid_stable_version() {
+  [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+}
+
 valid_digest() {
   [[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]
 }
@@ -90,5 +94,55 @@ copy_index() {
   docker buildx imagetools create --prefer-index=false "${args[@]}" "$image@$digest"
   for tag in "$@"; do
     [[ "$(registry_digest "$image:$tag")" == "$digest" ]] || fail "Digest changed for $image:$tag."
+  done
+}
+
+platform_digest() {
+  local architecture="$1"
+  jq -er --arg arch "$architecture" '
+    [.manifests[]
+      | select(.platform.os == "linux" and .platform.architecture == $arch)
+      | .digest]
+    | if length == 1 then .[0] else error("Expected one linux/" + $arch + " manifest") end
+  '
+}
+
+image_config() {
+  docker buildx imagetools inspect "$1" --format '{{json .Image}}'
+}
+
+derive_stable_index() {
+  local context="$1" source="$2" names="$3" version="$4" epoch="$5"
+  mkdir "$context"
+  printf 'FROM %s\nENV STATUS_PAGE_CHANNEL=stable\nENV STATUS_PAGE_RELEASE_VERSION=%s\n' \
+    "$source" "$version" > "$context/Dockerfile"
+  # A previous attempt must produce the same index even after creating a tag.
+  docker buildx build --platform linux/amd64,linux/arm64 \
+    --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$epoch" \
+    --output "type=image,\"name=$names\",push-by-digest=true,name-canonical=true,push=true" \
+    --metadata-file "$context/metadata.json" "$context" >&2
+  jq -er '."containerimage.digest"' "$context/metadata.json"
+}
+
+verify_stable_derivative() {
+  local image="$1" test_digest="$2" stable_digest="$3" version="$4"
+  local test_index stable_index arch before after before_layers after_layers expected_config actual_config
+  test_index="$(registry_manifest "$image@$test_digest")"
+  stable_index="$(registry_manifest "$image@$stable_digest")"
+  for arch in amd64 arm64; do
+    before="$image@$(platform_digest "$arch" <<< "$test_index")"
+    after="$image@$(platform_digest "$arch" <<< "$stable_index")"
+    before_layers="$(registry_manifest "$before" | jq -ce '[.layers[].digest]')"
+    after_layers="$(registry_manifest "$after" | jq -ce '[.layers[].digest]')"
+    [[ "$before_layers" == "$after_layers" ]] ||
+      fail "The Stable linux/$arch layer digests differ from Test in $image."
+    expected_config="$(image_config "$before" | jq -ecS --arg version "$version" '
+      .config | .Env |= (map(select((startswith("STATUS_PAGE_CHANNEL=") or
+        startswith("STATUS_PAGE_RELEASE_VERSION=")) | not)) +
+      ["STATUS_PAGE_CHANNEL=stable", "STATUS_PAGE_RELEASE_VERSION=" + $version] | sort)
+    ')"
+    actual_config="$(image_config "$after" | jq -ecS '.config | .Env |= sort')"
+    [[ "$expected_config" == "$actual_config" ]] ||
+      fail "The Stable linux/$arch config differs from the intended metadata change in $image."
   done
 }

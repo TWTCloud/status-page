@@ -39,6 +39,7 @@
         <dd>{% call ui::badge(self.check_tone(), shell.page.text(updates.check_state_key)) %}{% endcall %}</dd>
       </div>
     </dl>
+    <p class="small muted">{{ shell.page.text("updates.channel_switch_help") }}</p>
     {% if let Some(release) = updates.latest %}
     <div class="stack inline-rule">
       <h3>{{ shell.page.text("updates.notes") }}</h3>

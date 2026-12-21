@@ -76,6 +76,7 @@ jobs:
       - name: Test the image
         env:
           ARCH: ${{ matrix.arch }}
+          STATUS_PAGE_EXPECTED_VERSION: ${{ env.TEST_VERSION }}
         run: |
           test "$(docker run --rm status-page:candidate --version)" = "$TEST_VERSION"
           bash .github/scripts/test-image.sh status-page:candidate "$ARCH"

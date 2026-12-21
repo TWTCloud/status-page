@@ -48,6 +48,8 @@ done
 digest="${image_digests[$OFFICIAL_IMAGE]:?}"
 [[ "$(docker run --rm "$OFFICIAL_IMAGE@$digest" --version)" == "$TEST_VERSION" ]] ||
   fail "The published binary does not report $TEST_VERSION."
+STATUS_PAGE_EXPECTED_VERSION="$TEST_VERSION" bash .github/scripts/test-image.sh \
+  "$OFFICIAL_IMAGE@$digest" amd64 --onboarding-only
 
 notes="$(git show -s --format=%B "$GITHUB_SHA" | python3 -c 'import sys; print(sys.stdin.read()[:4000])')"
 jq -n --arg version "$TEST_VERSION" --arg revision "$GITHUB_SHA" \
