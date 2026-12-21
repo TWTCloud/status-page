@@ -85,13 +85,6 @@
   list-style: none;
 }
 
-.update-docker-warning {
-  border-inline-start-color: var(--warn-bar);
-  color: var(--warn-ink);
-  background: var(--warn-wash);
-  font-weight: 600;
-}
-
 .update-confirm[open] > form {
   margin-block-start: var(--space-inline);
   padding: var(--space-control);

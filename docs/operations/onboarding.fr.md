@@ -207,26 +207,37 @@ vérifications, utilisez la page ou définissez `STATUS_PAGE_UPDATE_CHECK=0`
 au lancement. Si une vérification échoue, le serveur continue de fonctionner
 et la page signale l’échec.
 
-Sans mise à jour par le navigateur, exécutez la commande affichée sur l’hôte
-Docker. Elle lance l’image officielle par digest dans un conteneur temporaire
-qui accède au socket Docker. Définissez `STATUS_PAGE_CONTAINER_NAME` sur le
-serveur si vous avez changé le nom du conteneur. Pour un collecteur, exécutez
-sa commande sur son hôte et adaptez le nom du conteneur et le répertoire de
-données si vous les avez personnalisés.
+Avec Docker Engine autonome, vous pouvez aussi exécuter la commande affichée
+sur l’hôte Docker. Elle lance l’image officielle par digest dans un conteneur
+temporaire qui accède au socket Docker. Définissez `STATUS_PAGE_CONTAINER_NAME`
+sur le serveur si vous avez changé le nom du conteneur. Pour un collecteur,
+exécutez sa commande sur son hôte et adaptez le nom du conteneur et le
+répertoire de données si vous les avez personnalisés.
 
 ### Activer la mise à jour depuis le navigateur
 
+Exécutez la commande suivante sur l’hôte Linux qui exécute Docker Engine
+en mode autonome. Pour recréer l’instance de [Démarrer l’image](#démarrer-limage),
+sauvegardez ses données, puis arrêtez et supprimez l’ancien conteneur en
+gardant le volume nommé. Pour une installation personnalisée, conservez
+le nom, les ports, l’étiquette de l’image, le montage des données et les
+autres réglages existants.
+
 **Ce conteneur contrôlera Docker, donc toute la machine.** Activez cet accès
-uniquement sur une installation de confiance. Sur l’hôte Docker, récupérez
-le groupe du socket avec `stat -c '%g' /var/run/docker.sock`. Ajoutez les
-options suivantes à la commande `docker run` existante avant le nom de
-l’image, avec le numéro de groupe à la place de `$socket_gid`.
+uniquement sur une installation de confiance.
 [Sécurité de Docker Engine](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
 
 ```bash
---env STATUS_PAGE_DOCKER_UPDATES=1 \
---group-add "$socket_gid" \
---mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
+socket_gid=$(stat -Lc '%g' /var/run/docker.sock) && \
+  docker run -d --pull always --name status-page --restart unless-stopped \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --sysctl 'net.ipv4.ping_group_range=65532 65532' \
+    --publish 8787:8788 \
+    --mount type=volume,source=status-page-data,target=/var/lib/status-page \
+    --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+    --group-add "$socket_gid" \
+    --env STATUS_PAGE_DOCKER_UPDATES=1 \
+    ghcr.io/twtcloud/status-page:main
 ```
 
 Pour Compose, ajoutez `STATUS_PAGE_DOCKER_UPDATES: "1"` sous `environment`,
@@ -242,13 +253,40 @@ Si Docker Engine ou l’auxiliaire s’arrête pendant le remplacement, la
 restauration peut nécessiter un accès à l’hôte. L’auxiliaire conserve sa copie
 SQLite sous `.docker-update` dans le répertoire de données.
 
-Le bouton nécessite Docker Engine autonome, un socket monté en lecture-écriture
-et un volume ou un montage de données accessible en écriture. Si le socket
-est monté en lecture seule, exécutez la commande depuis l’hôte Docker. Sur
-Swarm, lancez la commande depuis un nœud manager et renseignez
-`STATUS_PAGE_SWARM_SERVICE` si la page ne trouve pas le nom du service. Sur
-Kubernetes, renseignez `STATUS_PAGE_KUBE_WORKLOAD` avec une ressource comme
-`deployment/status-page` et utilisez le nom du conteneur de cette ressource
-dans la commande. Sauvegardez les données avant une mise à jour orchestrée
-ou sous Podman et reportez la nouvelle image dans la configuration de
-déploiement.
+### Si le bouton Mettre à jour est indisponible
+
+- **La mise à jour depuis le navigateur est désactivée.** Recréez le conteneur
+  avec `STATUS_PAGE_DOCKER_UPDATES=1` et l’accès à Docker décrit ci-dessus.
+- **Le socket n’est pas monté.** Recréez le conteneur en montant le socket
+  Docker de l’hôte à l’emplacement `/var/run/docker.sock`.
+- **Le socket est monté en lecture seule.** Retirez `readonly` du montage
+  ou utilisez `:rw` avec `-v` ou Compose, puis recréez le conteneur.
+- **Le socket est inaccessible.** Vérifiez que `docker info` fonctionne sur
+  l’hôte Docker. Vérifiez le chemin du socket, puis utilisez son numéro de
+  groupe avec `--group-add` ou `group_add` dans Compose pour recréer le conteneur.
+- **Status Page ne retrouve pas son conteneur.** Utilisez le socket du moteur
+  Docker qui exécute le conteneur. Sur cet hôte, vérifiez que
+  `docker inspect status-page` le retrouve en indiquant son nom réel. Si le
+  problème persiste, utilisez la commande de mise à jour manuelle sur l’hôte.
+- **Le répertoire de données exige un montage accessible en écriture.**
+  Sauvegardez la base SQLite et `instance.key`, puis déplacez le répertoire
+  de données dans un volume Docker ou un montage accessible en écriture.
+  Recréez le conteneur avec ce montage au chemin de données configuré
+  (`/var/lib/status-page` par défaut).
+- **La configuration Docker est incompatible avec la mise à jour depuis le
+  navigateur.** C’est le cas avec les options `--rm`, `--volumes-from` ou
+  `--network container:…`. Utilisez votre configuration de déploiement pour
+  mettre à jour le conteneur en gardant le montage des données.
+- **Swarm gère le conteneur.** Exécutez la commande `docker service update`
+  affichée depuis un nœud manager. Renseignez `STATUS_PAGE_SWARM_SERVICE` si
+  la page ne trouve pas le nom du service.
+- **Kubernetes gère le conteneur.** Utilisez `kubectl` ou votre outil de
+  déploiement. Pour la commande affichée, renseignez `STATUS_PAGE_KUBE_WORKLOAD`
+  avec une ressource comme `deployment/status-page` et utilisez le nom du
+  conteneur de cette ressource.
+- **Podman gère le conteneur.** Mettez-le à jour avec Podman. Indiquez son nom
+  réel dans la commande affichée ou changez l’image dans la configuration qui
+  gère le déploiement.
+
+Sauvegardez les données avant une mise à jour avec un orchestrateur ou Podman,
+puis reportez la nouvelle image dans la configuration de déploiement.

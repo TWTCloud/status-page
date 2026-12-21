@@ -219,10 +219,11 @@ async fn render(
         && docker.reason.is_none()
         && !recovery_needed
         && operation.as_ref().is_none_or(|operation| !operation.in_progress);
+    let docker_help = docker.reason.filter(|_| !recovery_needed).map(docker_reason);
     let docker_reason_key = if recovery_needed {
         Some("updates.docker.recovery_needed")
     } else {
-        docker.reason.map(docker_reason)
+        docker_help.map(|(reason, _)| reason)
     };
     let container_name = docker
         .container_name
@@ -264,8 +265,8 @@ async fn render(
         checking_enabled,
         checking_locked: updates.checking_locked(),
         can_apply,
-        docker_access: docker.socket_mounted,
         docker_reason_key,
+        docker_action_key: docker_help.map(|(_, action)| action),
         manual_command,
         operation,
         collectors,
@@ -281,18 +282,18 @@ async fn render(
     Ok((status, Html(html)).into_response())
 }
 
-fn docker_reason(reason: &str) -> &'static str {
+fn docker_reason(reason: &str) -> (&'static str, &'static str) {
     match reason {
-        "disabled" => "updates.docker.disabled",
-        "no_socket" => "updates.docker.missing",
-        "socket_read_only" => "updates.docker.read_only",
-        "socket_unavailable" => "updates.docker.unreachable",
-        "swarm" => "updates.docker.swarm",
-        "kubernetes" => "updates.docker.kubernetes",
-        "not_docker" => "updates.docker.podman",
-        "container_unknown" => "updates.docker.container_unknown",
-        "data_not_mounted" => "updates.docker.data_not_mounted",
-        _ => "updates.docker.unsupported",
+        "disabled" => ("updates.docker.disabled", "updates.docker.disabled.action"),
+        "no_socket" => ("updates.docker.missing", "updates.docker.missing.action"),
+        "socket_read_only" => ("updates.docker.read_only", "updates.docker.read_only.action"),
+        "socket_unavailable" => ("updates.docker.unreachable", "updates.docker.unreachable.action"),
+        "swarm" => ("updates.docker.swarm", "updates.docker.swarm.action"),
+        "kubernetes" => ("updates.docker.kubernetes", "updates.docker.kubernetes.action"),
+        "not_docker" => ("updates.docker.podman", "updates.docker.podman.action"),
+        "container_unknown" => ("updates.docker.container_unknown", "updates.docker.container_unknown.action"),
+        "data_not_mounted" => ("updates.docker.data_not_mounted", "updates.docker.data_not_mounted.action"),
+        _ => ("updates.docker.unsupported", "updates.docker.unsupported.action"),
     }
 }
 
