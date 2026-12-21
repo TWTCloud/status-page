@@ -49,7 +49,7 @@ trap cleanup EXIT
 # writes a divergent row and stays offline so the /healthz deadline expires.
 docker build --build-arg "CANDIDATE=$candidate" -t "$unhealthy" -f - "$work" <<'DOCKERFILE'
 # syntax=docker/dockerfile:1
-ARG CANDIDATE
+ARG CANDIDATE=status-page/docker-update-ci:candidate
 FROM ${CANDIDATE} AS candidate
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache sqlite
@@ -208,7 +208,16 @@ for name in before_networks:
     assert before_networks[name]["IPAMConfig"] == after_networks[name]["IPAMConfig"], name
     if before_networks[name]["IPAMConfig"]:
         assert before_networks[name]["IPAddress"] == after_networks[name]["IPAddress"], name
-assert sorted(before["Mounts"], key=lambda mount: mount["Destination"]) == sorted(after["Mounts"], key=lambda mount: mount["Destination"])
+before_mounts, after_mounts = ({mount["Destination"]: mount for mount in item["Mounts"]} for item in (before, after))
+assert before_mounts.keys() == after_mounts.keys()
+for path, original in before_mounts.items():
+    replacement = after_mounts[path]
+    if path == "/fixture-data":
+        # Engine reports the default mode as "z" when reattaching a formerly
+        # anonymous volume by name. The volume ID and its mount remain the same.
+        original = {key: value for key, value in original.items() if key != "Mode"}
+        replacement = {key: value for key, value in replacement.items() if key != "Mode"}
+    assert original == replacement, (path, original, replacement)
 PY
 
 echo "Docker recreated the configured container at the advertised digest and restored the original database after a failed health check."

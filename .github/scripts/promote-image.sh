@@ -4,13 +4,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/image-channels.sh"
 : "${NAMES:?}" "${OFFICIAL_IMAGE:?}" "${TEST_VERSION:?}" "${RELEASE_NOTES:?}"
 valid_test_version "$TEST_VERSION" || fail "Select a published numbered Test version."
-test_series="${TEST_VERSION%-test.*}"
-RELEASE_VERSION="${RELEASE_VERSION:-$test_series}"
-valid_stable_version "$RELEASE_VERSION" ||
-  fail "The Stable release version must be MAJOR.MINOR.PATCH."
-if version_before "$RELEASE_VERSION" "$test_series"; then
-  fail "The Stable release version precedes the Test version series."
-fi
+RELEASE_VERSION="${TEST_VERSION%-test.*}"
 
 read_channels
 candidate="$(read_channel_file "test/$TEST_VERSION.json")"
@@ -44,10 +38,13 @@ for image in "${images[@]}"; do
   current_index="$(registry_manifest "$image:stable")"
   if [[ "$current_index" != "{}" ]]; then
     current_platform="$(platform_digest amd64 <<< "$current_index")"
-    current_config="$(image_config "$image@$current_platform")"
-    current_test="$(jq -er '.config.Labels["org.opencontainers.image.version"]' <<< "$current_config")"
-    current_release="$(jq -er '.config.Env[] | select(startswith("STATUS_PAGE_RELEASE_VERSION=")) |
+    current_config="$(runtime_config amd64 "$image@$current_platform")"
+    current_test="$(jq -er '.Labels["org.opencontainers.image.version"]' <<< "$current_config")"
+    current_release="$(jq -er '.Env[] | select(startswith("STATUS_PAGE_RELEASE_VERSION=")) |
       ltrimstr("STATUS_PAGE_RELEASE_VERSION=")' <<< "$current_config")"
+    if ! valid_test_version "$current_test" || ! valid_stable_version "$current_release"; then
+      fail "The Stable image at $image has invalid release metadata."
+    fi
     if version_before "$TEST_VERSION" "$current_test" ||
       version_before "$RELEASE_VERSION" "$current_release" ||
       [[ "$RELEASE_VERSION" == "$current_release" && "$TEST_VERSION" != "$current_test" ]]; then
@@ -95,10 +92,8 @@ git fetch --no-tags origin "refs/tags/$tag"
 [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$revision" ]] ||
   fail "GitHub release $tag does not point to the promoted revision."
 
-minor="${RELEASE_VERSION%.*}"
-major="${minor%.*}"
 for image in "${images[@]}"; do
-  copy_index "$image" "$digest" "$RELEASE_VERSION" "$minor" "$major" stable latest
+  copy_index "$image" "$digest" "$RELEASE_VERSION" stable latest
 done
 notes="$(python3 -c 'import sys; print(sys.stdin.read()[:4000])' < "$work/notes")"
 jq --arg version "$RELEASE_VERSION" --arg digest "$digest" --arg notes "$notes" \

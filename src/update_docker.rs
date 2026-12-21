@@ -529,6 +529,21 @@ fn mount_request(mount: &Value, destination: &str) -> Value {
     })
 }
 
+fn helper_mount_request(container: &Value, mount: &Value, destination: &str) -> Value {
+    let Some(explicit) = array(&container["HostConfig"]["Mounts"])
+        .iter()
+        .find(|request| request["Type"] == mount["Type"] && request["Target"] == mount["Destination"])
+    else {
+        return mount_request(mount, destination);
+    };
+    let mut request = explicit.clone();
+    request["Target"] = json!(destination);
+    if request["Source"].as_str().is_none_or(str::is_empty) && mount["Type"] == "volume" {
+        request["Source"] = mount["Name"].clone();
+    }
+    request
+}
+
 fn server_settings_args(container: &Value) -> Option<Vec<String>> {
     let command = container["Config"]["Cmd"].as_array()?;
     match command.as_slice() {
@@ -694,7 +709,7 @@ pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Res
         &data_dir,
         image,
         &job.id,
-        mount_request(socket, SOCKET),
+        helper_mount_request(&container, socket, SOCKET),
         None,
     )?;
     job.update(&state, UpdateStage::Pulling)?;
@@ -758,7 +773,7 @@ fn helper_config(
             "AutoRemove": manual_socket_group.is_none(),
             "CapDrop": ["ALL"],
             "GroupAdd": groups,
-            "Mounts": [mount_request(data_mount, destination), socket],
+            "Mounts": [helper_mount_request(container, data_mount, destination), socket],
             "NetworkMode": "none",
             "ReadonlyRootfs": true,
             "SecurityOpt": ["no-new-privileges"],
@@ -1251,6 +1266,22 @@ mod tests {
         drop(lock);
         assert_eq!(progress(directory.path()).unwrap().stage, UpdateStage::Failed);
         assert!(ensure_idle(directory.path()).is_ok());
+    }
+
+    #[test]
+    fn helper_uses_the_same_subpath_and_bind_propagation() {
+        let volume = json!({"Type":"volume", "Name":"anonymous-id", "Destination":"/data", "RW":true});
+        let bind = json!({"Type":"bind", "Source":"/host/socket", "Destination":"/run/docker.sock", "RW":true});
+        let container = json!({"HostConfig":{"Mounts":[
+            {"Type":"volume", "Source":"", "Target":"/data", "VolumeOptions":{"Subpath":"server"}},
+            {"Type":"bind", "Source":"/host/socket", "Target":"/run/docker.sock", "BindOptions":{"Propagation":"rslave"}}
+        ]}});
+        let data = helper_mount_request(&container, &volume, "/data");
+        assert_eq!(data["Source"], "anonymous-id");
+        assert_eq!(data["VolumeOptions"]["Subpath"], "server");
+        let socket = helper_mount_request(&container, &bind, SOCKET);
+        assert_eq!(socket["Target"], SOCKET);
+        assert_eq!(socket["BindOptions"]["Propagation"], "rslave");
     }
 
     #[tokio::test]
