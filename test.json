@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0-test.347",
-  "revision": "5610330bfb555a69c9ba555491c3de18dd1a9131",
+  "version": "1.3.0-test.349",
+  "revision": "794699108f0ac05eea05a3861abfa0a5c3d60534",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:fb58c38a91833134bcb18c090ec77b6915623f54d193631437fcae3f8fd66088",
-  "notes": "Versionner et mettre à jour les installations Docker (#152)\n\n- Chaque fusion publie une version numérotée sur Test. Le canal suit l’image choisie.\n- Plateforme → Mises à jour affiche la version, les nouveautés et les commandes du serveur et des collecteurs.\n- Le bouton Docker optionnel sauvegarde SQLite et restaure le conteneur et ses données si le contrôle de santé échoue."
+  "digest": "sha256:be6ab545acaf637f85ddabefca489e9b79036b664d614577824ce2de7431f124",
+  "notes": "Corriger la mise à jour Docker avec les montages -v (#153)\n\nDocker peut omettre Mounts dans HostConfig. Traiter les listes absentes comme vides et refuser les inspections illisibles avant de préparer le remplacement."
 }
