@@ -1,4 +1,4 @@
-use super::{Cookie, Fixture, Screen, ADMIN, FROZEN_PUBLIC, NOW, OWNER, PUBLIC, UNAVAILABLE_PUBLIC};
+use super::{appearance, Cookie, Fixture, Screen, ADMIN, FROZEN_PUBLIC, NOW, OWNER, PUBLIC, UNAVAILABLE_PUBLIC};
 use axum::http::StatusCode;
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -507,6 +507,7 @@ pub(super) async fn install(fixture: &mut Fixture, pairing: &Fixture, store: &St
             format!("{ADMIN}/monitors/new?kind={kind}"),
         )
     }));
+    appearance::prepare(fixture, draft_page).await;
 }
 
 async fn prepare_collector(fixture: &mut Fixture, pairing: &Fixture, store: &Store, fresh: &Cookie) -> i64 {

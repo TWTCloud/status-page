@@ -4,6 +4,7 @@ use axum::body::{to_bytes, Body, Bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::Router;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use status_page::backup::{restore, RestoreSource};
 use status_page::clock;
@@ -520,6 +521,58 @@ async fn server_and_static_assets_use_the_same_contract() {
         let document = fixture.get_json(&path).await;
         assert!(validator.is_valid(&document), "{path}: {document}");
     }
+}
+
+#[tokio::test]
+async fn imported_images_use_the_data_origin_in_the_public_contract() {
+    let shell = "https://page.example.test";
+    let fixture = Fixture::build(None, Some(Url::parse(shell).unwrap())).await;
+    let (page, _) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let png = STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQSOgDAAGyAQ9IFK7eAAAAAElFTkSuQmCC")
+        .unwrap();
+    let hash: String = digest(&SHA256, &png)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let stored = (hash.clone(), png.clone());
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO page_branding (org_id, page_id, kind, hash, content_type, image)
+                 VALUES (1, ?1, 'logo', ?2, 'image/png', ?3)",
+                rusqlite::params![page, stored.0, stored.1],
+            )?;
+            tx.execute(
+                "UPDATE status_page SET favicon_url = '/images/icon.png' WHERE id = ?1",
+                [page],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let data = fixture.get_json("/p/example/summary.json").await;
+    let path = format!("/p/example/branding/logo/{hash}");
+    assert_eq!(data["page"]["logo_url"], format!("{ORIGIN}{path}"));
+    assert_eq!(data["page"]["favicon_url"], "/images/icon.png");
+    assert_eq!(data["page"]["url"], format!("{shell}/p/example/"));
+
+    let (status, headers, body) = fixture.request(Method::GET, &path, None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(body.as_ref(), png);
+
+    let schema: Value = serde_json::from_str(include_str!("../docs/mockups/status/data/status.schema.json")).unwrap();
+    let contract = json!({"$ref": "#/$defs/summary", "$defs": schema["$defs"]});
+    let validator = jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(&contract)
+        .unwrap();
+    assert!(validator.is_valid(&data), "{data}");
 }
 
 #[tokio::test]

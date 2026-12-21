@@ -110,6 +110,25 @@ pub struct PublicStatusRepo {
 }
 
 impl PublicStatusRepo {
+    pub(crate) async fn branding(
+        &self,
+        host: &str,
+        slug: Option<&str>,
+        kind: pages::BrandingKind,
+        hash: String,
+    ) -> Result<(bool, String, Vec<u8>)> {
+        let repo = self.clone();
+        let (host, slug) = (host.to_owned(), slug.map(str::to_owned));
+        self.store
+            .read(move |conn| {
+                let tx = conn.unchecked_transaction()?;
+                let page = repo.resolve_in(&tx, &host, slug.as_deref())?;
+                let (content_type, bytes) = pages::PageRepo::branding_in(&page.scope, &tx, page.id, kind, &hash)?;
+                Ok((page.unlisted, content_type, bytes))
+            })
+            .await
+    }
+
     pub fn new(store: Store, incidents: IncidentRepo, public_url: Url) -> Result<Self> {
         let path_origin = origin(public_url).ok_or(Error::Code("invalid public origin"))?;
         Ok(Self {
@@ -351,6 +370,8 @@ impl View<'_> {
     fn metadata(&self) -> wire::Page {
         let page = &self.layout.page;
         let fields = &page.fields;
+        let branding_url =
+            |kind: pages::BrandingKind, hash: &str| format!("{}{}", self.page.data_url(), kind.asset_path(hash));
         wire::Page {
             id: page.public_id.clone(),
             name: fields.title.clone(),
@@ -360,8 +381,18 @@ impl View<'_> {
             updated_at: clock::stamp(page.updated_at.min(self.now).max(clock::day_start(self.now))),
             time_zone: "Etc/UTC".into(),
             locale: self.locale(),
-            logo_url: fields.logo_url.clone(),
-            favicon_url: fields.favicon_url.clone(),
+            logo_url: page
+                .branding
+                .logo
+                .as_deref()
+                .map(|hash| branding_url(pages::BrandingKind::Logo, hash))
+                .or_else(|| fields.logo_url.clone()),
+            favicon_url: page
+                .branding
+                .favicon
+                .as_deref()
+                .map(|hash| branding_url(pages::BrandingKind::Favicon, hash))
+                .or_else(|| fields.favicon_url.clone()),
             accent_color: fields.accent_color.clone(),
             footer_links: (!fields.footer_links.is_empty()).then(|| {
                 fields

@@ -180,6 +180,31 @@ impl Fixture {
             .await
     }
 
+    async fn upload(&self, role: i64, path: &str, proof: &str, image: &[u8]) -> Response {
+        let boundary = "branding-fixture";
+        let mut payload = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\n{proof}\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"example.png\"\r\n\
+             Content-Type: image/png\r\n\r\n",
+        )
+        .into_bytes();
+        payload.extend_from_slice(image);
+        payload.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        self.send(
+            browser_request(role, path)
+                .method(Method::POST)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::ACCEPT, "text/html")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(payload))
+                .unwrap(),
+        )
+        .await
+    }
+
     async fn post_with_proof(
         &self,
         role: i64,
@@ -320,8 +345,6 @@ async fn settings_round_trip_and_footer_controls_without_javascript() {
         ("description", "First line\nSecond line"),
         ("visibility", "unlisted"),
         ("locale", "fr"),
-        ("logo_url", "/images/logo.svg"),
-        ("favicon_url", "/images/icon.png"),
         ("accent_color", "#314ca1"),
         ("footer_label_12", "Community"),
         ("footer_url_12", "https://example.net/community"),
@@ -351,8 +374,8 @@ async fn settings_round_trip_and_footer_controls_without_javascript() {
     assert_eq!(fields.description, "First line\nSecond line");
     assert_eq!(fields.locale, PageLocale::Fr);
     assert_eq!(fields.visibility, Visibility::Unlisted);
-    assert_eq!(fields.logo_url.as_deref(), Some("/images/logo.svg"));
-    assert_eq!(fields.favicon_url.as_deref(), Some("/images/icon.png"));
+    assert!(fields.logo_url.is_none());
+    assert!(fields.favicon_url.is_none());
     assert_eq!(fields.accent_color.as_deref(), Some("#314ca1"));
     assert_eq!(
         fields
@@ -373,8 +396,8 @@ async fn settings_round_trip_and_footer_controls_without_javascript() {
         "value=\"unlisted\" selected",
         "value=\"fr\" selected",
         "value=\"#314ca1\"",
-        "src=\"/images/logo.svg\"",
-        "value=\"/images/icon.png\"",
+        "Importer un logo",
+        "Importer un favicon",
         "https://example.net/community",
     ] {
         assert!(html.contains(value), "missing {value}");
@@ -386,8 +409,6 @@ async fn settings_round_trip_and_footer_controls_without_javascript() {
         ("description", "A replacement description"),
         ("locale", "en"),
         ("visibility", "public"),
-        ("logo_url", "/images/other.png"),
-        ("favicon_url", ""),
         ("accent_color", "#fefefe"),
         ("footer_label_0", "New link"),
         ("footer_url_0", "http://example.org/new"),
@@ -404,12 +425,170 @@ async fn settings_round_trip_and_footer_controls_without_javascript() {
     assert_eq!(fields.description, "A replacement description");
     assert_eq!(fields.locale, PageLocale::En);
     assert_eq!(fields.visibility, Visibility::Public);
-    assert_eq!(fields.logo_url.as_deref(), Some("/images/other.png"));
+    assert!(fields.logo_url.is_none());
     assert!(fields.favicon_url.is_none());
     assert_eq!(fields.accent_color.as_deref(), Some("#fefefe"));
     assert_eq!(fields.footer_links[0].label, "New link");
     assert_eq!(fields.footer_links[0].url, "http://example.org/new");
     assert_eq!(fields.footer_links.len(), 1);
+}
+
+#[tokio::test]
+async fn branding_formats_size_and_write_permissions_are_enforced() {
+    let f = Fixture::new().await;
+    let page = f.page(&LOCAL, "branding", "Example services", false).await;
+    let foreign = f.page(&OTHER, "foreign-branding", "Other page", false).await;
+    let logo = format!("{ROOT}/{}/branding/logo", page.id);
+    let favicon = format!("{ROOT}/{}/branding/favicon", page.id);
+    let foreign_logo = format!("{ROOT}/{}/branding/logo", foreign.id);
+    let proof = csrf_token(&session(3));
+    let baseline = f.state().await;
+    for file in [
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".as_slice(),
+        b"Plain text renamed as PNG",
+        b"\x89PNG\r\n\x1a\n",
+    ] {
+        let response = f.upload(3, &logo, proof.expose(), file).await;
+        let html = expect_html(response, StatusCode::UNPROCESSABLE_ENTITY).await;
+        assert!(html.contains("Choisissez une image PNG, JPEG ou WebP valide."));
+        assert!(html.contains("href=\"#logo\""));
+    }
+    for (action, cap, message) in [(&logo, 512 * 1024, "512 Kio"), (&favicon, 128 * 1024, "128 Kio")] {
+        let response = f.upload(3, action, proof.expose(), &vec![0; cap + 1]).await;
+        assert!(expect_html(response, StatusCode::UNPROCESSABLE_ENTITY)
+            .await
+            .contains(message));
+    }
+    let response = f.upload(3, &logo, proof.expose(), &vec![0; 1024 * 1024]).await;
+    assert!(expect_html(response, StatusCode::PAYLOAD_TOO_LARGE)
+        .await
+        .contains("L’image est trop volumineuse"));
+    let wide = fixture_image(image::ImageFormat::Png, [125, 12, 42], 2049);
+    let response = f.upload(3, &logo, proof.expose(), &wide).await;
+    assert!(expect_html(response, StatusCode::UNPROCESSABLE_ENTITY)
+        .await
+        .contains("2 048 pixels"));
+
+    let valid = fixture_image(image::ImageFormat::Png, [0, 0, 0], 24);
+    assert_eq!(
+        f.upload(3, &logo, "invalid", &valid).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let viewer = csrf_token(&session(4));
+    assert_eq!(
+        f.upload(4, &logo, viewer.expose(), &valid).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        f.post(4, &format!("{logo}/remove"), &[]).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        f.upload(3, &foreign_logo, proof.expose(), &valid).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(f.state().await, baseline);
+}
+
+fn fixture_image(format: image::ImageFormat, color: [u8; 3], width: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let pixels = image::RgbImage::from_pixel(width, 10, image::Rgb(color));
+    image::DynamicImage::ImageRgb8(pixels)
+        .write_to(&mut bytes, format)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[tokio::test]
+async fn branding_preserves_legacy_paths_replaces_images_and_follows_page_publication() {
+    let f = Fixture::new().await;
+    let mut page = f.page(&LOCAL, "branding", "Example services", false).await;
+    page.fields.logo_url = Some("/images/legacy.png".to_owned());
+    page.fields.favicon_url = Some("/images/legacy-icon.png".to_owned());
+    let page = f
+        .pages
+        .update(&LOCAL, AuditActor::Account(1), page.id, page.fields)
+        .await
+        .unwrap();
+    let editor = edit(page.id);
+    let logo = format!("{ROOT}/{}/branding/logo", page.id);
+    let favicon = format!("{ROOT}/{}/branding/favicon", page.id);
+    let html = expect_html(f.get(3, &editor).await, StatusCode::OK).await;
+    assert!(html.contains("src=\"/images/legacy.png\"") && html.contains("src=\"/images/legacy-icon.png\""));
+    assert!(!html.contains("name=\"logo_url\"") && !html.contains("name=\"favicon_url\""));
+
+    let fields = [
+        ("slug", "branding"),
+        ("title", "Example services"),
+        ("locale", "en"),
+        ("visibility", "unlisted"),
+    ];
+    assert_eq!(f.post(3, &editor, &fields).await.status(), StatusCode::SEE_OTHER);
+    let saved = f.pages.get(&LOCAL, page.id).await.unwrap();
+    assert_eq!(saved.fields.logo_url, page.fields.logo_url);
+    assert_eq!(saved.fields.favicon_url, page.fields.favicon_url);
+
+    let proof = csrf_token(&session(3));
+    let png = fixture_image(image::ImageFormat::Png, [65, 89, 142], 24);
+    assert!(redirect(f.upload(3, &logo, proof.expose(), &png).await).ends_with("?notice=image_saved#page-appearance"));
+    let uploaded = f.pages.get(&LOCAL, page.id).await.unwrap();
+    assert!(uploaded.revision > saved.revision);
+    assert!(uploaded.fields.logo_url.is_none());
+    assert_eq!(uploaded.fields.favicon_url, saved.fields.favicon_url);
+    let digest = uploaded.branding.logo.unwrap();
+    let admin_path = format!("{logo}/{digest}");
+    let public_path = format!("/p/branding/branding/logo/{digest}");
+    assert_eq!(f.public(&public_path).await.status(), StatusCode::NOT_FOUND);
+    let preview = f.get(4, &admin_path).await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    assert_eq!(preview.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(preview.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(to_bytes(preview.into_body(), 1024).await.unwrap().as_ref(), png);
+
+    f.pages.publish(&LOCAL, AuditActor::Account(1), page.id).await.unwrap();
+    let public_image = f.public(&public_path).await;
+    assert_eq!(public_image.status(), StatusCode::OK);
+    assert_eq!(public_image.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(public_image.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(public_image.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(public_image.headers()["x-robots-tag"], "noindex, nofollow");
+    assert_eq!(to_bytes(public_image.into_body(), 1024).await.unwrap().as_ref(), png);
+    assert_eq!(
+        f.public(&format!("/p/other/branding/logo/{digest}")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let jpeg = fixture_image(image::ImageFormat::Jpeg, [65, 89, 142], 24);
+    let webp = fixture_image(image::ImageFormat::WebP, [12, 55, 75], 24);
+    assert_eq!(
+        f.upload(3, &logo, proof.expose(), &jpeg).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        f.upload(3, &favicon, proof.expose(), &webp).await.status(),
+        StatusCode::SEE_OTHER
+    );
+    let replaced = f.pages.get(&LOCAL, page.id).await.unwrap();
+    assert!(replaced.fields.favicon_url.is_none());
+    let replacement = replaced.branding.logo.as_deref().unwrap();
+    assert_ne!(replacement, digest);
+    assert_eq!(f.public(&public_path).await.status(), StatusCode::NOT_FOUND);
+    let new_path = format!("/p/branding/branding/logo/{replacement}");
+    assert_eq!(f.public(&new_path).await.headers()[header::CONTENT_TYPE], "image/jpeg");
+    let favicon_hash = replaced.branding.favicon.unwrap();
+    let webp_path = format!("/p/branding/branding/favicon/{favicon_hash}");
+    assert_eq!(f.public(&webp_path).await.headers()[header::CONTENT_TYPE], "image/webp");
+
+    assert!(
+        redirect(f.post(3, &format!("{logo}/remove"), &[]).await).ends_with("?notice=image_removed#page-appearance")
+    );
+    assert_eq!(f.public(&new_path).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.public(&webp_path).await.status(), StatusCode::OK);
+    f.pages
+        .unpublish(&LOCAL, AuditActor::Account(1), page.id)
+        .await
+        .unwrap();
+    assert_eq!(f.public(&webp_path).await.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -420,8 +599,6 @@ async fn invalid_input_and_duplicate_slug_keep_the_form_and_roll_back() {
     let before = f.state().await;
     for (key, bad, error) in [
         ("slug", "Bad Slug", "minuscules"),
-        ("logo_url", "//example.net/logo.png", "même origine"),
-        ("favicon_url", "/images/../icon.png", "même origine"),
         ("accent_color", "green", "#28664d"),
         ("footer_url_0", "javascript:void(0)", "HTTPS"),
     ] {
@@ -431,7 +608,6 @@ async fn invalid_input_and_duplicate_slug_keep_the_form_and_roll_back() {
             ("description", "Keep this description"),
             ("locale", "fr"),
             ("visibility", "unlisted"),
-            ("logo_url", "/images/valid.png"),
             ("footer_label_0", "Keep this label"),
             ("footer_url_0", "https://example.org/help"),
         ];
@@ -690,9 +866,9 @@ async fn browser_focus_preview_and_narrow_form() {
         form.elements.title.value = 'Services de test';
         form.elements.description.value = 'Texte aperçu';
         form.elements.accent_color.value = '#41598e';
-        form.elements.logo_url.value = '//example.net/logo.png';
-        form.elements.logo_url.dispatchEvent(new Event('input', { bubbles: true }));
-        form.elements.slug.value = 'services';
+        form.elements.accent_color.dispatchEvent(new Event('input', { bubbles: true }));
+        form.elements.slug.removeAttribute('pattern');
+        form.elements.slug.value = 'Services';
     "##,
         )
         .await;
@@ -723,7 +899,7 @@ async fn browser_focus_preview_and_narrow_form() {
         .await;
     browser.key("Tab", 9).await;
     browser
-        .until("document.activeElement.getAttribute('href') === '#logo_url'")
+        .until("document.activeElement.getAttribute('href') === '#slug'")
         .await;
     browser
         .cdp(
@@ -734,7 +910,9 @@ async fn browser_focus_preview_and_narrow_form() {
     browser
         .until("document.documentElement.scrollWidth <= innerWidth")
         .await;
-    browser.eval("const form = document.querySelector('[data-page-fields]'); form.elements.logo_url.value = ''; form.elements.logo_url.focus();").await;
+    browser
+        .eval("const slug = document.querySelector('#slug'); slug.value = 'services'; slug.focus();")
+        .await;
     press_enter(&browser).await;
     browser
         .until(

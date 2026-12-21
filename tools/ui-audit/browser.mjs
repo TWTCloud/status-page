@@ -113,7 +113,10 @@ class Page {
     );
     const status = await this.evaluate("performance.getEntriesByType('navigation')[0]?.responseStatus");
     if (status !== expectedStatus) throw new Error(`Expected HTTP ${expectedStatus} at ${url.pathname}, got ${status}`);
-    if (ready) await this.waitFor(`Boolean(document.querySelector(${JSON.stringify(ready)}))`, ready);
+    if (ready) await this.waitFor(`(() => {
+      const element = document.querySelector(${JSON.stringify(ready)});
+      return element && (!(element instanceof HTMLImageElement) || element.naturalWidth > 0);
+    })()`, ready);
   }
 
   async setCookie(cookie) {

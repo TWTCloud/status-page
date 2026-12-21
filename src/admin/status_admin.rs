@@ -354,6 +354,16 @@ pub struct StatusActor {
 }
 
 impl StatusActor {
+    pub(crate) async fn from_multipart(
+        request: Request,
+        state: &AdminState,
+    ) -> Result<(Self, axum::extract::Multipart), ApiProblem> {
+        let (guard, multipart) = OrgRequest::multipart(request, state).await?;
+        let mut actor = Self::from_session(guard)?;
+        actor.csrf_verified = true;
+        Ok((actor, multipart))
+    }
+
     fn from_session(request: OrgRequest) -> Result<Self, ApiProblem> {
         let actor = request.actor();
         let (ActorId::Account(account_id), Some(csrf)) = (actor.id(), request.csrf_token()) else {

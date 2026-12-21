@@ -5,7 +5,7 @@ use crate::error::{Error, FieldError};
 use crate::http::admin::status_admin::resource_problem;
 use crate::http::admin::Permission;
 use crate::store::incidents::{AdminPagination, IncidentStatus, IncidentSummary};
-use crate::store::pages::{FooterLink, Lifecycle, Locale as PageLocale, Page, Visibility};
+use crate::store::pages::{is_asset_path, BrandingKind, FooterLink, Lifecycle, Locale as PageLocale, Page, Visibility};
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
@@ -128,7 +128,7 @@ impl<'a> Screen<'a> {
         let title = row.as_ref().map_or_else(|| self.locale.text("pages.create.title"), |row| row.name);
         let form_url = row.as_ref().map_or_else(|| self.new_path(), |row| row.edit.clone());
         let action_root = editor.page.map(|page| format!("{}/{}", self.root, page.id)).unwrap_or_default();
-        let preview = Preview::new(&editor.fields);
+        let preview = Preview::new(&editor, &action_root);
         let mut links = editor.fields.links();
         if self.can_write && links.is_empty() {
             links.push(FooterLink { label: String::new(), url: String::new() });
@@ -184,6 +184,8 @@ pub(super) enum Notice {
     Published,
     Unpublished,
     Deleted,
+    ImageSaved,
+    ImageRemoved,
 }
 
 impl Notice {
@@ -194,6 +196,8 @@ impl Notice {
             Self::Published => "pages.notice.published",
             Self::Unpublished => "pages.notice.unpublished",
             Self::Deleted => "pages.notice.deleted",
+            Self::ImageSaved => "pages.notice.image_saved",
+            Self::ImageRemoved => "pages.notice.image_removed",
         }
     }
 }
@@ -278,20 +282,38 @@ impl<'a> Editor<'a> {
 }
 
 struct Preview<'a> {
-    logo: Option<&'a str>,
+    logo: Option<String>,
+    favicon: Option<String>,
     color: &'a str,
 }
 
 impl<'a> Preview<'a> {
-    fn new(fields: &'a Fields) -> Self {
-        // Failed submissions are displayed too. Only use safe paths as image sources.
-        let logo = fields.logo_url.strip_prefix('/').filter(|path| path.split('/').all(|segment| {
-            !matches!(segment, "" | "." | "..") && segment.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-        })).map(|_| fields.logo_url.as_str());
-        let color = fields.accent_color.strip_prefix('#')
+    fn new(editor: &'a Editor<'_>, action_root: &str) -> Self {
+        let image = |kind: BrandingKind, hash: Option<&String>, legacy: Option<&String>| {
+            hash.map(|hash| format!("{action_root}/{}", kind.asset_path(hash)))
+                .or_else(|| legacy.filter(|path| is_asset_path(path)).cloned())
+        };
+        let (logo, favicon) = editor.page.map_or((None, None), |page| {
+            (
+                image(
+                    BrandingKind::Logo,
+                    page.branding.logo.as_ref(),
+                    page.fields.logo_url.as_ref(),
+                ),
+                image(
+                    BrandingKind::Favicon,
+                    page.branding.favicon.as_ref(),
+                    page.fields.favicon_url.as_ref(),
+                ),
+            )
+        });
+        let fields = &editor.fields;
+        let color = fields
+            .accent_color
+            .strip_prefix('#')
             .filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
             .map_or("#28664d", |_| &fields.accent_color);
-        Self { logo, color }
+        Self { logo, favicon, color }
     }
 }
 
@@ -312,7 +334,7 @@ struct EditorTemplate<'a> {
 impl EditorTemplate<'_> {
     fn error_field(&self, error: &FieldError) -> Option<&'static str> {
         match error.field {
-            "title" | "slug" | "visibility" | "locale" | "logo_url" | "favicon_url" | "accent_color" => Some(error.field),
+            "title" | "slug" | "visibility" | "locale" | "logo" | "favicon" | "accent_color" => Some(error.field),
             "footer_links" => Some("footer-label-0"),
             _ => None,
         }
@@ -325,7 +347,10 @@ impl EditorTemplate<'_> {
             ("title", _) => "pages.error.title",
             ("visibility", _) => "pages.error.visibility",
             ("locale", _) => "pages.error.locale",
-            ("logo_url" | "favicon_url", _) => "pages.error.image",
+            ("logo", "too_large") => "pages.error.logo_size",
+            ("favicon", "too_large") => "pages.error.favicon_size",
+            ("logo" | "favicon", "image_dimensions") => "pages.error.image_dimensions",
+            ("logo" | "favicon", _) => "pages.error.image_format",
             ("accent_color", _) => "pages.error.accent",
             ("footer_links", _) => "pages.error.links",
             ("component.name" | "group.name", _) => "pages.error.layout",

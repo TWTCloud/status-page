@@ -60,6 +60,7 @@ async function heading(page, text) {
 
 async function platformUpdates(page, fixture, width) {
   const updates = '/app/platform/updates';
+  const checkButton = '[data-update-check] button[type="submit"]';
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     Object.defineProperty(navigator, 'clipboard', { value: {
       writeText: async text => { window.uiAuditCopiedUpdate = text; },
@@ -73,14 +74,37 @@ async function platformUpdates(page, fixture, width) {
       active?.pathname === ${quoted(updates)} &&
         document.querySelector('button[aria-describedby="update-docker-reason"]').disabled;
     }`));
+    const navigation = await page.evaluate('performance.timeOrigin');
+    await activate(page, checkButton);
+    await page.waitFor(`
+      document.querySelector('#update-check-feedback[role="status"]')?.textContent.includes('Update available') &&
+      document.querySelector('#update-check-feedback').textContent.includes('1.3.0-test.42') &&
+      !document.querySelector(${quoted(checkButton)}).disabled &&
+      document.activeElement.matches(${quoted(checkButton)})
+    `, 'Update check announced with the available version and focus restored');
+    assert.equal(await page.evaluate('performance.timeOrigin'), navigation, 'Checking for updates keeps the page open');
     await activate(page, '[data-update-copy="server-update-command"]');
     await page.waitFor(`window.uiAuditCopiedUpdate?.includes('status-page-demo') &&
       window.uiAuditCopiedUpdate === document.querySelector('#server-update-command').textContent`);
+    await page.send('Network.setBlockedURLs', { urls: [new URL(`${updates}/check`, fixture.origin).href] });
+    try {
+      await activate(page, checkButton);
+      await page.waitFor(`(() => {
+        const button = document.querySelector(${quoted(checkButton)});
+        const alert = document.querySelector('[data-request-problem][role="alert"]');
+        return alert.textContent === alert.dataset.offline &&
+          button === document.activeElement && !button.disabled && !button.hasAttribute('aria-busy');
+      })()`, 'Update check restores focus and announces the network problem');
+      assert.equal(await page.evaluate('performance.timeOrigin'), navigation, 'A failed update request keeps the page open');
+    } finally {
+      await page.send('Network.setBlockedURLs', { urls: [] });
+    }
   } finally {
     await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   }
 
-  for (const id of ['updates-docker', 'updates-check-failed', 'updates-rollback']) {
+  for (const id of ['updates-docker', 'updates-check-failed', 'updates-rollback',
+    'updates-result-current', 'updates-result-available', 'updates-result-error']) {
     const { path } = fixture.screens.find(screen => screen.id === id);
     await page.visit(path, 200, '#update-version-heading');
     await fits(page, width, id);
@@ -99,6 +123,20 @@ async function platformUpdates(page, fixture, width) {
       /^sha256:[a-f0-9]{64}$/.test(form.elements.digest.value) &&
       Boolean(form.elements.csrf_token.value);
   }`), 'The update confirmation submits the specific digest with CSRF proof');
+}
+
+async function appearance(page, fixture, width) {
+  for (const id of ['appearance-empty', 'appearance-error', 'appearance-populated']) {
+    const { path, status = 200 } = fixture.screens.find(screen => screen.id === id);
+    await page.visit(path, status, '#page-appearance');
+    await fits(page, width, id);
+    if (id === 'appearance-populated') {
+      await page.waitFor(`
+        document.querySelector('img[data-preview-logo]:not([hidden])')?.naturalWidth > 0 &&
+        document.querySelector('img[data-preview-favicon]:not([hidden])')?.naturalWidth > 0
+      `, 'both branding previews load');
+    }
+  }
 }
 
 async function signIn(page, account, width) {
@@ -418,6 +456,7 @@ await withFixture(binary, async fixture => {
         await signIn(page, fixture.account, width);
         await platformSettings(page, width);
         await platformUpdates(page, fixture, width);
+        await appearance(page, fixture, width);
         await collectorPairing(page, fixture, width);
         await monitor(page, width);
         const results = fixture.screens.find(screen => screen.id === 'monitor-results');

@@ -65,6 +65,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0014_monitor_created_at.sql")),
     M::up(include_str!("migrations/0015_collector_pairing.sql")),
     M::up(include_str!("migrations/0016_update_preferences.sql")),
+    M::up(include_str!("migrations/0017_page_branding.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

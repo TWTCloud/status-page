@@ -30,6 +30,8 @@ use tokio::net::TcpListener;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "ui_audit/appearance.rs"]
+mod appearance;
 #[path = "ui_audit/scenarios.rs"]
 mod scenarios;
 #[path = "ui_audit/setup.rs"]
@@ -87,6 +89,8 @@ struct Screen {
     status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ready: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_submit: Option<&'static str>,
 }
 
 impl Screen {
@@ -97,6 +101,7 @@ impl Screen {
             session: None,
             status: None,
             ready: None,
+            pending_submit: None,
         }
     }
 
@@ -116,6 +121,11 @@ impl Screen {
 
     fn ready(mut self, selector: &'static str) -> Self {
         self.ready = Some(selector);
+        self
+    }
+
+    fn pending_submit(mut self, button: &'static str) -> Self {
+        self.pending_submit = Some(button);
         self
     }
 }

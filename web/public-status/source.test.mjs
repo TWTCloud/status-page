@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dataSource } from "./source.js";
+import { dataSource, pageAsset } from "./source.js";
 
 test("a page without a data origin reads from its own origin", () => {
   assert.deepEqual(dataSource(undefined, undefined), { origin: "", scope: "", mode: "same-origin" });
@@ -40,5 +40,23 @@ test("an unsafe data origin or page name is refused", () => {
     ["https://api.status.example.com", "example/history"],
   ]) {
     assert.equal(dataSource(api, page), null, `${api} ${page}`);
+  }
+});
+
+test("page images use a legacy shell path or the exact public data origin", () => {
+  const origin = "https://api.example.test:8443";
+  for (const url of ["/images/logo.svg", origin + "/p/example/branding/logo/123"]) {
+    assert.equal(pageAsset(url, origin), url);
+  }
+  for (const url of [
+    null,
+    "//api.example.test:8443/logo.png",
+    "https://api.example.test/logo.png",
+    "https://other.example.test:8443/logo.png",
+    "https://api.example.test:8443.example.test/logo.png",
+    origin + "//other.example.test/logo.png",
+    "data:image/png;base64,",
+  ]) {
+    assert.equal(pageAsset(url, origin), null, url);
   }
 });

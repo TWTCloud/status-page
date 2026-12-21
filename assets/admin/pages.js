@@ -7,19 +7,9 @@
 
   const form = document.querySelector('[data-page-fields]');
   if (!form) return;
-  const logo = preview.querySelector('[data-preview-logo]');
   const title = preview.querySelector('[data-preview-title]');
   const description = preview.querySelector('[data-preview-description]');
   function refreshPreview() {
-    const path = form.elements.logo_url.value;
-    const imagePath = /^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(path)
-      && !path.split('/').some(segment => segment === '.' || segment === '..');
-    if (imagePath) {
-      if (logo.getAttribute('src') !== path) logo.src = path;
-    } else {
-      logo.removeAttribute('src');
-    }
-    logo.hidden = !imagePath;
     title.textContent = form.elements.title.value || title.dataset.placeholder;
     description.textContent = form.elements.description.value;
     description.hidden = !description.textContent;
@@ -28,6 +18,7 @@
     preview.style.setProperty('--preview-accent', color.value);
   }
   form.addEventListener('input', refreshPreview);
+  form.elements.accent_color.addEventListener('input', refreshPreview);
   refreshPreview();
 
   const links = form.querySelector('[data-footer-links]');

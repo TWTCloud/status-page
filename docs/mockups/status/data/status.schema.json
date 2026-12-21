@@ -21,6 +21,14 @@
     },
     "timestamp": { "type": "string", "format": "date-time", "pattern": "Z$" },
     "percent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+    "page_image": {
+      "description": "A legacy path on the shell origin or an imported image URL on the public data origin.",
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^/(?!/)[A-Za-z0-9._/-]+$" },
+        { "format": "uri", "pattern": "^https?://[^/?#@]+/(p/[a-z0-9][a-z0-9-]{0,62}/)?branding/(logo|favicon)/[a-f0-9]{64}$" }
+      ]
+    },
     "component_status": {
       "enum": ["operational", "degraded_performance", "partial_outage", "major_outage", "under_maintenance", "unknown"]
     },
@@ -45,8 +53,8 @@
         "updated_at": { "$ref": "#/$defs/timestamp" },
         "time_zone": { "const": "Etc/UTC" },
         "locale": { "enum": ["en", "fr"] },
-        "logo_url": { "type": "string", "pattern": "^/(?!/)[A-Za-z0-9._/-]+$" },
-        "favicon_url": { "type": "string", "pattern": "^/(?!/)[A-Za-z0-9._/-]+$" },
+        "logo_url": { "$ref": "#/$defs/page_image" },
+        "favicon_url": { "$ref": "#/$defs/page_image" },
         "accent_color": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" },
         "footer_links": {
           "type": "array", "items": {

@@ -2,7 +2,7 @@ mod browser;
 mod fixture;
 
 use browser::{Browser, BROWSER_SLOT};
-use fixture::{Fixture, Site, COPY, SECOND_PAGE};
+use fixture::{Fixture, Site, COPY, LOGO, SECOND_PAGE};
 use serde_json::json;
 use std::time::Duration;
 
@@ -398,6 +398,9 @@ async fn page_files_read_their_data_from_another_origin() {
         let mut data = Fixture::with_snapshot(frozen_at);
         data.cross_origin = true;
         let data = Site::start(data).await;
+        let mut summary = data.fixture.data["summary"].clone();
+        summary["page"]["logo_url"] = json!(data.url(LOGO));
+        data.fixture.publish_summary(summary);
         let files = Site::start(Fixture::page_files_for(&data.origin, Some("exemple"))).await;
         browser
             .cdp(
@@ -412,6 +415,10 @@ async fn page_files_read_their_data_from_another_origin() {
             .await;
         assert!(reads(&data, "/p/exemple/summary.json") > 0);
         assert!(reads(&data, "/p/exemple/history.json") > 0);
+        browser
+            .until("document.querySelector('.brand-mark img')?.naturalWidth === 1")
+            .await;
+        assert!(reads(&data, LOGO) > 0);
         assert!(!data.fixture.has_credentials("/p/exemple/summary.json"));
         assert_eq!(browser.eval(ROBOTS).await, json!(null), "a listed page stays indexable");
         assert_eq!(

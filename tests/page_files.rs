@@ -14,11 +14,13 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
     assert!(index.contains(r#"<meta name="status-page" content="example">"#));
     assert!(index.contains(r#"<link rel="stylesheet" href="/public-status/ui-tokens.css">"#));
     assert!(index.contains("connect-src https://api.status.example.com;"));
+    assert!(index.contains("img-src 'self' https://api.status.example.com;"));
     assert!(!index.contains("connect-src 'self'"));
 
     let headers = std::fs::read_to_string(out.join("_headers")).unwrap();
     assert!(headers.starts_with("/*\n"));
     assert!(headers.contains("connect-src https://api.status.example.com;"));
+    assert!(headers.contains("img-src 'self' https://api.status.example.com;"));
     assert!(headers.contains("frame-ancestors 'none'"));
     assert!(headers.contains("Referrer-Policy: no-referrer"));
     assert!(headers.contains("X-Content-Type-Options: nosniff"));
@@ -50,6 +52,7 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
 fn a_page_without_a_root_page_names_only_the_data_origin() {
     let index = index_html("http://127.0.0.1:8787/", None).unwrap();
     assert!(index.contains(r#"<meta name="status-api" content="http://127.0.0.1:8787">"#));
+    assert!(index.contains("img-src 'self' http://127.0.0.1:8787;"));
     assert!(!index.contains("status-page\" content"));
 }
 

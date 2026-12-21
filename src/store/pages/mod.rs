@@ -1,5 +1,6 @@
 //! Scoped page management and source rows for the public projection.
 
+mod branding;
 mod repo;
 
 use super::OrgScope;
@@ -8,6 +9,8 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use branding::{Branding, BrandingImage, BrandingKind};
+pub(crate) use repo::is_asset_path;
 pub use repo::PageRepo;
 
 /// Apply after the Phase 1 monitor schema.
@@ -94,6 +97,8 @@ pub struct Page {
     pub lifecycle: Lifecycle,
     pub revision: i64,
     pub updated_at: i64,
+    #[serde(skip)]
+    pub branding: Branding,
     #[serde(flatten)]
     pub fields: PageFields,
 }

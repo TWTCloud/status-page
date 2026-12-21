@@ -23,3 +23,11 @@ export function dataSource(api, page) {
   if (page != null && !publicId.test(page)) return null;
   return { origin: url.origin, scope: page == null ? "" : "/p/" + page, mode: "cors" };
 }
+
+// Legacy paths remain relative to the shell. Uploaded images can use the
+// public data origin even when the shell is hosted somewhere else.
+export function pageAsset(value, dataOrigin) {
+  if (typeof value !== "string") return null;
+  const path = value.startsWith(dataOrigin + "/") ? value.slice(dataOrigin.length) : value;
+  return /^\/(?!\/)[a-zA-Z0-9._/-]+$/.test(path) ? value : null;
+}

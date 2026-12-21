@@ -1,7 +1,7 @@
 use super::{
-    AdminLayout, AuditActor, Component, ComponentFields, ComponentOverride, GroupFields, LayoutSource, Lifecycle,
-    Locale, Page, PageAudit, PageAuditEvent, PageFields, PageGroup, PublishedComponent, PublishedLayout, Visibility,
-    OVERRIDE_REASON_MAX, STALE_LAYOUT,
+    AdminLayout, AuditActor, Branding, BrandingImage, BrandingKind, Component, ComponentFields, ComponentOverride,
+    GroupFields, LayoutSource, Lifecycle, Locale, Page, PageAudit, PageAuditEvent, PageFields, PageGroup,
+    PublishedComponent, PublishedLayout, Visibility, OVERRIDE_REASON_MAX, STALE_LAYOUT,
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
@@ -13,7 +13,11 @@ use std::sync::Arc;
 use url::Url;
 
 const PAGE_SELECT: &str = "SELECT id, public_id, lifecycle, revision, updated_at, slug, title,
-                                  description, visibility, locale, logo_url, favicon_url, accent_color, footer_links
+                                  description, visibility, locale, logo_url, favicon_url, accent_color, footer_links,
+                                  (SELECT hash FROM page_branding AS b
+                                   WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'logo'),
+                                  (SELECT hash FROM page_branding AS b
+                                   WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'favicon')
                            FROM status_page WHERE org_id = ?1";
 const GROUP_SELECT: &str = "SELECT g.id, g.public_id, g.updated_at, g.name, g.description, g.position
                             FROM page_group AS g WHERE g.org_id = ?1 AND g.page_id = ?2";
@@ -65,15 +69,99 @@ impl PageRepo {
     }
 
     pub async fn update(&self, scope: &OrgScope, actor: AuditActor, id: i64, fields: PageFields) -> Result<Page> {
+        self.update_page(scope, actor, id, fields, false).await
+    }
+
+    /// Settings saves leave the legacy paths and independently managed uploads alone.
+    pub(crate) async fn update_settings(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        id: i64,
+        fields: PageFields,
+    ) -> Result<Page> {
+        self.update_page(scope, actor, id, fields, true).await
+    }
+
+    async fn update_page(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        id: i64,
+        mut fields: PageFields,
+        preserve_paths: bool,
+    ) -> Result<Page> {
         self.write(scope, actor, "page.update", move |_, scope, tx| {
             let page = page_in(scope, tx, id)?;
             if page.lifecycle == Lifecycle::Published {
                 require_name("title", &fields.title)?;
             }
+            if preserve_paths {
+                fields.logo_url = page.fields.logo_url;
+                fields.favicon_url = page.fields.favicon_url;
+            }
             save_page(scope, tx, Some(id), &fields)?;
             Ok((page_in(scope, tx, id)?, id, None))
         })
         .await
+    }
+
+    pub(crate) async fn set_branding(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        id: i64,
+        kind: BrandingKind,
+        image: Option<BrandingImage>,
+    ) -> Result<()> {
+        self.write(scope, actor, "page.update", move |_, scope, tx| {
+            let clear_path = match kind {
+                BrandingKind::Logo => "UPDATE status_page SET logo_url = NULL WHERE org_id = ?1 AND id = ?2",
+                BrandingKind::Favicon => "UPDATE status_page SET favicon_url = NULL WHERE org_id = ?1 AND id = ?2",
+            };
+            // Clearing the corresponding old path also advances the publication revision.
+            require_changed(tx.execute(clear_path, params![scope.org_id, id])?)?;
+            if let Some(image) = image {
+                tx.execute(
+                    "INSERT INTO page_branding (org_id, page_id, kind, hash, content_type, image) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(org_id, page_id, kind) DO UPDATE SET hash = excluded.hash, content_type = excluded.content_type, image = excluded.image",
+                    params![scope.org_id, id, kind.as_str(), image.hash, image.content_type, image.bytes],
+                )?;
+            } else {
+                tx.execute(
+                    "DELETE FROM page_branding WHERE org_id = ?1 AND page_id = ?2 AND kind = ?3",
+                    params![scope.org_id, id, kind.as_str()],
+                )?;
+            }
+            Ok(((), id, None))
+        }).await
+    }
+
+    pub(crate) async fn branding(
+        &self,
+        scope: &OrgScope,
+        id: i64,
+        kind: BrandingKind,
+        hash: String,
+    ) -> Result<(String, Vec<u8>)> {
+        let scope = *scope;
+        self.store
+            .read(move |conn| Self::branding_in(&scope, conn, id, kind, &hash))
+            .await
+    }
+
+    pub(crate) fn branding_in(
+        scope: &OrgScope,
+        conn: &Connection,
+        id: i64,
+        kind: BrandingKind,
+        hash: &str,
+    ) -> Result<(String, Vec<u8>)> {
+        conn.query_row(
+            "SELECT content_type, image FROM page_branding WHERE org_id = ?1 AND page_id = ?2 AND kind = ?3 AND hash = ?4",
+            params![scope.org_id, id, kind.as_str(), hash],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.ok_or(Error::NotFound)
     }
 
     pub async fn publish(&self, scope: &OrgScope, actor: AuditActor, id: i64) -> Result<Page> {
@@ -678,7 +766,7 @@ fn validate_page_fields(fields: &PageFields) -> Result<()> {
     Ok(())
 }
 
-fn is_asset_path(path: &str) -> bool {
+pub(crate) fn is_asset_path(path: &str) -> bool {
     path.strip_prefix('/').is_some_and(|rest| {
         rest.split('/').all(|segment| {
             !matches!(segment, "" | "." | "..")
@@ -807,6 +895,10 @@ fn decode_page(row: &Row<'_>) -> rusqlite::Result<Page> {
         lifecycle: decode_enum(&row.get::<_, String>(2)?, 2)?,
         revision: row.get(3)?,
         updated_at: row.get(4)?,
+        branding: Branding {
+            logo: row.get(14)?,
+            favicon: row.get(15)?,
+        },
         fields: PageFields {
             slug: row.get(5)?,
             title: row.get(6)?,

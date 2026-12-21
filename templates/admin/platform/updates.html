@@ -24,7 +24,9 @@
   {% if let Some(key) = updates.feedback_key %}
   <p class="callout" role="{{ self.feedback_role() }}">{{ shell.page.text(key) }}</p>
   {% endif %}
+  <p id="update-check-feedback" class="callout" role="status" aria-atomic="true">{% if let Some(message) = updates.check_feedback %}{{ message }}{% endif %}</p>
 
+  <div id="update-check-panels" class="stack-lg">
   {% call ui::section("panel pad stack", "update-version-heading") %}
     <h2 id="update-version-heading">{{ shell.page.text("updates.versions") }}</h2>
     <dl class="update-versions">
@@ -51,12 +53,19 @@
     </div>
     {% endif %}
     <div class="cluster inline-rule">
-      <form method="post" action="/app/platform/updates/check">
+      <form method="post" action="/app/platform/updates/check" data-update-check
+            hx-post="/app/platform/updates/check" hx-target="#update-check-panels"
+            hx-select="#update-check-panels" hx-swap="outerHTML"
+            hx-select-oob="#update-check-feedback:innerHTML" hx-disabled-elt="find button">
         {% call ui::csrf(shell.page) %}{% endcall %}
-        <button class="btn" type="submit"{% if !updates.checking_enabled %} disabled aria-describedby="update-check-setting"{% endif %}>{{ shell.page.text("updates.check_now") }}</button>
+        <button id="update-check-button" class="btn" type="submit"{% if !updates.checking_enabled %} disabled aria-describedby="update-check-setting"{% endif %}>
+          <span class="update-check-idle">{{ shell.page.text("updates.check_now") }}</span>
+          <span class="update-check-spinner" aria-hidden="true"></span>
+          <span class="update-check-busy">{{ shell.page.text("updates.check.running") }}</span>
+        </button>
       </form>
       {% if let Some(last) = updates.last_check %}
-      <span class="small muted">{{ shell.page.text("updates.last_check") }} · {{ last }}</span>
+      <span class="small muted">{{ shell.page.text("updates.last_check") }} · {% call ui::date(last.iso, last.label) %}{% endcall %}</span>
       {% endif %}
     </div>
   {% endcall %}
@@ -98,6 +107,7 @@
     </div>
     {% endif %}
   {% endcall %}
+  </div>
 
   {% call ui::section("panel pad stack", "update-check-setting") %}
     <h2 id="update-check-setting">{{ shell.page.text("updates.settings") }}</h2>
