@@ -3,6 +3,7 @@ mod spec;
 mod ui;
 
 pub use spec::openapi;
+pub(crate) use spec::{openapi_responses, openapi_schemas};
 
 use super::super::contract::RoleKey;
 use super::super::{list_audit, AdminState, AuditEntry, AuditFilter, PageSize};

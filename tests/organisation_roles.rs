@@ -388,8 +388,12 @@ async fn openapi_exposes_role_actions_and_shared_role_keys() {
     )
     .await;
     let paths = &document["paths"];
-    let permissions = &paths[ROLES]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
-        ["permissions"]["items"]["enum"];
+    let resolve = |component: &Value| {
+        let pointer = component["$ref"].as_str().unwrap().strip_prefix('#').unwrap();
+        document.pointer(pointer).unwrap()
+    };
+    let input = resolve(&paths[ROLES]["post"]["requestBody"]["content"]["application/json"]["schema"]);
+    let permissions = &input["properties"]["permissions"]["items"]["enum"];
     let choices = permissions.as_array().unwrap();
     assert!(choices.contains(&json!("manage_roles")));
     assert!(!choices.contains(&json!("grant_owner")));
@@ -412,8 +416,11 @@ async fn openapi_exposes_role_actions_and_shared_role_keys() {
             .as_str()
             .unwrap()
             .contains("recent reauthentication"));
+        assert!(resolve(&role[method]["responses"]["403"])["content"]["application/problem+json"].is_object());
     }
-    assert!(paths["/api/v1/roles/{role}/duplicate"]["post"]["responses"]["201"].is_object());
+    let duplicated =
+        &paths["/api/v1/roles/{role}/duplicate"]["post"]["responses"]["201"]["content"]["application/json"]["schema"];
+    assert_eq!(resolve(duplicated)["properties"]["key"]["$ref"], role_key);
     assert!(
         role["delete"]["responses"]["409"]["content"]["application/problem+json"]["schema"]["properties"]["members"]
             .is_object()

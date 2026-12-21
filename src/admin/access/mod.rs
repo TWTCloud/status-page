@@ -14,6 +14,7 @@ pub(super) use members::INVITATION_LIFETIME;
 pub(crate) use organisations::{prepare_initial_organisation, rename_initial_organisation};
 pub(super) use organisations::{role_label, workspace_navigation};
 pub use web::{openapi, routes};
+pub(crate) use web::{openapi_responses, openapi_schemas};
 
 use crate::crypto::Secret;
 use crate::error::{Error, Result};

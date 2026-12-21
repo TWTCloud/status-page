@@ -5,17 +5,17 @@ use super::api::{
 };
 use crate::http::admin::{OpenApiOperation, Permission};
 use axum::http::Method;
-use serde_json::json;
+use serde_json::{json, Map, Value};
 
 const PUSH: &str = "/api/v1/monitors/{id}/heartbeats";
 
-pub fn openapi() -> Vec<OpenApiOperation> {
-    let role_key = json!({"$ref": "#/components/schemas/OrganisationRoleKey"});
-    let role_change = json!({"type": "object", "required": ["role"], "additionalProperties": false,
-        "properties": {"role": role_key}});
-    let invite = json!({"type": "object", "required": ["email", "role"], "additionalProperties": false,
-        "properties": {"email": {"type": "string", "format": "email"}, "role": role_key}
-    });
+fn schema(name: &str) -> Value {
+    json!({"$ref": format!("#/components/schemas/{name}")})
+}
+
+pub(crate) fn openapi_schemas() -> Map<String, Value> {
+    let role_key = schema("OrganisationRoleKey");
+    let permissions = schema("OrganisationPermission");
     let role_name = json!({"type": "string", "minLength": 1, "maxLength": MAX_NAME});
     let editable_permissions = Permission::DELEGABLE.iter().map(|permission| permission.as_str());
     let role_input = json!({"type": "object", "required": ["name", "permissions"], "additionalProperties": false,
@@ -29,23 +29,17 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             }
         }
     });
-    let duplicate = json!({"type": "object", "required": ["name"], "additionalProperties": false,
-        "properties": {"name": role_name}
-    });
     let role_definition = json!({"type": "object",
         "required": ["key", "name", "description", "permissions", "members", "invitations", "predefined"],
         "properties": {
             "key": role_key,
             "name": {"type": "string"},
             "description": {"type": ["string", "null"]},
-            "permissions": {"type": "array", "items": {"enum": Permission::ALL}},
+            "permissions": {"type": "array", "items": permissions},
             "members": {"type": "integer", "minimum": 0},
             "invitations": {"type": "integer", "minimum": 0, "description": "Pending, unexpired invitations."},
             "predefined": {"type": "boolean"}
         }
-    });
-    let role_option = json!({"type": "object", "required": ["key", "name"],
-        "properties": {"key": role_key, "name": {"type": "string"}}
     });
     let member_view = json!({"type": "object",
         "required": ["account_id", "email", "role", "created_at", "active"],
@@ -86,8 +80,8 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 {"type": "object", "required": ["kind", "name", "before", "after"], "properties": {
                     "kind": {"const": "role_changed"},
                     "name": {"type": "string"},
-                    "before": {"type": "array", "items": {"enum": Permission::ALL}},
-                    "after": {"type": "array", "items": {"enum": Permission::ALL}}
+                    "before": {"type": "array", "items": permissions},
+                    "after": {"type": "array", "items": permissions}
                 }},
                 {"type": "object", "required": ["kind", "before", "after"], "properties": {
                     "kind": {"const": "role_assigned"},
@@ -98,6 +92,59 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 }}
             ]}
         }
+    });
+    [
+        ("OrganisationPermission", json!({"enum": Permission::ALL})),
+        ("OrganisationRoleInput", role_input),
+        ("OrganisationRole", role_definition),
+        ("OrganisationMember", member_view),
+        ("OrganisationInvitation", invitation_view),
+        ("OrganisationAuditEntry", audit_view),
+    ]
+    .into_iter()
+    .map(|(name, schema)| (name.to_owned(), schema))
+    .collect()
+}
+
+fn problem(name: &str) -> Value {
+    json!({"$ref": format!("#/components/responses/OrganisationAccess{name}")})
+}
+
+pub(crate) fn openapi_responses() -> Map<String, Value> {
+    [
+        ("InvalidRequest", "Invalid request"),
+        ("AuthenticationRequired", "Authentication required"),
+        ("PermissionRequired", "Permission or reauthentication required"),
+        ("ResourceUnavailable", "Resource unavailable in scope"),
+        ("Conflict", "Conflict"),
+        ("InvalidField", "Invalid field"),
+        ("RateLimitExceeded", "Bearer rate limit exceeded"),
+    ]
+    .into_iter()
+    .map(|(name, description)| {
+        (
+            format!("OrganisationAccess{name}"),
+            json!({"description": description, "content": {
+                "application/problem+json": {"schema": {"type": "object"}}
+            }}),
+        )
+    })
+    .collect()
+}
+
+pub fn openapi() -> Vec<OpenApiOperation> {
+    let role_key = schema("OrganisationRoleKey");
+    let role_change = json!({"type": "object", "required": ["role"], "additionalProperties": false,
+        "properties": {"role": role_key}});
+    let invite = json!({"type": "object", "required": ["email", "role"], "additionalProperties": false,
+        "properties": {"email": {"type": "string", "format": "email"}, "role": role_key}
+    });
+    let role_name = json!({"type": "string", "minLength": 1, "maxLength": MAX_NAME});
+    let duplicate = json!({"type": "object", "required": ["name"], "additionalProperties": false,
+        "properties": {"name": role_name}
+    });
+    let role_option = json!({"type": "object", "required": ["key", "name"],
+        "properties": {"key": role_key, "name": {"type": "string"}}
     });
     let prefs = json!({"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 128},
@@ -158,10 +205,10 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             Some(confirm),
         ),
         (Method::GET, ROLES, "List predefined and organisation roles", 200, false, None),
-        (Method::POST, ROLES, "Create an organisation role", 201, false, Some(role_input.clone())),
+        (Method::POST, ROLES, "Create an organisation role", 201, false, Some(schema("OrganisationRoleInput"))),
         (Method::GET, ASSIGNABLE_ROLES, "List roles the caller can assign", 200, false, None),
         (Method::GET, ROLE, "Read an organisation role", 200, false, None),
-        (Method::PATCH, ROLE, "Replace an organisation role's definition", 200, false, Some(role_input)),
+        (Method::PATCH, ROLE, "Replace an organisation role's definition", 200, false, Some(schema("OrganisationRoleInput"))),
         (Method::DELETE, ROLE, "Delete an unused organisation role", 204, false, None),
         (Method::POST, DUPLICATE_ROLE, "Duplicate an organisation or predefined role", 201, false, Some(duplicate)),
         (Method::GET, MEMBERS, "List members", 200, true, None),
@@ -260,23 +307,18 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             }}));
             parameters.push(json!({"in": "query", "name": "cursor", "schema": {"type": "string"}}));
         }
-        let problem = |description| {
-            json!({"description": description, "content": {
-                "application/problem+json": {"schema": {"type": "object"}}
-            }})
-        };
         let mut operation = json!({
             "summary": summary,
             "parameters": parameters,
             "responses": {
                 status.to_string(): {"description": summary},
-                "400": problem("Invalid request"),
-                "401": problem("Authentication required"),
-                "403": problem("Permission or reauthentication required"),
-                "404": problem("Resource unavailable in scope"),
+                "400": problem("InvalidRequest"),
+                "401": problem("AuthenticationRequired"),
+                "403": problem("PermissionRequired"),
+                "404": problem("ResourceUnavailable"),
                 "409": problem("Conflict"),
-                "422": problem("Invalid field"),
-                "429": problem("Bearer rate limit exceeded")
+                "422": problem("InvalidField"),
+                "429": problem("RateLimitExceeded")
             }
         });
         if let Some(schema) = body {
@@ -331,9 +373,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             }}))
         } else if paginated {
             let item = match path {
-                MEMBERS => member_view.clone(),
-                INVITATIONS => invitation_view.clone(),
-                AUDIT => audit_view.clone(),
+                MEMBERS => schema("OrganisationMember"),
+                INVITATIONS => schema("OrganisationInvitation"),
+                AUDIT => schema("OrganisationAuditEntry"),
                 _ => json!({"type": "object"}),
             };
             Some(
@@ -351,11 +393,11 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             None
         } else {
             Some(match path {
-                ROLES if method == Method::GET => json!({"type": "array", "items": role_definition}),
-                ROLES | ROLE | DUPLICATE_ROLE => role_definition.clone(),
+                ROLES if method == Method::GET => json!({"type": "array", "items": schema("OrganisationRole")}),
+                ROLES | ROLE | DUPLICATE_ROLE => schema("OrganisationRole"),
                 ASSIGNABLE_ROLES => json!({"type": "array", "items": role_option}),
-                MEMBER => member_view.clone(),
-                INVITATIONS | INVITATION | RESEND => invitation_view.clone(),
+                MEMBER => schema("OrganisationMember"),
+                INVITATIONS | INVITATION | RESEND => schema("OrganisationInvitation"),
                 _ => json!({"type": "object"}),
             })
         };

@@ -1150,6 +1150,12 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
             ]}),
         );
     }
+    let responses = if paths.contains_key("/api/v1/roles") {
+        schemas.extend(access::openapi_schemas());
+        access::openapi_responses()
+    } else {
+        Map::new()
+    };
     json!({
         "openapi": "3.1.0",
         "info": {"title": "status-page API", "version": crate::updates::installed_version()},
@@ -1157,6 +1163,7 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
         "security": [{"bearerAuth": []}, {"sessionAuth": []}],
         "components": {
             "schemas": schemas,
+            "responses": responses,
             "securitySchemes": {
                 "bearerAuth": {"type": "http", "scheme": "bearer"},
                 "sessionAuth": {"type": "apiKey", "in": "cookie", "name": SESSION_COOKIE},
