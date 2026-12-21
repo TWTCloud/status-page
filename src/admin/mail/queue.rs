@@ -119,6 +119,10 @@ impl ClaimedJob {
         self.context.kind
     }
 
+    pub(super) fn platform_invitation(&self) -> bool {
+        self.context.kind == MailKind::Invitation && self.context.org_id.is_none()
+    }
+
     pub(super) fn open(&self, key: &Key) -> Result<(Secret, Secret, Locale)> {
         let json = open_with_aad(key, &self.payload, self.context.aad().as_bytes())?;
         serde_json::from_str(json.expose()).or_code("invalid mail payload")

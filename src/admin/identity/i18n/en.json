@@ -33,7 +33,7 @@
   "identity.invalid_credentials": "These details could not be verified. Check them and try again.",
   "identity.invitation": "Accept an invitation",
   "identity.invitation_code": "Invitation code",
-  "identity.invite_description": "Enter the invited address and the code you received by email. You can use the code once within seven days.",
+  "identity.invite_description": "Enter the invited address and the code you received. You can use the code once within seven days.",
   "identity.invite_existing_help": "If you already have an account, sign in with the invited address first.",
   "identity.invite_with": "Accept with",
   "identity.invite_with_proxy": "Accept with my proxy identity",

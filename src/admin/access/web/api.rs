@@ -3,6 +3,7 @@ use super::super::{members, organisations, tokens, CommandResult};
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::http::admin::{
     write_once, Actor, AdminState, ApiJson, ApiProblem, IdempotencyRequest, MutationResponse, OrgRequest, Permission,
+    SessionRequest,
 };
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
@@ -15,6 +16,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 
 pub(super) const ORGANISATION: &str = "/api/v1/organisation";
+pub(super) const ORGANISATIONS: &str = "/api/v1/organisations";
 pub(super) const MEMBERS: &str = "/api/v1/members";
 pub(super) const MEMBER: &str = "/api/v1/members/{id}";
 pub(super) const INVITATIONS: &str = "/api/v1/invitations";
@@ -26,6 +28,7 @@ pub(super) const AUDIT: &str = "/api/v1/audit";
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
+        .route(ORGANISATIONS, axum::routing::post(create_organisation))
         .route(
             ORGANISATION,
             get(settings).patch(update_settings).delete(delete_settings),
@@ -99,6 +102,15 @@ fn input<T>(body: Option<T>) -> CommandResult<T> {
 fn reply(status: StatusCode, value: impl Serialize) -> CommandResult<MutationResponse> {
     let body = serde_json::to_value(value).map_err(|_| ApiProblem::internal())?;
     Ok(MutationResponse::json(status, body))
+}
+
+async fn create_organisation(
+    State(state): State<AdminState>,
+    session: SessionRequest,
+    ApiJson(input): ApiJson<organisations::Create>,
+) -> CommandResult<(StatusCode, Json<organisations::Settings>)> {
+    let settings = organisations::create(&state, session, input).await?;
+    Ok((StatusCode::CREATED, Json(settings)))
 }
 
 async fn settings(

@@ -142,7 +142,11 @@ impl MailWorker {
             link.set_query(None);
             link.set_fragment(None);
             let subject_key = format!("mail.{}.subject", kind.as_str());
-            let instruction_key = format!("mail.{}.instruction", kind.as_str());
+            let instruction_key = if job.platform_invitation() {
+                "mail.platform_invitation.instruction".to_owned()
+            } else {
+                format!("mail.{}.instruction", kind.as_str())
+            };
             (locale.text(&subject_key).to_owned(), body(locale, &instruction_key, &link, code.expose()))
         };
 

@@ -9,5 +9,6 @@
   "mail.email_sign_in.subject": "Sign-in code",
   "mail.email_sign_in.instruction": "Open the sign-in page and enter the code below to finish signing in.",
   "mail.invitation.subject": "Invitation",
-  "mail.invitation.instruction": "Open the invitation page and enter the code below to join the organisation."
+  "mail.invitation.instruction": "Open the invitation page and enter the code below to join the organisation.",
+  "mail.platform_invitation.instruction": "Open the invitation page and enter the code below to activate your platform account."
 }

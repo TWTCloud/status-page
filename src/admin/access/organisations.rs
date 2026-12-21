@@ -2,8 +2,9 @@ use super::super::contract::{Membership, Role};
 use super::super::{append_audit, append_audit_for, AuditAction, AuditResource};
 use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
 use crate::error::{invalid, Error, Result};
+use crate::http::admin::platform::permissions;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
-use crate::http::admin::{Zone, Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest};
+use crate::http::admin::{Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest, Zone};
 use crate::store::{OrgScope, Store};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,6 +18,84 @@ pub(super) struct Settings {
     pub time_zone: String,
     pub audit_retention_days: i64,
     pub default_channel_id: Option<i64>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Create {
+    pub name: String,
+    pub slug: String,
+    pub time_zone: String,
+}
+
+pub(super) async fn can_create(state: &AdminState, session: &SessionRequest) -> super::CommandResult<bool> {
+    let session = session.clone();
+    let now = state.now();
+    state
+        .store
+        .read(move |conn| Ok(permissions::current(conn, &session, now).map(|rights| rights.can_create_organisations())))
+        .await?
+}
+
+pub(super) async fn create(
+    state: &AdminState,
+    session: SessionRequest,
+    input: Create,
+) -> super::CommandResult<Settings> {
+    let now = state.now();
+    state
+        .store
+        .write_with(move |tx| {
+            if !permissions::current(tx, &session, now)?.can_create_organisations() {
+                return Err(ApiProblem::forbidden());
+            }
+            let name = label(input.name, "name")?;
+            validate_slug(&input.slug)?;
+            let time_zone = input.time_zone.parse::<Zone>().map_err(|_| invalid("time_zone"))?;
+            let org_id = tx
+                .query_row(
+                    "INSERT INTO organization (slug, name, created_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(slug) DO NOTHING RETURNING id",
+                    params![input.slug, name, now],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .map_err(Error::from)?
+                .ok_or_else(|| ApiProblem::conflict("slug_in_use"))?;
+            let account_id = session.identity.account_id;
+            tx.execute(
+                "INSERT INTO organization_preference (org_id, time_zone) VALUES (?1, ?2)",
+                params![org_id, time_zone.name()],
+            )
+            .map_err(Error::from)?;
+            tx.execute(
+                "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![org_id, account_id, Role::Owner.as_str(), now],
+            )
+            .map_err(Error::from)?;
+            let scope = OrgScope { org_id };
+            let actor = ActorId::Account(account_id);
+            append_audit_for(
+                tx,
+                scope,
+                actor,
+                AuditResource::Organisation,
+                Some(org_id),
+                AuditAction::Created,
+                now,
+            )?;
+            append_audit_for(
+                tx,
+                scope,
+                actor,
+                AuditResource::Membership,
+                Some(account_id),
+                AuditAction::Created,
+                now,
+            )?;
+            Ok(settings(tx, scope)?)
+        })
+        .await
 }
 
 #[derive(Default, Deserialize)]
@@ -136,12 +215,24 @@ pub(crate) fn prepare_initial_organisation(name: &str) -> Result<String> {
 }
 
 pub(crate) fn rename_initial_organisation(
-    tx: &Transaction<'_>, scope: OrgScope, account_id: i64, name: &str, now: i64,
+    tx: &Transaction<'_>,
+    scope: OrgScope,
+    account_id: i64,
+    name: &str,
+    now: i64,
 ) -> Result<()> {
     if !write_name(tx, scope, name, "default")? {
         return Err(Error::Code("cannot name the first organisation"));
     }
-    append_audit_for(tx, scope, ActorId::Account(account_id), AuditResource::Organisation, Some(scope.org_id), AuditAction::Updated, now)
+    append_audit_for(
+        tx,
+        scope,
+        ActorId::Account(account_id),
+        AuditResource::Organisation,
+        Some(scope.org_id),
+        AuditAction::Updated,
+        now,
+    )
 }
 
 pub(super) fn label(value: String, field: &'static str) -> Result<String> {
@@ -298,7 +389,7 @@ pub(super) async fn channels(store: &Store, scope: OrgScope) -> Result<Vec<(i64,
         .await
 }
 
-pub(super) fn role_label(role: Role) -> &'static str {
+pub(in super::super) fn role_label(role: Role) -> &'static str {
     match role {
         Role::Owner => "access.role.owner",
         Role::Admin => "access.role.admin",

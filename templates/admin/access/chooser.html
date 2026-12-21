@@ -5,8 +5,12 @@
   <div>
     <h1>{{ shell.page.title }}</h1>
     {% if let Some(email) = email %}<p>{{ email }}</p>{% endif %}
+    {% if !can_create %}<p>{{ shell.page.text("access.choose.create_help") }}</p>{% endif %}
   </div>
-  {% if identity %}{% call ui::link_button("/app/invitations/accept", shell.page.text("access.members.accept")) %}{% endcall %}{% endif %}
+  <div class="cluster">
+    {% if identity %}{% call ui::link_button("/app/invitations/accept", shell.page.text("access.members.accept")) %}{% endcall %}{% endif %}
+    {% if can_create %}{% call ui::link_button("/app/organisations/new", shell.page.text("access.create.title"), "primary") %}{% endcall %}{% endif %}
+  </div>
 {% endcall %}
 {% call ui::section("panel") %}
   {% if choices.is_empty() %}

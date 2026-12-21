@@ -65,6 +65,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0014_monitor_created_at.sql")),
     M::up(include_str!("migrations/0015_collector_pairing.sql")),
     M::up(include_str!("migrations/0016_update_preferences.sql")),
+    M::up(include_str!("migrations/0017_platform_users.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -323,4 +324,61 @@ pub(crate) fn backup_to(source: &Connection, path: &Path, replace: bool) -> Resu
         .and_then(|dir| dir.sync_all())
         .or_code("cannot sync backup directory")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn platform_users_migration_preserves_existing_accounts_memberships_and_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..16])
+            .await
+            .unwrap();
+        previous
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO account (id, email, password_hash, platform_admin, created_at, disabled_at)
+                 VALUES (1, 'admin@example.test', 'fixture', 1, 100, NULL),
+                        (2, 'viewer@example.test', 'fixture', 0, 100, NULL),
+                        (3, 'disabled@example.test', 'fixture', 1, 100, 200);
+                 INSERT INTO membership VALUES (1, 1, 'owner', 100), (1, 2, 'viewer', 100);
+                 INSERT INTO account_session (account_id, token_hash, authenticated_at, created_at, last_seen_at)
+                 VALUES (2, zeroblob(32), 100, 100, 100);
+                 INSERT INTO api_token (org_id, hash, name, scope, issued_by, created_at)
+                 VALUES (1, zeroblob(32), 'Example read token', 'read', 2, 100);",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(previous);
+
+        let current = Store::open(&data).await.unwrap();
+        current.read(|conn| {
+            let mut query = conn.prepare(
+                "SELECT a.platform_admin, a.can_create_organisations, a.disabled_at, m.role
+                 FROM account a LEFT JOIN membership m ON m.account_id = a.id ORDER BY a.id",
+            )?;
+            let users = query.query_map([], |row| {
+                Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, Option<String>>(3)?))
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(users, [
+                (true, false, None, Some("owner".into())),
+                (false, false, None, Some("viewer".into())),
+                (true, false, Some(200), None),
+            ]);
+            for sql in [
+                "SELECT count(*) FROM account_session WHERE account_id = 2 AND token_hash = zeroblob(32) AND revoked_at IS NULL",
+                "SELECT count(*) FROM api_token WHERE issued_by = 2 AND hash = zeroblob(32) AND revoked_at IS NULL",
+            ] {
+                let active: i64 = conn.query_row(sql, [], |row| row.get(0))?;
+                assert_eq!(active, 1);
+            }
+            Ok(())
+        }).await.unwrap();
+    }
 }

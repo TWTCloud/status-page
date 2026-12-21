@@ -1,3 +1,8 @@
+use axum::body::{to_bytes, Body};
+use axum::extract::ConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Transaction};
 use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig};
@@ -5,11 +10,13 @@ use status_page::crypto::{Key, Secret};
 use status_page::error::{Error, Result};
 use status_page::http::admin::contract::{AccountMail, MailKind, MailQueue};
 use status_page::http::admin::mail::{AccountMailQueue, MailWorker, SmtpError, SmtpSettings, SmtpTls, SmtpTransport};
-use status_page::http::admin::{credential_digest, Locale};
+use status_page::http::admin::runtime::Runtime;
+use status_page::http::admin::{credential_digest, csrf_token, Locale, PRE_SESSION_COOKIE, SESSION_COOKIE};
+use status_page::settings::Settings;
 use status_page::store::{OrgScope, Store};
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,11 +27,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
+use tower::ServiceExt;
 use url::Url;
 
 const NOW: i64 = 1_800_000_000;
 const EXPIRY: i64 = NOW + 900;
-const RECIPIENT: &str = "fixture-recipient@example.com";
+const RECIPIENT: &str = "fixture-recipient@example.test";
 const SENDER: &str = "fixture-sender@example.com";
 const USERNAME: &str = "fixture-smtp-user";
 const PASSWORD: &str = "fixture-smtp-password";
@@ -192,7 +200,7 @@ async fn smtp_errors_and_job_debug_omit_recipients_and_secrets() {
 
     let fixture = Fixture::open().await;
     let reply: &'static str = concat!(
-        "550 refused fixture-recipient@example.com fixture-sender@example.com ",
+        "550 refused fixture-recipient@example.test fixture-sender@example.com ",
         "fixture-smtp-user fixture-smtp-password fixture-one-time-code https://example.org/app/invitations/accept"
     );
     let relay = Relay::start(Mode::StartTls, [reply, reply, "250 accepted"]).await;
@@ -274,6 +282,172 @@ async fn email_links_contain_no_codes() {
         assert_eq!(links.collect::<Vec<_>>(), [format!("https://example.org{path}")]);
         assert!(!headers.contains(CODE));
     }
+}
+
+#[tokio::test]
+async fn smtp_platform_invitation_activates_an_account_without_a_membership() {
+    const ADMIN: &str = "admin@example.test";
+    const INVITEE: &str = RECIPIENT;
+    const PASSPHRASE: &str = "fixture admin password";
+    const SIGN_IN: &str = "/app/sign-in";
+    const ACCEPT: &str = "/app/invitations/accept";
+    const USERS: &str = "/platform/users";
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(&data.path().join("db")).await.unwrap();
+    let key = Key::from_bytes(&[7; 32]);
+    let relay = Relay::start(Mode::StartTls, ["250 accepted"]).await;
+    let settings = Settings {
+        public_url: "https://status.example.test".parse().unwrap(),
+        smtp: Some(relay.settings()),
+        ..Settings::default()
+    };
+    let smtp = settings.smtp_transport().unwrap();
+    let runtime = Runtime::new_with_clock(store.clone(), key.clone(), &settings, smtp.clone(), Arc::new(|| NOW))
+        .await
+        .unwrap();
+    runtime
+        .identity()
+        .bootstrap_admin(ADMIN, Secret::new(PASSPHRASE), NOW)
+        .await
+        .unwrap();
+    let app = runtime.router();
+    let sign_in = browser(&app, SIGN_IN, None, None).await;
+    let pre = browser_cookie(&sign_in, PRE_SESSION_COOKIE);
+    let signed_in = browser(
+        &app,
+        SIGN_IN,
+        Some(pre),
+        Some(&[("email", ADMIN), ("password", PASSPHRASE)]),
+    )
+    .await;
+    assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
+    let session = browser_cookie(&signed_in, SESSION_COOKIE);
+    let invitation = browser(
+        &app,
+        "/platform/users/invitations",
+        Some(session),
+        Some(&[("email", INVITEE)]),
+    )
+    .await;
+    assert_eq!(invitation.status(), StatusCode::SEE_OTHER);
+    assert_eq!(invitation.headers()[header::LOCATION], "/platform/users?notice=invited");
+    let page = browser(&app, USERS, Some(session), None).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = String::from_utf8(to_bytes(page.into_body(), 128 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(page.contains(INVITEE) && page.contains("Invitation pending"));
+
+    let queued = store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT id, org_id, account_id FROM mail_job WHERE kind = 'invitation'",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!((queued.1, queued.2), (None, None));
+    let worker = MailWorker::new(store.clone(), key, settings.public_url, smtp)
+        .unwrap()
+        .with_clock(|| NOW);
+    assert!(worker.run_once().await.unwrap());
+    assert_eq!(job(&store, queued.0).await.status, "sent");
+    let code = {
+        let messages = relay.capture.messages.lock().unwrap();
+        let (headers, encoded) = messages.last().unwrap().split_once("\r\n\r\n").unwrap();
+        assert!(headers.lines().any(|line| line == format!("To: {INVITEE}")));
+        let decoded = STANDARD.decode(encoded.lines().collect::<String>()).unwrap();
+        let body = String::from_utf8(decoded).unwrap();
+        assert!(body.contains("activate your platform account"));
+        let links = body.split_whitespace().filter(|part| part.starts_with("https://"));
+        assert_eq!(
+            links.collect::<Vec<_>>(),
+            ["https://status.example.test/app/invitations/accept"]
+        );
+        let (_, after_label) = body.split_once("One-time code\r\n").unwrap();
+        let code = after_label.lines().next().unwrap();
+        assert!(!headers.contains(code));
+        code.to_owned()
+    };
+    assert!(!page.contains(&code));
+    let acceptance = browser(&app, ACCEPT, None, None).await;
+    let pre = browser_cookie(&acceptance, PRE_SESSION_COOKIE);
+    let accepted = browser(
+        &app,
+        ACCEPT,
+        Some(pre),
+        Some(&[
+            ("email", INVITEE),
+            ("code", &code),
+            ("password", "fixture user password"),
+        ]),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::SEE_OTHER);
+    assert_eq!(accepted.headers()[header::LOCATION], SIGN_IN);
+    let account = store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT email_verified_at, platform_admin, can_create_organisations,
+                        (SELECT count(*) FROM membership WHERE account_id = account.id)
+                 FROM account WHERE email = ?1",
+                [INVITEE],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, bool>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(account, (NOW, false, false, 0));
+}
+
+async fn browser(app: &Router, path: &str, cookie: Option<&str>, fields: Option<&[(&str, &str)]>) -> Response {
+    let mut request = Request::builder()
+        .uri(path)
+        .header(header::HOST, "status.example.test")
+        .header(header::ACCEPT, "text/html")
+        .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 42000))));
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    let body = if let Some(fields) = fields {
+        request = request
+            .method("POST")
+            .header(header::ORIGIN, "https://status.example.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let token = csrf_token(cookie.unwrap().split_once('=').unwrap().1);
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("csrf_token", token.expose());
+        form.extend_pairs(fields.iter().copied());
+        Body::from(form.finish())
+    } else {
+        Body::empty()
+    };
+    app.clone().oneshot(request.body(body).unwrap()).await.unwrap()
+}
+
+fn browser_cookie<'a>(response: &'a Response, name: &str) -> &'a str {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|value| {
+            let pair = value.to_str().ok()?.split(';').next()?;
+            (pair.split_once('=')?.0 == name).then_some(pair)
+        })
+        .unwrap()
 }
 
 #[tokio::test]
