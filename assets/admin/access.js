@@ -22,6 +22,19 @@
     }
   }
 
+  const createOrganisation = document.querySelector('[data-access-create-organisation]');
+  if (createOrganisation) {
+    const name = createOrganisation.elements.namedItem('name');
+    const slug = createOrganisation.elements.namedItem('slug');
+    let edited = slug.value !== '';
+    slug.addEventListener('input', () => { edited = slug.value !== ''; });
+    name.addEventListener('input', () => {
+      if (edited) return;
+      slug.value = name.value.normalize('NFKD').replace(/\p{Mark}/gu, '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 64).replace(/-$/, '');
+    });
+  }
+
   const done = document.querySelector('[data-access-issued-done]');
   if (done) {
     window.addEventListener('pageshow', event => {

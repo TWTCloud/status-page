@@ -45,6 +45,12 @@ of an available update, a failed release check and recovery after a failed
 health check. The keyboard check opens the confirmation and checks the named
 container command and update form.
 
+The platform users captures cover active, disabled and invited accounts and the
+manual invitation response with a placeholder code. The organisation captures
+cover the chooser with and without creation rights and the creation form. The
+keyboard check issues an invitation and creates an organisation from a session
+with an explicit grant.
+
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).
 

@@ -1,0 +1,14 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}<h1>{{ shell.page.text("platform.users.invitation_created") }}</h1>{% endcall %}
+{% call ui::section("panel pad stack content-narrow") %}
+  <p><strong>{{ email }}</strong></p>
+  <p>{{ shell.page.text("platform.users.manual_help") }}</p>
+  <p class="callout"><code id="platform-invite-code">{{ code }}</code></p>
+  <div class="cluster">
+    {% call ui::link_button("/platform/users", shell.page.text("platform.users.back"), "primary") %}{% endcall %}
+    <a class="small" href="/app/invitations/accept">{{ shell.page.text("access.members.accept") }}</a>
+  </div>
+{% endcall %}
+{% endblock %}

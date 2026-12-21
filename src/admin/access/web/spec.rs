@@ -1,4 +1,4 @@
-use super::api::{AUDIT, INVITATION, INVITATIONS, MEMBER, MEMBERS, ORGANISATION, RESEND, TOKEN, TOKENS};
+use super::api::{AUDIT, INVITATION, INVITATIONS, MEMBER, MEMBERS, ORGANISATION, ORGANISATIONS, RESEND, TOKEN, TOKENS};
 use crate::http::admin::OpenApiOperation;
 use axum::http::Method;
 use serde_json::json;
@@ -28,6 +28,23 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         "expires_at": {"type": ["integer", "null"], "description": "UTC Unix seconds"}
     }});
     [
+        (
+            Method::POST,
+            ORGANISATIONS,
+            "Create an organisation with the signed-in account as owner",
+            201,
+            false,
+            Some(json!({
+                "type": "object",
+                "required": ["name", "slug", "time_zone"],
+                "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "slug": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(?:-+[a-z0-9]+)*$"},
+                    "time_zone": {"type": "string", "example": "Europe/Paris"}
+                },
+                "additionalProperties": false
+            })),
+        ),
         (
             Method::GET,
             ORGANISATION,
@@ -121,12 +138,16 @@ pub fn openapi() -> Vec<OpenApiOperation> {
     ]
     .into_iter()
     .map(|(method, path, summary, status, paginated, body)| {
-        let session_only =
+        let reauthentication =
             (path == ORGANISATION && method == Method::DELETE) || (path == TOKENS && method == Method::POST);
-        let mut parameters = vec![json!({"$ref": "#/components/parameters/Organisation"})];
+        let creating_organisation = path == ORGANISATIONS;
+        let mut parameters = Vec::new();
+        if !creating_organisation {
+            parameters.push(json!({"$ref": "#/components/parameters/Organisation"}));
+        }
         if method != Method::GET && path != PUSH {
             parameters.push(json!({"$ref": "#/components/parameters/CsrfToken"}));
-            if !(path == ORGANISATION && method == Method::DELETE) {
+            if !(creating_organisation || path == ORGANISATION && method == Method::DELETE) {
                 parameters.push(json!({"$ref": "#/components/parameters/IdempotencyKey"}));
             }
         }
@@ -161,15 +182,30 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         if let Some(schema) = body {
             operation["requestBody"] = json!({"required": true, "content": {"application/json": {"schema": schema}}});
         }
-        if session_only {
+        if reauthentication {
             operation["security"] = json!([{"sessionAuth": []}]);
             operation["description"] = json!("Requires verified recent reauthentication.");
+        }
+        if creating_organisation {
+            operation["security"] = json!([{"sessionAuth": []}]);
+            operation["description"] = json!("Requires platform administration or permission to create organisations.");
         }
         if path == PUSH {
             operation["security"] = json!([{"bearerAuth": []}]);
             operation["description"] = json!("Requires a Push credential bound to the addressed monitor.");
         }
-        let payload = if paginated {
+        let payload = if creating_organisation {
+            Some(json!({"type": "object", "required": [
+                "id", "slug", "name", "time_zone", "audit_retention_days", "default_channel_id"
+            ], "properties": {
+                "id": {"type": "integer"},
+                "slug": {"type": "string"},
+                "name": {"type": "string"},
+                "time_zone": {"type": "string"},
+                "audit_retention_days": {"type": "integer", "default": 365},
+                "default_channel_id": {"type": ["integer", "null"]}
+            }}))
+        } else if paginated {
             Some(
                 json!({"type": "object", "required": ["items", "next_cursor"], "properties": {
                     "items": {"type": "array", "items": {"type": "object"}},

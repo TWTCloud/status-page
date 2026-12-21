@@ -1,0 +1,25 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block head %}<script defer src="/assets/admin/access.js"></script>{% endblock %}
+{% block content %}
+{% call ui::page_header() %}<h1>{{ shell.page.title }}</h1>{% endcall %}
+{% call ui::section("panel pad content-narrow") %}
+  <form class="stack" action="/app/organisations/new" method="post" data-access-create-organisation>
+    {% call ui::csrf(shell.page) %}{% endcall %}
+    {% call ui::field("org-name", shell.page.text("access.settings.name")) %}
+      <input id="org-name" name="name" value="{{ form.name }}" maxlength="128" required{% call ui::validation_attributes(refusal, "name") %}{% endcall %}>
+      {% call ui::validation_message(refusal, "name") %}{% endcall %}{% endcall %}
+    {% call ui::field("org-slug", shell.page.text("access.settings.slug")) %}
+      <input id="org-slug" name="slug" value="{{ form.slug }}" maxlength="64" pattern="[a-z0-9]+(?:-+[a-z0-9]+)*" required{% call ui::validation_attributes(refusal, "slug") %}{% endcall %}>
+      {% call ui::validation_message(refusal, "slug") %}{% endcall %}{% endcall %}
+    {% call ui::field("org-zone", shell.page.text("access.settings.zone")) %}
+      <input id="org-zone" name="time_zone" value="{{ form.time_zone }}" list="org-zones" required{% call ui::validation_attributes(refusal, "time_zone") %}{% endcall %}>
+      <datalist id="org-zones">{% for zone in zones %}<option value="{{ zone.name() }}"></option>{% endfor %}</datalist>
+      {% call ui::validation_message(refusal, "time_zone") %}{% endcall %}{% endcall %}
+    <div class="cluster form-actions">
+      {% call ui::button(shell.page.text("access.create.submit"), "primary") %}{% endcall %}
+      {% call ui::link_button("/app/organisations", shell.page.text("access.create.cancel")) %}{% endcall %}
+    </div>
+  </form>
+{% endcall %}
+{% endblock %}

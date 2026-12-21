@@ -1,0 +1,110 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <h1>{{ shell.page.title }}</h1>
+  {% call ui::link_button("#invite-user", shell.page.text("platform.users.invite"), "primary") %}{% endcall %}
+{% endcall %}
+<div class="stack-lg">
+  {% call ui::notice(notice) %}{% endcall %}
+  {% if let Some(message) = error %}<p class="callout" role="alert">{{ message }}</p>{% endif %}
+  {% call ui::section("panel", "platform-users-heading", "platform-users") %}
+    <header class="panel-head"><h2 id="platform-users-heading">{{ shell.page.text("platform.users.accounts") }}</h2></header>
+    <div class="pad stack">
+      <p class="small muted">{{ shell.page.text("platform.users.admin_includes_create") }}</p>
+      {% if !fresh %}
+      <div class="cluster">
+        <p>{{ shell.page.text("platform.users.reauthenticate_help") }}</p>
+        {% call ui::link_button(reauth, shell.page.text("access.reauthenticate"), "", true) %}{% endcall %}
+      </div>
+      {% endif %}
+    </div>
+    {% if rows.is_empty() %}
+      <p class="pad muted">{{ shell.page.text("platform.users.empty") }}</p>
+    {% else %}
+      {% call ui::table("data-table", shell.page.text("platform.users.accounts"), true, "platform-users-heading") %}
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">{{ shell.page.text("access.email") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.status") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.users.rights") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.users.organisations") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.action") }}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for row in rows %}
+        <tr role="row">
+          <td role="cell">{{ row.user.email }}{% if row.self_account %} <span class="small muted">{{ shell.page.text("platform.users.self") }}</span>{% endif %}</td>
+          <td role="cell">
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.status") }}</span>
+            {% let (tone, message) = row.status() %}
+            {% call ui::badge(tone, shell.page.text(message)) %}{% endcall %}
+          </td>
+          <td role="cell">
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.users.rights") }}</span>
+            {% if let Some(id) = row.user.id %}
+              <form class="stack" method="post" action="/platform/users/{{ id }}/rights">
+                {% call ui::csrf(shell.page) %}{% endcall %}
+                <fieldset{% if !fresh %} disabled{% endif %}>
+                  <legend class="sr-only">{{ shell.page.text("platform.users.rights") }} · {{ row.user.email }}</legend>
+                  {% call ui::checkbox("platform_admin", shell.page.text("platform.users.platform_admin"), row.user.rights.platform_admin, "", "true") %}{% endcall %}
+                  {% call ui::checkbox("can_create_organisations", shell.page.text("platform.users.create_organisations"), row.user.rights.can_create_organisations, "", "true") %}{% endcall %}
+                </fieldset>
+                {% if fresh %}
+                <div><button class="btn compact" type="submit" aria-label="{{ shell.page.text("platform.users.save_rights") }} · {{ row.user.email }}">{{ shell.page.text("access.save") }}</button></div>
+                {% endif %}
+              </form>
+            {% else %}
+              <span class="muted">{{ shell.page.text("access.none") }}</span>
+            {% endif %}
+          </td>
+          <td role="cell">
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.users.organisations") }}</span>
+            {% if row.user.organisations.is_empty() %}
+              <span class="muted">{{ shell.page.text("access.none") }}</span>
+            {% else %}
+              {% for membership in row.user.organisations %}
+                <p>{{ membership.name }} · {{ self.role_label(membership.role) }}</p>
+              {% endfor %}
+            {% endif %}
+          </td>
+          <td role="cell">
+            <span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+            {% if let Some(id) = row.user.id %}
+              {% if row.disabled() %}
+              <form method="post" action="/platform/users/{{ id }}/reactivate">
+                {% call ui::csrf(shell.page) %}{% endcall %}
+                <button class="btn compact" type="submit" aria-label="{{ shell.page.text("platform.users.reactivate") }} · {{ row.user.email }}">{{ shell.page.text("platform.users.reactivate") }}</button>
+              </form>
+              {% else if !row.self_account %}
+              {% call ui::confirmation(shell.page, ("/platform/users/" ~ id ~ "/disable"), row.user.email, shell.page.text("platform.users.disable"), shell.page.text("platform.users.disable_help"), shell.page.text("platform.users.disable")) %}{% endcall %}
+              {% else %}—{% endif %}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endcall %}
+    {% endif %}
+    {% if paged || next.is_some() %}
+    <nav class="cluster pad" aria-label="{{ shell.page.text("platform.users.accounts") }}">
+      {% if paged %}{% call ui::link_button("/platform/users", shell.page.text("platform.users.first"), "", true) %}{% endcall %}{% endif %}
+      {% if let Some(after) = next %}{% call ui::link_button(("?after=" ~ after), shell.page.text("platform.users.next"), "", true) %}{% endcall %}{% endif %}
+    </nav>
+    {% endif %}
+  {% endcall %}
+  {% call ui::section("panel pad stack content-narrow", "invite-user-heading", "invite-user") %}
+    <h2 id="invite-user-heading">{{ shell.page.text("platform.users.invite") }}</h2>
+    <p class="small muted">{{ shell.page.text("platform.users.invite_help") }}</p>
+    <form class="stack" method="post" action="/platform/users/invitations">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::field("platform-invite-email", shell.page.text("access.members.invite_email")) %}
+        <input id="platform-invite-email" name="email" type="email" maxlength="254" required autocomplete="off" placeholder="name@example.test" value="{{ email }}"{% call ui::validation_attributes(refusal, "email") %}{% endcall %}>
+        {% call ui::validation_message(refusal, "email") %}{% endcall %}
+      {% endcall %}
+      <div>{% call ui::button(shell.page.text("platform.users.invite_submit"), "primary") %}{% endcall %}</div>
+    </form>
+  {% endcall %}
+</div>
+{% endblock %}

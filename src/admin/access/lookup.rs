@@ -58,7 +58,7 @@ impl AccessLookup for Access {
     }
 }
 
-pub(super) fn read_role(row: &Row<'_>, index: usize) -> rusqlite::Result<Role> {
+pub(in super::super) fn read_role(row: &Row<'_>, index: usize) -> rusqlite::Result<Role> {
     match row.get_ref(index)?.as_str()? {
         "owner" => Ok(Role::Owner),
         "admin" => Ok(Role::Admin),

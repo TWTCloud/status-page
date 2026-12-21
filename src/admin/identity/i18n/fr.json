@@ -33,7 +33,7 @@
   "identity.invalid_credentials": "La vérification a échoué. Vérifiez votre saisie et réessayez.",
   "identity.invitation": "Accepter une invitation",
   "identity.invitation_code": "Code d’invitation",
-  "identity.invite_description": "Saisissez l’adresse invitée et le code reçu par e-mail pour rejoindre l’organisation. Le code est utilisable une fois pendant 7 jours.",
+  "identity.invite_description": "Saisissez l’adresse invitée et le code reçu. Le code est utilisable une fois pendant 7 jours.",
   "identity.invite_existing_help": "Si vous avez déjà un compte, connectez-vous d’abord avec l’adresse invitée.",
   "identity.invite_with": "Accepter avec",
   "identity.invite_with_proxy": "Accepter avec mon identité du proxy",
