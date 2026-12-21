@@ -90,15 +90,13 @@
       <p id="update-docker-reason" class="small muted">{{ shell.page.text(self.disabled_reason()) }}</p>
     </div>
     {% endif %}
+    {% if !updates.manual_command.is_empty() %}
     <div class="stack inline-rule">
       <h3>{{ shell.page.text("updates.manual") }}</h3>
-      {% if updates.manual_command.is_empty() %}
-      {% call ui::empty_state(shell.page.text("updates.manual_unavailable")) %}{% endcall %}
-      {% else %}
       <p class="small muted">{{ shell.page.text("updates.manual_help") }}</p>
       {% call command("server-update-command", updates.manual_command, shell.page.text("updates.server_command")) %}{% endcall %}
-      {% endif %}
     </div>
+    {% endif %}
   {% endcall %}
 
   {% call ui::section("panel pad stack", "update-check-setting") %}

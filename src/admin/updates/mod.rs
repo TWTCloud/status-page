@@ -8,7 +8,7 @@ use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
 use crate::error::Error;
 use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::store::collectors::version_mismatches;
-use crate::update_docker::{UpdateProgress, UpdateStage};
+use crate::update_docker::{UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
 use crate::updates::{installed_version, Channel, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, State};
@@ -100,6 +100,16 @@ async fn apply(
                 updates,
                 StatusCode::CONFLICT,
                 Some("updates.feedback.release_changed"),
+            )
+            .await
+        }
+        Err(INVALID_CONFIGURATION) => {
+            render(
+                &state,
+                &guard,
+                updates,
+                StatusCode::CONFLICT,
+                Some("updates.docker.unsupported"),
             )
             .await
         }
@@ -227,7 +237,7 @@ async fn render(
         manual_command,
         operation,
         collectors,
-        feedback_key,
+        feedback_key: feedback_key.filter(|key| Some(*key) != docker_reason_key),
     };
     let html = Screen { shell, updates }
         .render()
@@ -282,6 +292,7 @@ fn server_command(
     let target = release.map_or_else(|| shell_arg(&image), |release| shell_arg(&release.image_ref()));
     let name = shell_arg(name);
     match reason {
+        Some(UNSUPPORTED_CONTAINER) => String::new(),
         Some("swarm") => {
             let service = swarm_service.map_or_else(
                 || "\"${STATUS_PAGE_SWARM_SERVICE:?Set the Swarm service name}\"".into(),
