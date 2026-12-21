@@ -14,6 +14,7 @@ volume=
 mixed_volume="$prefix-mixed-data"
 binds_volume="$prefix-binds-data"
 legacy_volume="$prefix-legacy-data"
+feed_volume="$prefix-feed-data"
 primary="$prefix-primary"
 secondary="$prefix-secondary"
 unhealthy="$prefix:unhealthy"
@@ -46,7 +47,7 @@ cleanup() {
   done < <(docker ps -aq --filter "label=$fixture_label")
   docker rm -fv "$registry_name" >/dev/null 2>&1 || true
   docker network rm "$primary" "$secondary" >/dev/null 2>&1 || true
-  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" >/dev/null 2>&1 || true
+  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$feed_volume" >/dev/null 2>&1 || true
   if [[ -n "$repository" ]]; then
     docker image rm "$repository:candidate" "$repository:unhealthy" >/dev/null 2>&1 || true
   fi
@@ -136,11 +137,9 @@ if [ "$1" = docker-update-helper ] && [ -f "$2/abort-preparation" ]; then
     touch "$2/preparation-started"
     for attempt in $(seq 1 200); do
         if [ -f "$2/finish-preparation" ]; then
-            echo 'Fixture helper aborting during preparation' >&2
             ulimit -c 0
-            # PID 1 has special signal handling. Signal a child and preserve
-            # its abort status as the helper process's exit status.
-            sh -c 'kill -ABRT "$$"'
+            export DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1
+            exec /usr/local/bin/status-page.real "$@"
         fi
         sleep 0.1
     done
@@ -164,9 +163,9 @@ docker network rm "$primary" >/dev/null
 docker network create --subnet "$subnet" "$primary" >/dev/null
 static_ip="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_network(sys.argv[1])[-6])' "$subnet")"
 docker network create "$secondary" >/dev/null
-mkdir -m 755 "$work/feed"
+docker volume create "$feed_volume" >/dev/null
 docker run -d --name "$feed_name" --label "$fixture_label" --network "$primary" \
-  --mount "type=bind,source=$work/feed,target=/feed,readonly" \
+  --mount "type=volume,source=$feed_volume,target=/feed,readonly" \
   --entrypoint /bin/busybox-extras "$unhealthy" httpd -f -p 8080 -h /feed >/dev/null
 socket_group="$(docker run --rm --entrypoint stat \
   --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
@@ -252,13 +251,16 @@ PY
 
 update_request() {
   local digest="${1#*@}" csrf response
-  python3 - "$repository" "$digest" > "$work/feed/test.json" <<'PY'
+  python3 - "$repository" "$digest" <<'PY' |
 import json
 import sys
 
 image, digest = sys.argv[1:]
 print(json.dumps({"image": image, "digest": digest, "version": "1.3.0-test.999", "notes": "Docker fixture"}))
 PY
+    docker run --rm -i --network none --user 0:0 --entrypoint sh \
+      --mount "type=volume,source=$feed_volume,target=/feed" "$unhealthy" \
+      -ec 'umask 022; cat > /feed/next.json; mv /feed/next.json /feed/test.json'
   csrf="$(curl --fail --silent --show-error --max-time 10 -b "$session" "http://$host_port/app/platform/updates" |
     python3 -c 'import re,sys; print(re.search(r"name=\"csrf_token\" value=\"([^\"]+)\"", sys.stdin.read())[1])')"
   response="$(curl --silent --show-error --max-time 15 -b "$session" -H "Origin: $origin" \
@@ -266,9 +268,12 @@ PY
     "http://$host_port/app/platform/updates/check")"
   [[ "$response" == 303 ]] || { echo "Update check returned HTTP $response." >&2; return 1; }
   curl --fail --silent --show-error --max-time 10 -b "$session" \
-    "http://$host_port/app/platform/updates" > "$work/updates.html"
-  grep -Fq "name=\"digest\" value=\"$digest\"" "$work/updates.html" ||
-    { echo "The page did not offer to install $digest." >&2; return 1; }
+    "http://$host_port/app/platform/updates?checked=1" > "$work/updates.html"
+  if ! grep -Fq "name=\"digest\" value=\"$digest\"" "$work/updates.html"; then
+    echo "The page did not offer to install $digest." >&2
+    grep -E 'id="update-(check-feedback|docker-reason)"' "$work/updates.html" >&2 || true
+    return 1
+  fi
   response="$(curl --silent --show-error --max-time 15 -b "$session" -H "Origin: $origin" \
     --data-urlencode "csrf_token=$csrf" --data-urlencode "digest=$digest" --data 'confirm=true' \
     --output /dev/null --write-out '%{http_code}' "http://$host_port/app/platform/updates/apply")"
