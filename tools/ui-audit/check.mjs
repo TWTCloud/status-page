@@ -213,6 +213,51 @@ async function platformSettings(page, width) {
   assert.match(await page.evaluate('document.activeElement.getAttribute("aria-describedby")'), /-error/);
 }
 
+async function platformUsers(page, width) {
+  if (width === 390) await activate(page, '[data-nav-toggle]');
+  await activate(page, 'a[href="/platform/users"]');
+  await page.waitFor('location.pathname === "/platform/users" && document.querySelector("#platform-users")');
+  await fits(page, width, 'Platform users');
+  assert.ok(await page.evaluate(`{
+    const rows = [...document.querySelectorAll('#platform-users tbody tr')];
+    const hasStatus = (email, status) => rows.some(row => row.textContent.includes(email) && row.textContent.includes(status));
+    hasStatus('owner@example.test', 'Active') && hasStatus('disabled@example.test', 'Disabled') &&
+      hasStatus('new-user@example.test', 'Invitation pending');
+  }`), 'Active, disabled and invited accounts have their respective states');
+
+  const form = 'form[action="/platform/users/invitations"]';
+  await type(page, '#platform-invite-email', `keyboard-${width}@example.test`);
+  await activate(page, `${form} button[type="submit"]`);
+  await page.waitFor('Boolean(document.querySelector("#platform-invite-code")?.textContent.trim())');
+  await fits(page, width, 'Platform invitation ready to share');
+}
+
+async function organisationCreation(page, fixture, width) {
+  const chooser = '/app/organisations';
+  const create = `${chooser}/new`;
+  const link = `a[href="${create}"]`;
+  await page.setCookie(fixture.sessions.viewer);
+  await page.visit(chooser);
+  await fits(page, width, 'Organisation chooser without creation rights');
+  assert.equal(await page.evaluate(`Boolean(document.querySelector(${quoted(link)}))`), false);
+  await page.visit(create, 403);
+
+  await page.setCookie(fixture.sessions.admin);
+  await page.visit(chooser);
+  await fits(page, width, 'Organisation chooser with creation rights');
+  await activate(page, link);
+  await page.waitFor('document.readyState === "complete" && document.querySelector("#org-name")');
+  await fits(page, width, 'New organisation form');
+  await type(page, '#org-name', `Example Workspace ${width}`);
+  const slug = `example-workspace-${width}`;
+  assert.equal(await page.evaluate('document.querySelector("#org-slug").value'), slug);
+  await tabTo(page, '#org-slug');
+  await tabTo(page, '#org-zone');
+  assert.ok(await page.evaluate('document.activeElement.labels?.length'));
+  await activate(page, `form[action="${create}"] button[type="submit"]`);
+  await page.waitFor(`location.pathname.startsWith(${quoted(`/app/o/${slug}/`)}) && document.readyState === 'complete'`);
+}
+
 async function collectorPairing(page, fixture, width) {
   const { path } = fixture.screens.find(screen => screen.id === 'collector-pair');
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -459,6 +504,7 @@ await withFixture(binary, async fixture => {
       try {
         await signIn(page, fixture.account, width);
         await platformSettings(page, width);
+        await platformUsers(page, width);
         await platformUpdates(page, fixture, width);
         await appearance(page, fixture, width);
         await collectorPairing(page, fixture, width);
@@ -473,6 +519,7 @@ await withFixture(binary, async fixture => {
         }
         await incident(page, width);
         await statusPage(page, width);
+        await organisationCreation(page, fixture, width);
         console.log(`Keyboard, focus and overflow checks passed at ${width}px (${theme}).`);
       } finally {
         await page.close();

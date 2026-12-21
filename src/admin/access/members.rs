@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-const INVITATION_LIFETIME: i64 = 7 * 86_400;
+pub(in super::super) const INVITATION_LIFETIME: i64 = 7 * 86_400;
 
 #[derive(Serialize)]
 pub(super) struct Member {

@@ -413,6 +413,7 @@ impl OrgRequest {
     }
 }
 
+#[derive(Clone)]
 pub struct SessionRequest {
     pub identity: SessionIdentity,
     csrf: Csrf,
@@ -823,6 +824,7 @@ pub fn csrf_token(cookie: &str) -> Secret {
     Csrf::new(cookie).token()
 }
 
+#[derive(Clone)]
 struct Csrf(hmac::Key);
 
 impl Csrf {

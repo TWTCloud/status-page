@@ -9,5 +9,6 @@
   "mail.email_sign_in.subject": "Code de connexion",
   "mail.email_sign_in.instruction": "Ouvrez la page de connexion et saisissez le code ci-dessous pour terminer votre connexion.",
   "mail.invitation.subject": "Invitation",
-  "mail.invitation.instruction": "Ouvrez la page d’invitation et saisissez le code ci-dessous pour rejoindre l’organisation."
+  "mail.invitation.instruction": "Ouvrez la page d’invitation et saisissez le code ci-dessous pour rejoindre l’organisation.",
+  "mail.platform_invitation.instruction": "Ouvrez la page d’invitation et saisissez le code ci-dessous pour activer votre compte sur la plateforme."
 }

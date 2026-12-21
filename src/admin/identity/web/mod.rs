@@ -643,15 +643,14 @@ async fn verify_email(ctx: Context, State(state): State<AdminState>, Input(guard
     }
 }
 
-/// The screen that asked for reauthentication. Only a path under `/app/` made
-/// of URL-safe characters is kept, so the form cannot redirect elsewhere.
+/// The screen that asked for reauthentication, limited to administration routes.
 fn return_path(uri: &Uri) -> Option<String> {
     let (_, path) = url::form_urlencoded::parse(uri.query()?.as_bytes()).find(|(key, _)| key == "return_to")?;
     safe_return(&path).then(|| path.into_owned())
 }
 
 fn safe_return(path: &str) -> bool {
-    path.starts_with("/app/")
+    (path == "/platform/users" || path.starts_with("/app/"))
         && !path.contains("//")
         && !path.contains("..")
         && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'))

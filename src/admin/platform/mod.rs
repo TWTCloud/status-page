@@ -1,6 +1,10 @@
 //! Instance settings for authenticated platform administrators.
 
+pub(in super::super) mod permissions;
+mod users;
 mod view;
+
+pub(super) use users::accept_invitation;
 
 use super::AdminState;
 use crate::crypto::Secret;
@@ -30,10 +34,11 @@ pub fn routes() -> Router<AdminState> {
         .route("/platform/settings/oidc", post(save_oidc))
         .route("/platform/settings/oidc/disable", post(disable_oidc))
         .layer(DefaultBodyLimit::max(16 * 1024))
+        .merge(users::routes())
 }
 
 pub fn openapi() -> Vec<OpenApiOperation> {
-    Vec::new()
+    users::openapi()
 }
 
 type Reply = std::result::Result<Response, ApiProblem>;

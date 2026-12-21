@@ -49,6 +49,12 @@ The Appearance captures show the empty form, its response to a file with an
 invalid format, and the previews after importing a generated PNG for the logo
 and favicon.
 
+The platform users captures cover active, disabled and invited accounts and the
+manual invitation response with a placeholder code. The organisation captures
+cover the chooser with and without creation rights and the creation form. The
+keyboard check issues an invitation and creates an organisation from a session
+with an explicit grant.
+
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).
 

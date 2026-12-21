@@ -7,6 +7,7 @@ use super::channels::OutboxDelivery;
 use super::identity::{Identity, InvitationAcceptance, InvitationClaim, Providers};
 use super::mail::{AccountMailQueue, MailWorker, SmtpTransport};
 use super::maintenance::Resolver;
+use super::platform;
 use super::AdminState;
 use crate::clock;
 use crate::collector_contract::{ScopedAssignment, OFFLINE_AFTER_S};
@@ -458,6 +459,9 @@ struct Invitations;
 
 impl InvitationAcceptance for Invitations {
     fn accept(&self, tx: &Transaction<'_>, claim: InvitationClaim<'_>) -> Result<bool> {
+        if platform::accept_invitation(tx, &claim)? {
+            return Ok(true);
+        }
         access::accept_invitation(tx, claim.account_id, claim.verified_email, claim.code_digest, claim.now)
     }
 }

@@ -40,6 +40,8 @@ mod setup;
 mod snapshots;
 #[path = "ui_audit/updates.rs"]
 mod updates;
+#[path = "ui_audit/users.rs"]
+mod users;
 
 const NOW_ISO: &str = "2026-12-14T10:00:00Z";
 const NOW: i64 = 1_797_242_400;
@@ -436,6 +438,7 @@ async fn serve_ui_audit() {
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
+    users::prepare(&mut fixture, &store).await;
     updates::prepare(&mut fixture, &settings, &store, &key, &phase3, &platform).await;
     prepare_provider_sign_in(&mut fixture, settings, &key).await;
     setup::prepare_captures(&mut fixture, temp.path()).await;

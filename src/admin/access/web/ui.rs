@@ -19,11 +19,13 @@ use serde::Deserialize;
 use std::collections::HashSet;
 
 const CHOOSER: &str = "/app/organisations";
+const CREATE_ORGANISATION: &str = "/app/organisations/new";
 const REAUTH: &str = "/app/account/reauthenticate";
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
         .route(CHOOSER, get(chooser).post(select))
+        .route(CREATE_ORGANISATION, get(creation_form).post(create_organisation))
         .route("/app/o/{slug}", get(home))
         .route("/app/o/{slug}/settings", get(settings).post(save_settings))
         .route("/app/o/{slug}/settings/delete", post(remove_organisation))
@@ -127,6 +129,24 @@ struct Refusal {
     message: &'static str,
 }
 
+impl Refusal {
+    /// Returns a message for input the reader can correct.
+    fn for_problem(locale: Locale, problem: &ApiProblem) -> Option<Self> {
+        let (field, key) = match problem.code() {
+            code @ ("already_a_member" | "invitation_pending") => ("email", code),
+            code @ "last_owner" => ("account_id", code),
+            code @ "slug_in_use" => ("slug", code),
+            code @ "push_token_exists" => ("monitor_id", code),
+            _ => match problem.field()? {
+                "mail.recipient" => ("email", "email"),
+                field => (field, field),
+            },
+        };
+        let message = locale.messages().get(&format!("access.error.{key}"))?.as_str();
+        Some(Self { field, message })
+    }
+}
+
 #[derive(Clone)]
 struct Context {
     actor: Actor,
@@ -191,20 +211,8 @@ impl Context {
         self.locale().messages().get(key).map(String::as_str)
     }
 
-    /// `None` when the problem does not come from a value the reader can correct.
     fn refusal(&self, problem: &ApiProblem) -> Option<Refusal> {
-        let (field, key) = match problem.code() {
-            code @ ("already_a_member" | "invitation_pending") => ("email", code),
-            code @ "last_owner" => ("account_id", code),
-            code @ "slug_in_use" => ("slug", code),
-            code @ "push_token_exists" => ("monitor_id", code),
-            _ => match problem.field()? {
-                "mail.recipient" => ("email", "email"),
-                field => (field, field),
-            },
-        };
-        let message = self.message(&format!("access.error.{key}"))?;
-        Some(Refusal { field, message })
+        Refusal::for_problem(self.locale(), problem)
     }
 
     fn render(
@@ -291,6 +299,7 @@ struct Chooser<'a> {
     email: Option<&'a str>,
     choices: &'a [organisations::Choice],
     identity: bool,
+    can_create: bool,
 }
 
 impl Chooser<'_> {
@@ -301,36 +310,120 @@ impl Chooser<'_> {
 
 async fn chooser(State(state): State<AdminState>, session: SessionRequest) -> CommandResult<Response> {
     let choices = organisations::choices(&state.store, &session).await?;
+    let can_create = organisations::can_create(&state, &session).await?;
     let token = session.csrf_token();
     let locale = session.identity.locale;
     let status_navigation =
         organisations::selected_navigation(&state, &choices, session.identity.platform_admin, locale, None);
     let mut response = html(
         Chooser {
-            shell: AppShell {
-                page: Shell {
-                    locale,
-                    title: locale.text("access.choose"),
-                    home_href: CHOOSER,
-                    csrf_token: Some(token.expose()),
-                },
-                navigation: &status_navigation,
-                breadcrumbs: &[],
-                account: REGISTERED_FEATURES.contains(&"identity").then_some(NavigationLink {
-                    href: "/app/account",
-                    label: locale.text("nav.account"),
-                    current: false,
-                }),
-                sign_out: REGISTERED_FEATURES.contains(&"identity").then_some("/app/sign-out"),
-            },
+            shell: workspace_shell(locale, locale.text("access.choose"), &token, &status_navigation, &[]),
             email: session.identity.verified_email.as_ref().map(Secret::expose),
             choices: &choices,
             identity: REGISTERED_FEATURES.contains(&"identity"),
+            can_create,
         }
         .render(),
     )?;
     super::super::super::identity::remember_browser_locale(&mut response, locale);
     Ok(response)
+}
+
+fn workspace_shell<'a>(
+    locale: Locale,
+    title: &'a str,
+    token: &'a Secret,
+    navigation: &'a StatusNavigation,
+    breadcrumbs: &'a [NavigationLink<'a>],
+) -> AppShell<'a> {
+    let identity = REGISTERED_FEATURES.contains(&"identity");
+    AppShell {
+        page: Shell {
+            locale,
+            title,
+            home_href: CHOOSER,
+            csrf_token: Some(token.expose()),
+        },
+        navigation,
+        breadcrumbs,
+        account: identity.then_some(NavigationLink {
+            href: "/app/account",
+            label: locale.text("nav.account"),
+            current: false,
+        }),
+        sign_out: identity.then_some("/app/sign-out"),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "admin/access/organisation_create.html")]
+struct OrganisationCreate<'a> {
+    shell: AppShell<'a>,
+    form: &'a organisations::Create,
+    zones: &'static [ZoneName],
+    refusal: Option<&'a Refusal>,
+}
+
+async fn creation_page(
+    state: &AdminState,
+    session: &SessionRequest,
+    form: &organisations::Create,
+    refusal: Option<&Refusal>,
+) -> CommandResult<Response> {
+    let choices = organisations::choices(&state.store, session).await?;
+    let locale = session.identity.locale;
+    let title = locale.text("access.create.title");
+    let token = session.csrf_token();
+    let navigation = organisations::selected_navigation(state, &choices, session.identity.platform_admin, locale, None);
+    let breadcrumbs = [
+        NavigationLink {
+            href: CHOOSER,
+            label: locale.text("access.choose"),
+            current: false,
+        },
+        NavigationLink {
+            href: "",
+            label: title,
+            current: true,
+        },
+    ];
+    html(
+        OrganisationCreate {
+            shell: workspace_shell(locale, title, &token, &navigation, &breadcrumbs),
+            form,
+            zones: time_zone_names(),
+            refusal,
+        }
+        .render(),
+    )
+}
+
+async fn creation_form(State(state): State<AdminState>, session: SessionRequest) -> CommandResult<Response> {
+    if !organisations::can_create(&state, &session).await? {
+        return Err(ApiProblem::forbidden());
+    }
+    let form = organisations::Create {
+        name: String::new(),
+        slug: String::new(),
+        time_zone: session.identity.time_zone.clone(),
+    };
+    creation_page(&state, &session, &form, None).await
+}
+
+async fn create_organisation(
+    State(state): State<AdminState>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, organisations::Create>,
+) -> CommandResult<Response> {
+    match organisations::create(&state, guard.clone(), form.clone()).await {
+        Ok(settings) => Ok(Redirect::to(&format!("/app/o/{}", settings.slug)).into_response()),
+        Err(problem) => {
+            let Some(refusal) = Refusal::for_problem(guard.identity.locale, &problem) else {
+                return Err(problem);
+            };
+            let page = creation_page(&state, &guard, &form, Some(&refusal)).await?;
+            Ok((problem.status(), page).into_response())
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -552,13 +645,9 @@ async fn change_role(
         role: form.role.as_str(),
         ..MemberForms::default()
     };
-    members_command(
-        state,
-        guard,
-        Notice::RoleChanged,
-        Some(forms),
-        move |tx, actor, now| members::change_role(tx, actor, form.account_id, form.role, now).map(|_| ()),
-    )
+    members_command(state, guard, Notice::RoleChanged, Some(forms), move |tx, actor, now| {
+        members::change_role(tx, actor, form.account_id, form.role, now).map(|_| ())
+    })
     .await
 }
 

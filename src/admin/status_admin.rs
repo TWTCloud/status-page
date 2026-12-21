@@ -159,6 +159,7 @@ pub enum StatusSection {
     Tokens,
     Settings,
     Audit,
+    PlatformUsers,
     PlatformSettings,
     PlatformCollectors,
     PlatformUpdates,
@@ -276,6 +277,12 @@ impl StatusNavigation {
             Vec::new()
         };
         let platform = [
+            (
+                "/platform/users",
+                "platform.users.title",
+                installed("platform"),
+                StatusSection::PlatformUsers,
+            ),
             (
                 "/platform/settings",
                 "nav.platform_settings",

@@ -223,6 +223,12 @@ pub(crate) fn session_in(
     Ok(repository::active_session(conn, digest, now)?.map(repository::ActiveSession::identity))
 }
 
+pub(super) fn revoke_account_sessions(tx: &Transaction<'_>, account_id: i64, now: i64) -> Result<()> {
+    repository::revoke_other_sessions(tx, account_id, None, now)?;
+    tx.execute("DELETE FROM account_challenge WHERE account_id = ?1", [account_id])?;
+    Ok(())
+}
+
 impl IdentityLookup for Identity {
     fn session(&self, digest: Digest, now: i64) -> AdapterFuture<'_, Option<SessionIdentity>> {
         Box::pin(async move {
@@ -349,7 +355,7 @@ fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 
-fn valid_email(email: &str) -> Option<String> {
+pub(super) fn valid_email(email: &str) -> Option<String> {
     let email = normalize_email(email);
     let (local, domain) = email.split_once('@')?;
     let atom = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_{}|~.".contains(&byte);
