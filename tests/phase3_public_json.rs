@@ -533,6 +533,49 @@ async fn projection_has_only_public_fields() {
 }
 
 #[tokio::test]
+async fn appearance_is_published_only_when_it_differs_from_the_default() {
+    let fixture = Fixture::new().await;
+    let settings = ["bar_style", "layout", "theme", "powered_by"];
+    let before = fixture.json(SUMMARY, "summary").await;
+    assert!(settings.iter().all(|name| before["page"].get(name).is_none()));
+    let parsed: Summary = serde_json::from_value(before.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(parsed).unwrap(),
+        before,
+        "documents without the settings still parse"
+    );
+
+    fixture
+        .store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE status_page SET bar_style = 'rounded', layout = 'cards', theme = 'dark', powered_by = 0
+                 WHERE id = 101",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for path in [SUMMARY, HISTORY, ARCHIVE, DETAIL] {
+        let response = send(&fixture.router, request(Method::GET, PATH_HOST, path)).await;
+        let document: Value = serde_json::from_slice(&response.body).unwrap();
+        let page = &document["page"];
+        assert_eq!(
+            settings.map(|name| page[name].clone()),
+            [json!("rounded"), json!("cards"), json!("dark"), json!(false)],
+            "{path}"
+        );
+    }
+    let page = fixture.repo.resolve_page(PATH_HOST, Some("overview")).await.unwrap();
+    let frozen = fixture.repo.snapshot_documents(&page, fixture.now()).await.unwrap();
+    let frozen = serde_json::to_value(frozen.summary).unwrap();
+    assert_eq!(frozen["page"]["theme"], "dark");
+    let parsed: Summary = serde_json::from_value(frozen.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), frozen);
+}
+
+#[tokio::test]
 async fn public_not_found_is_uniform() {
     let fixture = Fixture::new().await;
     let matched = send(&fixture.router, request(Method::GET, BOUND_HOST, "/summary.json")).await;

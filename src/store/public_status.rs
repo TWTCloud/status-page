@@ -404,6 +404,10 @@ impl View<'_> {
                     })
                     .collect()
             }),
+            bar_style: fields.bar_style,
+            layout: fields.layout,
+            theme: fields.theme,
+            powered_by: fields.powered_by,
         }
     }
 

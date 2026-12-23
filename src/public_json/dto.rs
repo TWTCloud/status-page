@@ -1,3 +1,4 @@
+use crate::store::pages::{shown, BarStyle, PageLayout, Theme};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -69,6 +70,19 @@ pub struct Page {
     pub accent_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footer_links: Option<Vec<FooterLink>>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub bar_style: BarStyle,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub layout: PageLayout,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub theme: Theme,
+    #[serde(default = "shown", skip_serializing_if = "Clone::clone")]
+    pub powered_by: bool,
+}
+
+/// Default pages keep the documents they had before these settings existed.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
