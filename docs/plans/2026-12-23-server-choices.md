@@ -46,12 +46,27 @@ Proposal, not approved yet:
 
 ## Done
 
-- [ ] 1. Setup code line
-- [ ] 2. Update failure reason
-- [ ] 3. Confirmation setting
+- [x] 1. Setup code line: `src/http/setup/session.rs`, the setup guides, and an assertion in
+  `.github/scripts/test-image-onboarding.py`.
+- [x] 2. Update failure reason: `src/update_docker.rs` (`FailureReason`), the updates page and its
+  translations, unit tests against a fake Engine, and an assertion on a real Engine in
+  `tools/docker-update-test.sh`.
+- [ ] 3. Confirmation setting.
+
+Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
+
+Checked on 2026-12-23: `cargo clippy --all-targets --locked -- -D warnings`, and
+`cargo test --locked` (553 passed, 26 ignored). Points 1 and 2 were also checked on a local
+server whose default paths were patched for the run: the plain line matched `setup.code` and
+finished the setup assistant; a hand-written `progress.json` showed the cause on the updates page,
+and an unknown cause showed only the general message. No real Docker replacement was run locally;
+the `docker-update` workflow does that.
 
 ## To resume
 
 - Get William's answer on point 3 before writing any of it.
-- Check that pull request 160 (Test versions numbered 1.4.0) is in the branch base; rebase on
-  `origin/main` once it is merged.
+
+## Not covered
+
+- An update that fails before the current container is stopped (image pull, helper creation,
+  unsupported configuration) keeps its general message.
