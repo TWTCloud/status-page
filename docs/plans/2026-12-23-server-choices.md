@@ -101,7 +101,8 @@ How it travels:
   table, **Platform → Updates**, the pairing page, the guides, and a collector case in
   `tools/docker-update-test.sh`.
 
-Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
+Points 1 to 3 started from `origin/main` 38f2b36, which includes pull request 160 (Test versions
+1.4.0), and were merged on 2026-12-23 as pull request 161. Point 4 is rebased on f4df8c1.
 
 Checked on 2026-12-23: `cargo clippy --all-targets --locked -- -D warnings`, and
 `cargo test --locked` (561 passed, 26 ignored). A security review of point 3 found a weaker
@@ -128,6 +129,8 @@ Engine.
 
 - Point 3 left open for William: the account with neither a password nor a confirming provider,
   described above.
+- Point 4 has not run on one of our own collectors: install this version there by hand, with the
+  socket mount, then try the button with the next version.
 
 ## Not covered
 
