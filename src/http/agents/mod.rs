@@ -2,14 +2,15 @@
 //! including validation at commit and the durable effects of a heartbeat.
 use crate::collector_contract::{
     AgentAuthority, AgentAuthorization, AgentConfiguration, AgentGrant, HeartbeatBatch, HeartbeatIngestion,
-    ProtocolError, ProtocolOffer, ProtocolResult, ProtocolVersion, ReceiveClock, AGENT_ORGANISATION_HEADER,
-    AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT,
-    PROTOCOL_HEADER, VERSION_HEADER,
+    ProtocolError, ProtocolOffer, ProtocolResult, ProtocolVersion, ReceiveClock, UpdateFailure,
+    AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MONITORS_PATH,
+    OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, SELF_UPDATE_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
+    VERSION_HEADER,
 };
 use crate::crypto::Secret;
 use crate::error::Error;
 use crate::http::admin::{
-    admin_headers, agent_bearer_digest, credential_digest, enforce_token_quota, AdminState, ApiProblem,
+    admin_headers, agent_bearer_digest, credential_digest, enforce_token_quota, single_header, AdminState, ApiProblem,
     OpenApiOperation,
 };
 use crate::store::collectors::CollectorStore;
@@ -201,6 +202,17 @@ async fn monitors(State(api): State<Arc<AgentApi>>, request: Request) -> Result<
     let (grant, _poll) = api.admit(&parts, Operation::Poll).await?;
     let offer = ProtocolOffer::from_config_headers(&parts.headers)?;
     let version = offer.negotiate()?;
+    // Taken before anything is answered, so that an order in the reply is one asked for since.
+    if let Some(failure) = single_header(&parts.headers, UPDATE_FAILED_HEADER)?.and_then(UpdateFailure::parse) {
+        api.configuration
+            .update_failed(&grant, &failure, api.admin.now())
+            .await?;
+    }
+    let updates_itself = offer
+        .capabilities
+        .options
+        .iter()
+        .any(|option| option == SELF_UPDATE_OPTION);
     let deadline = Instant::now() + POLL_TIMEOUT;
     let wildcard = parts
         .headers
@@ -263,6 +275,12 @@ async fn monitors(State(api): State<Arc<AgentApi>>, request: Request) -> Result<
                     reply
                         .headers_mut()
                         .insert(AGENT_ORGANISATION_HEADER, HeaderValue::from(owner.org_id));
+                }
+                if updates_itself {
+                    if let Some(release) = api.configuration.requested_update(&grant).await? {
+                        let release = release.parse().map_err(|_| ApiProblem::internal())?;
+                        reply.headers_mut().insert(UPDATE_HEADER, release);
+                    }
                 }
                 return Ok(reply);
             }

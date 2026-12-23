@@ -12,8 +12,9 @@ use spool::Spool;
 use status_page::clock;
 use status_page::collector_contract::{
     BeatEnvelope, Capabilities, HeartbeatDelivery, Location, LocationKind, ProtocolError, ProtocolOffer,
-    ProtocolVersion, LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT,
+    ProtocolVersion, LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT, SELF_UPDATE_OPTION,
 };
+use status_page::collector_update::CollectorUpdate;
 use status_page::crypto::Key;
 use status_page::engine::{AgentQueue, AgentQueueSink, Registry};
 use status_page::error::{Error, Result};
@@ -91,15 +92,34 @@ pub(crate) async fn run_with_config(
     now: Clock,
     tls: rustls::ClientConfig,
 ) -> Result<()> {
-    let offer = offer();
-    let client = Client::new(server_url, token_file, tls, &offer, now.clone())?;
+    // The data directory of a dedicated collector is the one its updates are recorded in.
+    let update = CollectorUpdate::detect(queue_dir).await;
+    run_updating(server_url, token_file, queue_dir, shutdown, now, tls, update).await
+}
+
+/// As `run_with_config`, with what replaces the container when the server asks for it.
+pub(crate) async fn run_updating(
+    server_url: &str,
+    token_file: &Path,
+    queue_dir: &Path,
+    shutdown: impl Future<Output = ()>,
+    now: Clock,
+    tls: rustls::ClientConfig,
+    update: Option<CollectorUpdate>,
+) -> Result<()> {
+    let offer = offer(update.as_ref());
+    let client = Client::new(server_url, token_file, tls, &offer, now.clone())?.updating(update);
     run_client(client, offer, queue_dir, shutdown, now).await
 }
 
-fn offer() -> ProtocolOffer {
+fn offer(update: Option<&CollectorUpdate>) -> ProtocolOffer {
+    let mut capabilities = Capabilities::compiled();
+    if update.is_some() {
+        capabilities.options.push(SELF_UPDATE_OPTION.into());
+    }
     ProtocolOffer {
         versions: vec![ProtocolVersion::V1],
-        capabilities: Capabilities::compiled(),
+        capabilities,
     }
 }
 

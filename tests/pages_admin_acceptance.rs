@@ -382,6 +382,7 @@ async fn update_actions_require_a_platform_admin_and_csrf() {
         ("check", ""),
         ("settings", "enabled=false"),
         ("apply", "confirm=true&digest=foreign"),
+        ("collectors", "collector=10"),
     ] {
         let path = format!("{path}/{action}");
         let request = |account| {
@@ -404,6 +405,121 @@ async fn update_actions_require_a_platform_admin_and_csrf() {
             "{action} by an organisation viewer"
         );
     }
+}
+
+#[tokio::test]
+async fn collectors_are_asked_to_update_after_a_confirmation() {
+    let f = Fixture::new("https://example.com").await;
+    f.store
+        .write(|tx| {
+            for (id, name, options) in [(10, "Rouen", r#"["self-update"]"#), (11, "Lyon", "[]")] {
+                tx.execute(
+                    "INSERT INTO location (id, org_id, name, kind) VALUES (?1, 1, ?2, 'agent')",
+                    params![id, name],
+                )?;
+                tx.execute(
+                    "INSERT INTO collector_contact (collector_id, last_contact_at, binary_version, capabilities_json)
+                     VALUES (?1, ?2, '0.0.1', ?3)",
+                    params![
+                        id,
+                        NOW,
+                        format!(r#"{{"binary_version":"0.0.1","kinds":[],"options":{options}}}"#)
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = "/app/platform/updates";
+    let page = || async {
+        let response = send(&f.app, f.request(Method::GET, path, Some(OWNER)), Body::empty()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        body(response).await
+    };
+    let html = page().await;
+    assert!(html.contains("name=\"collector\" value=\"10\""));
+    assert!(!html.contains("name=\"collector\" value=\"11\""), "no update access");
+    assert!(
+        html.contains("status-page-collector-11"),
+        "the command stays for the others"
+    );
+    assert!(!html.contains("status-page-collector-10"));
+
+    let request = |data: &str| {
+        let request = f
+            .request(Method::POST, "/app/platform/updates/collectors", Some(OWNER))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::ORIGIN, &f.origin);
+        let token = csrf_token(&f.credentials[OWNER]);
+        send(
+            &f.app,
+            request,
+            Body::from(format!("csrf_token={}&{data}", token.expose())),
+        )
+    };
+    let orders = || async {
+        f.store
+            .read(|db| {
+                let mut query = db.prepare("SELECT collector_id, version, failed_at FROM collector_update")?;
+                let rows = query.query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .unwrap()
+    };
+
+    let refused = request("collector=10").await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let html = body(refused).await;
+    assert!(html.contains("/app/account/reauthenticate?return_to=/app/platform/updates"));
+    assert_eq!(orders().await, []);
+
+    f.store
+        .write(|tx| {
+            tx.execute("UPDATE account_session SET reauthenticated_at = ?1", [NOW])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let asked = request("collector=10").await;
+    assert_eq!(asked.status(), StatusCode::SEE_OTHER);
+    assert_eq!(orders().await, [(10, installed_version().to_owned(), None)]);
+    let audited: i64 = f
+        .store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT COUNT(*) FROM platform_audit_event
+                 WHERE resource = 'collector' AND resource_id = 10 AND action = 'update_requested'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(audited, 1);
+    assert!(page().await.contains("Update requested"));
+
+    f.store
+        .write(|tx| {
+            tx.execute("UPDATE collector_update SET failed_at = ?1, reason = 'exited'", [NOW])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let html = page().await;
+    assert!(html.contains("The update of this collector failed."));
+    assert!(html.contains("the new collector stopped"));
+
+    let all = request("").await;
+    assert_eq!(all.status(), StatusCode::SEE_OTHER);
+    assert_eq!(orders().await, [(10, installed_version().to_owned(), None)]);
 }
 
 #[tokio::test]

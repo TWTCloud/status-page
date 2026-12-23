@@ -73,6 +73,18 @@ with what already runs:
   the order header if it ever reaches them.
 - Older servers accept unknown protocol options and never send an order.
 - The first version with this lot still has to be installed by hand, with the socket mount.
+- Migration 0021 adds a table. As after any migration, going back to the previous version takes the
+  `before-0021.sqlite3` snapshot that the server writes before applying it.
+
+How it travels:
+
+- `status-page-agent-update` (answer) names the release; `status-page-agent-update-failed`
+  (request) carries the release that could not be installed and the reason code.
+- The order is a `collector_update` row (migration 0021), sent until the collector runs that
+  release or reports a failure. A replacement that reaches the server and is then rolled back
+  recreates the row with its failure.
+- The collector keeps the order in `.docker-update/collector-order.json`, so that the previous
+  container, once restored, still reports why.
 
 ## Done
 
@@ -84,9 +96,13 @@ with what already runs:
 - [x] 3. Confirmation setting: `Confirmation` in `src/admin/contract.rs`, the platform settings
   page, the account confirmation page and the tests of the identity, provider and platform users
   areas.
-- [ ] 4. Collector updates from the server.
+- [x] 4. Collector updates from the server: `src/collector_update.rs` (collector side),
+  `src/update_docker.rs` (`release_image`, dedicated collectors), the two headers and the order
+  table, **Platform → Updates**, the pairing page, the guides, and a collector case in
+  `tools/docker-update-test.sh`.
 
-Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
+Points 1 to 3 started from `origin/main` 38f2b36, which includes pull request 160 (Test versions
+1.4.0), and were merged on 2026-12-23 as pull request 161. Point 4 is rebased on f4df8c1.
 
 Checked on 2026-12-23: `cargo clippy --all-targets --locked -- -D warnings`, and
 `cargo test --locked` (561 passed, 26 ignored). A security review of point 3 found a weaker
@@ -99,12 +115,30 @@ without a confirmation, saved after the password, and the password alone was the
 verification code mode. No real Docker replacement was run locally; the `docker-update` workflow
 does that.
 
+Point 4, on a branch started from the merged pull request 161: format and lint checks, and
+`cargo test --locked` (575 passed, 26 ignored). On a local server, a collector played over HTTP
+with its real pairing key received no order before it was asked, was refused without a
+confirmation, received it at its next contact and only with `self-update`, and its reported failure
+showed with its cause; both pages were looked at in a browser. The real replacement of a
+containerized collector runs in the `docker-update` workflow only. A security review found nothing
+exploitable and two reliability faults, both fixed: a rollback stayed silent when the replacement
+had already reached the server, and a launch cut by a restart had a test that did not match the
+Engine.
+
 ## To resume
 
+- Point 1 broke the promotion of Test builds older than its line: `promote-image.sh` checked them
+  with the scripts of `main`. Pull request 164 makes it use the scripts of the promoted revision.
+  Once it is merged, run Promote Stable again for `1.3.0-test.368` if the major tag is still wanted.
 - Point 3 left open for William: the account with neither a password nor a confirming provider,
   described above.
+- Point 4 has not run on one of our own collectors: install this version there by hand, with the
+  socket mount, then try the button with the next version.
 
 ## Not covered
 
+- A stable release counts as newer than every test version of the same number, as for the server:
+  with mixed channels, a collector left on the test channel can be offered a stable release promoted
+  from an older test.
 - An update that fails before the current container is stopped (image pull, helper creation,
   unsupported configuration) keeps its general message.

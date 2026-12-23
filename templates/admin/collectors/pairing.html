@@ -15,6 +15,12 @@
         <div><button type="button" class="{% call ui::button_class("primary", true) %}{% endcall %}" data-copy-command data-collector-copy="pairing-docker">{{ shell.page.text("collectors.copy_docker") }}</button></div>
       </div>
       <details class="stack">
+        <summary>{{ shell.page.text("collectors.pairing_updates") }}</summary>
+        <p class="callout">{{ shell.page.text("collectors.pairing_updates_help") }}</p>
+        <pre class="command-sample"><code id="pairing-docker-updates">{{ updates_command }}</code></pre>
+        <div><button type="button" class="{% call ui::button_class("", true) %}{% endcall %}" data-collector-copy="pairing-docker-updates">{{ shell.page.text("collectors.copy_docker") }}</button></div>
+      </details>
+      <details class="stack">
         <summary>{{ shell.page.text("collectors.pairing_manual") }}</summary>
         <p>{{ shell.page.text("collectors.pairing_manual_help") }}</p>
         <p><code>{{ origin }}</code></p>

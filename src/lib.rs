@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod clock;
 pub mod collector_contract;
+pub mod collector_update;
 pub mod crypto;
 pub mod engine;
 pub mod error;

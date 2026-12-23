@@ -62,6 +62,8 @@
   "collectors.event.replay": "Delayed results received",
   "collectors.copy_code": "Copy code",
   "collectors.pairing_manual": "Address and code for setup",
+  "collectors.pairing_updates": "Allow updates from the server",
+  "collectors.pairing_updates_help": "Run this command instead. It gives the collector access to Docker on its machine, so that Platform → Updates can replace its container. Whoever takes control of this collector then controls the whole machine.",
   "collectors.pairing_manual_help": "On the other machine, choose the collector role and enter this address and code.",
   "collectors.start_collector": "Start the collector",
   "collectors.error.https_required": "To pair a collector, configure the server’s public HTTPS address in the platform settings.",

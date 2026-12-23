@@ -9,6 +9,7 @@ use crate::http::admin::{single_header, Actor, ApiProblem, OpenApiOperation, Ses
 use crate::monitor::{self, wire::WireKind, Kind, Monitor, Timing};
 use crate::probe::TlsInfo;
 use crate::store::OrgScope;
+use crate::update_docker::FailureReason;
 use async_trait::async_trait;
 use http::{HeaderMap, Method, StatusCode};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
@@ -24,6 +25,42 @@ pub const VERSION_HEADER: &str = "status-page-agent-version";
 pub const KINDS_HEADER: &str = "status-page-agent-kinds";
 pub const OPTIONS_HEADER: &str = "status-page-agent-options";
 pub const AGENT_ORGANISATION_HEADER: &str = "status-page-agent-organisation";
+/// Option of a collector that can replace its own container.
+pub const SELF_UPDATE_OPTION: &str = "self-update";
+/// The release a collector is asked to install: a version number and nothing else.
+pub const UPDATE_HEADER: &str = "status-page-agent-update";
+/// The release a collector could not install, followed by the reason when it is known.
+pub const UPDATE_FAILED_HEADER: &str = "status-page-agent-update-failed";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateFailure {
+    pub version: String,
+    pub reason: Option<FailureReason>,
+}
+
+impl UpdateFailure {
+    pub(crate) fn reason_code(&self) -> Option<String> {
+        match serde_json::to_value(self.reason?) {
+            Ok(Value::String(code)) => Some(code),
+            _ => None,
+        }
+    }
+
+    pub fn header(&self) -> String {
+        match self.reason_code() {
+            Some(reason) => format!("{} {reason}", self.version),
+            None => self.version.clone(),
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        let (version, reason) = value.split_once(' ').unwrap_or((value, ""));
+        crate::updates::is_release_version(version).then(|| Self {
+            version: version.to_owned(),
+            reason: serde_json::from_value(Value::String(reason.to_owned())).ok(),
+        })
+    }
+}
 pub const MAX_CAPABILITY_HEADER_BYTES: usize = 512;
 pub const MAX_BATCH_BYTES: usize = 512 * 1024;
 pub const MAX_BATCH_BEATS: usize = 250;
@@ -1073,6 +1110,16 @@ pub trait AgentConfiguration: Send + Sync {
     ) -> ProtocolResult<bool> {
         self.record_contact(grant, revision, now).await
     }
+
+    /// Keep the failure a collector reports for the release it was asked to install.
+    async fn update_failed(&self, _grant: &AgentGrant, _failure: &UpdateFailure, _now: i64) -> ProtocolResult<()> {
+        Ok(())
+    }
+
+    /// The release this collector is asked to install, if any.
+    async fn requested_update(&self, _grant: &AgentGrant) -> ProtocolResult<Option<String>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -1524,7 +1571,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         "RateLimit-Policy":{"schema":{"type":"string"}},
         (PROTOCOL_HEADER):{"schema":{"const":"1"}, "description":"Selected protocol version."},
         (AGENT_ORGANISATION_HEADER):{"schema":{"type":"integer","minimum":1},
-            "description":"Owner of the authenticated private collector. Omitted for shared collectors."}
+            "description":"Owner of the authenticated private collector. Omitted for shared collectors."},
+        (UPDATE_HEADER):{"schema":{"type":"string"},
+            "description":"Release to install, a version number. Sent to a collector with the self-update option while an administrator asks for it."}
     });
     let security = json!([{"bearerAuth":[]}]);
     let get = json!({
@@ -1535,6 +1584,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             header(VERSION_HEADER, true, "Agent binary version.", MAX_VERSION_BYTES),
             header(KINDS_HEADER, true, "Comma-separated stable Kind names; unknown names are allowed.", MAX_CAPABILITY_HEADER_BYTES),
             header(OPTIONS_HEADER, false, "Comma-separated execution options, such as proxy.", MAX_CAPABILITY_HEADER_BYTES),
+            header(UPDATE_FAILED_HEADER, false, "Release that could not be installed, then the reason when known.", MAX_VERSION_BYTES),
             {"name":"If-None-Match", "in":"header", "schema":{"type":"string"}}
         ],
         "responses":{

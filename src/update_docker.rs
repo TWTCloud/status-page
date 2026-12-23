@@ -18,11 +18,12 @@ pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";
 const SOCKET: &str = "/var/run/docker.sock";
 const BINARY: &str = "/usr/local/bin/status-page";
 const TARGET_LABEL: &str = "io.twtcloud.status-page.update-target";
-const STATE_DIR: &str = ".docker-update";
+pub(crate) const STATE_DIR: &str = ".docker-update";
 const DATABASE: &str = "status-page.sqlite3";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const SERVER_EXITED: &str = "Docker server exited before becoming healthy";
 const HEALTH_TIMED_OUT: &str = "Docker server health check timed out";
+const COLLECTOR_EXITED: &str = "Docker collector did not stay running";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const REMOVE: Method = Method::DELETE;
 const POST: Method = Method::POST;
@@ -203,22 +204,36 @@ impl Docker {
         self.read(&format!("/images/{image}/json")).await
     }
 
-    async fn pull(&self, pinned: &str) -> Result<()> {
+    async fn download(&self, query: &[(&str, &str)]) -> Result<()> {
         let mut response = self
-            .request(
-                POST,
-                "/images/create",
-                &[("fromImage", pinned)],
-                None,
-                Duration::from_secs(600),
-            )
+            .request(POST, "/images/create", query, None, Duration::from_secs(600))
             .await?;
         if !response.status().is_success() {
             return Err(Error::Code("Docker rejected the image pull"));
         }
-        // Pull streams progress and late errors. Inspect the final immutable reference
-        // after the stream ends to verify that Engine resolved the advertised digest.
+        // Pull streams progress and late errors: it is over when the stream ends.
         while response.chunk().await.or_code("Docker image pull failed")?.is_some() {}
+        Ok(())
+    }
+
+    /// The immutable reference of the official image published for a version.
+    async fn release(&self, version: &str) -> Result<String> {
+        if !crate::updates::is_release_version(version) {
+            return Err(Error::Code("invalid release version"));
+        }
+        self.download(&[("fromImage", OFFICIAL_IMAGE), ("tag", version)])
+            .await?;
+        let official = format!("{OFFICIAL_IMAGE}@sha256:");
+        digest_list(&self.image(&format!("{OFFICIAL_IMAGE}:{version}")).await?)
+            .into_iter()
+            .find(|digest| digest.starts_with(&official))
+            .ok_or(Error::Code("Docker image has no official digest"))
+    }
+
+    async fn pull(&self, pinned: &str) -> Result<()> {
+        self.download(&[("fromImage", pinned)]).await?;
+        // Inspect the final immutable reference to verify that Engine resolved the
+        // advertised digest.
         if !digest_list(&self.image(pinned).await?)
             .iter()
             .any(|digest| digest == pinned)
@@ -388,7 +403,7 @@ fn container_name(container: &Value) -> Option<&str> {
         .filter(|name| is_name(name))
 }
 
-fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option<&'static str> {
+fn deployment_reason(container: &Value, data_dir: &Path) -> Option<&'static str> {
     let label_has = |prefix| {
         container["Config"]["Labels"]
             .as_object()
@@ -412,7 +427,7 @@ fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option
         || !container["State"]["Running"].as_bool().unwrap_or(false)
         || container["State"]["Paused"] == true
         || container["State"]["Restarting"] == true
-        || (server_settings_args(container).is_none() && !(manual && agent_data_dir(container) == Some(data_dir)))
+        || (server_settings_args(container).is_none() && agent_data_dir(container) != Some(data_dir))
     {
         return Some(UNSUPPORTED_CONTAINER);
     }
@@ -489,7 +504,7 @@ async fn inspect_current(data_dir: &Path) -> (DockerAvailability, Option<Value>)
             availability.repo_digests = digest_list(&image);
         }
     }
-    availability.reason = deployment_reason(&container, data_dir, false)
+    availability.reason = deployment_reason(&container, data_dir)
         .or_else(|| {
             (!socket_mount(&container).is_some_and(|mount| mount["Type"] == "bind" && mount["RW"] == true))
                 .then_some("socket_read_only")
@@ -522,12 +537,12 @@ pub fn progress(data_dir: &Path) -> Option<UpdateProgress> {
     Some(progress)
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let file = files::open_private(path, false)?;
     serde_json::from_reader(file).or_code("cannot read Docker update state")
 }
 
-fn write_json(directory: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+pub(crate) fn write_json(directory: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let mut file = NamedTempFile::new_in(directory).or_code("cannot prepare Docker update state")?;
     serde_json::to_writer(&mut file, value).or_code("cannot write Docker update state")?;
     file.flush().or_code("cannot flush Docker update state")?;
@@ -813,6 +828,11 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
     config.insert("HostConfig".into(), host.into());
     config.insert("NetworkingConfig".into(), json!({"EndpointsConfig": endpoints}));
     Ok(config.into())
+}
+
+/// Pull the official image of a release and give the immutable reference that names it.
+pub async fn release_image(version: &str) -> Result<String> {
+    Docker::new()?.release(version).await
 }
 
 pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Result<()> {
@@ -1111,7 +1131,7 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
 }
 
 fn check_manual_deployment(container: &Value, data_dir: &Path) -> Result<()> {
-    match deployment_reason(container, data_dir, true) {
+    match deployment_reason(container, data_dir) {
         Some(UNSUPPORTED_CONTAINER) => Err(INVALID_CONFIGURATION),
         Some(_) => Err(Error::Code("manual Docker updates are unavailable for this container")),
         None => Ok(()),
@@ -1211,7 +1231,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
             return Err(error);
         }
         let reason = match error {
-            Error::Code(SERVER_EXITED) => FailureReason::Exited,
+            Error::Code(SERVER_EXITED | COLLECTOR_EXITED) => FailureReason::Exited,
             Error::Code(HEALTH_TIMED_OUT) => FailureReason::Timeout,
             _ => step,
         };
@@ -1327,7 +1347,7 @@ async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
         for _ in 0..5 {
             let state = docker.container(id).await?;
             if state["State"]["Running"] != true || state["State"]["Restarting"] == true || state["RestartCount"] != 0 {
-                return Err(Error::Code("Docker collector did not stay running"));
+                return Err(Error::Code(COLLECTOR_EXITED));
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
@@ -1588,9 +1608,9 @@ mod tests {
         (Docker(client), engine)
     }
 
-    /// Run one server update against an Engine that fails at `failure`, and return what the
-    /// updates page will read once the previous container is back.
-    async fn abandoned_update(failure: &'static str) -> UpdateProgress {
+    /// Run one update against an Engine that fails at `failure`, and return what the updates
+    /// page will read once the previous container is back.
+    async fn abandoned_update(failure: &'static str, collector: bool) -> UpdateProgress {
         use axum::response::IntoResponse;
         use std::os::unix::fs::PermissionsExt;
 
@@ -1611,6 +1631,10 @@ mod tests {
         let (old, new, exec) = ("b".repeat(64), "c".repeat(64), "e".repeat(64));
         let mut original = inspected_container(&old, json!({}));
         original["Mounts"][0]["Destination"] = json!(data_dir);
+        if collector {
+            original["Config"]["Cmd"] =
+                json!(["agent", "--server-url", "https://example.test", "--data-dir", data_dir]);
+        }
         let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
         let request = JobRequest::for_container(new_job_id(), &original, &target).unwrap();
         let job = Job::prepare(request, &original, &old, &data_dir).unwrap();
@@ -1662,10 +1686,12 @@ mod tests {
             ("start", FailureReason::Start),
             ("exit", FailureReason::Exited),
         ] {
-            let progress = abandoned_update(failure).await;
+            let progress = abandoned_update(failure, false).await;
             assert_eq!(progress.stage, UpdateStage::RolledBack, "{failure}");
             assert_eq!(progress.reason, Some(reason), "{failure}");
         }
+        let progress = abandoned_update("exit", true).await;
+        assert_eq!(progress.reason, Some(FailureReason::Exited), "a collector that stops");
     }
 
     #[test]
@@ -1741,7 +1767,7 @@ mod tests {
                 .extend(mount_options.as_object().unwrap().clone());
             let container = inspected_container(&id, host);
             let data_dir = Path::new("/var/lib/status-page");
-            assert_eq!(deployment_reason(&container, data_dir, false), None);
+            assert_eq!(deployment_reason(&container, data_dir), None);
             assert!(check_manual_deployment(&container, data_dir).is_ok());
             let replacement = replacement_config(&container, target, &id).unwrap();
             assert_eq!(replacement["Image"], target);
@@ -1755,6 +1781,54 @@ mod tests {
                 "49152"
             );
         }
+    }
+
+    #[test]
+    fn a_dedicated_collector_can_replace_itself() {
+        let mut container = inspected_container(&"a".repeat(64), json!({}));
+        container["Config"]["Cmd"] = json!([
+            "agent",
+            "--server-url",
+            "https://example.test",
+            "--data-dir",
+            "/var/lib/status-page"
+        ]);
+        let data_dir = Path::new("/var/lib/status-page");
+        assert_eq!(deployment_reason(&container, data_dir), None);
+        container["Config"]["Cmd"][4] = json!("/elsewhere");
+        assert_eq!(
+            deployment_reason(&container, data_dir),
+            Some(UNSUPPORTED_CONTAINER),
+            "another data directory is not this collector's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_release_is_pinned_to_the_official_digest_of_its_tag() {
+        use axum::http::{Method as Verb, StatusCode as Status, Uri};
+
+        let directory = tempfile::tempdir().unwrap();
+        let pinned = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        let mirrored = format!("example.test/status-page@sha256:{}", "b".repeat(64));
+        let digests = json!([mirrored, pinned]);
+        let app = axum::Router::new().fallback(move |method: Verb, uri: Uri| {
+            let digests = digests.clone();
+            async move {
+                let pulled = "fromImage=ghcr.io%2Ftwtcloud%2Fstatus-page&tag=1.5.0";
+                if method == Verb::POST && uri.path() == "/images/create" && uri.query() == Some(pulled) {
+                    (Status::OK, "{}".to_owned())
+                } else if uri.path() == format!("/images/{OFFICIAL_IMAGE}:1.5.0/json") {
+                    (Status::OK, json!({"RepoDigests": digests}).to_string())
+                } else {
+                    (Status::NOT_FOUND, "{}".to_owned())
+                }
+            }
+        });
+        let (docker, engine) = fake_engine(directory.path(), app);
+        assert_eq!(docker.release("1.5.0").await, Ok(pinned));
+        assert!(docker.release("1.6.0").await.is_err(), "an unpublished tag");
+        assert!(docker.release("1.5.0/../../x").await.is_err(), "only release numbers");
+        engine.abort();
     }
 
     #[test]
@@ -1791,10 +1865,7 @@ mod tests {
                 replacement_config(&container, "example.test/status-page:next", &id),
                 Err(INVALID_CONFIGURATION)
             );
-            assert_eq!(
-                deployment_reason(&container, data_dir, false),
-                Some(UNSUPPORTED_CONTAINER)
-            );
+            assert_eq!(deployment_reason(&container, data_dir), Some(UNSUPPORTED_CONTAINER));
             assert_eq!(
                 check_manual_deployment(&container, data_dir),
                 Err(INVALID_CONFIGURATION)

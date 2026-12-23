@@ -98,12 +98,7 @@ impl Release {
     }
 
     pub(crate) fn is_newer(&self) -> bool {
-        match (parse_version(&self.version), parse_version(installed_version())) {
-            (Some((a, b, c, seq)), Some((x, y, z, installed))) => {
-                (a, b, c, seq.unwrap_or(u64::MAX)) > (x, y, z, installed.unwrap_or(u64::MAX))
-            }
-            _ => false,
-        }
+        newer_version(&self.version, installed_version())
     }
 
     fn require_confirmation(&self, digest: &str) -> Result<()> {
@@ -121,6 +116,20 @@ impl Release {
 
 fn lower_hex(value: &str, len: usize) -> bool {
     value.len() == len && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(crate) fn is_release_version(value: &str) -> bool {
+    parse_version(value).is_some()
+}
+
+/// Whether `version` was published after `than`. A stable release follows its test versions.
+pub(crate) fn newer_version(version: &str, than: &str) -> bool {
+    match (parse_version(version), parse_version(than)) {
+        (Some((a, b, c, seq)), Some((x, y, z, other))) => {
+            (a, b, c, seq.unwrap_or(u64::MAX)) > (x, y, z, other.unwrap_or(u64::MAX))
+        }
+        _ => false,
+    }
 }
 
 fn parse_version(value: &str) -> Option<(u64, u64, u64, Option<u64>)> {
