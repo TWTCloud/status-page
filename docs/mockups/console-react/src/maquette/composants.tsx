@@ -166,7 +166,7 @@ export function Signature({ vers }: { vers?: string | undefined }) {
     <span className="chiffres">
       {vers ? <a className={cn(classe, "no-underline hover:underline")} href={lien(vers)}>{nom}</a> : nom}
       {" · Édité par "}
-      <a className={cn(classe, "underline underline-offset-2")} href="https://twtcloud.com" target="_blank" rel="noopener noreferrer">TWT Cloud<span className="sr-only"> (nouvel onglet)</span></a>
+      <a className={cn(classe, "underline underline-offset-2")} href="https://www.twtcloud.com" target="_blank" rel="noopener noreferrer">TWT Cloud<span className="sr-only"> (nouvel onglet)</span></a>
     </span>
   );
 }
