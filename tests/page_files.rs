@@ -33,6 +33,8 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
         "i18n.js",
         "source.js",
         "widget.js",
+        "theme.js",
+        "appearance.js",
     ] {
         assert_eq!(
             std::fs::read(out.join("public-status").join(name)).unwrap(),
@@ -40,6 +42,20 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
             "{name}"
         );
     }
+    let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/fonts");
+    for name in ["hanken-grotesk-latin.woff2", "OFL-hankengrotesk.txt"] {
+        assert_eq!(
+            std::fs::read(out.join("public-status").join(name)).unwrap(),
+            std::fs::read(fonts.join(name)).unwrap(),
+            "{name}"
+        );
+    }
+    let script = index.find("/public-status/theme.js").unwrap();
+    assert!(
+        index.find("status-page\" content").unwrap() < script,
+        "the script reads the page name"
+    );
+    assert!(index.contains("font-src 'self'") && headers.contains("font-src 'self'"));
     let mut written: Vec<_> = std::fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

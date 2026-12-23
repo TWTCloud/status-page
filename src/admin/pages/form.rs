@@ -1,6 +1,7 @@
 use super::super::Locale;
 use crate::error::{invalid, Error};
 use crate::store::pages::{FooterLink, Locale as PageLocale, PageFields, Visibility};
+use serde::de::{value, DeserializeOwned};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -13,6 +14,10 @@ pub(super) struct Fields {
     pub visibility: String,
     pub locale: String,
     pub accent_color: String,
+    pub bar_style: String,
+    pub layout: String,
+    pub theme: String,
+    pub powered_by: Option<String>,
     footer_add: Option<String>,
     footer_remove: Option<usize>,
     #[serde(flatten)]
@@ -24,6 +29,7 @@ impl Fields {
         Self {
             locale: locale.code().into(),
             visibility: "public".into(),
+            powered_by: Some("true".into()),
             ..Self::default()
         }
     }
@@ -36,6 +42,10 @@ impl Fields {
             visibility: visibility_code(fields.visibility).into(),
             locale: locale_code(fields.locale).into(),
             accent_color: fields.accent_color.clone().unwrap_or_default(),
+            bar_style: fields.bar_style.as_str().into(),
+            layout: fields.layout.as_str().into(),
+            theme: fields.theme.as_str().into(),
+            powered_by: fields.powered_by.then(|| "true".into()),
             ..Self::default()
         };
         form.set_links(fields.footer_links.iter().cloned());
@@ -105,8 +115,20 @@ impl Fields {
             favicon_url: None,
             accent_color: optional(&self.accent_color),
             footer_links: self.links().into_iter().filter(|link| !link.label.is_empty() || !link.url.is_empty()).collect(),
+            bar_style: choice("bar_style", &self.bar_style)?,
+            layout: choice("layout", &self.layout)?,
+            theme: choice("theme", &self.theme)?,
+            powered_by: self.powered_by.is_some(),
         })
     }
+}
+
+/// A new page starts without a choice and gets the default.
+fn choice<T: Default + DeserializeOwned>(field: &'static str, value: &str) -> Result<T, Error> {
+    if value.is_empty() {
+        return Ok(T::default());
+    }
+    T::deserialize(value::StrDeserializer::<value::Error>::new(value)).map_err(|_| invalid(field))
 }
 
 fn footer_index(key: &str, prefix: &str) -> Option<usize> {

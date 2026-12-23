@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub use branding::{Branding, BrandingImage, BrandingKind};
-pub(crate) use repo::is_asset_path;
 pub use repo::PageRepo;
+pub(crate) use repo::{is_asset_path, list_in};
 
 /// Apply after the Phase 1 monitor schema.
 pub const SCHEMA: &str = include_str!("../migrations/0005_status_pages.sql");
@@ -37,6 +37,63 @@ pub enum Locale {
     #[default]
     En,
     Fr,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarStyle {
+    #[default]
+    Solid,
+    Rounded,
+    Markers,
+}
+
+impl BarStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Rounded => "rounded",
+            Self::Markers => "markers",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageLayout {
+    #[default]
+    Legend,
+    List,
+    Cards,
+}
+
+impl PageLayout {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Legend => "legend",
+            Self::List => "list",
+            Self::Cards => "cards",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +144,18 @@ pub struct PageFields {
     pub accent_color: Option<String>,
     #[serde(default)]
     pub footer_links: Vec<FooterLink>,
+    #[serde(default)]
+    pub bar_style: BarStyle,
+    #[serde(default)]
+    pub layout: PageLayout,
+    #[serde(default)]
+    pub theme: Theme,
+    #[serde(default = "shown")]
+    pub powered_by: bool,
+}
+
+pub(crate) fn shown() -> bool {
+    true
 }
 
 /// Management representation. Public serializers build their own DTOs.

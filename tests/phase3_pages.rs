@@ -736,6 +736,48 @@ async fn management_requires_a_trusted_write_grant() {
 }
 
 #[tokio::test]
+async fn appearance_defaults_and_refuses_unknown_values() {
+    let f = Fixture::new().await;
+    let input = json!({"slug": "status", "title": "Status"});
+    let page = f
+        .call(f.first, Method::POST, PAGES, input.clone(), StatusCode::CREATED)
+        .await;
+    for (field, value) in [
+        ("bar_style", json!("solid")),
+        ("layout", json!("legend")),
+        ("theme", json!("auto")),
+        ("powered_by", json!(true)),
+    ] {
+        assert_eq!(page[field], value);
+    }
+    let path = format!("{PAGES}/{}", id(&page));
+    for (field, value) in [
+        ("bar_style", "pills"),
+        ("layout", "grid"),
+        ("theme", "sepia"),
+        ("powered_by", "yes"),
+    ] {
+        let mut input = input.clone();
+        input[field] = json!(value);
+        f.call(f.first, Method::PUT, &path, input, StatusCode::UNPROCESSABLE_ENTITY)
+            .await;
+    }
+    for (field, value) in [
+        ("bar_style", json!("markers")),
+        ("layout", json!("list")),
+        ("theme", json!("light")),
+        ("powered_by", json!(false)),
+    ] {
+        let before = f.call(f.first, Method::GET, &path, Value::Null, StatusCode::OK).await;
+        let mut input = input.clone();
+        input[field] = value.clone();
+        let updated = f.call(f.first, Method::PUT, &path, input, StatusCode::OK).await;
+        assert_eq!(updated[field], value);
+        assert!(updated["revision"].as_i64() > before["revision"].as_i64());
+    }
+}
+
+#[tokio::test]
 async fn branding_uses_safe_asset_paths_and_footer_links() {
     let f = Fixture::new().await;
     for (field, value) in [
