@@ -3,6 +3,7 @@ use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
+use futures_util::stream;
 use rusqlite::params;
 use serde_json::{json, Value};
 use status_page::collector_contract::AgentAuthorization;
@@ -16,7 +17,9 @@ use status_page::platform_control::PlatformControl;
 use status_page::settings::SettingsSource;
 use status_page::store::collectors::CollectorStore;
 use status_page::store::Store;
+use std::convert::Infallible;
 use std::sync::Arc;
+use tokio::sync::oneshot;
 use tower::ServiceExt;
 
 const NOW: i64 = 1_800_000_000;
@@ -216,6 +219,50 @@ async fn an_administrator_chooses_what_sensitive_actions_ask_for() {
             .await;
         assert_eq!(body(refused).await["code"], "reauthentication_required");
     }
+}
+
+#[tokio::test]
+async fn an_administrator_revoked_while_the_form_is_sent_cannot_change_the_rule() {
+    let fixture = Fixture::new(false).await;
+    let cookie = cookie(1);
+    let fields = format!("csrf_token={}&mode=none", csrf_token(&cookie).expose());
+    let (reading, read) = oneshot::channel();
+    let (release, released) = oneshot::channel::<()>();
+    let body = Body::from_stream(stream::once(async move {
+        reading.send(()).unwrap();
+        released.await.unwrap();
+        Ok::<_, Infallible>(fields)
+    }));
+    let request = Request::post("/platform/settings/confirmation")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(body)
+        .unwrap();
+    let pending = tokio::spawn(fixture.app.clone().oneshot(request));
+    read.await.unwrap();
+    fixture
+        .store
+        .write(|tx| {
+            tx.execute("UPDATE account SET platform_admin = 0 WHERE id = 1", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    release.send(()).unwrap();
+    assert_eq!(pending.await.unwrap().unwrap().status(), StatusCode::FORBIDDEN);
+    let stored: i64 = fixture
+        .store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT COUNT(*) FROM setting WHERE key = 'sensitive_confirmation'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
 }
 
 #[tokio::test]

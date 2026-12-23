@@ -446,6 +446,48 @@ async fn an_account_without_a_password_confirms_through_its_provider_before_link
 }
 
 #[tokio::test]
+async fn a_password_closed_to_the_account_keeps_guarding_its_factor_when_linking() {
+    let (f, _provider) = fixture(false).await;
+    f.store
+        .write(|tx| {
+            let hash: String = tx.query_row("SELECT password_hash FROM account WHERE email = ?1", [ADMIN], |row| {
+                row.get(0)
+            })?;
+            tx.execute(
+                "INSERT INTO account (email, password_hash, created_at, email_verified_at, totp_seed)
+                 VALUES ('bob@example.com', ?1, 0, 0, zeroblob(48))",
+                [hash],
+            )?;
+            tx.execute(
+                "INSERT INTO account_identity (account_id, provider, issuer, subject, created_at)
+                 VALUES (?1, 'proxy', 'proxy', 'bob', 0)",
+                [tx.last_insert_rowid()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut bob = Browser::default();
+    f.pre_session(&mut bob).await;
+    let sign_in = request("POST", "/app/sign-in/proxy", PROXY_PEER).header("remote-user", "bob");
+    let response = f.form_from(&mut bob, sign_in, PRE_SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let fields = [("password", PASSWORD)];
+    let confirmed = f
+        .form(&mut bob, "/app/account/reauthenticate", SESSION_COOKIE, &fields)
+        .await;
+    assert_eq!(
+        confirmed.status(),
+        StatusCode::SEE_OTHER,
+        "sensitive actions take the password"
+    );
+    let link = "/app/account/identities/oidc/fake";
+    let response = f.form(&mut bob, link, SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!bob.has(PENDING_COOKIE), "no round trip starts");
+}
+
+#[tokio::test]
 async fn password_sign_in_closes_to_all_but_administrators() {
     let (f, _provider) = fixture(false).await;
     let mut browser = Browser::default();

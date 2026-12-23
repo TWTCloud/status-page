@@ -395,9 +395,9 @@ async fn in_account(
 }
 
 /// A session alone never adds a way to sign in, or a stolen one could plant its own: linking takes
-/// the account's password and second factor. An account that does not sign in with a password
-/// confirms at its provider instead, within the last five minutes. The platform's rule for
-/// sensitive actions changes neither. Gives the page that refuses, or nothing once confirmed.
+/// the account's password and second factor. Only an account with neither a password it signs in
+/// with nor a second factor may rely on a confirmation from the last five minutes, which can have
+/// taken less than both. Gives the page that refuses, or nothing once confirmed.
 async fn unconfirmed(
     ctx: &Context,
     state: &AdminState,
@@ -407,7 +407,7 @@ async fn unconfirmed(
     let session = guard.credential_digest();
     if guard.identity.recently_reauthenticated(state.now()) {
         let account = ctx.identity.account(session, state.now()).await?.ok_or_else(ApiProblem::unauthorized)?;
-        if !password_signs_in(ctx.identity.providers.local_enabled(), &account) {
+        if !password_signs_in(ctx.identity.providers.local_enabled(), &account) && account.seed.is_none() {
             return Ok(None);
         }
     }

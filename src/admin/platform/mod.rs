@@ -11,7 +11,7 @@ use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::contract::Confirmation;
 use crate::http::admin::mail::SmtpTls;
-use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
+use crate::http::admin::{identity, ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::platform_control::PlatformControl;
 use crate::platform_settings::{PlatformOidc, PlatformSettings, PlatformSmtp};
 use crate::settings::{EffectiveSettings, SettingSource};
@@ -363,21 +363,32 @@ async fn save_confirmation(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, ConfirmationForm>,
 ) -> Reply {
     let mut editor = Editor::load(guard, control).await?;
+    let Some(mode) = Confirmation::from_key(&form.mode) else {
+        let feedback = Feedback::error(invalid("confirmation"));
+        return editor.render(&state, Draft::None, feedback).await;
+    };
     let now = state.now();
-    let feedback = if editor.session.identity.require_recent_reauthentication(now).is_err() {
-        Feedback::Unconfirmed
-    } else if let Some(mode) = Confirmation::from_key(&form.mode) {
-        let actor = editor.session.identity.account_id;
-        match state.store.write(move |tx| mode.save(tx, actor, now)).await {
-            Ok(()) => {
-                editor.session.identity.confirmation = mode;
-                editor.session.identity.reauthenticated_at = None;
-                Feedback::Saved { origin_changed: false }
-            }
-            Err(error) => Feedback::error(error),
+    let session = editor.session.clone();
+    let saved = state
+        .store
+        .write_with(move |tx| -> std::result::Result<(), ApiProblem> {
+            // The request was authorized before its body arrived. This rule guards the others,
+            // so only a session that may still change it when it is written does.
+            let current = identity::session_in(tx, session.credential_digest(), now)?
+                .filter(|current| current.platform_admin)
+                .ok_or_else(ApiProblem::forbidden)?;
+            current.require_recent_reauthentication(now)?;
+            Ok(mode.save(tx, current.account_id, now)?)
+        })
+        .await;
+    let feedback = match saved {
+        Ok(()) => {
+            editor.session.identity.confirmation = mode;
+            editor.session.identity.reauthenticated_at = None;
+            Feedback::Saved { origin_changed: false }
         }
-    } else {
-        Feedback::error(invalid("confirmation"))
+        Err(problem) if problem.code() == "reauthentication_required" => Feedback::Unconfirmed,
+        Err(problem) => return Err(problem),
     };
     editor.render(&state, Draft::None, feedback).await
 }

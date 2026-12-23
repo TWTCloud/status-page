@@ -40,10 +40,12 @@ Rules that follow from it:
 
 - A linked OpenID Connect provider still confirms, in every mode.
 - Changing or disabling one's own two-factor authentication keeps asking for the password and the
-  code, and linking a provider keeps asking for every factor of the account. An account that does
-  not sign in with a password confirms at its provider instead.
+  code, and linking a provider keeps asking for every factor of the account. Only an account with
+  neither a password it signs in with nor a second factor may rely on a confirmation from the last
+  five minutes.
 - The rule is changed under the rule itself, is recorded in `platform_audit_event`, and ends every
-  confirmation given under the previous one.
+  confirmation given under the previous one. The session is read again in the transaction that
+  writes it.
 - The choice is a `setting` row, not a column of `platform_settings`: no migration, so backups and
   a return to the previous version keep working.
 - An account with no password and no provider able to confirm (trusted proxy or Cloudflare Access
@@ -87,11 +89,15 @@ with what already runs:
 Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
 
 Checked on 2026-12-23: `cargo clippy --all-targets --locked -- -D warnings`, and
-`cargo test --locked` (553 passed, 26 ignored). Points 1 and 2 were also checked on a local
-server whose default paths were patched for the run: the plain line matched `setup.code` and
+`cargo test --locked` (561 passed, 26 ignored). A security review of point 3 found a weaker
+provider linking for some accounts and a session read too early when saving the rule; both are
+fixed with a test. The three points were also checked on a local server whose default paths were
+patched for the run: the plain line matched `setup.code` and
 finished the setup assistant; a hand-written `progress.json` showed the cause on the updates page,
-and an unknown cause showed only the general message. No real Docker replacement was run locally;
-the `docker-update` workflow does that.
+and an unknown cause showed only the general message; the confirmation setting was read, refused
+without a confirmation, saved after the password, and the password alone was then refused in the
+verification code mode. No real Docker replacement was run locally; the `docker-update` workflow
+does that.
 
 ## To resume
 

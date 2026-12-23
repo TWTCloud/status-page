@@ -227,9 +227,9 @@ Who may sign in:
   the invited address as verified. This creates the account, without a
   password, and links it.
 - An existing account links a provider from its account page, with its
-  password and second factor. An account that does not sign in with a password
-  confirms at its provider instead, within 5 minutes. A session alone never
-  adds a way to sign in. A linked provider can be unlinked there, unless it is
+  password and second factor. An account that has no second factor and does
+  not sign in with a password may confirm at its provider instead, within 5
+  minutes. A session alone never adds a way to sign in. A linked provider can be unlinked there, unless it is
   the only way left to sign in.
 - Password sign-in stays on by default. With `local.enabled: false`
   (`AUTH_LOCAL_ENABLED=false`), passwords and emailed codes keep working only
