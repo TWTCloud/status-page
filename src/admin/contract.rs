@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::http::admin::Permissions;
 use crate::monitor::Monitor;
 use crate::store::OrgScope;
-use rusqlite::{ToSql, Transaction};
+use rusqlite::{Connection, OptionalExtension, ToSql, Transaction};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::future::Future;
@@ -25,8 +25,73 @@ pub struct SessionIdentity {
     pub time_zone: String,
     pub platform_admin: bool,
     pub verified_email: Option<Secret>,
-    /// Set only after password and second factor verification in this session.
+    /// What the platform asks for before sensitive actions.
+    pub confirmation: Confirmation,
+    /// Set only after that confirmation, or a fresh provider sign-in, in this session.
     pub reauthenticated_at: Option<i64>,
+}
+
+/// What a session proves again before a sensitive action. A platform administrator chooses it
+/// for the whole instance; signing in and changing one's own factors do not depend on it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Confirmation {
+    Nothing,
+    #[default]
+    Password,
+    Code,
+    PasswordAndCode,
+}
+
+impl Confirmation {
+    pub const ALL: [Self; 4] = [Self::Nothing, Self::Password, Self::Code, Self::PasswordAndCode];
+    /// The `setting` row that stores the choice; absent means the default.
+    pub const SETTING: &str = "sensitive_confirmation";
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Nothing => "none",
+            Self::Password => "password",
+            Self::Code => "code",
+            Self::PasswordAndCode => "password_and_code",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+
+    pub const fn asks_password(self) -> bool {
+        !matches!(self, Self::Code)
+    }
+
+    pub const fn asks_code(self) -> bool {
+        matches!(self, Self::Code | Self::PasswordAndCode)
+    }
+
+    pub fn load(db: &Connection) -> Result<Self> {
+        let stored = db
+            .query_row("SELECT value FROM setting WHERE key = ?1", [Self::SETTING], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?;
+        Ok(stored.and_then(|key| Self::from_key(&key)).unwrap_or_default())
+    }
+
+    /// Stores a new rule, records who chose it and ends the confirmations given under the old one.
+    pub fn save(self, tx: &Transaction<'_>, actor: i64, now: i64) -> Result<()> {
+        tx.execute(
+            "INSERT INTO setting (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [Self::SETTING, self.key()],
+        )?;
+        tx.execute("UPDATE account_session SET reauthenticated_at = NULL", [])?;
+        tx.execute(
+            "INSERT INTO platform_audit_event (actor_id, resource, resource_id, action, occurred_at)
+             VALUES (?1, ?2, 1, ?3, ?4)",
+            (actor, Self::SETTING, self.key(), now),
+        )?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 use super::{Digest, ABSOLUTE_LIFETIME, IDLE_LIFETIME};
 use crate::crypto::Secret;
 use crate::error::{Error, Result};
-use crate::http::admin::contract::SessionIdentity;
+use crate::http::admin::contract::{Confirmation, SessionIdentity};
 use crate::http::admin::{Locale, Zone};
 use crate::store::OrgScope;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
@@ -102,6 +102,7 @@ pub(super) struct ActiveSession {
     pub account: Account,
     pub authenticated_at: i64,
     pub preferred_org_id: Option<i64>,
+    pub confirmation: Confirmation,
     pub reauthenticated_at: Option<i64>,
 }
 
@@ -113,6 +114,7 @@ impl ActiveSession {
             time_zone: self.account.time_zone,
             platform_admin: self.account.platform_admin,
             verified_email: self.account.verified.then_some(self.account.email),
+            confirmation: self.confirmation,
             reauthenticated_at: self.reauthenticated_at,
         }
     }
@@ -138,12 +140,14 @@ pub(super) fn active_session(db: &Connection, digest: Digest, now: i64) -> Resul
     let Some((id, account_id, authenticated_at, preferred_org_id, reauthenticated_at, _)) = found
         .filter(|row| verify_slices_are_equal(&row.5, &digest).is_ok())
     else { return Ok(None) };
+    let confirmation = Confirmation::load(db)?;
     Ok(account(db, AccountBy::Id(account_id))?.map(|account| ActiveSession {
         id,
         digest,
         account,
         authenticated_at,
         preferred_org_id,
+        confirmation,
         reauthenticated_at,
     }))
 }

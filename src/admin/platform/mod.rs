@@ -9,6 +9,7 @@ pub(super) use users::accept_invitation;
 use super::AdminState;
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
+use crate::http::admin::contract::Confirmation;
 use crate::http::admin::mail::SmtpTls;
 use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::platform_control::PlatformControl;
@@ -33,6 +34,7 @@ pub fn routes() -> Router<AdminState> {
         .route("/platform/settings/smtp/disable", post(disable_smtp))
         .route("/platform/settings/oidc", post(save_oidc))
         .route("/platform/settings/oidc/disable", post(disable_oidc))
+        .route("/platform/settings/confirmation", post(save_confirmation))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(users::routes())
 }
@@ -347,6 +349,37 @@ async fn disable_oidc(
         Ok(candidate)
     });
     editor.save(&state, Draft::None, candidate).await
+}
+
+#[derive(Deserialize)]
+struct ConfirmationForm {
+    mode: String,
+}
+
+/// The rule that guards sensitive actions is itself changed under that rule.
+async fn save_confirmation(
+    State(state): State<AdminState>,
+    control: Option<Extension<PlatformControl>>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, ConfirmationForm>,
+) -> Reply {
+    let mut editor = Editor::load(guard, control).await?;
+    let now = state.now();
+    let feedback = if editor.session.identity.require_recent_reauthentication(now).is_err() {
+        Feedback::Unconfirmed
+    } else if let Some(mode) = Confirmation::from_key(&form.mode) {
+        let actor = editor.session.identity.account_id;
+        match state.store.write(move |tx| mode.save(tx, actor, now)).await {
+            Ok(()) => {
+                editor.session.identity.confirmation = mode;
+                editor.session.identity.reauthenticated_at = None;
+                Feedback::Saved { origin_changed: false }
+            }
+            Err(error) => Feedback::error(error),
+        }
+    } else {
+        Feedback::error(invalid("confirmation"))
+    };
+    editor.render(&state, Draft::None, feedback).await
 }
 
 fn writable(source: SettingSource) -> bool {

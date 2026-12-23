@@ -322,7 +322,8 @@ impl FactorForm {
 
 #[derive(Deserialize)]
 struct SecurityForm {
-    password: Secret,
+    /// Absent when the confirmation asks for a code only.
+    password: Option<Secret>,
     #[serde(flatten)]
     factor: FactorForm,
 }
@@ -650,7 +651,7 @@ fn return_path(uri: &Uri) -> Option<String> {
 }
 
 fn safe_return(path: &str) -> bool {
-    (path == "/platform/users" || path.starts_with("/app/"))
+    (matches!(path, "/platform/settings" | "/platform/users") || path.starts_with("/app/"))
         && !path.contains("//")
         && !path.contains("..")
         && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'))
@@ -692,7 +693,10 @@ async fn security(
     };
     let decision = match ctx.admit(&state).await? {
         Some(denied) => Err(denied),
-        None => ctx.identity.manage_security(ctx.session_digest()?, form.password, form.factor.factor()?, action, state.now()).await?,
+        None => {
+            let password = form.password.unwrap_or_else(|| Secret::new(""));
+            ctx.identity.manage_security(ctx.session_digest()?, password, form.factor.factor()?, action, state.now()).await?
+        }
     };
     match decision {
         Ok(SecurityUpdate::Enrolment(seed)) if ctx.api => Ok(Json(json!({"setup_key": seed.expose()})).into_response()),

@@ -326,6 +326,11 @@ fn local_allowed(local_enabled: bool, account: &Account) -> bool {
     local_enabled || account.platform_admin
 }
 
+/// Whether the account has a password it may use on this instance.
+fn password_signs_in(local_enabled: bool, account: &Account) -> bool {
+    password::usable(&account.password) && local_allowed(local_enabled, account)
+}
+
 fn record_failure<T>(tx: &Transaction<'_>, failures: &LoginFailures, now: i64) -> Result<Decision<T>> {
     failures.record(tx, now)?;
     Ok(Err(Denied::Invalid))

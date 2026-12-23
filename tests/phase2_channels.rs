@@ -781,6 +781,7 @@ impl IdentityLookup for FixtureAuth {
                 time_zone: "Europe/Paris".into(),
                 platform_admin: false,
                 verified_email: None,
+                confirmation: Default::default(),
                 reauthenticated_at: None,
             }))
         })

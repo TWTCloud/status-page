@@ -2,7 +2,7 @@
 //! one-auth. The library verifies identities; links to accounts, sessions and the audit stay here.
 
 use super::repository::{self, Linking};
-use super::{local_allowed, password, Decision, Denied, Digest, Identity, InvitationClaim, SessionGrant};
+use super::{password_signs_in, Decision, Denied, Digest, Identity, InvitationClaim, SessionGrant};
 use crate::crypto::Secret;
 use crate::error::{Error, Result};
 use crate::http::admin::{append_identity_audit, AuditAction, Locale};
@@ -535,8 +535,7 @@ impl Identity {
                     .iter()
                     .filter(|linked| linked.id != identity_id)
                     .count();
-                let signs_in_with_password = password::usable(&account.password) && local_allowed(local_enabled, account);
-                if others == 0 && !signs_in_with_password {
+                if others == 0 && !password_signs_in(local_enabled, account) {
                     return Ok(Ok(Unlinked::LastWay));
                 }
                 if let Some(provider) = repository::unlink_identity(tx, account.id, identity_id)? {

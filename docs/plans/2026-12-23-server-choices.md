@@ -25,24 +25,30 @@ appears from the first installed version that knows the field.
 
 ### 3. Configurable confirmation of sensitive actions
 
-Not started: waiting for William to confirm the default and who sets it.
+Decided by William on 2026-12-23:
 
-Today `require_recent_reauthentication` asks for a confirmation younger than five minutes, which
-needs the password **and** a TOTP or recovery code (or a linked OpenID Connect provider). An
-account without two-factor authentication cannot create a token, pair a collector or change
-rights.
+- One value for the instance, set by a platform administrator in the platform settings: none,
+  password, verification code, or both. There is no automatic value.
+- The default is the password alone, even for an account with two-factor authentication.
+- Two-factor authentication at sign-in does not change. The five-minute validity does not change.
 
-Proposal, not approved yet:
+Before this lot, a confirmation took the password and a TOTP or recovery code, so an account
+without two-factor authentication could not create a token or pair a collector unless it had a
+linked OpenID Connect provider.
 
-- Choices: automatic (default), none, password, TOTP code, password and TOTP code. Automatic asks
-  for the password, plus the code for accounts that enabled it.
-- Set by the platform administrator, one value for the instance, in the platform settings.
-- Confirming through a linked OpenID Connect provider keeps counting in every mode.
-- Linking an identity provider and changing two-factor authentication keep asking for
-  credentials, whatever the setting.
-- What "none" exposes: anyone holding an open session (unlocked computer, stolen cookie) can
-  create a token, pair a collector, change rights or delete an organisation without proving
-  anything.
+Rules that follow from it:
+
+- A linked OpenID Connect provider still confirms, in every mode.
+- Changing or disabling one's own two-factor authentication keeps asking for the password and the
+  code, and linking a provider keeps asking for every factor of the account. An account that does
+  not sign in with a password confirms at its provider instead.
+- The rule is changed under the rule itself, is recorded in `platform_audit_event`, and ends every
+  confirmation given under the previous one.
+- The choice is a `setting` row, not a column of `platform_settings`: no migration, so backups and
+  a return to the previous version keep working.
+- An account with no password and no provider able to confirm (trusted proxy or Cloudflare Access
+  only) is neither locked out more than before nor excused: it sets a password with “Forgot
+  password”, which needs mail and local sign-in, or an administrator chooses “none” for everyone.
 
 ## Done
 
@@ -51,7 +57,9 @@ Proposal, not approved yet:
 - [x] 2. Update failure reason: `src/update_docker.rs` (`FailureReason`), the updates page and its
   translations, unit tests against a fake Engine, and an assertion on a real Engine in
   `tools/docker-update-test.sh`.
-- [ ] 3. Confirmation setting.
+- [x] 3. Confirmation setting: `Confirmation` in `src/admin/contract.rs`, the platform settings
+  page, the account confirmation page and the tests of the identity, provider and platform users
+  areas.
 
 Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
 
@@ -64,7 +72,8 @@ the `docker-update` workflow does that.
 
 ## To resume
 
-- Get William's answer on point 3 before writing any of it.
+- Point 3 left open for William: the account with neither a password nor a confirming provider,
+  described above.
 
 ## Not covered
 

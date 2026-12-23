@@ -19,6 +19,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
     let invite = vec![("email", text()), ("code", secret())];
     let factor = vec![("totp", secret()), ("recovery_code", secret())];
     let security = object_with_password(factor.clone(), &[]);
+    let reauthentication = [("password", secret()), ("totp", secret()), ("recovery_code", secret())];
     let prefs = object(
         &[("locale", json!({"enum": ["en", "fr"]})), ("time_zone", text())],
         &["locale", "time_zone"],
@@ -52,8 +53,8 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         post(PREFERENCES, "Update personal preferences", Session, prefs, 204, Value::Null),
         post(VERIFY_SEND, "Request an email verification code", Session, object(&[], &[]), 202, accepted),
         post(VERIFY, "Verify the current account's email address", Session, code, 204, Value::Null),
-        post(REAUTH, "Confirm the current password and second factor", Session,
-            security.clone(), 204, Value::Null),
+        post(REAUTH, "Confirm identity before sensitive actions, with what the platform settings ask for", Session,
+            object(&reauthentication, &[]), 204, Value::Null),
         post(TOTP_START, "Start authenticator setup or replacement", Session, security.clone(), 200,
             object(&[("setup_key", text())], &["setup_key"])),
         post(TOTP_CONFIRM, "Enable the authenticator and return one-time recovery codes", Session,

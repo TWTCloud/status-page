@@ -131,8 +131,9 @@ value read-only while the variable is set.
 Set the server's public HTTPS address under **Platform → Settings**. Under
 the organisation's **Collectors**, create a private collector and open its
 pairing screen. Platform administrators can also create a shared collector
-under **Platform → Shared collectors**. Confirm your identity when prompted.
-Local password accounts need two-factor authentication for this action.
+under **Platform → Shared collectors**. Confirm your identity when prompted: with
+your password, unless a platform administrator chose otherwise under
+**Platform → Settings**.
 
 Copy the Docker command from the pairing screen and run it on the collector
 machine. If you have already started a container with an empty volume, open

@@ -81,6 +81,7 @@ impl IdentityLookup for Identity {
                     time_zone: "America/Montreal".into(),
                     platform_admin: false,
                     verified_email: None,
+                    confirmation: Default::default(),
                     reauthenticated_at: None,
                 }))
         })

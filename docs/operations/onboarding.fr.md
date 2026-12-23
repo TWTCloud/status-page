@@ -137,9 +137,9 @@ comme source et la valeur en lecture seule tant que la variable est définie.
 Renseignez l’adresse HTTPS publique du serveur dans **Plateforme → Réglages**.
 Dans **Collecteurs**, créez un collecteur privé et ouvrez sa page d’appairage.
 Les administrateurs de la plateforme peuvent aussi créer un collecteur partagé
-dans **Plateforme → Collecteurs partagés**. Confirmez votre identité à l’invite.
-Les comptes locaux avec mot de passe utilisent le deuxième facteur pour cette
-action.
+dans **Plateforme → Collecteurs partagés**. Confirmez votre identité à l’invite :
+avec votre mot de passe, sauf si un administrateur de la plateforme a choisi
+autre chose dans **Plateforme → Réglages**.
 
 Copiez la commande Docker affichée et exécutez-la sur la machine du collecteur.
 Si vous avez déjà lancé un conteneur avec un volume vide, ouvrez son assistant

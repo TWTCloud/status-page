@@ -392,6 +392,60 @@ async fn linking_takes_the_password_not_just_a_fresh_session() {
 }
 
 #[tokio::test]
+async fn a_confirmation_does_not_replace_the_password_when_linking() {
+    let (f, _provider) = fixture(true).await;
+    let mut browser = f.password_session().await;
+    let fields = [("password", PASSWORD)];
+    let confirmed = f
+        .form(&mut browser, "/app/account/reauthenticate", SESSION_COOKIE, &fields)
+        .await;
+    assert_eq!(confirmed.status(), StatusCode::SEE_OTHER);
+    let link = "/app/account/identities/oidc/fake";
+    let response = f.form(&mut browser, link, SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!browser.has(PENDING_COOKIE), "no round trip starts");
+}
+
+#[tokio::test]
+async fn an_account_without_a_password_confirms_through_its_provider_before_linking() {
+    let (f, provider) = fixture(true).await;
+    let mut browser = Browser::default();
+    let authorization = f.accept_invitation(&mut browser, "fake", GUEST).await;
+    let callback = provider.authorize(&authorization, person("guest-1", GUEST, true));
+    let response = f.get(&mut browser, &callback).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{}", text(response).await);
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO setting (key, value) VALUES ('sensitive_confirmation', 'none')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let link = || request("POST", "/app/account/identities/proxy", PROXY_PEER).header("remote-user", "guest");
+    let refused = f.form_from(&mut browser, link(), SESSION_COOKIE, &[]).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::FORBIDDEN,
+        "no setting waives the confirmation of a new way to sign in"
+    );
+
+    let reauthenticate = "/app/account/reauthenticate/oidc/fake";
+    let response = f.form(&mut browser, reauthenticate, SESSION_COOKIE, &[]).await;
+    let authorization = continue_url(response).await;
+    let mut claims = person("guest-1", GUEST, true);
+    claims["auth_time"] = json!(now());
+    let response = f.get(&mut browser, &provider.authorize(&authorization, claims)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{}", text(response).await);
+    let linked = f.form_from(&mut browser, link(), SESSION_COOKIE, &[]).await;
+    assert_eq!(linked.status(), StatusCode::SEE_OTHER, "{}", text(linked).await);
+    assert_eq!(f.identities().await.len(), 2);
+}
+
+#[tokio::test]
 async fn password_sign_in_closes_to_all_but_administrators() {
     let (f, _provider) = fixture(false).await;
     let mut browser = Browser::default();

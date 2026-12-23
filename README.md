@@ -174,8 +174,9 @@ status-page create-admin --email admin@example.com --password-file ./admin-passw
 The password file must be private and owned by the service user. The password
 must have at least 12 characters, which also applies to passwords set through
 an invitation or a password reset. Sign in at `/app/sign-in` and open the
-default organisation. Enrol a second factor in the account security settings
-to enable reauthentication for token creation and organisation deletion.
+default organisation. Sensitive actions, such as creating a token or deleting
+an organisation, ask for the account's password again; see
+[Sensitive actions](#sensitive-actions).
 
 Configure and test SMTP from **Platform settings**, and add a Telegram
 notification channel from the organisation's notification settings. For
@@ -226,21 +227,33 @@ Who may sign in:
   the invited address as verified. This creates the account, without a
   password, and links it.
 - An existing account links a provider from its account page, with its
-  password and second factor, or within 5 minutes of confirming its identity.
-  A session alone never adds a way to sign in. A linked provider can be
-  unlinked there, unless it is the only way left to sign in.
+  password and second factor. An account that does not sign in with a password
+  confirms at its provider instead, within 5 minutes. A session alone never
+  adds a way to sign in. A linked provider can be unlinked there, unless it is
+  the only way left to sign in.
 - Password sign-in stays on by default. With `local.enabled: false`
   (`AUTH_LOCAL_ENABLED=false`), passwords and emailed codes keep working only
   for platform administrators, such as the one `create-admin` makes, as a
   break-glass account. `create-admin` itself never depends on these settings.
 
-Sensitive actions ask for a recent confirmation. A linked OpenID Connect
-provider can give it: the server asks it for a fresh sign-in (`prompt=login`,
-`max_age=60`) and accepts the answer only for the same person with a recent
-`auth_time`. A provider that cannot prove one, such as GitHub, a trusted proxy
-or Cloudflare Access, cannot confirm; a password with a second factor still
-can. Signing out closes the status page session only, not the provider's.
-Roles stay managed in organisations: provider groups are not read.
+A linked OpenID Connect provider can confirm a sensitive action: the server
+asks it for a fresh sign-in (`prompt=login`, `max_age=60`) and accepts the
+answer only for the same person with a recent `auth_time`. A provider that
+cannot prove one, such as GitHub, a trusted proxy or Cloudflare Access, cannot
+confirm: the account then needs a password, set from “Forgot password” on the
+sign-in page. Signing out closes the status page session only, not the
+provider's. Roles stay managed in organisations: provider groups are not read.
+
+### Sensitive actions
+
+Adding a collector, creating a token, changing rights or deleting an
+organisation asks for a confirmation that stays valid for 5 minutes. A platform
+administrator chooses what it takes under **Platform → Settings**, for every
+account: nothing, the password (default), the verification code, or both. With
+nothing, any open session can do those actions. Asking for a code makes every
+account turn on two-factor authentication. Signing in, changing or disabling
+one's own two-factor authentication and linking a provider keep asking for
+every factor the account has, whatever this setting says.
 
 A provider sign-in does not ask for the account's own second factor: require
 one at the provider. Removing someone at the provider or the proxy stops their
@@ -431,8 +444,8 @@ Set the server's public HTTPS address under **Platform → Settings**. Use
 an address the remote machine can reach. Create a private collector under
 the organisation's **Collectors**, or a shared collector under
 **Platform → Shared collectors** as a platform administrator. Confirm your
-identity when prompted. Local password accounts need two-factor authentication
-for this action.
+identity when prompted: with the password, unless a platform administrator
+chose otherwise.
 
 Open the pairing screen, then copy and run its complete Docker command on
 the remote machine. It uses the configured HTTPS address and the published

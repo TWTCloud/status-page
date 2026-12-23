@@ -491,6 +491,7 @@ async fn collector_routes_stay_unmounted_and_admin_adapter_is_unavailable_by_def
                     time_zone: "UTC".into(),
                     platform_admin: true,
                     verified_email: None,
+                    confirmation: Default::default(),
                     reauthenticated_at: Some(fixtures::NOW),
                 }))
             })

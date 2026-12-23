@@ -4,6 +4,7 @@ use super::{
 };
 use crate::crypto::{open_with_aad, seal_with_aad, Key, Secret};
 use crate::error::{Context, Result};
+use crate::http::admin::contract::Confirmation;
 use repository::{Account, AccountBy, NewChallenge};
 use rusqlite::Transaction;
 use totp_rs::{Builder, Secret as TotpSecret};
@@ -90,10 +91,15 @@ impl Identity {
                 return Ok(Err(denied));
             }
             let account = &current.account;
-            if !accepted || !same_password(account, &stored) {
+            // Only a plain confirmation follows the platform's rule: changing the factors of the
+            // account, or its ways to sign in, always takes every factor it has.
+            let rule = matches!(action, SecurityAction::Reauthenticate).then_some(current.confirmation);
+            if rule.is_none_or(Confirmation::asks_password) && (!accepted || !same_password(account, &stored)) {
                 return record_failure(tx, &failures, now);
             }
             let factor_ok = match factor {
+                // A code the rule does not ask for is left unused.
+                _ if rule.is_some_and(|rule| !rule.asks_code()) => true,
                 Some(factor) => accept_factor(tx, &key, account, factor, now)?,
                 None => {
                     account.seed.is_none() && matches!(action, SecurityAction::StartEnrolment | SecurityAction::ConfirmLink)
