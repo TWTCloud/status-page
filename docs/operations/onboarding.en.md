@@ -180,7 +180,7 @@ in the browser. See [settings and storage](../../README.md#settings-and-storage)
 
 Open **Platform → Updates** as a platform administrator to see the running
 build, the latest version for its channel and the release notes. The `:main`
-and `:test` tags follow Test, which publishes a build such as `1.3.0-test.42`
+and `:test` tags follow Test, which publishes a build such as `1.4.0-test.42`
 after each merge. The `:stable` tag becomes available after the first manual
 promotion. Stable keeps the promoted Test image's layers and displays a
 release version such as `1.3.0`. To switch channels, recreate the container

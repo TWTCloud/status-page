@@ -193,7 +193,7 @@ stockage dans le README](../../README.md#settings-and-storage).
 Ouvrez **Plateforme → Mises à jour** avec un compte administrateur de la
 plateforme pour voir la version installée, la dernière version de son canal
 et les nouveautés. Les étiquettes `:main` et `:test` suivent Test, qui publie
-une version telle que `1.3.0-test.42` après chaque fusion. L’étiquette `:stable`
+une version telle que `1.4.0-test.42` après chaque fusion. L’étiquette `:stable`
 devient disponible après la première promotion manuelle. Stable conserve les
 couches de l’image Test promue et affiche une version telle que `1.3.0`. Pour
 changer de canal, recréez le conteneur avec l’autre étiquette en conservant
