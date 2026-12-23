@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.376",
+  "revision": "f4df8c1f64b706dd1cacd5265dc1567c3d2db321",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:5984e73ffee564e0a17c1733c2ff238dee2c4deaa415a592b7eecb33f9317114",
+  "notes": "Merge pull request #162 from TWTCloud/fix/tag-majeur-stable\n\nPromotion Stable : déplacer aussi le tag majeur (1)"
+}

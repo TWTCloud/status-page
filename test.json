@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.375",
-  "revision": "32df34f1706a63972ee52919760c739330fd0df1",
+  "version": "1.4.0-test.376",
+  "revision": "f4df8c1f64b706dd1cacd5265dc1567c3d2db321",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:b44fd509908c4e3774b5029153f3bb8b3aed0a39f37fe70ec4b3ca72facfada5",
-  "notes": "Coder les choix serveur du 23/12 (#161)\n\n* Écrit le plan des choix serveur du 23/12\n\nIl doit permettre de reprendre le lot sur une autre machine, confirmation des actions sensibles comprise.\n\n* Écrit le code de démarrage sur une ligne lisible des journaux\n\nÀ la première installation, il n'apparaissait que dans un champ d'une ligne JSON, difficile à repérer.\n\n* Conserve la raison d'une mise à jour abandonnée et l'affiche\n\nLa page affirmait un échec du contrôle de santé quelle que soit la cause, et les journaux de l'auxiliaire disparaissent avec lui après une mise à jour lancée par le bouton.\n\n* Note dans le plan ce qui est livré et ce qui attend William\n\n* Laisse l'administrateur choisir ce qu'une action sensible redemande\n\nExiger le mot de passe et un code bloquait tout compte sans vérification en\ndeux étapes : impossible de créer un jeton ou d'appairer un collecteur. Le mot\nde passe seul devient le défaut, réglable pour l'instance entre rien, mot de\npasse, code ou les deux.\n\nLes facteurs du compte et ses moyens de connexion ne suivent pas ce réglage :\nles modifier demande toujours tout ce que le compte possède.\n\n* Note dans le plan la mise à jour des collecteurs depuis le serveur, demandée après les trois points\n\n* Ne laisse pas une confirmation allégée ouvrir un nouveau moyen de connexion\n\nAvec le mot de passe seul comme confirmation, un compte dont la connexion par\nmot de passe est fermée mais qui garde un second facteur pouvait lier un\nfournisseur sans ce facteur. Et le réglage s'écrivait avec une session lue\navant le corps de la requête : un administrateur révoqué entre-temps pouvait\nencore l'abaisser."
+  "digest": "sha256:5984e73ffee564e0a17c1733c2ff238dee2c4deaa415a592b7eecb33f9317114",
+  "notes": "Merge pull request #162 from TWTCloud/fix/tag-majeur-stable\n\nPromotion Stable : déplacer aussi le tag majeur (1)"
 }
