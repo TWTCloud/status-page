@@ -65,7 +65,8 @@ Vérifié dans le code de `main` au commit `0d57914`. Les chemins cités partent
 - **Confirmer son identité** se fait dans une fenêtre, et l’action reprend ensuite toute seule. L’interface actuelle change de page et fait perdre la saisie.
 - **Rôles propres à l’organisation** : séparés des quatre rôles fournis, avec un aperçu du menu que verra la personne.
 - **Mots unifiés.** L’administration dit « Identifié » et « Surveillance », la page publique « Cause identifiée » et « Sous surveillance ». La maquette garde les mots publics partout.
-- **La page publique reste rendue par le serveur.** Un bandeau le rappelle dans « Apparence ». L’aperçu utilise les vraies feuilles de style, pas une imitation. En détail, c’est une page HTML statique complétée par un petit script qui lit le JSON public ; `status-page export-shell` l’exporte.
+- **Badges et étiquettes d’état carrés** (demande de William) : rayon 2 px, contour fin, point de couleur, fond transparent, 12,5 px / 500, marge 2 px 8 px. Le repère de version du menu, qui sert de compteur, et les points de couleur ne changent pas. L’aperçu public applique la même forme à l’étiquette des événements par-dessus les vraies feuilles : au code, c’est `.event-tag` dans `web/public-status/status.css` qu’il faudra changer (un point y remplace l’icône).
+- **La page publique reste rendue par le serveur.** Un bandeau le rappelle dans « Apparence ». L’aperçu utilise les vraies feuilles de style, avec la seule retouche ci-dessus. En détail, c’est une page HTML statique complétée par un petit script qui lit le JSON public ; `status-page export-shell` l’exporte.
 - **Tout ce qui n’existe que pour la maquette est en pointillés.**
 - **Deux manques de Kumo sont corrigés ici**, à reprendre dans le produit : les entrées du menu n’ont aucun contour au clavier (`theme.css`), et son champ masqué garde des libellés anglais que l’on ne peut pas traduire (`ChampSecret`, dans `composants.tsx`).
 
