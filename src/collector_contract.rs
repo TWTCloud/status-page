@@ -39,10 +39,17 @@ pub struct UpdateFailure {
 }
 
 impl UpdateFailure {
+    pub(crate) fn reason_code(&self) -> Option<String> {
+        match serde_json::to_value(self.reason?) {
+            Ok(Value::String(code)) => Some(code),
+            _ => None,
+        }
+    }
+
     pub fn header(&self) -> String {
-        match self.reason.map(serde_json::to_value) {
-            Some(Ok(Value::String(reason))) => format!("{} {reason}", self.version),
-            _ => self.version.clone(),
+        match self.reason_code() {
+            Some(reason) => format!("{} {reason}", self.version),
+            None => self.version.clone(),
         }
     }
 
@@ -1103,6 +1110,16 @@ pub trait AgentConfiguration: Send + Sync {
     ) -> ProtocolResult<bool> {
         self.record_contact(grant, revision, now).await
     }
+
+    /// Keep the failure a collector reports for the release it was asked to install.
+    async fn update_failed(&self, _grant: &AgentGrant, _failure: &UpdateFailure, _now: i64) -> ProtocolResult<()> {
+        Ok(())
+    }
+
+    /// The release this collector is asked to install, if any.
+    async fn requested_update(&self, _grant: &AgentGrant) -> ProtocolResult<Option<String>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -1554,7 +1571,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         "RateLimit-Policy":{"schema":{"type":"string"}},
         (PROTOCOL_HEADER):{"schema":{"const":"1"}, "description":"Selected protocol version."},
         (AGENT_ORGANISATION_HEADER):{"schema":{"type":"integer","minimum":1},
-            "description":"Owner of the authenticated private collector. Omitted for shared collectors."}
+            "description":"Owner of the authenticated private collector. Omitted for shared collectors."},
+        (UPDATE_HEADER):{"schema":{"type":"string"},
+            "description":"Release to install, a version number. Sent to a collector with the self-update option while an administrator asks for it."}
     });
     let security = json!([{"bearerAuth":[]}]);
     let get = json!({
@@ -1565,6 +1584,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             header(VERSION_HEADER, true, "Agent binary version.", MAX_VERSION_BYTES),
             header(KINDS_HEADER, true, "Comma-separated stable Kind names; unknown names are allowed.", MAX_CAPABILITY_HEADER_BYTES),
             header(OPTIONS_HEADER, false, "Comma-separated execution options, such as proxy.", MAX_CAPABILITY_HEADER_BYTES),
+            header(UPDATE_FAILED_HEADER, false, "Release that could not be installed, then the reason when known.", MAX_VERSION_BYTES),
             {"name":"If-None-Match", "in":"header", "schema":{"type":"string"}}
         ],
         "responses":{

@@ -1,12 +1,13 @@
 use rusqlite::{params, Connection};
 use status_page::collector_contract::{
     fixtures, AckOutcome, AgentAuthorization, AgentConfiguration, Capabilities, CollectorContact, HeartbeatBatch,
-    HeartbeatIngestion, ProtocolError, ReceiveClock, ReplayCompletion,
+    HeartbeatIngestion, ProtocolError, ReceiveClock, ReplayCompletion, UpdateFailure,
 };
 use status_page::crypto::Key;
 use status_page::engine::retention::Cutoff;
 use status_page::engine::Sink;
 use status_page::store::{collectors::CollectorStore, OrgScope, Store, StoreSink};
+use status_page::update_docker::FailureReason;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
@@ -872,4 +873,57 @@ async fn administration_rotates_a_live_credential_and_rolls_back_a_failed_rotati
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn a_collector_update_order_lasts_until_the_version_runs_or_fails() {
+    let (_dir, store) = fixture().await;
+    let repo = adapter(&store);
+    let grant = repo.authorize(PRIVATE, NOW).await.unwrap();
+    let order = |version: String| {
+        store.write(move |tx| {
+            Ok(tx.execute(
+                "INSERT OR REPLACE INTO collector_update (collector_id, version, requested_at)
+                 VALUES (10, ?1, 0)",
+                [version],
+            )?)
+        })
+    };
+    let orders = || {
+        store.read(|db| {
+            Ok(db.query_row(
+                "SELECT COUNT(*), MAX(failed_at), MAX(reason) FROM collector_update",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )?)
+        })
+    };
+    assert_eq!(repo.requested_update(&grant).await, Ok(None));
+    order("9.0.0".into()).await.unwrap();
+    assert_eq!(repo.requested_update(&grant).await, Ok(Some("9.0.0".into())));
+
+    let failure = |version: &str| UpdateFailure {
+        version: version.into(),
+        reason: Some(FailureReason::Timeout),
+    };
+    repo.update_failed(&grant, &failure("8.0.0"), NOW).await.unwrap();
+    assert_eq!(repo.requested_update(&grant).await, Ok(Some("9.0.0".into())));
+    repo.update_failed(&grant, &failure("9.0.0"), NOW).await.unwrap();
+    assert_eq!(repo.requested_update(&grant).await, Ok(None));
+    assert_eq!(orders().await.unwrap(), (1, Some(NOW), Some("timeout".into())));
+
+    let caps = Capabilities::compiled();
+    order(caps.binary_version.clone()).await.unwrap();
+    let read = repo.read(&grant, &caps, NOW).await.unwrap();
+    assert!(repo
+        .record_contact_with_capabilities(&grant, read.snapshot.revision, NOW, &caps)
+        .await
+        .unwrap());
+    assert_eq!(orders().await.unwrap().0, 0, "the collector runs what was asked");
 }

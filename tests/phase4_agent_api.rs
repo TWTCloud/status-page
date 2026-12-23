@@ -9,12 +9,14 @@ use serde_json::{json, Value};
 use status_page::collector_contract::{
     fakes, fixtures, AckOutcome, AgentAuthorization, AgentConfiguration, AgentGrant, AgentPrincipal, BatchAck, BeatAck,
     BeatEnvelope, Capabilities, ConfigRead, ConfigRevision, ExecutionSnapshot, HeartbeatIngestion, MaintenanceRule,
-    MaintenanceSchedule, ProtocolError, ProtocolResult, ReceivedBatch, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BEATS,
-    MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, REPLAY_HORIZON_S, VERSION_HEADER,
+    MaintenanceSchedule, ProtocolError, ProtocolResult, ReceivedBatch, UpdateFailure, HEARTBEATS_PATH, KINDS_HEADER,
+    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, REPLAY_HORIZON_S,
+    UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
 };
 use status_page::http::admin::{credential_digest, AdminState, SESSION_COOKIE};
 use status_page::http::agents;
 use status_page::store::{OrgScope, Store};
+use status_page::update_docker::FailureReason;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
@@ -54,6 +56,8 @@ struct Ports {
     replace_at_contact: Mutex<Option<ConfigRead>>,
     assignment_generation: AtomicI64,
     fail_ingest: AtomicBool,
+    order: Mutex<Option<String>>,
+    reported: Mutex<Vec<UpdateFailure>>,
     writes: Mutex<Writes>,
 }
 
@@ -106,6 +110,16 @@ impl AgentConfiguration for Ports {
             self.agent(grant).replace(replacement);
         }
         self.agent(grant).record_contact(grant, revision, now).await
+    }
+
+    async fn update_failed(&self, _: &AgentGrant, failure: &UpdateFailure, _: i64) -> ProtocolResult<()> {
+        self.reported.lock().unwrap().push(failure.clone());
+        self.order.lock().unwrap().take_if(|order| *order == failure.version);
+        Ok(())
+    }
+
+    async fn requested_update(&self, _: &AgentGrant) -> ProtocolResult<Option<String>> {
+        Ok(self.order.lock().unwrap().clone())
     }
 }
 
@@ -190,6 +204,8 @@ impl Fixture {
             replace_at_contact: Mutex::default(),
             assignment_generation: AtomicI64::new(1),
             fail_ingest: AtomicBool::new(false),
+            order: Mutex::default(),
+            reported: Mutex::default(),
             writes: Mutex::default(),
         });
         let app = agents::router(admin, ports.clone(), ports.clone(), ports.clone()).unwrap();
@@ -330,6 +346,38 @@ async fn snapshot_and_etag_cover_representation_and_policy() {
     assert_ne!(etag(&response), policy_etag);
     let body: ExecutionSnapshot = decode(response).await;
     assert!(body.assignments.is_empty());
+}
+
+#[tokio::test]
+async fn an_update_order_reaches_only_a_collector_that_can_apply_it() {
+    let f = Fixture::new().await;
+    *f.ports.order.lock().unwrap() = Some("1.5.0".into());
+    let older = f.get(None).await;
+    assert!(!older.headers().contains_key(UPDATE_HEADER), "no self-update option");
+
+    let capable = |failed: Option<&'static str>| {
+        let mut request = poll_request(&f.primary, None);
+        let options = axum::http::HeaderValue::from_static("proxy,self-update");
+        request.headers_mut().insert(OPTIONS_HEADER, options);
+        if let Some(failed) = failed {
+            let failed = axum::http::HeaderValue::from_static(failed);
+            request.headers_mut().insert(UPDATE_FAILED_HEADER, failed);
+        }
+        f.send(request)
+    };
+    assert_eq!(capable(None).await.headers()[UPDATE_HEADER], "1.5.0");
+    let answered = capable(Some("1.5.0 exited")).await;
+    assert!(
+        !answered.headers().contains_key(UPDATE_HEADER),
+        "the report is taken before the reply"
+    );
+    assert_eq!(
+        *f.ports.reported.lock().unwrap(),
+        [UpdateFailure {
+            version: "1.5.0".into(),
+            reason: Some(FailureReason::Exited),
+        }]
+    );
 }
 
 #[tokio::test]

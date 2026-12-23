@@ -2,7 +2,7 @@ use super::{authorization::recheck, episodes::record_contact_in, protocol_error,
 use crate::collector_contract::{
     AgentConfiguration, AgentGrant, AssignmentGeneration, Capabilities, ConfigRead, ConfigRevision,
     ExecutionAssignment, ExecutionSettings, ExecutionSnapshot, KindName, ProjectionError, ProtocolResult,
-    ScopedAssignment, UnavailableAssignment, UnavailableReason,
+    ScopedAssignment, UnavailableAssignment, UnavailableReason, UpdateFailure,
 };
 use crate::error::{Context, Error, Result};
 use crate::http::admin::maintenance::execution_rules_in;
@@ -11,7 +11,7 @@ use crate::store::{monitors, OrgScope};
 use async_trait::async_trait;
 use aws_lc_rs::digest::{digest, SHA256};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use std::time::Duration;
 
 #[async_trait]
@@ -148,6 +148,41 @@ impl AgentConfiguration for CollectorStore {
     ) -> ProtocolResult<bool> {
         record_config_contact(self, grant, revision, now, Some(caps.clone())).await
     }
+
+    async fn update_failed(&self, grant: &AgentGrant, failure: &UpdateFailure, now: i64) -> ProtocolResult<()> {
+        let grant = grant.clone();
+        let version = failure.version.clone();
+        let reason = failure.reason_code();
+        let clock = self.now.clone();
+        self.store
+            .write(move |tx| -> Result<()> {
+                let auth = recheck(tx, &grant, now.max(clock()))?;
+                tx.execute(
+                    "UPDATE collector_update SET failed_at = ?3, reason = ?4
+                     WHERE collector_id = ?1 AND version = ?2 AND failed_at IS NULL",
+                    params![auth.location.id, version, now, reason],
+                )?;
+                Ok(())
+            })
+            .await
+            .map_err(protocol_error)
+    }
+
+    async fn requested_update(&self, grant: &AgentGrant) -> ProtocolResult<Option<String>> {
+        let collector = grant.principal.collector_id;
+        self.store
+            .read(move |db| {
+                Ok(db
+                    .query_row(
+                        "SELECT version FROM collector_update WHERE collector_id = ?1 AND failed_at IS NULL",
+                        [collector],
+                        |row| row.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+            .map_err(protocol_error)
+    }
 }
 
 async fn record_config_contact(
@@ -173,6 +208,10 @@ async fn record_config_contact(
                     "UPDATE collector_contact SET binary_version = ?2, capabilities_json = ?4
                      WHERE collector_id = ?1 AND last_contact_at = ?3",
                     params![auth.location.id, caps.binary_version, now, encoded],
+                )?;
+                tx.execute(
+                    "DELETE FROM collector_update WHERE collector_id = ?1 AND version = ?2",
+                    params![auth.location.id, caps.binary_version],
                 )?;
             }
             Ok(true)
