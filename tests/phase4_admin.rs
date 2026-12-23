@@ -374,6 +374,24 @@ async fn collector_pairing_supersedes_unused_codes_and_exchanges_once() {
     assert!(html.contains("STATUS_PAGE_AGENT_PAIRING_CODE="));
     assert!(html.contains("docker run"));
     assert!(html.contains(ORIGIN));
+    let command = |id: &str| {
+        let (_, rest) = html.split_once(&format!("id=\"{id}\">")).unwrap();
+        rest.split_once("</code>").unwrap().0.to_owned()
+    };
+    assert!(
+        !command("pairing-docker").contains("docker.sock"),
+        "access to Docker is opted into"
+    );
+    let updating = command("pairing-docker-updates");
+    for option in [
+        "source=/var/run/docker.sock",
+        "--group-add",
+        "STATUS_PAGE_DOCKER_UPDATES=1",
+        "--read-only --cap-drop ALL",
+        "STATUS_PAGE_AGENT_PAIRING_CODE=",
+    ] {
+        assert!(updating.contains(option), "{option}");
+    }
     assert!(!html.contains("--token-file"));
     let old = pairing_code(&html);
     let old_status = pairing_status_path(&html);

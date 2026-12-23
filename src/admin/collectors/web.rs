@@ -627,6 +627,8 @@ struct Pairing<'a> {
     origin: &'a str,
     status_href: &'a str,
     command: &'a str,
+    /// The same command, with what lets the collector replace its container.
+    updates_command: &'a str,
     port_command: &'a str,
 }
 
@@ -687,22 +689,31 @@ fn render_pairing(
         ),
         crate::updates::Channel::Test => COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/status-page:main").into(),
     };
-    let command = Secret::new(
-        [
+    let run = |options: &[&str]| {
+        let mut lines = vec![
             "docker run -d --restart unless-stopped".into(),
             format!("  --name {name}"),
             "  --read-only --cap-drop ALL --security-opt no-new-privileges:true".into(),
             "  --sysctl 'net.ipv4.ping_group_range=65532 65532'".into(),
             format!("  -p 127.0.0.1::8788 -v {name}:/var/lib/status-page"),
+        ];
+        lines.extend(options.iter().map(|option| format!("  {option}")));
+        lines.extend([
             format!(
                 "  -e {}",
                 shell_arg(&format!("STATUS_PAGE_AGENT_PAIRING_CODE={}", code.expose()))
             ),
             format!("  {} agent", shell_arg(&image)),
             format!("  --server-url {} --data-dir /var/lib/status-page", shell_arg(origin)),
-        ]
-        .join(" \\\n"),
-    );
+        ]);
+        Secret::new(lines.join(" \\\n"))
+    };
+    let command = run(&[]);
+    let updates_command = run(&[
+        "--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
+        "--group-add \"$(stat -Lc '%g' /var/run/docker.sock)\"",
+        "-e STATUS_PAGE_DOCKER_UPDATES=1",
+    ]);
     let port_command = format!("docker port {name} 8788/tcp");
     page.render(
         page.text("collectors.pairing_title"),
@@ -717,6 +728,7 @@ fn render_pairing(
                 origin,
                 status_href: &status_href,
                 command: command.expose(),
+                updates_command: updates_command.expose(),
                 port_command: &port_command,
             }
             .render()

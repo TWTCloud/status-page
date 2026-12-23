@@ -62,6 +62,8 @@
   "collectors.event.replay": "Résultats différés reçus",
   "collectors.copy_code": "Copier le code",
   "collectors.pairing_manual": "Adresse et code pour l’assistant",
+  "collectors.pairing_updates": "Autoriser les mises à jour depuis le serveur",
+  "collectors.pairing_updates_help": "Exécutez plutôt cette commande. Elle donne au collecteur l’accès à Docker sur sa machine, pour que Plateforme → Mises à jour puisse remplacer son conteneur. Qui prend le contrôle de ce collecteur contrôle alors toute la machine.",
   "collectors.pairing_manual_help": "Sur l’autre machine, choisissez le rôle Collecteur et saisissez cette adresse et ce code.",
   "collectors.start_collector": "Démarrer le collecteur",
   "collectors.error.https_required": "Pour appairer un collecteur, configurez l’adresse publique HTTPS du serveur dans les réglages de la plateforme.",
