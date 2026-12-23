@@ -928,7 +928,9 @@ async fn a_collector_update_order_lasts_until_the_version_runs_or_fails() {
     assert_eq!(orders().await.unwrap().0, 0, "the collector runs what was asked");
 
     // It reached the server before its health check ended, then was rolled back.
-    repo.update_failed(&grant, &failure(&caps.binary_version), NOW).await.unwrap();
+    repo.update_failed(&grant, &failure(&caps.binary_version), NOW)
+        .await
+        .unwrap();
     assert_eq!(orders().await.unwrap(), (1, Some(NOW), Some("timeout".into())));
     assert_eq!(repo.requested_update(&grant).await, Ok(None));
 }
