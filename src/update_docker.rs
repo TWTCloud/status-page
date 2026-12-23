@@ -203,22 +203,36 @@ impl Docker {
         self.read(&format!("/images/{image}/json")).await
     }
 
-    async fn pull(&self, pinned: &str) -> Result<()> {
+    async fn download(&self, query: &[(&str, &str)]) -> Result<()> {
         let mut response = self
-            .request(
-                POST,
-                "/images/create",
-                &[("fromImage", pinned)],
-                None,
-                Duration::from_secs(600),
-            )
+            .request(POST, "/images/create", query, None, Duration::from_secs(600))
             .await?;
         if !response.status().is_success() {
             return Err(Error::Code("Docker rejected the image pull"));
         }
-        // Pull streams progress and late errors. Inspect the final immutable reference
-        // after the stream ends to verify that Engine resolved the advertised digest.
+        // Pull streams progress and late errors: it is over when the stream ends.
         while response.chunk().await.or_code("Docker image pull failed")?.is_some() {}
+        Ok(())
+    }
+
+    /// The immutable reference of the official image published for a version.
+    async fn release(&self, version: &str) -> Result<String> {
+        if !crate::updates::is_release_version(version) {
+            return Err(Error::Code("invalid release version"));
+        }
+        self.download(&[("fromImage", OFFICIAL_IMAGE), ("tag", version)])
+            .await?;
+        let official = format!("{OFFICIAL_IMAGE}@sha256:");
+        digest_list(&self.image(&format!("{OFFICIAL_IMAGE}:{version}")).await?)
+            .into_iter()
+            .find(|digest| digest.starts_with(&official))
+            .ok_or(Error::Code("Docker image has no official digest"))
+    }
+
+    async fn pull(&self, pinned: &str) -> Result<()> {
+        self.download(&[("fromImage", pinned)]).await?;
+        // Inspect the final immutable reference to verify that Engine resolved the
+        // advertised digest.
         if !digest_list(&self.image(pinned).await?)
             .iter()
             .any(|digest| digest == pinned)
@@ -388,7 +402,7 @@ fn container_name(container: &Value) -> Option<&str> {
         .filter(|name| is_name(name))
 }
 
-fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option<&'static str> {
+fn deployment_reason(container: &Value, data_dir: &Path) -> Option<&'static str> {
     let label_has = |prefix| {
         container["Config"]["Labels"]
             .as_object()
@@ -412,7 +426,7 @@ fn deployment_reason(container: &Value, data_dir: &Path, manual: bool) -> Option
         || !container["State"]["Running"].as_bool().unwrap_or(false)
         || container["State"]["Paused"] == true
         || container["State"]["Restarting"] == true
-        || (server_settings_args(container).is_none() && !(manual && agent_data_dir(container) == Some(data_dir)))
+        || (server_settings_args(container).is_none() && agent_data_dir(container) != Some(data_dir))
     {
         return Some(UNSUPPORTED_CONTAINER);
     }
@@ -489,7 +503,7 @@ async fn inspect_current(data_dir: &Path) -> (DockerAvailability, Option<Value>)
             availability.repo_digests = digest_list(&image);
         }
     }
-    availability.reason = deployment_reason(&container, data_dir, false)
+    availability.reason = deployment_reason(&container, data_dir)
         .or_else(|| {
             (!socket_mount(&container).is_some_and(|mount| mount["Type"] == "bind" && mount["RW"] == true))
                 .then_some("socket_read_only")
@@ -1111,7 +1125,7 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
 }
 
 fn check_manual_deployment(container: &Value, data_dir: &Path) -> Result<()> {
-    match deployment_reason(container, data_dir, true) {
+    match deployment_reason(container, data_dir) {
         Some(UNSUPPORTED_CONTAINER) => Err(INVALID_CONFIGURATION),
         Some(_) => Err(Error::Code("manual Docker updates are unavailable for this container")),
         None => Ok(()),
@@ -1741,7 +1755,7 @@ mod tests {
                 .extend(mount_options.as_object().unwrap().clone());
             let container = inspected_container(&id, host);
             let data_dir = Path::new("/var/lib/status-page");
-            assert_eq!(deployment_reason(&container, data_dir, false), None);
+            assert_eq!(deployment_reason(&container, data_dir), None);
             assert!(check_manual_deployment(&container, data_dir).is_ok());
             let replacement = replacement_config(&container, target, &id).unwrap();
             assert_eq!(replacement["Image"], target);
@@ -1755,6 +1769,54 @@ mod tests {
                 "49152"
             );
         }
+    }
+
+    #[test]
+    fn a_dedicated_collector_can_replace_itself() {
+        let mut container = inspected_container(&"a".repeat(64), json!({}));
+        container["Config"]["Cmd"] = json!([
+            "agent",
+            "--server-url",
+            "https://example.test",
+            "--data-dir",
+            "/var/lib/status-page"
+        ]);
+        let data_dir = Path::new("/var/lib/status-page");
+        assert_eq!(deployment_reason(&container, data_dir), None);
+        container["Config"]["Cmd"][4] = json!("/elsewhere");
+        assert_eq!(
+            deployment_reason(&container, data_dir),
+            Some(UNSUPPORTED_CONTAINER),
+            "another data directory is not this collector's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_release_is_pinned_to_the_official_digest_of_its_tag() {
+        use axum::http::{Method as Verb, StatusCode as Status, Uri};
+
+        let directory = tempfile::tempdir().unwrap();
+        let pinned = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        let mirrored = format!("example.test/status-page@sha256:{}", "b".repeat(64));
+        let digests = json!([mirrored, pinned]);
+        let app = axum::Router::new().fallback(move |method: Verb, uri: Uri| {
+            let digests = digests.clone();
+            async move {
+                let pulled = "fromImage=ghcr.io%2Ftwtcloud%2Fstatus-page&tag=1.5.0";
+                if method == Verb::POST && uri.path() == "/images/create" && uri.query() == Some(pulled) {
+                    (Status::OK, "{}".to_owned())
+                } else if uri.path() == format!("/images/{OFFICIAL_IMAGE}:1.5.0/json") {
+                    (Status::OK, json!({"RepoDigests": digests}).to_string())
+                } else {
+                    (Status::NOT_FOUND, "{}".to_owned())
+                }
+            }
+        });
+        let (docker, engine) = fake_engine(directory.path(), app);
+        assert_eq!(docker.release("1.5.0").await, Ok(pinned));
+        assert!(docker.release("1.6.0").await.is_err(), "an unpublished tag");
+        assert!(docker.release("1.5.0/../../x").await.is_err(), "only release numbers");
+        engine.abort();
     }
 
     #[test]
@@ -1791,10 +1853,7 @@ mod tests {
                 replacement_config(&container, "example.test/status-page:next", &id),
                 Err(INVALID_CONFIGURATION)
             );
-            assert_eq!(
-                deployment_reason(&container, data_dir, false),
-                Some(UNSUPPORTED_CONTAINER)
-            );
+            assert_eq!(deployment_reason(&container, data_dir), Some(UNSUPPORTED_CONTAINER));
             assert_eq!(
                 check_manual_deployment(&container, data_dir),
                 Err(INVALID_CONFIGURATION)
