@@ -15,6 +15,7 @@ COPY build.rs ./
 COPY templates/admin ./templates/admin
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
+COPY web/fonts ./web/fonts
 ARG STATUS_PAGE_COLLECTOR_IMAGE=ghcr.io/twtcloud/status-page:main
 ARG VERSION
 RUN if [ -n "$VERSION" ]; then export STATUS_PAGE_BUILD_VERSION="$VERSION"; fi \

@@ -347,6 +347,12 @@ incidents (`/api/v1/incidents`) and their updates use the same token. An
 `"visibility":"unlisted"` page is reachable by its URL and asks search engines
 not to index it.
 
+A page also has four appearance fields, in the API and in its settings form:
+`bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
+`cards`), `theme` (`auto`, `light` or `dark`) and `powered_by`. The first
+value of each list and `true` are the defaults. A `PUT` that omits a field
+sets it back to its default.
+
 The published page is served at `/p/{slug}/`, with its history at
 `/p/{slug}/history`. The browser loads a static shell and reads public JSON
 from the same origin: `summary.json`, `history.json`, `incidents.json`,
@@ -386,7 +392,8 @@ so the page can keep unlisted pages out of search indexes.
 `status-page export-shell` writes the page files for that static host. It
 needs no settings, database or network access, so a CI job can run it from
 the same image as the server and deploy pages that always match the server's
-version. `--api` is the data origin, and the optional `--page` names the page
+version. The files hold no page setting: a change of title, theme or layout
+reaches the deployed page without a new export. `--api` is the data origin, and the optional `--page` names the page
 shown at `/`, `/history` and `/incidents/{id}`; paths under `/p/{slug}/` keep
 naming their own page. The output directory must be missing or empty.
 
@@ -505,6 +512,15 @@ appear as `{"set":true}` markers. Remote monitors export a document-local
 `"locations": {"collector-1": 42}` mapping to the target collector IDs visible
 in the target organisation. Every remote reference needs a mapping to a
 collector eligible for that probe. Local monitor entries omit `location`.
+
+A `pages` list carries the appearance of the status pages that differ from the
+defaults: `slug`, `bar_style`, `layout`, `theme` and `powered_by`. An import
+applies it to the page with that slug in the organisation. If drafts share a
+slug, it takes the published page, then the oldest. It creates no page, and
+prints unknown slugs under `pages_skipped`. An omitted field takes its default
+value. A page at the defaults is not exported, so an import leaves the
+appearance of the same page on the target unchanged. Titles, components and
+images are not part of this file.
 
 Backup takes an online SQLite snapshot at a
 new path. Keep a copy off the volume and store the original instance key

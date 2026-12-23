@@ -12,7 +12,9 @@ use status_page::http::admin::{
 };
 use status_page::http::{router_with_phase3, AppState};
 use status_page::phase3::Phase3;
-use status_page::store::pages::{AuditActor, Lifecycle, Locale as PageLocale, Page, PageFields, PageRepo, Visibility};
+use status_page::store::pages::{
+    AuditActor, BarStyle, Lifecycle, Locale as PageLocale, Page, PageFields, PageLayout, PageRepo, Theme, Visibility,
+};
 use status_page::store::{OrgScope, Store};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -105,6 +107,10 @@ impl Fixture {
                     favicon_url: None,
                     accent_color: None,
                     footer_links: vec![],
+                    bar_style: BarStyle::Solid,
+                    layout: PageLayout::Legend,
+                    theme: Theme::Auto,
+                    powered_by: true,
                 },
             )
             .await
@@ -431,6 +437,51 @@ async fn settings_round_trip_and_footer_controls_without_javascript() {
     assert_eq!(fields.footer_links[0].label, "New link");
     assert_eq!(fields.footer_links[0].url, "http://example.org/new");
     assert_eq!(fields.footer_links.len(), 1);
+}
+
+#[tokio::test]
+async fn appearance_settings_round_trip_through_the_form_and_the_reader_view() {
+    let f = Fixture::new().await;
+    let html = expect_html(f.get(3, NEW).await, StatusCode::OK).await;
+    assert!(html.contains("name=\"powered_by\" value=\"true\" checked"));
+    for label in [
+        "Pleins",
+        "Arrondis",
+        "Avec repères",
+        "Légende dessous",
+        "Cartes",
+        "Sombre",
+    ] {
+        assert!(html.contains(label), "missing {label}");
+    }
+
+    let page = f.page(&LOCAL, "example", "Example services", true).await;
+    let editor = edit(page.id);
+    let mut form = valid("example").to_vec();
+    form.extend([("bar_style", "rounded"), ("layout", "cards"), ("theme", "dark")]);
+    assert_eq!(f.post(3, &editor, &form).await.status(), StatusCode::SEE_OTHER);
+    let saved = f.pages.get(&LOCAL, page.id).await.unwrap();
+    assert!(saved.revision > page.revision, "a frozen copy must be replaced");
+    assert_eq!(saved.fields.bar_style, BarStyle::Rounded);
+    assert_eq!(saved.fields.layout, PageLayout::Cards);
+    assert_eq!(saved.fields.theme, Theme::Dark);
+    assert!(!saved.fields.powered_by, "an unchecked box hides the mention");
+    let html = expect_html(f.get(3, &editor).await, StatusCode::OK).await;
+    for value in ["rounded", "cards", "dark"] {
+        assert!(html.contains(&format!("value=\"{value}\" selected")), "{value}");
+    }
+    let reader = expect_html(f.get(4, &editor).await, StatusCode::OK).await;
+    for value in ["<dd>Rounded</dd>", "<dd>Cards</dd>", "<dd>Dark</dd>", "<dd>No</dd>"] {
+        assert!(reader.contains(value), "missing {value}");
+    }
+
+    for field in ["bar_style", "layout", "theme"] {
+        let mut form = valid("example").to_vec();
+        form.push((field, "unsupported"));
+        let html = expect_html(f.post(3, &editor, &form).await, StatusCode::UNPROCESSABLE_ENTITY).await;
+        assert!(html.contains(&format!("href=\"#{field}\"")));
+    }
+    assert_eq!(f.pages.get(&LOCAL, page.id).await.unwrap(), saved);
 }
 
 #[tokio::test]

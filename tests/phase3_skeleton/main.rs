@@ -466,6 +466,230 @@ async fn page_files_read_their_data_from_another_origin() {
     .await;
 }
 
+const LOOK: &str = "return (() => {
+    const panel = document.querySelector('.system-panel');
+    return {
+        bars: panel.dataset.bars, layout: panel.dataset.layout,
+        scheme: getComputedStyle(document.documentElement).colorScheme,
+        canvas: getComputedStyle(document.body).backgroundColor,
+        choice: !document.querySelector('#theme-toggle').hidden,
+        mention: !document.querySelector('#powered-by').hidden,
+    };
+})();";
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn an_exported_page_follows_the_settings_of_the_server() {
+    check(async |browser| {
+        let mut data = Fixture::default();
+        data.cross_origin = true;
+        let data = Site::start(data).await;
+        // The files are written once, before any of the settings below exist.
+        let files = Site::start(Fixture::page_files_for(&data.origin, Some("exemple"))).await;
+        browser
+            .cdp(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": MANUAL_CLOCK }),
+            )
+            .await;
+        browser
+            .cdp(
+                "Emulation.setEmulatedMedia",
+                json!({"features": [{"name": "prefers-color-scheme", "value": "light"}]}),
+            )
+            .await;
+        browser.visit(&files.url("/")).await;
+        browser.until("document.querySelector('.day-bar')").await;
+        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": true, "mention": true});
+        assert_eq!(browser.eval(LOOK).await, default);
+        let navigation = browser.eval("return performance.timeOrigin;").await;
+
+        let summary = data.fixture.data["summary"].clone();
+        let publish = |settings: serde_json::Value| {
+            let mut summary = summary.clone();
+            let page = summary["page"].as_object_mut().unwrap();
+            page.extend(settings.as_object().unwrap().clone());
+            data.fixture.publish_summary(summary);
+        };
+        for (settings, expected) in [
+            (
+                json!({"theme": "dark", "bar_style": "rounded", "layout": "cards", "powered_by": false}),
+                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "canvas": "rgb(22, 22, 22)", "choice": false, "mention": false}),
+            ),
+            (
+                json!({"theme": "light", "bar_style": "markers", "layout": "list"}),
+                json!({"bars": "markers", "layout": "list", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": false, "mention": true}),
+            ),
+            // A newer server: a setting and values that these page files do not know.
+            (
+                json!({"theme": "sepia", "bar_style": "hexagons", "layout": "grid", "future_setting": {"on": true}}),
+                default,
+            ),
+        ] {
+            publish(settings.clone());
+            browser.eval("window.fixtureAdvance(60_000);").await;
+            browser
+                .until(&format!(
+                    "document.querySelector('.system-panel')?.dataset.layout === {} &&
+                     document.querySelector('#theme-toggle').hidden === {}",
+                    expected["layout"],
+                    expected["choice"] == false
+                ))
+                .await;
+            assert_eq!(browser.eval(LOOK).await, expected, "{settings}");
+        }
+        assert_eq!(browser.eval("return performance.timeOrigin;").await, navigation);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn a_forced_theme_is_painted_before_the_data_on_the_next_visit() {
+    check(async |browser| {
+        let mut data = Fixture::with_held_summary();
+        data.cross_origin = true;
+        data.data["summary"]["page"]["theme"] = json!("dark");
+        let data = Site::start(data).await;
+        let files = Site::start(Fixture::page_files_for(&data.origin, None)).await;
+        browser
+            .cdp(
+                "Emulation.setEmulatedMedia",
+                json!({"features": [{"name": "prefers-color-scheme", "value": "light"}]}),
+            )
+            .await;
+        let scheme = "return getComputedStyle(document.documentElement).colorScheme;";
+        let waiting = "document.querySelector('.loading-card:not([hidden])')";
+
+        browser.visit(&files.url("/p/exemple/")).await;
+        browser.until(waiting).await;
+        assert_eq!(
+            browser.eval(scheme).await,
+            "light",
+            "the first visit knows no setting yet"
+        );
+        data.fixture.summary_gate.notify_one();
+        browser.until("document.querySelector('.day-bar')").await;
+        assert_eq!(browser.eval(scheme).await, "dark");
+
+        browser.visit(&files.url("/p/exemple/?again")).await;
+        browser.until(waiting).await;
+        assert_eq!(browser.eval(scheme).await, "dark");
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('#theme-toggle').hidden;")
+                .await,
+            true
+        );
+        data.fixture.summary_gate.notify_one();
+
+        // Another page of the same host does not inherit the theme.
+        browser.visit(&files.url("/p/other/")).await;
+        browser.until("document.querySelector('.unavailable')").await;
+        assert_eq!(browser.eval(scheme).await, "light");
+        assert_eq!(
+            browser
+                .eval("return document.querySelector('#powered-by').hidden;")
+                .await,
+            true,
+            "no mention before the settings are known"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn the_visitor_switches_an_automatic_theme() {
+    check(async |browser| {
+        let site = Site::start(Fixture::default()).await;
+        browser
+            .cdp(
+                "Emulation.setEmulatedMedia",
+                json!({"features": [{"name": "prefers-color-scheme", "value": "dark"}]}),
+            )
+            .await;
+        let toggle = "document.querySelector('#theme-toggle')";
+        let state =
+            format!("return [getComputedStyle(document.body).backgroundColor, {toggle}.getAttribute('aria-label')];");
+        browser.visit(&site.url("/p/exemple/")).await;
+        browser.until(&format!("!{toggle}.hidden")).await;
+        assert_eq!(
+            browser.eval(&state).await,
+            json!(["rgb(22, 22, 22)", "Passer au thème clair"])
+        );
+        browser.eval(&format!("{toggle}.click();")).await;
+        assert_eq!(
+            browser.eval(&state).await,
+            json!(["rgb(250, 250, 250)", "Passer au thème sombre"])
+        );
+        browser.visit(&site.url("/p/exemple/history")).await;
+        browser.until(&format!("!{toggle}.hidden")).await;
+        assert_eq!(
+            browser.eval(&state).await,
+            json!(["rgb(250, 250, 250)", "Passer au thème sombre"])
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn a_narrow_window_shows_the_last_45_days_and_keeps_the_selected_day() {
+    check(async |browser| {
+        let site = Site::start(Fixture::default()).await;
+        let resize = async |width: u32| {
+            browser
+                .cdp(
+                    "Emulation.setDeviceMetricsOverride",
+                    json!({"width": width, "height": 850, "deviceScaleFactor": 1, "mobile": false}),
+                )
+                .await;
+        };
+        resize(1280).await;
+        browser.visit(&site.url("/p/exemple/")).await;
+        browser
+            .until("document.querySelectorAll('.day-bar').length === 360")
+            .await;
+        let footer = "return document.querySelector('[data-component=api] .chart-footer').innerText;";
+        assert!(browser.eval(footer).await.as_str().unwrap().contains("90 jours"));
+        browser
+            .eval(
+                "const input = document.querySelector('[data-component=api] .day-input');
+                 input.focus();
+                 input.value = '75';
+                 input.dispatchEvent(new Event('input'));",
+            )
+            .await;
+        let selected = "return document.activeElement.getAttribute('aria-valuetext');";
+        let day = browser.eval(selected).await;
+
+        resize(390).await;
+        browser
+            .until("document.querySelectorAll('.day-bar').length === 180")
+            .await;
+        assert!(browser.eval(footer).await.as_str().unwrap().contains("45 jours"));
+        assert_eq!(
+            browser
+                .eval("return [document.activeElement.max, document.activeElement.value];")
+                .await,
+            json!(["44", "30"])
+        );
+        assert_eq!(browser.eval(selected).await, day);
+        browser.key("Home", 36).await;
+        browser
+            .until("document.querySelector('.day-tooltip:not([hidden])')?.textContent.includes('28 octobre 2026')")
+            .await;
+
+        resize(1280).await;
+        browser
+            .until("document.querySelectorAll('.day-bar').length === 360")
+            .await;
+        assert_eq!(browser.eval("return document.activeElement.value;").await, "45");
+    })
+    .await;
+}
+
 #[tokio::test]
 #[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn loading_failure_and_frozen_copy_are_distinct() {
@@ -1055,12 +1279,17 @@ async fn binary_serves_the_rendered_status_page() {
 
         let captures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/phase3-captures");
         fs::create_dir_all(&captures).unwrap();
-        for (width, height) in [(390, 844), (1280, 960)] {
+        // Three components, with the last 45 days on a narrow window.
+        for (width, height, bars) in [(390, 844, 135), (1280, 960, 270)] {
             browser.cdp("Emulation.setDeviceMetricsOverride", json!({
                 "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false,
             })).await;
             browser.visit(&format!("{origin}/p/example/")).await;
-            browser.until("document.title.includes('Example Services') && document.querySelectorAll('.day-bar').length >= 270").await;
+            browser.until(&format!(
+                "document.title.includes('Example Services') && document.querySelectorAll('.day-bar').length === {bars}"
+            )).await;
+            browser.until("document.fonts.check('16px \"Hanken Grotesk\"') && document.fonts.size > 0").await;
+            assert_eq!(browser.eval("return document.querySelector('#powered-by').innerText;").await, "Powered by Status Page · TWT Cloud");
             assert_eq!(browser.eval("return document.documentElement.scrollWidth <= innerWidth;").await, true);
             let capture = browser.cdp("Page.captureScreenshot", json!({"format":"png","fromSurface":true})).await;
             let bytes = STANDARD.decode(capture["data"].as_str().unwrap()).unwrap();

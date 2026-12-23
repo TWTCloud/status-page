@@ -503,6 +503,18 @@ async fn server_and_static_assets_use_the_same_contract() {
             "/public-status/source.js",
             include_bytes!("../web/public-status/source.js").as_slice(),
         ),
+        (
+            "/public-status/theme.js",
+            include_bytes!("../web/public-status/theme.js").as_slice(),
+        ),
+        (
+            "/public-status/appearance.js",
+            include_bytes!("../web/public-status/appearance.js").as_slice(),
+        ),
+        (
+            "/public-status/hanken-grotesk-latin.woff2",
+            include_bytes!("../web/fonts/hanken-grotesk-latin.woff2").as_slice(),
+        ),
     ] {
         assert_eq!(fixture.get(served).await, source);
     }

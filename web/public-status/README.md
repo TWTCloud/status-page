@@ -9,8 +9,10 @@ host uses the corresponding paths without the `/p/example` prefix.
 | Archive | `/p/example/history` | `incidents.json` with optional `month` and `cursor`, and `summary.json` for ongoing incidents |
 | Event timeline | `/p/example/incidents/example-event` | `incidents/example-event.json` |
 
-Mount `ui-tokens.css`, `status.css`, `status.js`, `i18n.js`, `source.js` and `widget.js` under
-`/public-status/`.
+Mount `ui-tokens.css`, `status.css`, `status.js`, `appearance.js`, `theme.js`,
+`i18n.js`, `source.js` and `widget.js` under `/public-status/`, with
+`hanken-grotesk-latin.woff2` and its licence `OFL-hankengrotesk.txt` from
+`web/fonts/`.
 Serve the JSON routes and RSS and Atom feeds under the same page prefix.
 The router supplies CSP headers and the indexing policy for the selected
 page. Serve HTML rewrites only after the public route recognizes the page.
@@ -53,6 +55,36 @@ Serve `index.html` for every path, since the static host cannot tell which
 pages exist. The page adds a `noindex` robots tag when its data carries
 `X-Robots-Tag: noindex`, when a document is missing, or when the path names
 no view. A configuration the page cannot use shows the unavailable state.
+
+## Appearance
+
+The `page` object of the public JSON carries the settings chosen in the
+administration. The server omits a setting at its default value.
+
+| Field | Values, default first |
+| --- | --- |
+| `bar_style` | `solid`, `rounded`, `markers` (a dot under each day with an incident) |
+| `layout` | `legend`, `list`, `cards` |
+| `theme` | `auto`, `light`, `dark` |
+| `powered_by` | `true`, `false` |
+
+The page files hold no setting. A change on the server reaches a deployed
+page at its next read, without exporting again. Only a new version with new
+features needs new files. Older files ignore fields they do not know, and an
+unknown value counts as the default.
+
+With `auto` the page follows the browser and offers a button that switches
+between light and dark. The choice stays in the visitor's browser. `light`
+and `dark` apply to every visitor and remove the button.
+
+`theme.js` runs before the first paint. It applies the last theme received
+for the same page, kept in `localStorage` under the page's own key. On a
+first visit, or without storage, a page with a forced theme shows its loading
+state in the browser's theme until `summary.json` arrives.
+
+A window up to 640 pixels wide shows the last 45 days. Its availability is
+the mean of the measured days shown, because the public JSON has no number of
+checks per day.
 
 ## Open pages
 

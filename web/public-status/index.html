@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="referrer" content="no-referrer">
@@ -10,6 +10,8 @@
   <title>Service status</title>
   <link rel="alternate" type="application/rss+xml" data-feed="rss">
   <link rel="alternate" type="application/atom+xml" data-feed="atom">
+  <script src="/public-status/theme.js"></script>
+  <link rel="preload" href="/public-status/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/public-status/ui-tokens.css">
   <link rel="stylesheet" href="/public-status/status.css">
   <script type="module" src="/public-status/status.js"></script>
@@ -25,6 +27,7 @@
       <nav class="site-actions" aria-label="Main navigation" data-label="navigation">
         <a class="button button-outline" id="subscribe-link" href="#subscriptions" data-copy="subscribe">Subscribe</a>
         <a class="button button-primary" id="screen-link" href="/history">History</a>
+        <button type="button" class="button button-outline theme-toggle" id="theme-toggle" hidden></button>
       </nav>
     </div>
   </header>
@@ -48,6 +51,7 @@
       </nav>
       <nav class="footer-links" aria-label="More links" data-label="footerLinks" hidden></nav>
     </div>
+    <p class="powered-by" id="powered-by" hidden><span data-copy="poweredBy">Powered by Status Page</span> · <a href="https://www.twtcloud.com" rel="noreferrer">TWT Cloud</a></p>
   </footer>
 </body>
 </html>

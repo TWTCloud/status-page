@@ -309,12 +309,18 @@ async fn asset(name: &str) -> Response {
     let content_type = match name {
         "index.html" => "text/html; charset=utf-8",
         "status.css" | "ui-tokens.css" => "text/css; charset=utf-8",
-        "status.js" | "i18n.js" | "source.js" | "widget.js" => "text/javascript; charset=utf-8",
+        "hanken-grotesk-latin.woff2" => "font/woff2",
+        "status.js" | "i18n.js" | "source.js" | "widget.js" | "theme.js" | "appearance.js" => {
+            "text/javascript; charset=utf-8"
+        }
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("web/public-status")
-        .join(name);
+    let directory = if name.ends_with(".woff2") {
+        "web/fonts"
+    } else {
+        "web/public-status"
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(directory).join(name);
     match tokio::fs::read(path).await {
         Ok(content) => ([(header::CONTENT_TYPE, content_type)], content).into_response(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND.into_response(),

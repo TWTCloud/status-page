@@ -334,10 +334,16 @@ struct EditorTemplate<'a> {
 impl EditorTemplate<'_> {
     fn error_field(&self, error: &FieldError) -> Option<&'static str> {
         match error.field {
-            "title" | "slug" | "visibility" | "locale" | "logo" | "favicon" | "accent_color" => Some(error.field),
+            "title" | "slug" | "visibility" | "locale" | "logo" | "favicon" | "accent_color" | "bar_style" | "layout" | "theme" => {
+                Some(error.field)
+            }
             "footer_links" => Some("footer-label-0"),
             _ => None,
         }
+    }
+
+    fn choice_text(&self, field: &str, value: &str) -> String {
+        self.shell.page.text(&format!("pages.{field}.{value}")).to_owned()
     }
 
     fn error_text(&self, error: &FieldError) -> &str {
@@ -352,6 +358,9 @@ impl EditorTemplate<'_> {
             ("logo" | "favicon", "image_dimensions") => "pages.error.image_dimensions",
             ("logo" | "favicon", _) => "pages.error.image_format",
             ("accent_color", _) => "pages.error.accent",
+            ("bar_style", _) => "pages.error.bar_style",
+            ("layout", _) => "pages.error.layout_style",
+            ("theme", _) => "pages.error.theme",
             ("footer_links", _) => "pages.error.links",
             ("component.name" | "group.name", _) => "pages.error.layout",
             _ => "status_admin.error.validation_failed",

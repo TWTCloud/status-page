@@ -1,6 +1,6 @@
 use crate::clock;
 use crate::error::{Error, Result};
-use crate::page_files::{ASSETS, INDEX};
+use crate::page_files::{ASSETS, FONT, INDEX};
 use crate::public_extras::{self, port};
 use crate::public_json::{
     self, error_response, page_error, representation, secure_page, CachePolicy, PublicIngress, PublicProjection,
@@ -129,10 +129,13 @@ async fn asset(path: std::result::Result<Path<String>, PathRejection>) -> Respon
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     headers.insert(header::CONTENT_LENGTH, bytes.len().into());
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=0, s-maxage=60"),
-    );
+    // Assets have no validator, so without a lifetime every view downloads the font again.
+    let cache = if content_type == FONT {
+        "public, max-age=604800"
+    } else {
+        "public, max-age=0, s-maxage=60"
+    };
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     headers.insert("cdn-cache-control", HeaderValue::from_static("max-age=60"));
     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
