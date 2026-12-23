@@ -67,8 +67,10 @@ for image in "${images[@]}"; do
 done
 [[ "$(docker run --rm "$OFFICIAL_IMAGE@$digest" --version)" == "$RELEASE_VERSION" ]] ||
   fail "The published Stable binary does not report $RELEASE_VERSION."
+# Run the checks that shipped with this build: later ones may expect behaviour it does not have.
+git archive "$revision" .github/scripts | tar -x -C "$work"
 STATUS_PAGE_EXPECTED_VERSION="$RELEASE_VERSION" \
-  bash "$(dirname -- "${BASH_SOURCE[0]}")/test-image.sh" "$OFFICIAL_IMAGE@$digest" amd64 --onboarding-only
+  bash "$work/.github/scripts/test-image.sh" "$OFFICIAL_IMAGE@$digest" amd64 --onboarding-only
 
 printf '%s\n' "$RELEASE_NOTES" > "$work/notes"
 tag="v$RELEASE_VERSION"
