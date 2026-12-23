@@ -253,6 +253,31 @@ Si Docker Engine ou l’auxiliaire s’arrête pendant le remplacement, la
 restauration peut nécessiter un accès à l’hôte. L’auxiliaire conserve sa copie
 SQLite sous `.docker-update` dans le répertoire de données.
 
+### Mettre à jour les collecteurs depuis le serveur
+
+Un collecteur ne se remplace que si son conteneur a accès à Docker, ce qui est
+désactivé par défaut. **Qui prend le contrôle de ce collecteur contrôle alors
+toute sa machine.** Pour un nouveau collecteur, ouvrez **Autoriser les mises à
+jour depuis le serveur** sur sa page d’appairage et exécutez cette commande.
+
+Pour un collecteur existant, mettez-le d’abord à jour avec sa commande, puis
+recréez son conteneur avec le même volume, les mêmes options et les mêmes
+arguments, en ajoutant avant le nom de l’image :
+
+```text
+--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
+--group-add "$(stat -Lc '%g' /var/run/docker.sock)"
+--env STATUS_PAGE_DOCKER_UPDATES=1
+```
+
+**Plateforme → Mises à jour** affiche alors **Mettre à jour** pour ce
+collecteur, et **Tout mettre à jour** à partir de deux. Ces boutons demandent la
+confirmation des actions sensibles. Aucun port n’est à ouvrir : le collecteur
+reçoit l’ordre à son prochain contact, avec pour seul contenu un numéro de
+version. Il télécharge lui-même l’image officielle de cette version et restaure
+son ancien conteneur si le nouveau s’arrête ; la page affiche alors la raison.
+Sous Kubernetes, Swarm ou Podman, la commande à copier reste affichée.
+
 ### Si le bouton Mettre à jour est indisponible
 
 - **La mise à jour depuis le navigateur est désactivée.** Recréez le conteneur

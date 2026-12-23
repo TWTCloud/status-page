@@ -240,6 +240,31 @@ If Docker Engine or the helper stops during replacement, recovery may require
 access to the host. The helper keeps its SQLite snapshot under `.docker-update`
 in the data directory.
 
+### Update collectors from the server
+
+A collector replaces itself only when its container has access to Docker, which
+is off by default. **Whoever takes control of such a collector controls its
+whole machine.** For a new collector, open **Allow updates from the server** on
+its pairing page and run that command.
+
+For an existing collector, first update it with its command, then recreate its
+container with the same volume, options and arguments, adding before the image
+name:
+
+```text
+--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
+--group-add "$(stat -Lc '%g' /var/run/docker.sock)"
+--env STATUS_PAGE_DOCKER_UPDATES=1
+```
+
+**Platform → Updates** then shows **Update** for that collector, and **Update
+all** from two of them. These buttons ask for the confirmation of sensitive
+actions. No port needs to be opened: the collector receives the order at its
+next contact, and the order carries a version number only. The collector
+downloads the official image of that version itself and restores its previous
+container if the new one stops; the page then shows the reason. On Kubernetes,
+Swarm or Podman, the command to copy remains.
+
 ### If the Update button is unavailable
 
 - **Browser updates are disabled.** Recreate the container with

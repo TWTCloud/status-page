@@ -102,6 +102,12 @@ controls Docker and therefore the entire host.** Grant this access only to a
 trusted installation. The updater backs up SQLite, recreates the container with
 its Docker configuration and rolls back both the container and the database if
 `/healthz` fails. The page lists collectors that report a different build.
+
+A collector installed with the same access to Docker can be updated from that
+page: the pairing screen offers the command, and it is off by default. The order
+carries a version number only; the collector downloads the official image of
+that version itself and restores its previous container if the new one stops.
+**Whoever takes control of such a collector controls its whole machine.**
 [English Docker update instructions](docs/operations/onboarding.en.md#docker-updates) ·
 [Mises à jour Docker en français](docs/operations/onboarding.fr.md#mises-à-jour-docker) ·
 [Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
