@@ -471,6 +471,7 @@ const LOOK: &str = "return (() => {
     return {
         bars: panel.dataset.bars, layout: panel.dataset.layout,
         scheme: getComputedStyle(document.documentElement).colorScheme,
+        canvas: getComputedStyle(document.body).backgroundColor,
         choice: !document.querySelector('#theme-toggle').hidden,
         mention: !document.querySelector('#powered-by').hidden,
     };
@@ -499,7 +500,7 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
             .await;
         browser.visit(&files.url("/")).await;
         browser.until("document.querySelector('.day-bar')").await;
-        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "choice": true, "mention": true});
+        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": true, "mention": true});
         assert_eq!(browser.eval(LOOK).await, default);
         let navigation = browser.eval("return performance.timeOrigin;").await;
 
@@ -513,11 +514,11 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
         for (settings, expected) in [
             (
                 json!({"theme": "dark", "bar_style": "rounded", "layout": "cards", "powered_by": false}),
-                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "choice": false, "mention": false}),
+                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "canvas": "rgb(22, 22, 22)", "choice": false, "mention": false}),
             ),
             (
                 json!({"theme": "light", "bar_style": "markers", "layout": "list"}),
-                json!({"bars": "markers", "layout": "list", "scheme": "light", "choice": false, "mention": true}),
+                json!({"bars": "markers", "layout": "list", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": false, "mention": true}),
             ),
             // A newer server: a setting and values that these page files do not know.
             (
@@ -609,17 +610,25 @@ async fn the_visitor_switches_an_automatic_theme() {
             )
             .await;
         let toggle = "document.querySelector('#theme-toggle')";
-        let state = format!(
-            "return [getComputedStyle(document.documentElement).colorScheme, {toggle}.getAttribute('aria-label')];"
-        );
+        let state =
+            format!("return [getComputedStyle(document.body).backgroundColor, {toggle}.getAttribute('aria-label')];");
         browser.visit(&site.url("/p/exemple/")).await;
         browser.until(&format!("!{toggle}.hidden")).await;
-        assert_eq!(browser.eval(&state).await, json!(["dark", "Passer au thème clair"]));
+        assert_eq!(
+            browser.eval(&state).await,
+            json!(["rgb(22, 22, 22)", "Passer au thème clair"])
+        );
         browser.eval(&format!("{toggle}.click();")).await;
-        assert_eq!(browser.eval(&state).await, json!(["light", "Passer au thème sombre"]));
+        assert_eq!(
+            browser.eval(&state).await,
+            json!(["rgb(250, 250, 250)", "Passer au thème sombre"])
+        );
         browser.visit(&site.url("/p/exemple/history")).await;
         browser.until(&format!("!{toggle}.hidden")).await;
-        assert_eq!(browser.eval(&state).await, json!(["light", "Passer au thème sombre"]));
+        assert_eq!(
+            browser.eval(&state).await,
+            json!(["rgb(250, 250, 250)", "Passer au thème sombre"])
+        );
     })
     .await;
 }

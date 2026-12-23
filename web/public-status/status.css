@@ -7,46 +7,112 @@
 
 :root {
   color-scheme: light;
-  --canvas: light-dark(#fafafa, #161616);
-  --surface: light-dark(#fff, #1e1e1e);
-  --surface-subtle: light-dark(#f7f8f6, #262626);
-  --ink: light-dark(#1d201e, #eeeeee);
-  --muted: light-dark(#5d625e, #bcbcbc);
-  --line: light-dark(#e4e6e3, #383838);
-  --line-control: light-dark(#878e88, #7a7a7a);
-  --accent: light-dark(var(--page-accent-light, #28664d), var(--page-accent-dark, #a2cfb4));
-  --accent-hover: light-dark(#1d513c, #b9dec8);
-  --on-accent: light-dark(#fff, #18251e);
-  --brand-ink: light-dark(#fff, #18251e);
-  --focus: light-dark(#267556, #a5dbb9);
-  --shadow: 0 2px 5px light-dark(rgb(26 33 28 / 3%), rgb(0 0 0 / 11%));
+  --canvas: #fafafa;
+  --surface: #fff;
+  --surface-subtle: #f7f8f6;
+  --ink: #1d201e;
+  --muted: #5d625e;
+  --line: #e4e6e3;
+  --line-control: #878e88;
+  --accent: var(--page-accent-light, #28664d);
+  --accent-hover: #1d513c;
+  --on-accent: #fff;
+  --brand-ink: #fff;
+  --focus: #267556;
+  --shadow: 0 2px 5px rgb(26 33 28 / 3%);
   --panel-inset: var(--space-panel);
-  --ok-ink: light-dark(#286448, #a9d8b8);
-  --ok-wash: light-dark(#ecf5ef, #24352b);
-  --ok-bar: light-dark(#22a566, #34c77b);
-  --warn-ink: light-dark(#765316, #e8c487);
-  --warn-wash: light-dark(#fbf3e4, #382f22);
-  --warn-bar: light-dark(#e0ac00, #f5d04a);
-  --partial-ink: light-dark(#8a4828, #e4ab8d);
-  --partial-wash: light-dark(#fbf0e9, #3c2c25);
-  --partial-bar: light-dark(#e0700f, #f2852b);
-  --outage-ink: light-dark(#943d4c, #f0abba);
-  --outage-wash: light-dark(#fbeef0, #3c2b2e);
-  --outage-bar: light-dark(#c22b40, #d63a4f);
-  --info-ink: light-dark(#355a81, #b6cee8);
-  --info-wash: light-dark(#edf2f8, #29333d);
-  --info-bar: light-dark(#2f6fd0, #4f8ff0);
-  --unknown-ink: light-dark(#626963, #babfb9);
-  --unknown-wash: light-dark(#eef0ed, #303330);
-  --unknown-bar: light-dark(#d3d7d3, #4a4f4a);
+  --ok-ink: #286448;
+  --ok-wash: #ecf5ef;
+  --ok-bar: #22a566;
+  --warn-ink: #765316;
+  --warn-wash: #fbf3e4;
+  --warn-bar: #e0ac00;
+  --partial-ink: #8a4828;
+  --partial-wash: #fbf0e9;
+  --partial-bar: #e0700f;
+  --outage-ink: #943d4c;
+  --outage-wash: #fbeef0;
+  --outage-bar: #c22b40;
+  --info-ink: #355a81;
+  --info-wash: #edf2f8;
+  --info-bar: #2f6fd0;
+  --unknown-ink: #626963;
+  --unknown-wash: #eef0ed;
+  --unknown-bar: #d3d7d3;
 }
 
+/* The dark values are written twice rather than with `light-dark()`, which browsers before 2024 lack. */
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; }
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --canvas: #161616;
+    --surface: #1e1e1e;
+    --surface-subtle: #262626;
+    --ink: #eeeeee;
+    --muted: #bcbcbc;
+    --line: #383838;
+    --line-control: #7a7a7a;
+    --accent: var(--page-accent-dark, #a2cfb4);
+    --accent-hover: #b9dec8;
+    --on-accent: #18251e;
+    --brand-ink: #18251e;
+    --focus: #a5dbb9;
+    --shadow: 0 2px 5px rgb(0 0 0 / 11%);
+    --ok-ink: #a9d8b8;
+    --ok-wash: #24352b;
+    --ok-bar: #34c77b;
+    --warn-ink: #e8c487;
+    --warn-wash: #382f22;
+    --warn-bar: #f5d04a;
+    --partial-ink: #e4ab8d;
+    --partial-wash: #3c2c25;
+    --partial-bar: #f2852b;
+    --outage-ink: #f0abba;
+    --outage-wash: #3c2b2e;
+    --outage-bar: #d63a4f;
+    --info-ink: #b6cee8;
+    --info-wash: #29333d;
+    --info-bar: #4f8ff0;
+    --unknown-ink: #babfb9;
+    --unknown-wash: #303330;
+    --unknown-bar: #4a4f4a;
+  }
 }
 
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #161616;
+  --surface: #1e1e1e;
+  --surface-subtle: #262626;
+  --ink: #eeeeee;
+  --muted: #bcbcbc;
+  --line: #383838;
+  --line-control: #7a7a7a;
+  --accent: var(--page-accent-dark, #a2cfb4);
+  --accent-hover: #b9dec8;
+  --on-accent: #18251e;
+  --brand-ink: #18251e;
+  --focus: #a5dbb9;
+  --shadow: 0 2px 5px rgb(0 0 0 / 11%);
+  --ok-ink: #a9d8b8;
+  --ok-wash: #24352b;
+  --ok-bar: #34c77b;
+  --warn-ink: #e8c487;
+  --warn-wash: #382f22;
+  --warn-bar: #f5d04a;
+  --partial-ink: #e4ab8d;
+  --partial-wash: #3c2c25;
+  --partial-bar: #f2852b;
+  --outage-ink: #f0abba;
+  --outage-wash: #3c2b2e;
+  --outage-bar: #d63a4f;
+  --info-ink: #b6cee8;
+  --info-wash: #29333d;
+  --info-bar: #4f8ff0;
+  --unknown-ink: #babfb9;
+  --unknown-wash: #303330;
+  --unknown-bar: #4a4f4a;
+}
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
