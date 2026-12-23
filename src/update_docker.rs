@@ -18,7 +18,7 @@ pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";
 const SOCKET: &str = "/var/run/docker.sock";
 const BINARY: &str = "/usr/local/bin/status-page";
 const TARGET_LABEL: &str = "io.twtcloud.status-page.update-target";
-const STATE_DIR: &str = ".docker-update";
+pub(crate) const STATE_DIR: &str = ".docker-update";
 const DATABASE: &str = "status-page.sqlite3";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const SERVER_EXITED: &str = "Docker server exited before becoming healthy";
@@ -536,12 +536,12 @@ pub fn progress(data_dir: &Path) -> Option<UpdateProgress> {
     Some(progress)
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let file = files::open_private(path, false)?;
     serde_json::from_reader(file).or_code("cannot read Docker update state")
 }
 
-fn write_json(directory: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+pub(crate) fn write_json(directory: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let mut file = NamedTempFile::new_in(directory).or_code("cannot prepare Docker update state")?;
     serde_json::to_writer(&mut file, value).or_code("cannot write Docker update state")?;
     file.flush().or_code("cannot flush Docker update state")?;
@@ -827,6 +827,11 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
     config.insert("HostConfig".into(), host.into());
     config.insert("NetworkingConfig".into(), json!({"EndpointsConfig": endpoints}));
     Ok(config.into())
+}
+
+/// Pull the official image of a release and give the immutable reference that names it.
+pub async fn release_image(version: &str) -> Result<String> {
+    Docker::new()?.release(version).await
 }
 
 pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Result<()> {

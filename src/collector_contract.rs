@@ -9,6 +9,7 @@ use crate::http::admin::{single_header, Actor, ApiProblem, OpenApiOperation, Ses
 use crate::monitor::{self, wire::WireKind, Kind, Monitor, Timing};
 use crate::probe::TlsInfo;
 use crate::store::OrgScope;
+use crate::update_docker::FailureReason;
 use async_trait::async_trait;
 use http::{HeaderMap, Method, StatusCode};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
@@ -24,6 +25,35 @@ pub const VERSION_HEADER: &str = "status-page-agent-version";
 pub const KINDS_HEADER: &str = "status-page-agent-kinds";
 pub const OPTIONS_HEADER: &str = "status-page-agent-options";
 pub const AGENT_ORGANISATION_HEADER: &str = "status-page-agent-organisation";
+/// Option of a collector that can replace its own container.
+pub const SELF_UPDATE_OPTION: &str = "self-update";
+/// The release a collector is asked to install: a version number and nothing else.
+pub const UPDATE_HEADER: &str = "status-page-agent-update";
+/// The release a collector could not install, followed by the reason when it is known.
+pub const UPDATE_FAILED_HEADER: &str = "status-page-agent-update-failed";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateFailure {
+    pub version: String,
+    pub reason: Option<FailureReason>,
+}
+
+impl UpdateFailure {
+    pub fn header(&self) -> String {
+        match self.reason.map(serde_json::to_value) {
+            Some(Ok(Value::String(reason))) => format!("{} {reason}", self.version),
+            _ => self.version.clone(),
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        let (version, reason) = value.split_once(' ').unwrap_or((value, ""));
+        crate::updates::is_release_version(version).then(|| Self {
+            version: version.to_owned(),
+            reason: serde_json::from_value(Value::String(reason.to_owned())).ok(),
+        })
+    }
+}
 pub const MAX_CAPABILITY_HEADER_BYTES: usize = 512;
 pub const MAX_BATCH_BYTES: usize = 512 * 1024;
 pub const MAX_BATCH_BEATS: usize = 250;
