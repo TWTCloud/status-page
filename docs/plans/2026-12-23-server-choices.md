@@ -50,6 +50,28 @@ Rules that follow from it:
   only) is neither locked out more than before nor excused: it sets a password with “Forgot
   password”, which needs mail and local sign-in, or an administrator chooses “none” for everyone.
 
+### 4. Update collectors from the server (separate pull request)
+
+Added by William on 2026-12-23, after points 1 to 3: an **Update** button per collector and an
+**Update all** button on **Platform → Updates**, behind the confirmation of sensitive actions.
+
+- No port to open: the order leaves in the answer to the collector's next contact (25 s).
+- The order carries a version number only, never an image address or a command. The collector
+  resolves the official image itself and replaces its container with the same program as the
+  server, with its health check and rollback. It refuses a version that is not newer than its own.
+- The result, with the reason of a failure (the codes of point 2), comes back to the page.
+- Allowed per collector at installation by mounting the Docker socket, off by default. A collector
+  with the socket controls its whole machine. Without it, or on Kubernetes, Swarm or Podman, the
+  page keeps the command to copy.
+
+Design: a collector that can replace itself adds the `self-update` protocol option. Compatibility
+with what already runs:
+
+- Collectors up to 1.3.0 send no such option: they get the command to copy, as today. They ignore
+  the order header if it ever reaches them.
+- Older servers accept unknown protocol options and never send an order.
+- The first version with this lot still has to be installed by hand, with the socket mount.
+
 ## Done
 
 - [x] 1. Setup code line: `src/http/setup/session.rs`, the setup guides, and an assertion in
@@ -60,6 +82,7 @@ Rules that follow from it:
 - [x] 3. Confirmation setting: `Confirmation` in `src/admin/contract.rs`, the platform settings
   page, the account confirmation page and the tests of the identity, provider and platform users
   areas.
+- [ ] 4. Collector updates from the server.
 
 Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
 
