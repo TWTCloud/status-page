@@ -89,10 +89,10 @@
   padding-block: 9px;
 }
 
-/* Badges et étiquettes d'état : forme carrée à 2 px, contour fin, fond transparent, à la place de la pilule de Kumo. */
+/* Badges et étiquettes d'état : rayon de 8 px, contour fin, fond transparent, à la place de la pilule de Kumo. */
 [data-kumo-component="Badge"] {
   border: 1px solid var(--color-kumo-line);
-  border-radius: 2px;
+  border-radius: 8px;
   box-shadow: none;
   background: transparent;
   padding: 2px 8px;

@@ -65,7 +65,7 @@ function creneau(m: Maintenance, date: Intl.DateTimeFormat, langue: string): str
 }
 
 /* La maquette ajoute la même forme d'étiquette que l'administration par-dessus les vraies feuilles : `web/public-status/status.css` ne l'a pas encore. */
-const ETIQUETTE_CARREE = `.event-tag{gap:6px;padding:2px 8px;border:1px solid var(--line);border-radius:2px;background:transparent;color:var(--ink);font-size:12.5px;line-height:16px;font-weight:500}.event-tag .icon{display:none}.event-tag::before{content:"";inline-size:7px;block-size:7px;border-radius:50%;background:var(--tone)}`;
+const ETIQUETTE_ETAT = `.event-tag{gap:6px;padding:2px 8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font-size:12.5px;line-height:16px;font-weight:500}.event-tag .icon{display:none}.event-tag::before{content:"";inline-size:7px;block-size:7px;border-radius:50%;background:var(--tone)}`;
 
 function composer(page: PageStatut, incidents: Incident[], annonces: Maintenance[], sombre: boolean): string {
   const t = TEXTES[page.langue];
@@ -108,7 +108,7 @@ function composer(page: PageStatut, incidents: Incident[], annonces: Maintenance
   const { clair, sombre: accentSombre } = contrasteAccent(page.accent);
   const accent = `${clair ? `--page-accent-light:${page.accent};` : ""}${accentSombre ? `--page-accent-dark:${page.accent};` : ""}`;
   const feuille = (tokens + styles).replace("@media (prefers-color-scheme: dark)", sombre ? "@media all" : "@media not all");
-  return `<!doctype html><html lang="${page.langue}" style="${accent}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${feuille}</style><style>${ETIQUETTE_CARREE}</style><style>html{overflow:hidden}a,summary{pointer-events:none}</style></head><body>
+  return `<!doctype html><html lang="${page.langue}" style="${accent}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${feuille}</style><style>${ETIQUETTE_ETAT}</style><style>html{overflow:hidden}a,summary{pointer-events:none}</style></head><body>
 <header class="site-header"><div class="wrap site-header-inner"><a class="brand"><span class="brand-mark">${page.logo ? `<img alt="" src="${page.logo}">` : proteger([...page.titre.trim()][0]?.toUpperCase() ?? "")}</span><span>${proteger(page.titre)}</span></a><nav class="site-actions"><a class="button button-outline">${t.subscribe}</a><a class="button button-primary">${t.history}</a></nav></div></header>
 <main class="wrap"><div>
 <div class="card status-banner" data-tone="${ton}"><p class="status-line">${icone(dessin)}<span>${global === "operational" ? t.ok : t.etat[global]}</span></p><p class="meta">${t.updated} <time>${complete.format(MAINTENANT)}&nbsp;UTC</time></p></div>
