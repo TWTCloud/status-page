@@ -24,12 +24,16 @@ fixture_label="status-page.docker-update-test=$prefix"
 origin=https://example.test
 fixture_email=owner@example.test
 fixture_password='A fictitious Docker fixture password'
+collector_volume="$prefix-collector-data"
+collector_server=
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 original_ids=()
 
 cleanup() {
   local status=$?
+  [[ -z "$collector_server" ]] || kill "$collector_server" 2>/dev/null || true
   if ((status != 0)); then
+    cat "$work/collector-server.log" "$work/collector-requests" >&2 2>/dev/null || true
     [[ -z "$container" ]] || docker logs "$container" >&2 || true
     docker ps -a --filter "label=$fixture_label" >&2 || true
   fi
@@ -47,9 +51,11 @@ cleanup() {
   done < <(docker ps -aq --filter "label=$fixture_label")
   docker rm -fv "$registry_name" >/dev/null 2>&1 || true
   docker network rm "$primary" "$secondary" >/dev/null 2>&1 || true
-  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$feed_volume" >/dev/null 2>&1 || true
+  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$feed_volume" "$collector_volume" \
+    >/dev/null 2>&1 || true
   if [[ -n "$repository" ]]; then
-    docker image rm "$repository:candidate" "$repository:unhealthy" >/dev/null 2>&1 || true
+    docker image rm "$repository:candidate" "$repository:unhealthy" "$repository:1.3.0-test.999" \
+      >/dev/null 2>&1 || true
   fi
   docker image rm "$launcher" "$unhealthy" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -511,3 +517,107 @@ PY
     legacy) echo "The helper recalculated the legacy job from inspection and recreated the fixture at the advertised digest." ;;
   esac
 done
+
+# A collector told by its server which release to run replaces its own container. The server is
+# a stand-in on the host: it only answers the collector protocol and names a version.
+publish_fixture "$candidate" 1.3.0-test.999 >/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture authority' \
+  -keyout "$work/authority.key" -out "$work/authority.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj /CN=collector-server \
+  -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
+printf 'subjectAltName=DNS:collector-server\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' \
+  > "$work/server.ext"
+openssl x509 -req -days 1 -in "$work/server.csr" -extfile "$work/server.ext" -out "$work/server.pem" \
+  -CA "$work/authority.pem" -CAkey "$work/authority.key" -CAcreateserial 2>/dev/null
+chmod 644 "$work/authority.pem"
+cat > "$work/collector-server.py" <<'PY'
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import ssl
+import sys
+import time
+
+work, version = Path(sys.argv[1]), sys.argv[2]
+snapshot = json.dumps({"collector_id": 1, "revision": 1, "assignments": [], "unavailable": []})
+
+
+class Collector(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def reply(self, status, body=""):
+        self.send_response(status)
+        self.send_header("status-page-agent-protocol", "1")
+        self.send_header("ETag", '"fixture"')
+        if self.command == "GET" and (work / "order").exists():
+            self.send_header("status-page-agent-update", version)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def do_GET(self):
+        with (work / "collector-requests").open("a") as log:
+            log.write(f"{self.headers['status-page-agent-version']} {self.headers['status-page-agent-options']}\n")
+        if self.headers["If-None-Match"] == '"fixture"':
+            time.sleep(2)
+            self.reply(304)
+        else:
+            self.reply(200, snapshot)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.reply(200, '{"results":[],"replay":null}')
+
+
+server = ThreadingHTTPServer(("0.0.0.0", 0), Collector)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(work / "server.pem", work / "server.key")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+(work / "port").write_text(str(server.server_port))
+server.serve_forever()
+PY
+python3 "$work/collector-server.py" "$work" 1.3.0-test.999 > "$work/collector-server.log" 2>&1 &
+collector_server=$!
+for ((attempt = 0; attempt < 30; attempt++)); do
+  [[ -s "$work/port" ]] && break
+  sleep 1
+done
+
+container="$prefix-collector"
+volume="$collector_volume"
+docker volume create "$volume" >/dev/null
+docker create --name "$container" --restart unless-stopped --read-only --cap-drop ALL \
+  --security-opt no-new-privileges:true --sysctl 'net.ipv4.ping_group_range=65532 65532' \
+  --group-add "$socket_group" --label "$fixture_label" --network "$primary" \
+  --add-host collector-server:host-gateway \
+  --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+  --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+  --mount "type=bind,source=$work/authority.pem,target=/etc/status-page/authority.pem,readonly" \
+  --env STATUS_PAGE_DOCKER_UPDATES=1 --env STATUS_PAGE_AGENT_CA_FILE=/etc/status-page/authority.pem \
+  "$launcher" agent --server-url "https://collector-server:$(<"$work/port")" \
+  --data-dir /var/lib/status-page --token-file /var/lib/status-page/collector.key >/dev/null
+python3 -c 'import uuid; print(uuid.uuid4())' |
+  fixture_data sh -c 'umask 077; cat > /var/lib/status-page/collector.key'
+docker start "$container" >/dev/null
+docker inspect "$container" > "$work/before.json"
+old_id="$(docker inspect --format '{{.Id}}' "$container")"
+original_ids+=("$old_id")
+for ((attempt = 0; attempt < 30; attempt++)); do
+  grep -Eq '^1\.3\.0-test\.1 .*self-update' "$work/collector-requests" 2>/dev/null && break
+  sleep 1
+done
+grep -Eq '^1\.3\.0-test\.1 .*self-update' "$work/collector-requests"
+
+touch "$work/order"
+wait_stage succeeded
+[[ "$(docker inspect --format '{{.Config.Image}}' "$container")" == "$target" ]]
+[[ "$(docker inspect --format '{{.Id}}' "$container")" != "$old_id" ]]
+assert_replacement_config collector
+for ((attempt = 0; attempt < 30; attempt++)); do
+  grep -q '^1\.3\.0-test\.999 ' "$work/collector-requests" && break
+  sleep 1
+done
+grep -q '^1\.3\.0-test\.999 ' "$work/collector-requests"
+[[ "$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$container")" == 'true 0' ]]
+echo "A collector replaced its own container with the release its server asked for."
