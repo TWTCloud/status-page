@@ -74,6 +74,16 @@ with what already runs:
 - Older servers accept unknown protocol options and never send an order.
 - The first version with this lot still has to be installed by hand, with the socket mount.
 
+How it travels:
+
+- `status-page-agent-update` (answer) names the release; `status-page-agent-update-failed`
+  (request) carries the release that could not be installed and the reason code.
+- The order is a `collector_update` row (migration 0021), sent until the collector runs that
+  release or reports a failure. A replacement that reaches the server and is then rolled back
+  recreates the row with its failure.
+- The collector keeps the order in `.docker-update/collector-order.json`, so that the previous
+  container, once restored, still reports why.
+
 ## Done
 
 - [x] 1. Setup code line: `src/http/setup/session.rs`, the setup guides, and an assertion in
@@ -84,7 +94,10 @@ with what already runs:
 - [x] 3. Confirmation setting: `Confirmation` in `src/admin/contract.rs`, the platform settings
   page, the account confirmation page and the tests of the identity, provider and platform users
   areas.
-- [ ] 4. Collector updates from the server.
+- [x] 4. Collector updates from the server: `src/collector_update.rs` (collector side),
+  `src/update_docker.rs` (`release_image`, dedicated collectors), the two headers and the order
+  table, **Platform → Updates**, the pairing page, the guides, and a collector case in
+  `tools/docker-update-test.sh`.
 
 Rebased on `origin/main` 38f2b36, which includes pull request 160 (Test versions 1.4.0).
 
