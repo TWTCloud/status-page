@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.382",
+  "revision": "1a8ae74ea58540363e7e60799bdcda1a3809fc6b",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:544b99f6afecc1706be1ff624d8f011d0307c10092acb17077e66610babb8ba6",
+  "notes": "Contrôle l'image promue avec les vérifications de sa propre révision (#164)\n\nLa promotion appliquait à une version Test déjà construite les scripts de main :\nla ligne « Code de démarrage » exigée depuis #161 faisait échouer la promotion\nde 1.3.0-test.368, et toute vérification ajoutée plus tard ferait de même."
+}
