@@ -73,6 +73,8 @@ with what already runs:
   the order header if it ever reaches them.
 - Older servers accept unknown protocol options and never send an order.
 - The first version with this lot still has to be installed by hand, with the socket mount.
+- Migration 0021 adds a table. As after any migration, going back to the previous version takes the
+  `before-0021.sqlite3` snapshot that the server writes before applying it.
 
 How it travels:
 
@@ -111,6 +113,16 @@ and an unknown cause showed only the general message; the confirmation setting w
 without a confirmation, saved after the password, and the password alone was then refused in the
 verification code mode. No real Docker replacement was run locally; the `docker-update` workflow
 does that.
+
+Point 4, on a branch started from the merged pull request 161: format and lint checks, and
+`cargo test --locked` (575 passed, 26 ignored). On a local server, a collector played over HTTP
+with its real pairing key received no order before it was asked, was refused without a
+confirmation, received it at its next contact and only with `self-update`, and its reported failure
+showed with its cause; both pages were looked at in a browser. The real replacement of a
+containerized collector runs in the `docker-update` workflow only. A security review found nothing
+exploitable and two reliability faults, both fixed: a rollback stayed silent when the replacement
+had already reached the server, and a launch cut by a restart had a test that did not match the
+Engine.
 
 ## To resume
 
