@@ -428,6 +428,11 @@ for mode in mixed binds legacy; do
       --mount "type=volume,source=$volume,target=/var/lib/status-page" \
       "$unhealthy" -f /var/lib/status-page/failed-health-wrote-data
     [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
+    fixture_data cat /var/lib/status-page/.docker-update/progress.json | python3 -c \
+      'import json,sys; assert json.load(sys.stdin)["reason"] == "timeout"'
+    curl --fail --silent --show-error --max-time 10 -b "$session" \
+      "http://$host_port/app/platform/updates" > "$work/updates.html"
+    grep -Fq 'Cause: the new server did not pass its health check within 60 seconds.' "$work/updates.html"
     old_id="$rollback_id"
     echo "Docker restored the original database after a failed health check."
   elif [[ "$mode" == binds ]]; then

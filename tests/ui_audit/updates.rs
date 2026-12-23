@@ -9,7 +9,7 @@ use status_page::phase3::Phase3;
 use status_page::platform_control::PlatformControl;
 use status_page::settings::Settings;
 use status_page::store::Store;
-use status_page::update_docker::{DockerAvailability, UpdateProgress, UpdateStage, OFFICIAL_IMAGE};
+use status_page::update_docker::{DockerAvailability, FailureReason, UpdateProgress, UpdateStage, OFFICIAL_IMAGE};
 use status_page::updates::{installed_version, CheckFailure, CheckState, Release, UpdateService};
 use std::sync::Arc;
 
@@ -141,6 +141,7 @@ async fn renders_localized_docker_update_help() {
         let progress = stage.map(|stage| UpdateProgress {
             stage,
             target: TARGET.into(),
+            reason: None,
         });
         let updates = UpdateService::new(store.clone(), data.clone()).with_fixture(check, docker, progress);
         fixture.app = runtime().await.unwrap().with_updates(updates).router();
@@ -306,9 +307,10 @@ pub(super) async fn prepare(
             Some(UpdateProgress {
                 stage: UpdateStage::RolledBack,
                 target: TARGET.into(),
+                reason: Some(FailureReason::Timeout),
             }),
             None,
-            "L’ancien conteneur et sa base ont été restaurés.",
+            "Cause : le nouveau serveur n’a pas réussi le contrôle de santé en 60 secondes.",
         ),
         (
             "updates-result-current",

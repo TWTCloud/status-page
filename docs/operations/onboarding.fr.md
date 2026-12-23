@@ -248,7 +248,7 @@ le volume de données. Sur la page, confirmez **Mettre à jour** et attendez
 le résultat. Le serveur s’arrête pendant la sauvegarde SQLite et le
 remplacement du conteneur. Si le nouveau conteneur échoue à `/healthz`,
 l’auxiliaire restaure l’ancien conteneur et sa base. La page affiche le
-résultat après la reconnexion.
+résultat après la reconnexion, avec l’étape qui a échoué.
 Si Docker Engine ou l’auxiliaire s’arrête pendant le remplacement, la
 restauration peut nécessiter un accès à l’hôte. L’auxiliaire conserve sa copie
 SQLite sous `.docker-update` dans le répertoire de données.

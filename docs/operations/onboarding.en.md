@@ -233,7 +233,8 @@ For Compose, add `STATUS_PAGE_DOCKER_UPDATES: "1"` under the service's
 existing data volume. From the page, confirm **Update** and wait for the
 result. The server stops during the SQLite backup and container replacement.
 If the replacement fails `/healthz`, the updater restores the old container
-and database. The result appears when the page reconnects.
+and database. The result appears when the page reconnects, with the step that
+failed.
 If Docker Engine or the helper stops during replacement, recovery may require
 access to the host. The helper keeps its SQLite snapshot under `.docker-update`
 in the data directory.

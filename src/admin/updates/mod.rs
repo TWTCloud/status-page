@@ -8,7 +8,7 @@ use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
 use crate::error::Error;
 use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::store::collectors::version_mismatches;
-use crate::update_docker::{UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
+use crate::update_docker::{FailureReason, UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
 use crate::updates::{installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
@@ -313,7 +313,20 @@ fn operation_view(progress: &UpdateProgress) -> OperationView {
     };
     OperationView {
         status_key,
+        reason_key: progress.reason.map(failure_key),
         in_progress: progress.stage.is_active(),
+    }
+}
+
+fn failure_key(reason: FailureReason) -> &'static str {
+    match reason {
+        FailureReason::Stop => "updates.failure.stop",
+        FailureReason::Backup => "updates.failure.backup",
+        FailureReason::Create => "updates.failure.create",
+        FailureReason::Start => "updates.failure.start",
+        FailureReason::Exited => "updates.failure.exited",
+        FailureReason::Timeout => "updates.failure.timeout",
+        FailureReason::HealthCheck => "updates.failure.health_check",
     }
 }
 
