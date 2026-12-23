@@ -23,6 +23,7 @@ const DATABASE: &str = "status-page.sqlite3";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const SERVER_EXITED: &str = "Docker server exited before becoming healthy";
 const HEALTH_TIMED_OUT: &str = "Docker server health check timed out";
+const COLLECTOR_EXITED: &str = "Docker collector did not stay running";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const REMOVE: Method = Method::DELETE;
 const POST: Method = Method::POST;
@@ -1230,7 +1231,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
             return Err(error);
         }
         let reason = match error {
-            Error::Code(SERVER_EXITED) => FailureReason::Exited,
+            Error::Code(SERVER_EXITED | COLLECTOR_EXITED) => FailureReason::Exited,
             Error::Code(HEALTH_TIMED_OUT) => FailureReason::Timeout,
             _ => step,
         };
@@ -1346,7 +1347,7 @@ async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
         for _ in 0..5 {
             let state = docker.container(id).await?;
             if state["State"]["Running"] != true || state["State"]["Restarting"] == true || state["RestartCount"] != 0 {
-                return Err(Error::Code("Docker collector did not stay running"));
+                return Err(Error::Code(COLLECTOR_EXITED));
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
@@ -1607,9 +1608,9 @@ mod tests {
         (Docker(client), engine)
     }
 
-    /// Run one server update against an Engine that fails at `failure`, and return what the
-    /// updates page will read once the previous container is back.
-    async fn abandoned_update(failure: &'static str) -> UpdateProgress {
+    /// Run one update against an Engine that fails at `failure`, and return what the updates
+    /// page will read once the previous container is back.
+    async fn abandoned_update(failure: &'static str, collector: bool) -> UpdateProgress {
         use axum::response::IntoResponse;
         use std::os::unix::fs::PermissionsExt;
 
@@ -1630,6 +1631,9 @@ mod tests {
         let (old, new, exec) = ("b".repeat(64), "c".repeat(64), "e".repeat(64));
         let mut original = inspected_container(&old, json!({}));
         original["Mounts"][0]["Destination"] = json!(data_dir);
+        if collector {
+            original["Config"]["Cmd"] = json!(["agent", "--server-url", "https://example.test", "--data-dir", data_dir]);
+        }
         let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
         let request = JobRequest::for_container(new_job_id(), &original, &target).unwrap();
         let job = Job::prepare(request, &original, &old, &data_dir).unwrap();
@@ -1681,10 +1685,12 @@ mod tests {
             ("start", FailureReason::Start),
             ("exit", FailureReason::Exited),
         ] {
-            let progress = abandoned_update(failure).await;
+            let progress = abandoned_update(failure, false).await;
             assert_eq!(progress.stage, UpdateStage::RolledBack, "{failure}");
             assert_eq!(progress.reason, Some(reason), "{failure}");
         }
+        let progress = abandoned_update("exit", true).await;
+        assert_eq!(progress.reason, Some(FailureReason::Exited), "a collector that stops");
     }
 
     #[test]
