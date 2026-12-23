@@ -587,7 +587,7 @@ done
 container="$prefix-collector"
 volume="$collector_volume"
 docker volume create "$volume" >/dev/null
-docker create --name "$container" --restart unless-stopped --read-only --cap-drop ALL \
+docker create --name "$container" --hostname docker-update-fixture --restart unless-stopped --read-only --cap-drop ALL \
   --security-opt no-new-privileges:true --sysctl 'net.ipv4.ping_group_range=65532 65532' \
   --group-add "$socket_group" --label "$fixture_label" --network "$primary" \
   --add-host collector-server:host-gateway \
