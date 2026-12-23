@@ -48,7 +48,7 @@ Settings are per status page:
   choice ignored. CSP forbids inline script. Avoid a flash of the wrong theme where possible.
 - The public page uses Hanken Grotesk, served by the product (`web/fonts/`), with its licence.
 - Footer mention: "Powered by Status Page · TWT Cloud" (FR "Propulsé par Status Page · TWT
-  Cloud"), "TWT Cloud" linking to `https://twtcloud.com` (`rel="noreferrer"`), **no version
+  Cloud"), "TWT Cloud" linking to `https://www.twtcloud.com` (`rel="noreferrer"`), **no version
   number**. Hidden when `powered_by` is false; not shown before the page's data is known.
 - Everything works in the static shell (`export-shell`). The configuration comes from the public
   JSON; absent fields mean the defaults, so older JSON, frozen copies and already exported
