@@ -24,6 +24,8 @@ pub(super) struct ViewModel {
     pub(super) manual_command: String,
     pub(super) operation: Option<OperationView>,
     pub(super) collectors: Vec<CollectorView>,
+    pub(super) update_all: bool,
+    pub(super) unconfirmed: bool,
     pub(super) feedback_key: Option<&'static str>,
     pub(super) check_feedback: Option<String>,
 }
@@ -42,9 +44,15 @@ pub(super) struct OperationView {
 }
 
 pub(super) struct CollectorView {
+    pub(super) id: i64,
     pub(super) name: String,
     pub(super) version: String,
+    /// Empty for a collector that can be asked from here.
     pub(super) command: String,
+    pub(super) updatable: bool,
+    pub(super) pending: bool,
+    pub(super) failed: bool,
+    pub(super) failure_key: Option<&'static str>,
 }
 
 impl Screen<'_> {

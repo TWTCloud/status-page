@@ -8,30 +8,100 @@ mod ingestion;
 
 use super::{OrgScope, Store};
 use crate::collector_contract::{
-    resolve_location, AssignmentGeneration, Location, LocationKind, ProtocolError, ScopedAssignment,
+    resolve_location, AssignmentGeneration, Capabilities, Location, LocationKind, ProtocolError, ScopedAssignment,
+    SELF_UPDATE_OPTION,
 };
 use crate::crypto::Key;
 use crate::error::{Context, Error, Result};
-use rusqlite::{Connection, OptionalExtension, Row};
+use crate::update_docker::FailureReason;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::sync::Arc;
 
 pub use episodes::{
     assignment_freshness_in, remote_observation_in, CollectorEvent, CollectorEventKind, RemoteObservation,
 };
 
-pub(crate) async fn version_mismatches(store: &Store, version: &'static str) -> Result<Vec<(i64, String, String)>> {
-    store
-        .read(move |conn| {
-            let mut query = conn.prepare(
-                "SELECT l.id, l.name, c.binary_version
-             FROM location l JOIN collector_contact c ON c.collector_id = l.id
-             WHERE l.kind = 'agent' AND c.binary_version <> ?1
-             ORDER BY l.name COLLATE NOCASE, l.id",
-            )?;
-            let rows = query.query_map([version], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+pub(crate) struct OutdatedCollector {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    /// Whether it can be asked from here to install the server's release.
+    pub(crate) updatable: bool,
+    pub(crate) request: UpdateRequest,
+}
+
+/// What became of the last request for the server's release.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UpdateRequest {
+    None,
+    Pending,
+    Failed(Option<FailureReason>),
+}
+
+/// The collectors that do not run `version`, the release of this server.
+pub(crate) fn outdated_collectors_in(conn: &Connection, version: &str) -> Result<Vec<OutdatedCollector>> {
+    let mut query = conn.prepare(
+        "SELECT l.id, l.name, c.binary_version, c.capabilities_json, u.version, u.failed_at, u.reason
+         FROM location l JOIN collector_contact c ON c.collector_id = l.id
+         LEFT JOIN collector_update u ON u.collector_id = l.id
+         WHERE l.kind = 'agent' AND c.binary_version <> ?1
+         ORDER BY l.name COLLATE NOCASE, l.id",
+    )?;
+    let release = crate::updates::is_release_version(version);
+    let rows = query.query_map([version], |row| {
+        let running: String = row.get(2)?;
+        let capabilities: Option<String> = row.get(3)?;
+        let capabilities = capabilities.and_then(|json| serde_json::from_str::<Capabilities>(&json).ok());
+        let updatable = release
+            && crate::updates::newer_version(version, &running)
+            && capabilities.is_some_and(|offer| offer.options.iter().any(|option| option == SELF_UPDATE_OPTION));
+        let requested: Option<String> = row.get(4)?;
+        let request = if !updatable || requested.as_deref() != Some(version) {
+            UpdateRequest::None
+        } else if row.get::<_, Option<i64>>(5)?.is_none() {
+            UpdateRequest::Pending
+        } else {
+            let reason: Option<String> = row.get(6)?;
+            let reason = reason.and_then(|code| serde_json::from_value(code.into()).ok());
+            UpdateRequest::Failed(reason)
+        };
+        Ok(OutdatedCollector {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            version: running,
+            updatable,
+            request,
         })
-        .await
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Ask one collector, or every one that can be asked, to install `version`. Returns how many were.
+pub(crate) fn request_collector_updates_in(
+    tx: &Transaction<'_>,
+    only: Option<i64>,
+    version: &str,
+    actor: i64,
+    now: i64,
+) -> Result<usize> {
+    let collectors = outdated_collectors_in(tx, version)?;
+    let asked = collectors
+        .iter()
+        .filter(|collector| collector.updatable && only.is_none_or(|id| id == collector.id));
+    let mut count = 0;
+    for collector in asked {
+        tx.execute(
+            "INSERT OR REPLACE INTO collector_update (collector_id, version, requested_at) VALUES (?1, ?2, ?3)",
+            params![collector.id, version, now],
+        )?;
+        tx.execute(
+            "INSERT INTO platform_audit_event (actor_id, resource, resource_id, action, occurred_at)
+             VALUES (?1, 'collector', ?2, 'update_requested', ?3)",
+            params![actor, collector.id, now],
+        )?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 #[derive(Clone)]

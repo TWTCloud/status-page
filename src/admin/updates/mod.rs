@@ -6,8 +6,8 @@ use super::collectors::{collector_container_name, shell_arg};
 use super::status_admin::{DisplayDate, StatusSection};
 use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
 use crate::error::Error;
-use crate::http::admin::{ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
-use crate::store::collectors::version_mismatches;
+use crate::http::admin::{identity, ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
+use crate::store::collectors::{outdated_collectors_in, request_collector_updates_in, UpdateRequest};
 use crate::update_docker::{FailureReason, UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
 use crate::updates::{installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
 use askama::Template;
@@ -27,6 +27,7 @@ type Reply = Result<Response, ApiProblem>;
 enum Feedback {
     Notice(&'static str),
     Check,
+    Unconfirmed,
 }
 
 pub fn routes() -> Router<AdminState> {
@@ -35,6 +36,7 @@ pub fn routes() -> Router<AdminState> {
         .route("/app/platform/updates/check", post(check))
         .route("/app/platform/updates/settings", post(save_settings))
         .route("/app/platform/updates/apply", post(apply))
+        .route("/app/platform/updates/collectors", post(update_collectors))
         .layer(DefaultBodyLimit::max(4096))
         .merge(view::asset_routes())
 }
@@ -138,6 +140,47 @@ async fn apply(
             .await
         }
     }
+}
+
+#[derive(Deserialize)]
+struct CollectorsForm {
+    /// Every collector that can be asked, when none is named.
+    collector: Option<i64>,
+}
+
+async fn update_collectors(
+    State(state): State<AdminState>,
+    BrowserForm { guard, form }: BrowserForm<SessionRequest, CollectorsForm>,
+) -> Reply {
+    let updates = service(&state, &guard)?;
+    let now = state.now();
+    let session = guard.clone();
+    let requested = state
+        .store
+        .write_with(move |tx| -> Result<usize, ApiProblem> {
+            // A collector will replace its own container on this word: the session must still
+            // be allowed to give it when it is written, not only when the request arrived.
+            let current = identity::session_in(tx, session.credential_digest(), now)?
+                .filter(|current| current.platform_admin)
+                .ok_or_else(ApiProblem::forbidden)?;
+            current.require_recent_reauthentication(now)?;
+            let version = installed_version();
+            Ok(request_collector_updates_in(
+                tx,
+                form.collector,
+                version,
+                current.account_id,
+                now,
+            )?)
+        })
+        .await;
+    let (status, feedback) = match requested {
+        Ok(0) => (StatusCode::CONFLICT, Feedback::Notice("updates.collector.none")),
+        Ok(_) => return Ok(Redirect::to(WEB).into_response()),
+        Err(problem) if problem.code() == "reauthentication_required" => (StatusCode::FORBIDDEN, Feedback::Unconfirmed),
+        Err(problem) => return Err(problem),
+    };
+    render(&state, &guard, updates, status, Some(feedback)).await
 }
 
 async fn render(
@@ -244,13 +287,28 @@ async fn render(
         digest: release.digest,
         notes: release.notes,
     });
-    let collectors = version_mismatches(&state.store, installed_version())
+    let channel = updates.channel();
+    let collectors: Vec<_> = state
+        .store
+        .read(|db| outdated_collectors_in(db, installed_version()))
         .await?
         .into_iter()
-        .map(|(id, name, version)| CollectorView {
-            name,
-            version,
-            command: collector_command(id, updates.channel()),
+        .map(|collector| CollectorView {
+            id: collector.id,
+            command: if collector.updatable {
+                String::new()
+            } else {
+                collector_command(collector.id, channel)
+            },
+            name: collector.name,
+            version: collector.version,
+            updatable: collector.updatable,
+            pending: collector.request == UpdateRequest::Pending,
+            failed: matches!(collector.request, UpdateRequest::Failed(_)),
+            failure_key: match collector.request {
+                UpdateRequest::Failed(reason) => reason.map(collector_failure_key),
+                _ => None,
+            },
         })
         .collect();
     let updates = ViewModel {
@@ -269,7 +327,9 @@ async fn render(
         docker_action_key: docker_help.map(|(_, action)| action),
         manual_command,
         operation,
+        update_all: collectors.iter().filter(|collector| collector.updatable).count() > 1,
         collectors,
+        unconfirmed: matches!(feedback, Some(Feedback::Unconfirmed)),
         feedback_key: match feedback {
             Some(Feedback::Notice(key)) if Some(key) != docker_reason_key => Some(key),
             _ => None,
@@ -327,6 +387,16 @@ fn failure_key(reason: FailureReason) -> &'static str {
         FailureReason::Exited => "updates.failure.exited",
         FailureReason::Timeout => "updates.failure.timeout",
         FailureReason::HealthCheck => "updates.failure.health_check",
+    }
+}
+
+/// As `failure_key`, for the causes whose wording names the server.
+fn collector_failure_key(reason: FailureReason) -> &'static str {
+    match reason {
+        FailureReason::Stop => "updates.collector.failure.stop",
+        FailureReason::Exited => "updates.collector.failure.exited",
+        FailureReason::HealthCheck => "updates.collector.failure.health_check",
+        _ => failure_key(reason),
     }
 }
 

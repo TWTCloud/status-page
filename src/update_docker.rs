@@ -1632,7 +1632,8 @@ mod tests {
         let mut original = inspected_container(&old, json!({}));
         original["Mounts"][0]["Destination"] = json!(data_dir);
         if collector {
-            original["Config"]["Cmd"] = json!(["agent", "--server-url", "https://example.test", "--data-dir", data_dir]);
+            original["Config"]["Cmd"] =
+                json!(["agent", "--server-url", "https://example.test", "--data-dir", data_dir]);
         }
         let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
         let request = JobRequest::for_container(new_job_id(), &original, &target).unwrap();
