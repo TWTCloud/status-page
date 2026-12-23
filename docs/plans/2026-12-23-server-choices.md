@@ -127,6 +127,9 @@ Engine.
 
 ## To resume
 
+- Point 1 broke the promotion of Test builds older than its line: `promote-image.sh` checked them
+  with the scripts of `main`. Pull request 164 makes it use the scripts of the promoted revision.
+  Once it is merged, run Promote Stable again for `1.3.0-test.368` if the major tag is still wanted.
 - Point 3 left open for William: the account with neither a password nor a confirming provider,
   described above.
 - Point 4 has not run on one of our own collectors: install this version there by hand, with the
