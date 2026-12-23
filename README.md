@@ -29,9 +29,9 @@ No build step is needed on the host. Choose a tag:
 | --- | --- |
 | `main`, `test` | Test channel, published after each merge to `main` |
 | `1.4.0-test.N`, `sha-<commit>` | a specific Test build |
-| `stable`, `latest` | Stable channel after the first manual promotion |
+| `stable`, `latest`, `1` | Stable channel after each manual promotion (`1` stays on 1.x) |
 | `1.3.0` | a specific promoted Stable release |
-| `1`, `1.2`, `1.2.0` | previously published release aliases |
+| `1.2`, `1.2.0` | previously published release aliases |
 
 Use the `main` image and an empty volume for the browser setup.
 

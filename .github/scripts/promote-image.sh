@@ -93,7 +93,7 @@ git fetch --no-tags origin "refs/tags/$tag"
   fail "GitHub release $tag does not point to the promoted revision."
 
 for image in "${images[@]}"; do
-  copy_index "$image" "$digest" "$RELEASE_VERSION" stable latest
+  copy_index "$image" "$digest" "$RELEASE_VERSION" "${RELEASE_VERSION%%.*}" stable latest
 done
 notes="$(python3 -c 'import sys; print(sys.stdin.read()[:4000])' < "$work/notes")"
 jq --arg version "$RELEASE_VERSION" --arg digest "$digest" --arg notes "$notes" \
