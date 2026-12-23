@@ -1,10 +1,10 @@
-use super::{monitors, OrgScope, Store};
+use super::{monitors, pages, OrgScope, Store};
 use crate::clock;
 use crate::collector_contract::{eligibility, Capabilities, LocationKind, UnavailableReason};
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::http::admin::collectors::repo::placement;
-use crate::import::{ImportCounts, ImportDocument, NotificationInput, SecretInput};
+use crate::import::{ImportCounts, ImportDocument, NotificationInput, PageAppearance, SecretInput};
 use crate::monitor::wire::WireKind;
 use crate::monitor::{valid_web_url, Kind, Monitor};
 use aws_lc_rs::digest::{digest, SHA256};
@@ -17,6 +17,7 @@ pub(crate) async fn apply(store: &Store, key: &Key, doc: ImportDocument) -> Resu
     valid_slug(&doc.organization)?;
     unique_names(doc.notifications.iter().map(|row| row.name.as_str()), "notifications")?;
     unique_names(doc.monitors.iter().map(|row| row.name.as_str()), "monitors")?;
+    unique_names(doc.pages.iter().map(|row| row.slug.as_str()), "pages")?;
     let key = key.clone();
     store
         .write(move |tx| {
@@ -122,7 +123,69 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
         let parent = monitors::find_id(scope, tx, &name)?.ok_or_else(|| invalid("parent"))?;
         monitors::set_parent(scope, tx, id, Some(parent))?;
     }
+    for row in doc.pages {
+        if save_page_appearance(scope, tx, &row)? {
+            counts.pages_updated += 1;
+        } else {
+            counts.pages_skipped.push(row.slug);
+        }
+    }
     Ok(counts)
+}
+
+/// Drafts can share a slug. The published page comes first, then the oldest,
+/// for both the export and the import.
+const PAGE_ORDER: &str = "ORDER BY lifecycle = 'published' DESC, id";
+
+fn save_page_appearance(scope: &OrgScope, tx: &Transaction<'_>, row: &PageAppearance) -> Result<bool> {
+    let changed = tx.execute(
+        &format!(
+            "UPDATE status_page SET bar_style = ?3, layout = ?4, theme = ?5, powered_by = ?6
+             WHERE id = (SELECT id FROM status_page WHERE org_id = ?1 AND slug = ?2 {PAGE_ORDER} LIMIT 1)"
+        ),
+        params![
+            scope.org_id,
+            row.slug,
+            row.bar_style.as_str(),
+            row.layout.as_str(),
+            row.theme.as_str(),
+            row.powered_by
+        ],
+    )?;
+    Ok(changed == 1)
+}
+
+/// The pages that differ from the default appearance.
+fn page_appearances(scope: &OrgScope, conn: &Connection) -> Result<Vec<PageAppearance>> {
+    // An export also reads databases from before these settings.
+    if !conn
+        .prepare("SELECT 1 FROM pragma_table_info('status_page') WHERE name = 'powered_by'")?
+        .exists([])?
+    {
+        return Ok(Vec::new());
+    }
+    let mut seen = HashSet::new();
+    let mut appearances = Vec::new();
+    for page in pages::list_in(scope, conn, PAGE_ORDER)? {
+        let fields = page.fields;
+        let appearance = PageAppearance {
+            slug: fields.slug,
+            bar_style: fields.bar_style,
+            layout: fields.layout,
+            theme: fields.theme,
+            powered_by: fields.powered_by,
+        };
+        let default = PageAppearance {
+            slug: appearance.slug.clone(),
+            powered_by: true,
+            ..PageAppearance::default()
+        };
+        if seen.insert(appearance.slug.clone()) && appearance != default {
+            appearances.push(appearance);
+        }
+    }
+    appearances.sort_by(|a, b| a.slug.cmp(&b.slug));
+    Ok(appearances)
 }
 
 fn validate_location(conn: &Connection, scope: OrgScope, monitor: &Monitor, explicit_remote: bool) -> Result<()> {
@@ -341,5 +404,10 @@ fn export_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Value> {
         }
         output.push(document);
     }
-    Ok(json!({"organization": organization, "notifications": notifications, "monitors": output}))
+    let mut document = json!({"organization": organization, "notifications": notifications, "monitors": output});
+    let pages = page_appearances(scope, conn)?;
+    if !pages.is_empty() {
+        document["pages"] = json!(pages);
+    }
+    Ok(document)
 }

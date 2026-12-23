@@ -3,6 +3,7 @@ use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::files;
 use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
+use crate::store::pages::{shown, BarStyle, PageLayout, Theme};
 use crate::store::{configuration, OrgScope, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,6 +17,9 @@ pub struct ImportCounts {
     pub monitors_updated: usize,
     pub notifications_created: usize,
     pub notifications_updated: usize,
+    pub pages_updated: usize,
+    /// Slugs without a page in the organisation. An import creates no page.
+    pub pages_skipped: Vec<String>,
 }
 
 pub async fn import(store: &Store, key: &Key, path: &Path) -> Result<ImportCounts> {
@@ -73,6 +77,22 @@ pub(crate) struct ImportDocument {
     pub monitors: Vec<MonitorInput>,
     #[serde(default)]
     pub locations: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub pages: Vec<PageAppearance>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PageAppearance {
+    pub slug: String,
+    #[serde(default)]
+    pub bar_style: BarStyle,
+    #[serde(default)]
+    pub layout: PageLayout,
+    #[serde(default)]
+    pub theme: Theme,
+    #[serde(default = "shown")]
+    pub powered_by: bool,
 }
 
 fn default_organization() -> String {

@@ -240,6 +240,82 @@ async fn import_twice_updates_instead_of_duplicating() {
 }
 
 #[tokio::test]
+async fn page_appearance_moves_between_instances_by_slug() {
+    let source = Fixture::new().await;
+    source.apply(json!({"organization": "team-a"})).await.unwrap();
+    let scope = source.scope("team-a").await;
+    let other = source.scope("default").await;
+    let add = "INSERT INTO status_page (org_id, slug, lifecycle, visibility, title, description, locale, footer_links,
+                                        bar_style, layout, theme, powered_by)
+               VALUES (?1, ?2, ?3, 'public', 'Example', '', 'en', '[]', ?4, ?5, ?6, ?7)";
+    source
+        .store
+        .write(move |tx| {
+            for (org, slug, lifecycle, bars, layout, theme, mention) in [
+                (scope.org_id, "plain", "published", "solid", "legend", "auto", true),
+                (scope.org_id, "styled", "draft", "solid", "legend", "light", true),
+                (scope.org_id, "styled", "published", "rounded", "cards", "dark", false),
+                (other.org_id, "foreign", "published", "markers", "list", "dark", true),
+            ] {
+                tx.execute(
+                    add,
+                    rusqlite::params![org, slug, lifecycle, bars, layout, theme, mention],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut document = export(&scope, &source.store, &source.key).await.unwrap();
+    let styled = json!({
+        "slug": "styled", "bar_style": "rounded", "layout": "cards", "theme": "dark", "powered_by": false
+    });
+    assert_eq!(document["pages"], json!([styled]));
+
+    let target = Fixture::new().await;
+    target.apply(json!({"organization": "team-a"})).await.unwrap();
+    let scope = target.scope("team-a").await;
+    let other = target.scope("default").await;
+    let empty = export(&scope, &target.store, &target.key).await.unwrap();
+    assert!(empty.get("pages").is_none(), "default exports stay unchanged");
+    target
+        .store
+        .write(move |tx| {
+            for org in [scope.org_id, other.org_id] {
+                tx.execute(
+                    add,
+                    rusqlite::params![org, "styled", "draft", "solid", "legend", "auto", true],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    document["pages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"slug": "missing", "theme": "dark"}));
+    let counts = target.apply(document.clone()).await.unwrap();
+    assert_eq!(
+        (counts.pages_updated, counts.pages_skipped),
+        (1, vec!["missing".to_owned()])
+    );
+    let copied = export(&scope, &target.store, &target.key).await.unwrap();
+    assert_eq!(copied["pages"], json!([styled]));
+    let untouched = export(&other, &target.store, &target.key).await.unwrap();
+    assert!(untouched.get("pages").is_none(), "another organisation keeps its page");
+
+    for pages in [
+        json!([{"slug": "styled", "theme": "sepia"}]),
+        json!([{"slug": "styled", "title": "Other"}]),
+        json!([{"slug": "styled"}, {"slug": "styled"}]),
+    ] {
+        document["pages"] = pages;
+        assert!(target.apply(document.clone()).await.is_err());
+    }
+}
+
+#[tokio::test]
 async fn export_never_contains_secrets() {
     let f = Fixture::new().await;
     let push_value = format!("sp_{}", "w".repeat(43));

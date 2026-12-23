@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub use branding::{Branding, BrandingImage, BrandingKind};
-pub(crate) use repo::is_asset_path;
 pub use repo::PageRepo;
+pub(crate) use repo::{is_asset_path, list_in};
 
 /// Apply after the Phase 1 monitor schema.
 pub const SCHEMA: &str = include_str!("../migrations/0005_status_pages.sql");

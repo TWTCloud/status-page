@@ -513,6 +513,15 @@ appear as `{"set":true}` markers. Remote monitors export a document-local
 in the target organisation. Every remote reference needs a mapping to a
 collector eligible for that probe. Local monitor entries omit `location`.
 
+A `pages` list carries the appearance of the status pages that differ from the
+defaults: `slug`, `bar_style`, `layout`, `theme` and `powered_by`. An import
+applies it to the page with that slug in the organisation. If drafts share a
+slug, it takes the published page, then the oldest. It creates no page, and
+prints unknown slugs under `pages_skipped`. An omitted field takes its default
+value. A page at the defaults is not exported, so an import leaves the
+appearance of the same page on the target unchanged. Titles, components and
+images are not part of this file.
+
 Backup takes an online SQLite snapshot at a
 new path. Keep a copy off the volume and store the original instance key
 separately so encrypted settings can be recovered.

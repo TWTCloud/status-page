@@ -45,9 +45,7 @@ impl PageRepo {
 
     pub async fn list(&self, scope: &OrgScope) -> Result<Vec<Page>> {
         let scope = *scope;
-        self.store
-            .read(move |conn| query_list(conn, &format!("{PAGE_SELECT} ORDER BY id"), [scope.org_id], decode_page))
-            .await
+        self.store.read(move |conn| list_in(&scope, conn, "ORDER BY id")).await
     }
 
     pub async fn get(&self, scope: &OrgScope, id: i64) -> Result<Page> {
@@ -655,6 +653,10 @@ fn component_in(scope: &OrgScope, conn: &Connection, page_id: i64, id: i64) -> R
     )
     .optional()?
     .ok_or(Error::NotFound)
+}
+
+pub(crate) fn list_in(scope: &OrgScope, conn: &Connection, order: &str) -> Result<Vec<Page>> {
+    query_list(conn, &format!("{PAGE_SELECT} {order}"), [scope.org_id], decode_page)
 }
 
 fn save_page(scope: &OrgScope, tx: &Transaction<'_>, id: Option<i64>, fields: &PageFields) -> Result<i64> {
