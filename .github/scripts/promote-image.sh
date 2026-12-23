@@ -53,6 +53,20 @@ for image in "${images[@]}"; do
   fi
 done
 
+# Already Stable: move the tags to the recorded digest. Re-running the checks of
+# the current main against an older release would reject a published image.
+if [[ -n "$current" && "$(jq -er '.test_version' <<< "$current")" == "$TEST_VERSION" ]]; then
+  digest="$(jq -er '.digest' <<< "$current")"
+  valid_digest "$digest" || fail "Invalid digest in the Stable record."
+  for image in "${images[@]}"; do
+    [[ "$(registry_digest "$image:$RELEASE_VERSION")" == "$digest" ]] ||
+      fail "The image tag $image:$RELEASE_VERSION does not match the Stable record."
+    copy_index "$image" "$digest" "${RELEASE_VERSION%%.*}" stable latest
+  done
+  printf '### Stable v%s, tags moved\n\n`%s@%s`\n' "$RELEASE_VERSION" "$OFFICIAL_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 epoch="$(git show -s --format=%ct "$revision")"
