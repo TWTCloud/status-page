@@ -67,6 +67,33 @@
       <p class="small muted">{{ shell.page.text("pages.image.after_create") }}</p>
     {% endif %}
     {% call ui::field("accent_color", shell.page.text("pages.accent")) %}<input form="page-fields" id="accent_color" name="accent_color" value="{{ editor.fields.accent_color }}" placeholder="#28664d" pattern="#[0-9A-Fa-f]{6}"{% if editor.has_error("accent_color") %} aria-invalid="true"{% endif %}>{% endcall %}
+    <div class="form-grid">
+      {% call ui::field("bar_style", shell.page.text("pages.bar_style")) %}
+        <select form="page-fields" id="bar_style" name="bar_style"{% if editor.has_error("bar_style") %} aria-invalid="true"{% endif %}>
+          {% if editor.has_error("bar_style") %}<option value="{{ editor.fields.bar_style }}" selected>{{ editor.fields.bar_style }}</option>{% endif %}
+          <option value="solid"{% if editor.fields.bar_style == "solid" %} selected{% endif %}>{{ shell.page.text("pages.bar_style.solid") }}</option>
+          <option value="rounded"{% if editor.fields.bar_style == "rounded" %} selected{% endif %}>{{ shell.page.text("pages.bar_style.rounded") }}</option>
+          <option value="markers"{% if editor.fields.bar_style == "markers" %} selected{% endif %}>{{ shell.page.text("pages.bar_style.markers") }}</option>
+        </select>
+      {% endcall %}
+      {% call ui::field("layout", shell.page.text("pages.layout")) %}
+        <select form="page-fields" id="layout" name="layout"{% if editor.has_error("layout") %} aria-invalid="true"{% endif %}>
+          {% if editor.has_error("layout") %}<option value="{{ editor.fields.layout }}" selected>{{ editor.fields.layout }}</option>{% endif %}
+          <option value="legend"{% if editor.fields.layout == "legend" %} selected{% endif %}>{{ shell.page.text("pages.layout.legend") }}</option>
+          <option value="list"{% if editor.fields.layout == "list" %} selected{% endif %}>{{ shell.page.text("pages.layout.list") }}</option>
+          <option value="cards"{% if editor.fields.layout == "cards" %} selected{% endif %}>{{ shell.page.text("pages.layout.cards") }}</option>
+        </select>
+      {% endcall %}
+      {% call ui::field("theme", shell.page.text("pages.theme")) %}
+        <select form="page-fields" id="theme" name="theme"{% if editor.has_error("theme") %} aria-invalid="true"{% endif %}>
+          {% if editor.has_error("theme") %}<option value="{{ editor.fields.theme }}" selected>{{ editor.fields.theme }}</option>{% endif %}
+          <option value="auto"{% if editor.fields.theme == "auto" %} selected{% endif %}>{{ shell.page.text("pages.theme.auto") }}</option>
+          <option value="light"{% if editor.fields.theme == "light" %} selected{% endif %}>{{ shell.page.text("pages.theme.light") }}</option>
+          <option value="dark"{% if editor.fields.theme == "dark" %} selected{% endif %}>{{ shell.page.text("pages.theme.dark") }}</option>
+        </select>
+      {% endcall %}
+      <label class="check"><input form="page-fields" type="checkbox" name="powered_by" value="true"{% if editor.fields.powered_by.is_some() %} checked{% endif %}> <span>{{ shell.page.text("pages.powered_by") }}</span></label>
+    </div>
     {% include "admin/pages/preview.html" %}
   {% endcall %}
 </div>

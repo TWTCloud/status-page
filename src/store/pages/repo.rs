@@ -17,7 +17,8 @@ const PAGE_SELECT: &str = "SELECT id, public_id, lifecycle, revision, updated_at
                                   (SELECT hash FROM page_branding AS b
                                    WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'logo'),
                                   (SELECT hash FROM page_branding AS b
-                                   WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'favicon')
+                                   WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'favicon'),
+                                  bar_style, layout, theme, powered_by
                            FROM status_page WHERE org_id = ?1";
 const GROUP_SELECT: &str = "SELECT g.id, g.public_id, g.updated_at, g.name, g.description, g.position
                             FROM page_group AS g WHERE g.org_id = ?1 AND g.page_id = ?2";
@@ -670,17 +671,20 @@ fn save_page(scope: &OrgScope, tx: &Transaction<'_>, id: Option<i64>, fields: &P
     let sql = if id.is_some() {
         "UPDATE status_page SET slug = :slug, visibility = :visibility, title = :title, description = :description,
                                 locale = :locale, logo_url = :logo, favicon_url = :favicon, accent_color = :color,
-                                footer_links = :footer
+                                footer_links = :footer, bar_style = :bar_style, layout = :layout,
+                                theme = :theme, powered_by = :powered_by
          WHERE org_id = :org AND id = :id RETURNING id"
     } else {
         "INSERT INTO status_page (id, org_id, slug, visibility, title, description, locale, logo_url, favicon_url,
-                                  accent_color, footer_links)
-         VALUES (:id, :org, :slug, :visibility, :title, :description, :locale, :logo, :favicon, :color, :footer) RETURNING id"
+                                  accent_color, footer_links, bar_style, layout, theme, powered_by)
+         VALUES (:id, :org, :slug, :visibility, :title, :description, :locale, :logo, :favicon, :color, :footer,
+                 :bar_style, :layout, :theme, :powered_by) RETURNING id"
     };
     tx.query_row(sql, named_params! {
         ":id": id, ":org": scope.org_id, ":slug": fields.slug, ":visibility": visibility, ":title": fields.title,
         ":description": fields.description, ":locale": locale, ":logo": fields.logo_url, ":favicon": fields.favicon_url,
-        ":color": fields.accent_color, ":footer": footer,
+        ":color": fields.accent_color, ":footer": footer, ":bar_style": fields.bar_style.as_str(),
+        ":layout": fields.layout.as_str(), ":theme": fields.theme.as_str(), ":powered_by": fields.powered_by,
     }, |row| row.get(0)).map_err(slug_conflict)
 }
 
@@ -911,6 +915,10 @@ fn decode_page(row: &Row<'_>) -> rusqlite::Result<Page> {
             footer_links: serde_json::from_str(&row.get::<_, String>(13)?).map_err(|error| {
                 rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, Box::new(error))
             })?,
+            bar_style: decode_enum(&row.get::<_, String>(16)?, 16)?,
+            layout: decode_enum(&row.get::<_, String>(17)?, 17)?,
+            theme: decode_enum(&row.get::<_, String>(18)?, 18)?,
+            powered_by: row.get(19)?,
         },
     })
 }

@@ -18,6 +18,12 @@
   {% endcall %}
   {% call ui::section("panel pad stack", "reader-appearance") %}
     <h2 id="reader-appearance">{{ shell.page.text("pages.appearance") }}</h2>
+    <dl class="status-summary">
+      <dt>{{ shell.page.text("pages.bar_style") }}</dt><dd>{{ self.choice_text("bar_style", editor.fields.bar_style) }}</dd>
+      <dt>{{ shell.page.text("pages.layout") }}</dt><dd>{{ self.choice_text("layout", editor.fields.layout) }}</dd>
+      <dt>{{ shell.page.text("pages.theme") }}</dt><dd>{{ self.choice_text("theme", editor.fields.theme) }}</dd>
+      <dt>{{ shell.page.text("pages.powered_by") }}</dt><dd>{% if editor.fields.powered_by.is_some() %}{{ shell.page.text("pages.powered_by.shown") }}{% else %}{{ shell.page.text("pages.powered_by.hidden") }}{% endif %}</dd>
+    </dl>
     {% include "admin/pages/preview.html" %}
   {% endcall %}
 </div>
