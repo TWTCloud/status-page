@@ -28,7 +28,7 @@ No build step is needed on the host. Choose a tag:
 | Tag | Follows |
 | --- | --- |
 | `main`, `test` | Test channel, published after each merge to `main` |
-| `1.3.0-test.N`, `sha-<commit>` | a specific Test build |
+| `1.4.0-test.N`, `sha-<commit>` | a specific Test build |
 | `stable`, `latest` | Stable channel after the first manual promotion |
 | `1.3.0` | a specific promoted Stable release |
 | `1`, `1.2`, `1.2.0` | previously published release aliases |
