@@ -104,7 +104,15 @@ impl CollectorUpdate {
             return None;
         }
         if *order.version == *self.current {
-            self.forget(&mut tracked);
+            // The replacement talks to the server while its health is still being checked: the
+            // container it replaces needs the order if it is restored.
+            if !self
+                .replacement
+                .progress()
+                .is_some_and(|progress| progress.stage.is_active())
+            {
+                self.forget(&mut tracked);
+            }
             return None;
         }
         let version = order.version.clone();
@@ -139,11 +147,11 @@ impl CollectorUpdate {
                 || match &known.order.image {
                     // Failed before this restart: waiting to be reported.
                     None => true,
-                    // Anything past the download belongs to the replacement program.
+                    // Once launched, its outcome is to be reported, a launch cut short included.
                     Some(image) => self
                         .replacement
                         .progress()
-                        .is_some_and(|progress| progress.target == *image && progress.stage != UpdateStage::Pulling),
+                        .is_some_and(|progress| progress.target == *image),
                 };
             if handled {
                 return None;
@@ -353,7 +361,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_download_cut_by_a_restart_starts_again() {
+    async fn a_replacement_abandoned_after_reaching_the_server_is_still_reported() {
         let data = tempfile::tempdir().unwrap();
         let fake = Arc::new(Fake::default());
         collector(data.path(), "1.4.0", &fake)
@@ -361,9 +369,51 @@ mod tests {
             .unwrap()
             .await
             .unwrap();
-        // The progress stays on the download when the process dies before the replacement.
+        fake.at(UpdateStage::CheckingHealth, "1.5.0", None);
+        // The replacement contacts the server while it is still being checked.
+        assert_eq!(collector(data.path(), "1.5.0", &fake).failure(), None);
+        fake.at(UpdateStage::RolledBack, "1.5.0", Some(FailureReason::Exited));
+        assert_eq!(
+            collector(data.path(), "1.4.0", &fake).failure(),
+            Some(UpdateFailure {
+                version: "1.5.0".into(),
+                reason: Some(FailureReason::Exited),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_launch_cut_by_a_restart_is_reported_then_can_be_asked_again() {
+        let data = tempfile::tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        collector(data.path(), "1.4.0", &fake)
+            .ordered("1.5.0")
+            .unwrap()
+            .await
+            .unwrap();
+        // What the Engine progress reads once nobody holds the launch lock any more.
+        fake.at(UpdateStage::Failed, "1.5.0", None);
         let restarted = collector(data.path(), "1.4.0", &fake);
-        restarted.ordered("1.5.0").expect("start again").await.unwrap();
+        assert!(restarted.ordered("1.5.0").is_none(), "reported before any retry");
+        assert_eq!(restarted.failure().unwrap().version, "1.5.0");
+        restarted.reported();
+        restarted.ordered("1.5.0").expect("asked again").await.unwrap();
+        assert_eq!(fake.starts(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_order_recorded_but_never_started_is_started_after_a_restart() {
+        let data = tempfile::tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        collector(data.path(), "1.4.0", &fake)
+            .ordered("1.5.0")
+            .unwrap()
+            .await
+            .unwrap();
+        *fake.progress.lock().unwrap() = None;
+        let restarted = collector(data.path(), "1.4.0", &fake);
+        assert_eq!(restarted.failure(), None);
+        restarted.ordered("1.5.0").expect("start it").await.unwrap();
         assert_eq!(fake.starts(), 2);
     }
 }
