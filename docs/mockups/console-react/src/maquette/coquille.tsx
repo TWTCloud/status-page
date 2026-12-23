@@ -4,7 +4,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AidePremiersPas, AideRaccourcis } from "./aide.tsx";
-import { Marque } from "./composants.tsx";
+import { Marque, Signature } from "./composants.tsx";
 import { LIBELLES_SITUATIONS, SITUATIONS, annoncer, modifier, montrerSituations, nomRole, nonSimule, useDroits, useMaquette, type ChoixTheme, type Situation } from "./magasin.ts";
 import { menuVisible } from "./menu.ts";
 import { aller, lien, useRoute } from "./route.ts";
@@ -251,7 +251,7 @@ function BarreHaut() {
 const ROLES_VUS: Situation[] = ["administrateur", "editeur", "lecteur"];
 
 function PiedDePage() {
-  const { situations, version, adminPlateforme } = useMaquette();
+  const { situations, adminPlateforme } = useMaquette();
   const basculer = (s: Situation) => {
     const reste = situations.filter((x) => x !== s && !(ROLES_VUS.includes(s) && ROLES_VUS.includes(x)));
     montrerSituations(situations.includes(s) ? situations.filter((x) => x !== s) : [...reste, s]);
@@ -263,7 +263,7 @@ function PiedDePage() {
     <footer className="mt-auto flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-kumo-hairline px-4 py-2 md:px-8">
       <a className={classe} href={lien("/")} onClick={(e) => { e.preventDefault(); nonSimule("L’ouverture de la documentation"); }}>Documentation</a>
       <span aria-hidden="true" className="h-3.5 w-px bg-kumo-line" />
-      {adminPlateforme ? <a className={cn(classe, "chiffres")} href={lien("/plateforme/mises-a-jour")}>Version {version}</a> : <span className="chiffres text-sm text-kumo-subtle">Version {version}</span>}
+      <span className="text-sm text-kumo-subtle"><Signature vers={adminPlateforme ? "/plateforme/mises-a-jour" : undefined} /></span>
       <div className="ml-auto">
         <DropdownMenu>
           <Tooltip

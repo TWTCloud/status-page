@@ -2,7 +2,7 @@
 import { Button, DropdownMenu, cn } from "@cloudflare/kumo";
 import { CaretRightIcon, CheckIcon, FlaskIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { Marque } from "./composants.tsx";
+import { Marque, Signature } from "./composants.tsx";
 import { SITUATIONS_ENTREE, montrerSituations, useMaquette, type Situation } from "./magasin.ts";
 import { lien, remplacer, useRoute } from "./route.ts";
 
@@ -27,6 +27,7 @@ export function Cadrage({ titre, sousTitre, etapes, pied, situations, children }
         <div className="relative max-lg:order-first max-lg:pb-3 lg:pt-7">{etapes}</div>
       </main>
       <MenuMaquette situations={situations} />
+      <footer className="relative z-1 shrink-0 px-4 pb-4 text-center text-sm text-kumo-subtle"><Signature /></footer>
     </div>
   );
 }
@@ -53,7 +54,7 @@ function MenuMaquette({ situations: proposees }: { situations: (keyof typeof SIT
     remplacer(suite.length ? `${chemin}?montrer=${suite.join(",")}` : chemin);
   };
   return (
-    <div className="relative z-1 flex justify-center px-4 pb-6">
+    <div className="relative z-1 flex justify-center px-4 pb-3">
       <DropdownMenu>
         <DropdownMenu.Trigger
           render={<button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-kumo-line bg-kumo-canvas px-2 py-1 text-xs text-kumo-subtle hover:text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none"><FlaskIcon size={13} />Maquette</button>}

@@ -157,6 +157,20 @@ export function Onglets({ base, onglets }: { base: string; onglets: { id: string
   );
 }
 
+/** Le nom de l'outil, sa version et son éditeur, en bas de chaque écran de l'administration. */
+export function Signature({ vers }: { vers?: string | undefined }) {
+  const { version } = useMaquette();
+  const nom = `Status Page ${version}`;
+  const classe = "rounded text-kumo-subtle hover:text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none";
+  return (
+    <span className="chiffres">
+      {vers ? <a className={cn(classe, "no-underline hover:underline")} href={lien(vers)}>{nom}</a> : nom}
+      {" · Édité par "}
+      <a className={cn(classe, "underline underline-offset-2")} href="https://twtcloud.com" target="_blank" rel="noopener noreferrer">TWT Cloud<span className="sr-only"> (nouvel onglet)</span></a>
+    </span>
+  );
+}
+
 export function Cadre({ children, taille = "base", className }: { children: ReactNode; taille?: "sm" | "base"; className?: string }) {
   return <span className={cn("cadre inline-flex shrink-0 items-center justify-center bg-kumo-base text-kumo-subtle ring ring-kumo-hairline", taille === "sm" ? "size-7 rounded-md" : "size-9 rounded-lg", className)}>{children}</span>;
 }

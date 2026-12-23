@@ -1,4 +1,4 @@
-import { Badge, Banner, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Radio, Select } from "@cloudflare/kumo";
+import { Badge, Banner, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Radio, Select, Switch } from "@cloudflare/kumo";
 import {
   ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BroadcastIcon, CheckCircleIcon, CodeIcon, DotsThreeIcon, EyeIcon, EyeSlashIcon, FolderPlusIcon, HandIcon, ImageIcon, PencilSimpleIcon, PlusIcon, TrashIcon, WarningIcon, XIcon,
 } from "@phosphor-icons/react";
@@ -81,7 +81,7 @@ export function NouvellePage() {
     setEssaye(true);
     if (!titre.trim() || erreurSlug) return;
     const id = nouvelId();
-    modifier((x) => ({ pages: [...x.pages, { id, titre: titre.trim(), slug: identifiant, description, langue: langue as "fr", visibilite: visibilite as "public", publiee: false, accent: "", logo: null, favicon: null, liens: [], groupes: [], composants: [] }] }));
+    modifier((x) => ({ pages: [...x.pages, { id, titre: titre.trim(), slug: identifiant, description, langue: langue as "fr", visibilite: visibilite as "public", publiee: false, accent: "", logo: null, favicon: null, liens: [], mention: true, groupes: [], composants: [] }] }));
     annoncer("Brouillon créé", "Ajoutez maintenant ce que la page doit montrer.");
     aller(`/pages/${id}`);
   };
@@ -499,7 +499,7 @@ function ChoixImage({ nom, aide, max, valeur, changer: ecrire }: { nom: string; 
 
 function ReglagesPage({ p }: { p: PageStatut }) {
   const e = useMaquette();
-  const depart = { titre: p.titre, slug: p.slug, description: p.description, langue: p.langue as string, visibilite: p.visibilite as string };
+  const depart = { titre: p.titre, slug: p.slug, description: p.description, langue: p.langue as string, visibilite: p.visibilite as string, mention: p.mention };
   const [f, setF] = useState(depart);
   const [essaye, setEssaye] = useState(false);
   const change = JSON.stringify(f) !== JSON.stringify(depart);
@@ -518,6 +518,7 @@ function ReglagesPage({ p }: { p: PageStatut }) {
             <Radio.Item value="public" label="Tout le monde" />
             <Radio.Item value="unlisted" label="Seulement ceux qui ont l’adresse (non répertoriée)" />
           </Radio.Group>
+          <Switch label="Afficher la mention TWT Cloud" checked={f.mention} onCheckedChange={(v) => mettre({ mention: v })} />
         </div>
       </Carte>
       <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!change}>Enregistrer</Button></div>

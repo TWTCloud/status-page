@@ -23,13 +23,13 @@ const GRAVITE: Record<EtatComposant, number> = { operational: 0, under_maintenan
 
 const TEXTES = {
   fr: {
-    subscribe: "S’abonner", history: "Historique", system: "État du système", incidents: "Incidents en cours", maintenances: "Maintenances annoncées", updated: "Mis à jour le", affected: "Composants concernés", updates: "S’abonner aux mises à jour", ok: "Tous les systèmes sont opérationnels",
+    subscribe: "S’abonner", history: "Historique", system: "État du système", incidents: "Incidents en cours", maintenances: "Maintenances annoncées", updated: "Mis à jour le", affected: "Composants concernés", updates: "S’abonner aux mises à jour", ok: "Tous les systèmes sont opérationnels", mention: "Propulsé par Status Page",
     dispo: (v: string) => `${v} de disponibilité`, count: (n: number) => `${n} composant${n === 1 ? "" : "s"}`,
     etat: { operational: "Opérationnel", degraded_performance: "Performances dégradées", partial_outage: "Panne partielle", major_outage: "Panne majeure", under_maintenance: "En maintenance", unknown: "Données manquantes" } as Record<EtatComposant, string>,
     evenement: { investigating: "En cours d’analyse", identified: "Cause identifiée", monitoring: "Sous surveillance", resolved: "Résolu", scheduled: "Planifiée" } as Record<string, string>,
   },
   en: {
-    subscribe: "Subscribe", history: "History", system: "System status", incidents: "Ongoing incidents", maintenances: "Scheduled maintenance", updated: "Updated", affected: "Affected components", updates: "Subscribe to updates", ok: "All systems operational",
+    subscribe: "Subscribe", history: "History", system: "System status", incidents: "Ongoing incidents", maintenances: "Scheduled maintenance", updated: "Updated", affected: "Affected components", updates: "Subscribe to updates", ok: "All systems operational", mention: "Powered by Status Page",
     dispo: (v: string) => `${v} availability`, count: (n: number) => `${n} component${n === 1 ? "" : "s"}`,
     etat: { operational: "Operational", degraded_performance: "Degraded performance", partial_outage: "Partial outage", major_outage: "Major outage", under_maintenance: "Under maintenance", unknown: "Missing data" } as Record<EtatComposant, string>,
     evenement: { investigating: "Investigating", identified: "Identified", monitoring: "Monitoring", resolved: "Resolved", scheduled: "Scheduled" } as Record<string, string>,
@@ -64,8 +64,8 @@ function creneau(m: Maintenance, date: Intl.DateTimeFormat, langue: string): str
   return `${date.format(new Date(Date.UTC(2026, 11, 21 + s.jour)))}${langue === "fr" ? ", de " : ", "}${utc(s.debut)}${langue === "fr" ? " à " : " to "}${utc(s.fin)}`;
 }
 
-/* La maquette ajoute la même forme d'étiquette que l'administration par-dessus les vraies feuilles : `web/public-status/status.css` ne l'a pas encore. */
-const ETIQUETTE_ETAT = `.event-tag{gap:6px;padding:2px 8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font-size:12.5px;line-height:16px;font-weight:500}.event-tag .icon{display:none}.event-tag::before{content:"";inline-size:7px;block-size:7px;border-radius:50%;background:var(--tone)}`;
+/* Ce que la maquette ajoute par-dessus les vraies feuilles, que `web/public-status/status.css` n'a pas encore : la forme des étiquettes et la mention. */
+const AJOUTS_MAQUETTE = `.event-tag{gap:6px;padding:2px 8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font-size:12.5px;line-height:16px;font-weight:500}.event-tag .icon{display:none}.event-tag::before{content:"";inline-size:7px;block-size:7px;border-radius:50%;background:var(--tone)}.footer-powered{flex-basis:100%;margin:0;text-align:center}.footer-inner .footer-powered a{display:inline;min-block-size:0;text-decoration:underline;text-underline-offset:2px}`;
 
 function composer(page: PageStatut, incidents: Incident[], annonces: Maintenance[], sombre: boolean): string {
   const t = TEXTES[page.langue];
@@ -108,7 +108,7 @@ function composer(page: PageStatut, incidents: Incident[], annonces: Maintenance
   const { clair, sombre: accentSombre } = contrasteAccent(page.accent);
   const accent = `${clair ? `--page-accent-light:${page.accent};` : ""}${accentSombre ? `--page-accent-dark:${page.accent};` : ""}`;
   const feuille = (tokens + styles).replace("@media (prefers-color-scheme: dark)", sombre ? "@media all" : "@media not all");
-  return `<!doctype html><html lang="${page.langue}" style="${accent}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${feuille}</style><style>${ETIQUETTE_ETAT}</style><style>html{overflow:hidden}a,summary{pointer-events:none}</style></head><body>
+  return `<!doctype html><html lang="${page.langue}" style="${accent}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${feuille}</style><style>${AJOUTS_MAQUETTE}</style><style>html{overflow:hidden}a,summary{pointer-events:none}</style></head><body>
 <header class="site-header"><div class="wrap site-header-inner"><a class="brand"><span class="brand-mark">${page.logo ? `<img alt="" src="${page.logo}">` : proteger([...page.titre.trim()][0]?.toUpperCase() ?? "")}</span><span>${proteger(page.titre)}</span></a><nav class="site-actions"><a class="button button-outline">${t.subscribe}</a><a class="button button-primary">${t.history}</a></nav></div></header>
 <main class="wrap"><div>
 <div class="card status-banner" data-tone="${ton}"><p class="status-line">${icone(dessin)}<span>${global === "operational" ? t.ok : t.etat[global]}</span></p><p class="meta">${t.updated} <time>${complete.format(MAINTENANT)}&nbsp;UTC</time></p></div>
@@ -117,7 +117,7 @@ ${section(t.maintenances, annonces.filter((m) => m.annonce?.page === page.id).ma
 <section class="system-panel"><div class="card"><div class="system-heading"><h2>${t.system}</h2><p class="period">${courte.format(debut)} – ${longue.format(MAINTENANT)}</p></div>${visibles.filter((c) => c.groupe === null).map(ligne).join("")}${groupes.join("")}</div>
 <ul class="legend" role="list">${(Object.keys(ETATS) as EtatComposant[]).map((e) => `<li data-tone="${ETATS[e][0]}"><i></i>${t.etat[e]}</li>`).join("")}</ul></section>
 </div></main>
-<footer class="site-footer wrap"><div class="footer-inner"><span>status.example.com</span><nav class="footer-feeds"><span>${t.updates}</span><a>RSS</a><a>Atom</a></nav>${page.liens.some((l) => l.libelle) ? `<nav class="footer-links">${page.liens.filter((l) => l.libelle).map((l) => `<a>${proteger(l.libelle)}</a>`).join("")}</nav>` : ""}</div></footer>
+<footer class="site-footer wrap"><div class="footer-inner"><span>status.example.com</span><nav class="footer-feeds"><span>${t.updates}</span><a>RSS</a><a>Atom</a></nav>${page.liens.some((l) => l.libelle) ? `<nav class="footer-links">${page.liens.filter((l) => l.libelle).map((l) => `<a>${proteger(l.libelle)}</a>`).join("")}</nav>` : ""}${page.mention ? `<p class="footer-powered">${t.mention} · <a>TWT Cloud</a></p>` : ""}</div></footer>
 </body></html>`;
 }
 
