@@ -6,8 +6,10 @@ use serde::{de::DeserializeOwned, Serialize};
 use status_page::collector_contract::{
     BatchAck, ExecutionSnapshot, HeartbeatBatch, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolResult,
     ProtocolVersion, AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
-    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, VERSION_HEADER,
+    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, UPDATE_FAILED_HEADER,
+    UPDATE_HEADER, VERSION_HEADER,
 };
+use status_page::collector_update::CollectorUpdate;
 use status_page::error::{Error, Result};
 use status_page::http::setup::{Contact, ContactIssue};
 use status_page::store::OrgScope;
@@ -30,6 +32,7 @@ pub(super) struct Client {
     authorization: HeaderValue,
     now: Clock,
     contact: Contact,
+    update: Option<CollectorUpdate>,
 }
 
 pub(super) struct ConfigReply {
@@ -112,7 +115,14 @@ impl Client {
             authorization,
             now,
             contact,
+            update: None,
         })
+    }
+
+    /// Let the replies of the server order updates of this collector.
+    pub(super) fn updating(mut self, update: Option<CollectorUpdate>) -> Self {
+        self.update = update;
+        self
     }
 
     pub(super) fn origin(&self) -> String {
@@ -180,6 +190,10 @@ impl Client {
         if let Some(tag) = previous {
             request = request.header(header::IF_NONE_MATCH, tag);
         }
+        let failure = self.update.as_ref().and_then(CollectorUpdate::failure);
+        if let Some(failure) = &failure {
+            request = request.header(UPDATE_FAILED_HEADER, failure.header());
+        }
         let response = request.send().await.map_err(|_| ProtocolError::Unavailable)?;
         let status = response.status();
         if !matches!(status, StatusCode::OK | StatusCode::NOT_MODIFIED) {
@@ -187,6 +201,15 @@ impl Client {
         }
         if ProtocolVersion::from_upload_headers(response.headers())? != self.version {
             return Err(ProtocolError::UnsupportedVersion.into());
+        }
+        if let Some(update) = &self.update {
+            if failure.is_some() {
+                update.reported();
+            }
+            let ordered = response.headers().get(UPDATE_HEADER);
+            if let Some(version) = ordered.and_then(|value| value.to_str().ok()) {
+                update.ordered(version);
+            }
         }
         let tag = response
             .headers()

@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use status_page::clock;
 use status_page::collector_contract::ProtocolError;
+use status_page::collector_update::CollectorUpdate;
 use status_page::crypto::Secret;
 use status_page::error::{Error, Result};
 use status_page::http::setup::{CollectorSetupError, Contact, ContactIssue};
@@ -153,7 +154,8 @@ impl Installation {
         shutdown: impl Future<Output = ()>,
     ) -> Result<()> {
         let now: super::Clock = Arc::new(clock::now);
-        let offer = offer();
+        let update = CollectorUpdate::detect(directory).await;
+        let offer = offer(update.as_ref());
         let client = Client::with_key(
             self.server.clone(),
             self.key.expose(),
@@ -161,7 +163,8 @@ impl Installation {
             &offer,
             now.clone(),
             contact.clone(),
-        )?;
+        )?
+        .updating(update);
         let result = run_client(client, offer, &directory.join("collector-spool"), shutdown, now).await;
         if let Err(error) = &result {
             contact.failed(if matches!(error, Error::Code("agent credential refused")) {
@@ -174,7 +177,7 @@ impl Installation {
     }
 
     async fn recognized(&self, tls: rustls::ClientConfig) -> std::result::Result<bool, ProtocolError> {
-        let offer = offer();
+        let offer = offer(None);
         match Client::with_key(
             self.server.clone(),
             self.key.expose(),

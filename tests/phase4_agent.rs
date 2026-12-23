@@ -11,10 +11,13 @@ use axum::Router;
 use status_page::collector_contract::fixtures::{self, NOW};
 use status_page::collector_contract::{
     AckOutcome, BatchAck, BeatAck, BeatEnvelope, HeartbeatBatch, ReplayAck, AGENT_PAIR_PATH, HEARTBEATS_PATH,
-    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, PROTOCOL_HEADER, REPLAY_HORIZON_S,
+    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, PROTOCOL_HEADER, REPLAY_HORIZON_S,
+    SELF_UPDATE_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
 };
+use status_page::collector_update::{CollectorUpdate, Replacement};
 use status_page::crypto::Secret;
 use status_page::http::setup::{CollectorSetupError, Contact};
+use status_page::update_docker::UpdateProgress;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -260,6 +263,8 @@ struct Scenario {
     expected_key: Mutex<Option<Secret>>,
     exchanges: AtomicI64,
     lose_pairing_reply: AtomicBool,
+    order: Mutex<Option<String>>,
+    failed_updates: Mutex<Vec<(String, String)>>,
 }
 
 async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Response {
@@ -271,6 +276,13 @@ async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Respo
             return StatusCode::UNAUTHORIZED.into_response();
         }
     }
+    if let Some(failed) = headers.get(UPDATE_FAILED_HEADER) {
+        let options = headers[OPTIONS_HEADER].to_str().unwrap().to_owned();
+        let report = (options, failed.to_str().unwrap().to_owned());
+        state.failed_updates.lock().unwrap().push(report);
+        state.order.lock().unwrap().take();
+    }
+    let ordered = state.order.lock().unwrap().clone();
     let conditional = headers.contains_key(header::IF_NONE_MATCH);
     state.polled.send(conditional).unwrap();
     let mut reply = if conditional {
@@ -295,6 +307,9 @@ async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Respo
         reply
             .headers_mut()
             .insert("status-page-agent-organisation", organisation.into());
+    }
+    if let Some(version) = ordered {
+        reply.headers_mut().insert(UPDATE_HEADER, version.parse().unwrap());
     }
     reply
 }
@@ -445,6 +460,8 @@ impl Server {
             expected_key: Mutex::default(),
             exchanges: AtomicI64::new(0),
             lose_pairing_reply: AtomicBool::new(false),
+            order: Mutex::default(),
+            failed_updates: Mutex::default(),
         });
         let app = Router::new()
             .route(MONITORS_PATH, get(config))
@@ -884,4 +901,59 @@ async fn revoked_poll_stops_running_probe_and_preserves_safe_spool() {
         queue.prepare(status_page::clock::now(), false).unwrap().batch.beats,
         [result]
     );
+}
+
+#[derive(Default)]
+struct Unpublished(Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl Replacement for Unpublished {
+    async fn image(&self, version: &str) -> status_page::error::Result<String> {
+        self.0.lock().unwrap().push(version.to_owned());
+        Err(status_page::error::Error::Code("no such image"))
+    }
+
+    async fn start(&self, _: &str) -> status_page::error::Result<()> {
+        unreachable!("nothing was downloaded")
+    }
+
+    fn progress(&self) -> Option<UpdateProgress> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn an_order_the_collector_cannot_apply_comes_back_to_the_server() {
+    let server = Server::start([], 7).await;
+    *server.state.order.lock().unwrap() = Some("9.0.0".into());
+    let dir = tempdir().unwrap();
+    let token_file = dir.path().join("credential");
+    fs::write(&token_file, Uuid::new_v4().to_string()).unwrap();
+    let published = Arc::new(Unpublished::default());
+    let update = CollectorUpdate::new(dir.path(), "1.0.0", published.clone());
+    let (stop, shutdown) = oneshot::channel();
+    let (url, queue, tls) = (server.url.clone(), dir.path().join("queue"), server.tls.clone());
+    let now = server.state.now.clone();
+    let task = tokio::spawn(async move {
+        let shutdown = async {
+            let _ = shutdown.await;
+        };
+        let clock = Arc::new(move || now.load(Relaxed));
+        agent::run_updating(&url, &token_file, &queue, shutdown, clock, tls, Some(update)).await
+    });
+    let reported = timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(report) = server.state.failed_updates.lock().unwrap().first() {
+                break report.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(reported.1, "9.0.0");
+    assert!(reported.0.split(',').any(|option| option == SELF_UPDATE_OPTION));
+    assert_eq!(*published.0.lock().unwrap(), ["9.0.0"]);
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
 }
