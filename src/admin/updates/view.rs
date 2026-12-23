@@ -37,6 +37,7 @@ pub(super) struct ReleaseView {
 
 pub(super) struct OperationView {
     pub(super) status_key: &'static str,
+    pub(super) reason_key: Option<&'static str>,
     pub(super) in_progress: bool,
 }
 

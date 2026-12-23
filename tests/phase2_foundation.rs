@@ -252,6 +252,7 @@ impl IdentityLookup for FixtureAccess {
                 time_zone: "UTC".into(),
                 platform_admin: false,
                 verified_email: None,
+                confirmation: Default::default(),
                 reauthenticated_at: None,
             }))
         })

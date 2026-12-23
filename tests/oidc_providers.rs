@@ -392,6 +392,102 @@ async fn linking_takes_the_password_not_just_a_fresh_session() {
 }
 
 #[tokio::test]
+async fn a_confirmation_does_not_replace_the_password_when_linking() {
+    let (f, _provider) = fixture(true).await;
+    let mut browser = f.password_session().await;
+    let fields = [("password", PASSWORD)];
+    let confirmed = f
+        .form(&mut browser, "/app/account/reauthenticate", SESSION_COOKIE, &fields)
+        .await;
+    assert_eq!(confirmed.status(), StatusCode::SEE_OTHER);
+    let link = "/app/account/identities/oidc/fake";
+    let response = f.form(&mut browser, link, SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!browser.has(PENDING_COOKIE), "no round trip starts");
+}
+
+#[tokio::test]
+async fn an_account_without_a_password_confirms_through_its_provider_before_linking() {
+    let (f, provider) = fixture(true).await;
+    let mut browser = Browser::default();
+    let authorization = f.accept_invitation(&mut browser, "fake", GUEST).await;
+    let callback = provider.authorize(&authorization, person("guest-1", GUEST, true));
+    let response = f.get(&mut browser, &callback).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{}", text(response).await);
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO setting (key, value) VALUES ('sensitive_confirmation', 'none')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let link = || request("POST", "/app/account/identities/proxy", PROXY_PEER).header("remote-user", "guest");
+    let refused = f.form_from(&mut browser, link(), SESSION_COOKIE, &[]).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::FORBIDDEN,
+        "no setting waives the confirmation of a new way to sign in"
+    );
+
+    let reauthenticate = "/app/account/reauthenticate/oidc/fake";
+    let response = f.form(&mut browser, reauthenticate, SESSION_COOKIE, &[]).await;
+    let authorization = continue_url(response).await;
+    let mut claims = person("guest-1", GUEST, true);
+    claims["auth_time"] = json!(now());
+    let response = f.get(&mut browser, &provider.authorize(&authorization, claims)).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{}", text(response).await);
+    let linked = f.form_from(&mut browser, link(), SESSION_COOKIE, &[]).await;
+    assert_eq!(linked.status(), StatusCode::SEE_OTHER, "{}", text(linked).await);
+    assert_eq!(f.identities().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_password_closed_to_the_account_keeps_guarding_its_factor_when_linking() {
+    let (f, _provider) = fixture(false).await;
+    f.store
+        .write(|tx| {
+            let hash: String = tx.query_row("SELECT password_hash FROM account WHERE email = ?1", [ADMIN], |row| {
+                row.get(0)
+            })?;
+            tx.execute(
+                "INSERT INTO account (email, password_hash, created_at, email_verified_at, totp_seed)
+                 VALUES ('bob@example.com', ?1, 0, 0, zeroblob(48))",
+                [hash],
+            )?;
+            tx.execute(
+                "INSERT INTO account_identity (account_id, provider, issuer, subject, created_at)
+                 VALUES (?1, 'proxy', 'proxy', 'bob', 0)",
+                [tx.last_insert_rowid()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut bob = Browser::default();
+    f.pre_session(&mut bob).await;
+    let sign_in = request("POST", "/app/sign-in/proxy", PROXY_PEER).header("remote-user", "bob");
+    let response = f.form_from(&mut bob, sign_in, PRE_SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let fields = [("password", PASSWORD)];
+    let confirmed = f
+        .form(&mut bob, "/app/account/reauthenticate", SESSION_COOKIE, &fields)
+        .await;
+    assert_eq!(
+        confirmed.status(),
+        StatusCode::SEE_OTHER,
+        "sensitive actions take the password"
+    );
+    let link = "/app/account/identities/oidc/fake";
+    let response = f.form(&mut bob, link, SESSION_COOKIE, &[]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!bob.has(PENDING_COOKIE), "no round trip starts");
+}
+
+#[tokio::test]
 async fn password_sign_in_closes_to_all_but_administrators() {
     let (f, _provider) = fixture(false).await;
     let mut browser = Browser::default();

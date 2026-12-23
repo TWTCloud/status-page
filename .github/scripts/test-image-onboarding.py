@@ -248,6 +248,8 @@ def main(container):
     events = startup_fields(container)
     assert len(events.get("setup_code", [])) == 1, "Expected one first-start code in the container logs"
     code = events["setup_code"][0]["code"]
+    plain = docker("logs", container).stdout.splitlines()
+    assert f"Code de démarrage : {code}".encode() in plain, "Expected the first-start code on its own line"
     metadata, contents = read_volume_file(container, "setup.code")
     assert (metadata.uid, metadata.gid, metadata.mode) == (65532, 65532, 0o600)
     assert re.fullmatch(r"[A-Za-z0-9_-]{32}", code) and contents.decode().strip() == code

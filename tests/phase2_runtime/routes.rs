@@ -577,11 +577,8 @@ async fn sensitive_actions_require_reauthentication() {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert!(body(response).await.contains("reauthentication_required"));
     }
-    for path in [
-        "/api/v1/account/reauthenticate",
-        "/api/v1/account/totp/start",
-        "/api/v1/account/totp/disable",
-    ] {
+    // Changing the factors takes both, even though the default confirmation takes the password.
+    for path in ["/api/v1/account/totp/start", "/api/v1/account/totp/disable"] {
         let response = send(
             &app,
             session_request(Method::POST, path, &session),
@@ -600,7 +597,7 @@ async fn sensitive_actions_require_reauthentication() {
     let response = send(
         &app,
         session_request(Method::POST, "/api/v1/account/reauthenticate", &session),
-        json!({"password":PASSWORD, "recovery_code":proof}),
+        json!({"password":PASSWORD}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);

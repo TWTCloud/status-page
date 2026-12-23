@@ -32,7 +32,7 @@ HTTPS redirigent vers `/setup`. Une fois le serveur configuré, la page
 d’accueil redirige vers `/app`.
 
 1. Avec `docker run`, lisez `docker logs status-page`. Dans les journaux,
-   repérez l’événement `setup_code` et gardez la valeur `code` privée.
+   repérez la ligne « Code de démarrage : » et gardez ce code privé.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
 2. Ouvrez `https://192.0.2.10:8787/setup` en utilisant l’adresse IP ou le nom
@@ -68,8 +68,8 @@ ensuite d’une heure à compter de la première saisie réussie pour terminer l
 parcours, y compris si vous changez de navigateur ou effacez le brouillon.
 Les essais sont limités sur toute l’instance. Le code devient invalide à la
 fin de la configuration. Si l’assistant signale que le code a expiré,
-relancez le conteneur avec `docker restart status-page` et lisez le dernier
-événement `setup_code`.
+relancez le conteneur avec `docker restart status-page` et lisez la dernière
+ligne « Code de démarrage : ».
 Avec Compose, utilisez `docker compose -f examples/compose.yaml restart status-page`.
 
 ### Vérifier le certificat depuis une autre machine
@@ -137,9 +137,9 @@ comme source et la valeur en lecture seule tant que la variable est définie.
 Renseignez l’adresse HTTPS publique du serveur dans **Plateforme → Réglages**.
 Dans **Collecteurs**, créez un collecteur privé et ouvrez sa page d’appairage.
 Les administrateurs de la plateforme peuvent aussi créer un collecteur partagé
-dans **Plateforme → Collecteurs partagés**. Confirmez votre identité à l’invite.
-Les comptes locaux avec mot de passe utilisent le deuxième facteur pour cette
-action.
+dans **Plateforme → Collecteurs partagés**. Confirmez votre identité à l’invite :
+avec votre mot de passe, sauf si un administrateur de la plateforme a choisi
+autre chose dans **Plateforme → Réglages**.
 
 Copiez la commande Docker affichée et exécutez-la sur la machine du collecteur.
 Si vous avez déjà lancé un conteneur avec un volume vide, ouvrez son assistant
@@ -248,7 +248,7 @@ le volume de données. Sur la page, confirmez **Mettre à jour** et attendez
 le résultat. Le serveur s’arrête pendant la sauvegarde SQLite et le
 remplacement du conteneur. Si le nouveau conteneur échoue à `/healthz`,
 l’auxiliaire restaure l’ancien conteneur et sa base. La page affiche le
-résultat après la reconnexion.
+résultat après la reconnexion, avec l’étape qui a échoué.
 Si Docker Engine ou l’auxiliaire s’arrête pendant le remplacement, la
 restauration peut nécessiter un accès à l’hôte. L’auxiliaire conserve sa copie
 SQLite sous `.docker-update` dans le répertoire de données.

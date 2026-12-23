@@ -3,6 +3,7 @@ use super::super::repository::LinkedIdentity;
 use super::super::{password, Digest, Identity};
 use super::{Account, Reply, ACCOUNT, SIGN_IN, SIGN_OUT};
 use crate::crypto::Secret;
+use crate::http::admin::contract::Confirmation;
 use crate::http::admin::status_admin::StatusNavigation;
 use crate::http::admin::{time_zone_names, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Shell, ZoneName};
 use askama::Template;
@@ -178,6 +179,37 @@ struct AccountView<'a> {
     panel: AccountPanel<'a>,
     zones: &'static [ZoneName],
     sources: Sources<'a>,
+    confirm: Confirm,
+}
+
+/// What the confirmation page asks for besides the linked providers.
+struct Confirm {
+    password: bool,
+    code: bool,
+    /// Why there is no form to fill in.
+    missing: Option<&'static str>,
+}
+
+impl Confirm {
+    fn new(rule: Confirmation, password: bool, factor: bool) -> Self {
+        let possible = rule != Confirmation::Nothing
+            && (password || !rule.asks_password())
+            && (factor || !rule.asks_code());
+        let missing = (!possible).then_some(match rule {
+            Confirmation::Nothing => "identity.reauth_not_asked",
+            _ if !password => "identity.reauth_requires_password",
+            _ => "identity.reauth_requires_totp",
+        });
+        Self {
+            password: possible && rule.asks_password(),
+            code: possible && rule.asks_code(),
+            missing,
+        }
+    }
+
+    fn form(&self) -> bool {
+        self.password || self.code
+    }
 }
 
 /// The identity providers on the account page.
@@ -227,6 +259,7 @@ pub(super) struct AccountScreen {
     account: Account,
     navigation: StatusNavigation,
     linked: Vec<LinkedIdentity>,
+    confirmation: Confirmation,
 }
 
 impl AccountScreen {
@@ -246,10 +279,12 @@ impl AccountScreen {
         )
         .await?;
         let linked = identity.linked_identities(account.id).await?;
+        let confirmation = identity.store.read(Confirmation::load).await?;
         Ok(Self {
             account,
             navigation,
             linked,
+            confirmation,
         })
     }
 
@@ -260,8 +295,10 @@ impl AccountScreen {
         panel: AccountPanel<'_>,
         status: StatusCode,
     ) -> Reply {
-        let sources = Sources::new(providers, &self.linked, password::usable(&self.account.password));
-        account(&self.account, csrf, panel, status, &self.navigation, sources)
+        let password = password::usable(&self.account.password);
+        let confirm = Confirm::new(self.confirmation, password, self.account.seed.is_some());
+        let sources = Sources::new(providers, &self.linked, password);
+        account(&self.account, csrf, panel, status, &self.navigation, sources, confirm)
     }
 }
 
@@ -272,6 +309,7 @@ fn account(
     status: StatusCode,
     status_navigation: &StatusNavigation,
     sources: Sources<'_>,
+    confirm: Confirm,
 ) -> Reply {
     let locale = account.locale;
     let title = locale.text("identity.account");
@@ -300,6 +338,7 @@ fn account(
             panel,
             zones: time_zone_names(),
             sources,
+            confirm,
         },
     )
 }

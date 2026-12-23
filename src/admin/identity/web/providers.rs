@@ -6,7 +6,7 @@ use super::super::providers::{
     proxy_name, Invitation, Linked, Purpose, Refusal, RoundTrip, Unlinked, PENDING_LIFETIME,
 };
 use super::super::factors::SecurityAction;
-use super::super::{secret_digest, valid_email, Denied, Digest};
+use super::super::{password_signs_in, secret_digest, valid_email, Denied, Digest};
 use super::ui::{self, AccountPanel, AuthPage, Destination, Notice};
 use super::{
     account_denied, account_view, safe_return, session_cookie, set_cookie, Context, Empty, FactorForm, Reply, ACCOUNT,
@@ -395,18 +395,22 @@ async fn in_account(
 }
 
 /// A session alone never adds a way to sign in, or a stolen one could plant its own: linking takes
-/// the account's password and second factor, or a reauthentication in the last five minutes.
-/// Gives the page that refuses, or nothing once confirmed.
+/// the account's password and second factor. Only an account with neither a password it signs in
+/// with nor a second factor may rely on a confirmation from the last five minutes, which can have
+/// taken less than both. Gives the page that refuses, or nothing once confirmed.
 async fn unconfirmed(
     ctx: &Context,
     state: &AdminState,
     guard: &SessionRequest,
     form: LinkForm,
 ) -> Result<Option<Response>, ApiProblem> {
-    if guard.identity.require_recent_reauthentication(state.now()).is_ok() {
-        return Ok(None);
-    }
     let session = guard.credential_digest();
+    if guard.identity.recently_reauthenticated(state.now()) {
+        let account = ctx.identity.account(session, state.now()).await?.ok_or_else(ApiProblem::unauthorized)?;
+        if !password_signs_in(ctx.identity.providers.local_enabled(), &account) && account.seed.is_none() {
+            return Ok(None);
+        }
+    }
     let Some(password) = form.password.filter(|password| !password.expose().is_empty()) else {
         let panel = AccountPanel::Settings(Notice::LinkNotFresh);
         return account_view(ctx, state, session, &guard.csrf_token(), panel, StatusCode::FORBIDDEN)

@@ -142,7 +142,7 @@
   "access.notice.token_revoked": "The token was revoked.",
   "access.reauthenticate": "Verify your identity",
   "access.reauthenticated": "Your identity was verified recently.",
-  "access.reauthentication_note": "Confirm your password and two-factor code before continuing.",
+  "access.reauthentication_note": "Confirm your identity to continue.",
   "access.revoke": "Revoke",
   "access.role": "Role",
   "access.role.admin": "Administrator",

@@ -2,6 +2,7 @@ use super::{
     writable, AdminState, ApiProblem, ConnectionForm, OidcForm, PlatformSettings, Reply, SessionRequest, SmtpForm, WEB,
 };
 use crate::error::Error;
+use crate::http::admin::contract::Confirmation;
 use crate::http::admin::mail::SmtpTls;
 use crate::http::admin::status_admin::StatusSection;
 use crate::http::admin::{AppShell, NavigationLink, Shell};
@@ -26,6 +27,8 @@ pub(super) enum Feedback {
     Invalid { field: &'static str, message: &'static str },
     MailSent,
     MailFailed,
+    /// The change asks for a recent confirmation of identity first.
+    Unconfirmed,
     Failed,
 }
 
@@ -63,6 +66,7 @@ impl Feedback {
             Self::Invalid { field: "source", .. } => StatusCode::FORBIDDEN,
             Self::Invalid { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MailFailed => StatusCode::BAD_GATEWAY,
+            Self::Unconfirmed => StatusCode::FORBIDDEN,
             Self::Failed => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::OK,
         }
@@ -264,6 +268,9 @@ struct Screen<'a> {
     smtp: SmtpView,
     oidc: OidcView<'a>,
     new_address: Option<String>,
+    confirmation: Confirmation,
+    /// Whether this session may change the confirmation rule now.
+    confirmed: bool,
 }
 
 impl Screen<'_> {
@@ -296,6 +303,14 @@ impl Screen<'_> {
         writable(*source)
     }
 
+    fn confirmations(&self) -> [Confirmation; 4] {
+        Confirmation::ALL
+    }
+
+    fn confirmation_label(&self, mode: &Confirmation) -> String {
+        self.text(&format!("platform.settings.confirmation_{}", mode.key())).to_owned()
+    }
+
     fn connection_writable(&self) -> bool {
         self.connection.iter().any(|field| !field.locked)
     }
@@ -313,6 +328,7 @@ impl Screen<'_> {
         let key = match self.feedback {
             Feedback::Invalid { message, .. } => message,
             Feedback::MailFailed => "platform.settings.test_failed",
+            Feedback::Unconfirmed => "access.reauthentication_note",
             Feedback::Failed => "platform.settings.failed",
             _ => return None,
         };
@@ -411,6 +427,8 @@ pub(super) async fn render(
         smtp: SmtpView::new(current, effective, smtp),
         oidc: OidcView::new(current, effective, oidc),
         new_address,
+        confirmation: session.identity.confirmation,
+        confirmed: session.identity.require_recent_reauthentication(state.now()).is_ok(),
     };
     let html = view.render().map_err(|_| ApiProblem::internal())?;
     Ok((status, Html(html)).into_response())

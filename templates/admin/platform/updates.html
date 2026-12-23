@@ -75,6 +75,7 @@
     {% if let Some(op) = updates.operation %}
     <div class="callout stack" data-update-operation{% if op.in_progress %} data-update-poll="/app/platform/updates"{% endif %}>
       <p role="status" aria-live="polite" aria-atomic="true" data-update-operation-status>{{ shell.page.text(op.status_key) }}</p>
+      {% if let Some(key) = op.reason_key %}<p>{{ shell.page.text(key) }}</p>{% endif %}
       {% if op.in_progress %}<a href="/app/platform/updates">{{ shell.page.text("updates.refresh_result") }}</a>{% endif %}
     </div>
     {% endif %}

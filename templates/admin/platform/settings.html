@@ -121,5 +121,25 @@
       {% endfor %}
     {% endif %}
   {% endcall %}
+
+  {% call ui::section("panel pad stack", "platform-confirmation-heading") %}
+    <h2 id="platform-confirmation-heading">{{ self.text("platform.settings.confirmation") }}</h2>
+    <form class="stack" action="/platform/settings/confirmation" method="post">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::field("platform-confirmation", self.text("platform.settings.confirmation_mode")) %}
+        <select id="platform-confirmation" name="mode" aria-describedby="platform-confirmation-help"{% if !confirmed %} disabled{% endif %}>
+          {% for mode in self.confirmations() %}<option value="{{ mode.key() }}"{% if mode == confirmation %} selected{% endif %}>{{ self.confirmation_label(mode) }}</option>
+          {% endfor %}
+        </select>
+        {% call ui::field_help("platform-confirmation-help", self.text("platform.settings.confirmation_help")) %}{% endcall %}
+      {% endcall %}
+      {% if confirmed %}
+      <div>{% call ui::button(self.text("platform.settings.save_confirmation"), "primary") %}{% endcall %}</div>
+      {% else %}
+      <p class="muted">{{ self.text("access.reauthentication_note") }}</p>
+      <a href="/app/account/reauthenticate?return_to=/platform/settings">{{ self.text("access.reauthenticate") }}</a>
+      {% endif %}
+    </form>
+  {% endcall %}
 </div>
 {% endblock %}

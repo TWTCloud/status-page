@@ -48,6 +48,7 @@ impl IdentityLookup for Identity {
                     time_zone: "UTC".into(),
                     platform_admin: false,
                     verified_email: (account_id != 7).then(|| Secret::new(email(account_id))),
+                    confirmation: Default::default(),
                     reauthenticated_at: (account_id != 5).then_some(now),
                 });
             Ok(identity)

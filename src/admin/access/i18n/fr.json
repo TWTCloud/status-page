@@ -142,7 +142,7 @@
   "access.notice.token_revoked": "Le jeton a été révoqué.",
   "access.reauthenticate": "Vérifier votre identité",
   "access.reauthenticated": "Votre identité a été vérifiée récemment.",
-  "access.reauthentication_note": "Confirmez votre mot de passe et votre code de vérification en deux étapes pour continuer.",
+  "access.reauthentication_note": "Confirmez votre identité pour continuer.",
   "access.revoke": "Révoquer",
   "access.role": "Rôle",
   "access.role.admin": "Administrateur",

@@ -22,7 +22,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use contract::{Organisation, Role, SessionIdentity, TokenIdentity, TokenScope};
+use contract::{Confirmation, Organisation, Role, SessionIdentity, TokenIdentity, TokenScope};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -601,15 +601,20 @@ impl Actor {
 }
 
 impl SessionIdentity {
+    /// Guards a sensitive action, unless the platform asks for no confirmation.
     pub fn require_recent_reauthentication(&self, now: i64) -> Result<(), ApiProblem> {
-        if self
-            .reauthenticated_at
-            .is_some_and(|at| (now.saturating_sub(300)..=now).contains(&at))
-        {
+        if self.confirmation == Confirmation::Nothing || self.recently_reauthenticated(now) {
             Ok(())
         } else {
             Err(ApiProblem::new(StatusCode::FORBIDDEN, "reauthentication_required"))
         }
+    }
+
+    /// Whether this session confirmed its identity in the last five minutes, whatever the platform
+    /// asks for.
+    pub fn recently_reauthenticated(&self, now: i64) -> bool {
+        self.reauthenticated_at
+            .is_some_and(|at| (now.saturating_sub(300)..=now).contains(&at))
     }
 }
 

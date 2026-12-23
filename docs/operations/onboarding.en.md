@@ -30,7 +30,8 @@ On a fresh instance, opening the HTTPS homepage or another page takes you
 to `/setup`. After server setup, the homepage takes you to `/app`.
 
 1. For `docker run`, read `docker logs status-page`. In either set of logs,
-   find the `setup_code` event and keep the `code` value private. The
+   find the line starting with `Code de démarrage :` (setup code, also the
+   `setup_code` event) and keep it private. The
    `setup_certificate` event holds the certificate fingerprint in `sha256`.
 2. Open `https://192.0.2.10:8787/setup`, substituting the Docker host's IP
    address or DNS name and the published HTTPS port. On the Docker host
@@ -63,7 +64,7 @@ first successful entry to finish setup, including after switching browsers
 or clearing the draft. Attempts share an instance-wide limit. The code becomes
 invalid when setup finishes.
 If the assistant says the code has expired, restart the container with
-`docker restart status-page` and read the latest `setup_code` event. With
+`docker restart status-page` and read the latest `Code de démarrage` line. With
 Compose, use `docker compose -f examples/compose.yaml restart status-page`.
 
 ### Verify the certificate from another machine
@@ -130,8 +131,9 @@ value read-only while the variable is set.
 Set the server's public HTTPS address under **Platform → Settings**. Under
 the organisation's **Collectors**, create a private collector and open its
 pairing screen. Platform administrators can also create a shared collector
-under **Platform → Shared collectors**. Confirm your identity when prompted.
-Local password accounts need two-factor authentication for this action.
+under **Platform → Shared collectors**. Confirm your identity when prompted: with
+your password, unless a platform administrator chose otherwise under
+**Platform → Settings**.
 
 Copy the Docker command from the pairing screen and run it on the collector
 machine. If you have already started a container with an empty volume, open
@@ -232,7 +234,8 @@ For Compose, add `STATUS_PAGE_DOCKER_UPDATES: "1"` under the service's
 existing data volume. From the page, confirm **Update** and wait for the
 result. The server stops during the SQLite backup and container replacement.
 If the replacement fails `/healthz`, the updater restores the old container
-and database. The result appears when the page reconnects.
+and database. The result appears when the page reconnects, with the step that
+failed.
 If Docker Engine or the helper stops during replacement, recovery may require
 access to the host. The helper keeps its SQLite snapshot under `.docker-update`
 in the data directory.

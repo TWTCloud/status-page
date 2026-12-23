@@ -270,6 +270,33 @@ impl Fixture {
         .await
     }
 
+    /// What the platform settings ask for before sensitive actions.
+    async fn require(&self, confirmation: &'static str) {
+        self.store
+            .write(move |tx| {
+                tx.execute(
+                    "INSERT OR REPLACE INTO setting (key, value) VALUES ('sensitive_confirmation', ?1)",
+                    [confirmation],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn confirmation_page(&self, session: &Cookie) -> String {
+        let response = self
+            .send(
+                request("GET", "/app/account/reauthenticate")
+                    .header(header::COOKIE, session.header())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(response.into_body(), 256 * 1024).await.unwrap().to_vec()).unwrap()
+    }
+
     async fn mailed(&self, kind: MailKind) -> Secret {
         let payload: Vec<u8> = self
             .store
@@ -777,6 +804,7 @@ async fn bootstrap_is_atomic_and_refuses_a_second_first_admin() {
 #[tokio::test]
 async fn reauthentication_and_factor_changes_require_both_proofs() {
     let f = Fixture::new().await;
+    f.require("password_and_code").await;
     let (session, seed, recovery) = f.enrol(&f.login(PASSWORD).await).await;
     assert_eq!(body_json(f.account(&session).await).await["reauthenticated"], false);
     f.at(START + 30);
@@ -823,6 +851,93 @@ async fn reauthentication_and_factor_changes_require_both_proofs() {
 }
 
 #[tokio::test]
+async fn the_password_alone_confirms_by_default_but_never_changes_the_factor() {
+    let f = Fixture::new().await;
+    let (session, _, _) = f.enrol(&f.login(PASSWORD).await).await;
+    for operation in ["totp/start", "totp/disable"] {
+        let response = f
+            .post(
+                &format!("{ACCOUNT}/{operation}"),
+                &session,
+                json!({"password": PASSWORD}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{operation}");
+    }
+    let page = f.confirmation_page(&session).await;
+    assert!(
+        page.contains("name=\"password\"") && !page.contains("name=\"totp\""),
+        "{page}"
+    );
+    let response = f
+        .post(
+            &format!("{ACCOUNT}/reauthenticate"),
+            &session,
+            json!({"password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let fresh = Cookie::from_response(response.headers(), SESSION_COOKIE);
+    assert_eq!(body_json(f.account(&fresh).await).await["reauthenticated"], true);
+}
+
+#[tokio::test]
+async fn the_platform_setting_decides_what_a_confirmation_takes() {
+    let f = Fixture::new().await;
+    let (session, seed, _) = f.enrol(&f.login(PASSWORD).await).await;
+    let reauth = format!("{ACCOUNT}/reauthenticate");
+
+    f.require("code").await;
+    let page = f.confirmation_page(&session).await;
+    assert!(
+        page.contains("name=\"totp\"") && !page.contains("name=\"password\""),
+        "{page}"
+    );
+    assert_eq!(
+        f.post(&reauth, &session, json!({"password": PASSWORD})).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    f.at(START + 30);
+    let response = f.post(&reauth, &session, json!({"totp": totp(&seed, f.clock())})).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let fresh = Cookie::from_response(response.headers(), SESSION_COOKIE);
+    assert_eq!(body_json(f.account(&fresh).await).await["reauthenticated"], true);
+
+    f.at(START + 600);
+    assert_eq!(body_json(f.account(&fresh).await).await["reauthenticated"], false);
+    f.require("none").await;
+    assert_eq!(body_json(f.account(&fresh).await).await["reauthenticated"], true);
+    let page = f.confirmation_page(&fresh).await;
+    assert!(!page.contains("action=\"/app/account/reauthenticate\""), "{page}");
+}
+
+#[tokio::test]
+async fn a_required_code_sends_an_account_without_a_factor_to_enrol_one() {
+    let f = Fixture::new().await;
+    let session = f.login(PASSWORD).await;
+    for mode in ["code", "password_and_code"] {
+        f.require(mode).await;
+        let page = f.confirmation_page(&session).await;
+        assert!(
+            !page.contains("action=\"/app/account/reauthenticate\""),
+            "{mode}: {page}"
+        );
+        assert!(page.contains("href=\"/app/account\""), "{mode}: {page}");
+        assert_eq!(
+            f.post(
+                &format!("{ACCOUNT}/reauthenticate"),
+                &session,
+                json!({"password": PASSWORD}),
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED,
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn reauthentication_returns_only_to_a_safe_admin_path() {
     let f = Fixture::new().await;
     let (mut session, seed, _) = f.enrol(&f.login(PASSWORD).await).await;
@@ -840,6 +955,11 @@ async fn reauthentication_returns_only_to_a_safe_admin_path() {
     assert!(
         shown.contains("action=\"/app/account/reauthenticate?return_to=/app/o/default/tokens\""),
         "{shown}"
+    );
+    let settings = html(f.send(page(&session, "/platform/settings")).await).await;
+    assert!(
+        settings.contains("action=\"/app/account/reauthenticate?return_to=/platform/settings\""),
+        "{settings}"
     );
     for unsafe_path in [
         "https://example.net/",

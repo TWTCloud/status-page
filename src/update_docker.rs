@@ -4,7 +4,7 @@ use crate::error::{Context, Error, Result};
 use crate::files;
 use reqwest::{Client, Method, StatusCode};
 use rusqlite::{Connection, OpenFlags};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -21,6 +21,8 @@ const TARGET_LABEL: &str = "io.twtcloud.status-page.update-target";
 const STATE_DIR: &str = ".docker-update";
 const DATABASE: &str = "status-page.sqlite3";
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
+const SERVER_EXITED: &str = "Docker server exited before becoming healthy";
+const HEALTH_TIMED_OUT: &str = "Docker server health check timed out";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const REMOVE: Method = Method::DELETE;
 const POST: Method = Method::POST;
@@ -78,10 +80,31 @@ impl UpdateStage {
     }
 }
 
+/// Why an update was abandoned. A stable code rather than the Engine or SQLite message, which can
+/// carry host paths; the updates page translates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    Stop,
+    Backup,
+    Create,
+    Start,
+    Exited,
+    Timeout,
+    HealthCheck,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateProgress {
     pub stage: UpdateStage,
     pub target: String,
+    #[serde(default, deserialize_with = "known_reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<FailureReason>,
+}
+
+/// The update program of a newer image may record a reason this server does not know.
+fn known_reason<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<FailureReason>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
 struct Docker(Client);
@@ -571,6 +594,15 @@ impl Job {
         write_progress(state, stage, &self.request.target)
     }
 
+    fn abandon(&self, state: &Path, stage: UpdateStage, reason: FailureReason) -> Result<()> {
+        let progress = UpdateProgress {
+            stage,
+            target: self.request.target.clone(),
+            reason: Some(reason),
+        };
+        write_json(state, "progress.json", &progress)
+    }
+
     fn old_name(&self) -> String {
         format!("status-page-before-update-{}", self.request.id)
     }
@@ -595,6 +627,7 @@ fn write_progress(state: &Path, stage: UpdateStage, target: &str) -> Result<()> 
         &UpdateProgress {
             stage,
             target: target.to_owned(),
+            reason: None,
         },
     )
 }
@@ -1104,6 +1137,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
     let mut replacement_id = None;
     let mut touched = false;
     let mut may_have_written = false;
+    let mut step = FailureReason::Stop;
     let no_restart = json!({"Name": "no", "MaximumRetryCount": 0});
     let policy = &job.replacement["HostConfig"]["RestartPolicy"];
     let policy = if policy.is_null() { &no_restart } else { policy };
@@ -1126,9 +1160,11 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
             )
             .await?;
         if !job.collector {
+            step = FailureReason::Backup;
             job.update(state, UpdateStage::BackingUp)?;
             database_task(data_dir, job.backup_path(state), false).await?;
         }
+        step = FailureReason::Create;
         job.update(state, UpdateStage::Recreating)?;
         rename(docker, &job.old_id, &job.old_name()).await?;
         let id = match docker
@@ -1153,6 +1189,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
         replacement_id = Some(id.clone());
         rename(docker, &id, &job.request.name).await?;
         may_have_written = true;
+        step = FailureReason::Start;
         docker
             .change(
                 POST,
@@ -1161,6 +1198,7 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
                 &[StatusCode::NOT_MODIFIED],
             )
             .await?;
+        step = FailureReason::HealthCheck;
         job.update(state, UpdateStage::CheckingHealth)?;
         wait_for_health(docker, &id, job).await?;
         Ok(())
@@ -1172,7 +1210,12 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
             job.update(state, UpdateStage::Failed)?;
             return Err(error);
         }
-        let _ = job.update(state, UpdateStage::RollingBack);
+        let reason = match error {
+            Error::Code(SERVER_EXITED) => FailureReason::Exited,
+            Error::Code(HEALTH_TIMED_OUT) => FailureReason::Timeout,
+            _ => step,
+        };
+        let _ = job.abandon(state, UpdateStage::RollingBack, reason);
         let rollback = async {
             if let Some(id) = replacement_id {
                 docker
@@ -1192,10 +1235,10 @@ async fn apply(docker: &Docker, job: &Job, data_dir: &Path, state: &Path) -> Res
         .await;
         if let Err(error) = rollback {
             tracing::error!(%error, "Docker update rollback failed");
-            job.update(state, UpdateStage::RollbackFailed)?;
+            job.abandon(state, UpdateStage::RollbackFailed, reason)?;
             return Err(error);
         }
-        job.update(state, UpdateStage::RolledBack)?;
+        job.abandon(state, UpdateStage::RolledBack, reason)?;
         return Err(error);
     }
     // Keep the new container even if cleanup of the stopped predecessor fails.
@@ -1303,7 +1346,7 @@ async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
         loop {
             let state = docker.container(id).await?;
             if state["State"]["Running"] == false && state["State"]["Restarting"] != true {
-                return Err(Error::Code("Docker server exited before becoming healthy"));
+                return Err(Error::Code(SERVER_EXITED));
             }
             if state["State"]["Running"] == true && state["State"]["Restarting"] != true {
                 let exec = docker
@@ -1338,7 +1381,7 @@ async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
     };
     tokio::time::timeout_at(deadline, health)
         .await
-        .or_code("Docker server health check timed out")?
+        .or_code(HEALTH_TIMED_OUT)?
 }
 
 async fn database_task(data_dir: &Path, snapshot: PathBuf, restore: bool) -> Result<()> {
@@ -1413,6 +1456,7 @@ mod tests {
             &UpdateProgress {
                 stage: UpdateStage::Pulling,
                 target: OFFICIAL_IMAGE.to_owned(),
+                reason: None,
             },
         )
         .unwrap();
@@ -1529,6 +1573,113 @@ mod tests {
         assert_eq!(prepared.replacement["Cmd"], original["Config"]["Cmd"]);
     }
 
+    fn fake_engine(directory: &Path, app: axum::Router) -> (Docker, tokio::task::JoinHandle<()>) {
+        let socket = directory.join("d");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let engine = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let client = Client::builder()
+            .tls_backend_preconfigured(crate::probe::tls::client_config(false))
+            .unix_socket(socket)
+            .no_proxy()
+            .build()
+            .unwrap();
+        (Docker(client), engine)
+    }
+
+    /// Run one server update against an Engine that fails at `failure`, and return what the
+    /// updates page will read once the previous container is back.
+    async fn abandoned_update(failure: &'static str) -> UpdateProgress {
+        use axum::response::IntoResponse;
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let state = data_dir.join(STATE_DIR);
+        files::private_dir(&data_dir).unwrap();
+        files::private_dir(&state).unwrap();
+        if failure != "backup" {
+            let database = data_dir.join(DATABASE);
+            Connection::open(&database)
+                .unwrap()
+                .execute_batch("CREATE TABLE fixture (value TEXT)")
+                .unwrap();
+            fs::set_permissions(&database, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        let (old, new, exec) = ("b".repeat(64), "c".repeat(64), "e".repeat(64));
+        let mut original = inspected_container(&old, json!({}));
+        original["Mounts"][0]["Destination"] = json!(data_dir);
+        let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
+        let request = JobRequest::for_container(new_job_id(), &original, &target).unwrap();
+        let job = Job::prepare(request, &original, &old, &data_dir).unwrap();
+
+        let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+            let call = format!("{} {}", request.method(), request.uri().path());
+            let created = json!({"Id": new});
+            let exec_id = json!({"Id": exec});
+            let response = if call == format!("GET /containers/{old}/json") {
+                axum::Json(original.clone()).into_response()
+            } else if call == format!("GET /containers/{new}/json") {
+                let running = failure != "exit";
+                axum::Json(json!({"State": {"Running": running, "Restarting": false}})).into_response()
+            } else if (failure == "stop" && call == format!("POST /containers/{old}/stop"))
+                || (failure == "create" && call == "POST /containers/create")
+                || (failure == "start" && call == format!("POST /containers/{new}/start"))
+            {
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            } else if call == "POST /containers/create" {
+                axum::Json(created).into_response()
+            } else if call == format!("POST /containers/{old}/exec") {
+                axum::Json(exec_id).into_response()
+            } else if call == format!("GET /exec/{exec}/json") {
+                axum::Json(json!({"Running": false, "ExitCode": 0})).into_response()
+            } else if call == format!("POST /containers/{old}/update") {
+                axum::Json(json!({})).into_response()
+            } else if call.starts_with("GET ") {
+                StatusCode::NOT_FOUND.into_response()
+            } else {
+                StatusCode::OK.into_response()
+            };
+            async move { response }
+        });
+        let (docker, engine) = fake_engine(directory.path(), app);
+        let outcome = tokio::time::timeout(Duration::from_secs(10), apply(&docker, &job, &data_dir, &state))
+            .await
+            .unwrap();
+        engine.abort();
+        assert!(outcome.is_err(), "{failure}");
+        progress(&data_dir).unwrap()
+    }
+
+    #[tokio::test]
+    async fn rollback_records_why_the_replacement_was_abandoned() {
+        for (failure, reason) in [
+            ("stop", FailureReason::Stop),
+            ("backup", FailureReason::Backup),
+            ("create", FailureReason::Create),
+            ("start", FailureReason::Start),
+            ("exit", FailureReason::Exited),
+        ] {
+            let progress = abandoned_update(failure).await;
+            assert_eq!(progress.stage, UpdateStage::RolledBack, "{failure}");
+            assert_eq!(progress.reason, Some(reason), "{failure}");
+        }
+    }
+
+    #[test]
+    fn absent_or_unknown_failure_reasons_keep_the_progress_readable() {
+        for document in [
+            json!({"stage": "rolled_back", "target": "example"}),
+            json!({"stage": "rolled_back", "target": "example", "reason": "added_by_a_newer_image"}),
+        ] {
+            let progress: UpdateProgress = serde_json::from_value(document).unwrap();
+            assert_eq!(progress.stage, UpdateStage::RolledBack);
+            assert_eq!(progress.reason, None);
+        }
+    }
+
     #[tokio::test]
     async fn monitor_records_an_auto_removed_helper_as_failed_during_preparation() {
         let directory = tempfile::tempdir().unwrap();
@@ -1538,20 +1689,8 @@ mod tests {
         write_json(&state, "job.json", &json!({})).unwrap();
         write_progress(&state, UpdateStage::Preparing, &target).unwrap();
 
-        let socket = directory.path().join("d");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let engine = tokio::spawn(async move {
-            let app = axum::Router::new().fallback(|| async { StatusCode::NOT_FOUND });
-            axum::serve(listener, app).await.unwrap();
-        });
-        let docker = Docker(
-            Client::builder()
-                .tls_backend_preconfigured(crate::probe::tls::client_config(false))
-                .unix_socket(socket)
-                .no_proxy()
-                .build()
-                .unwrap(),
-        );
+        let app = axum::Router::new().fallback(|| async { StatusCode::NOT_FOUND });
+        let (docker, engine) = fake_engine(directory.path(), app);
         tokio::time::timeout(
             Duration::from_secs(5),
             monitor_helper(&docker, &"b".repeat(64), directory.path(), &state, &target),

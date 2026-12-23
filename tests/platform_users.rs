@@ -2,7 +2,8 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use axum::Router;
+use axum::{Extension, Router};
+use futures_util::stream;
 use rusqlite::params;
 use serde_json::{json, Value};
 use status_page::collector_contract::AgentAuthorization;
@@ -12,9 +13,13 @@ use status_page::http::admin::identity::Identity;
 use status_page::http::admin::{
     self, credential_digest, csrf_token, AdminState, OrgRequest, SessionRequest, SESSION_COOKIE,
 };
+use status_page::platform_control::PlatformControl;
+use status_page::settings::SettingsSource;
 use status_page::store::collectors::CollectorStore;
 use status_page::store::Store;
+use std::convert::Infallible;
 use std::sync::Arc;
+use tokio::sync::oneshot;
 use tower::ServiceExt;
 
 const NOW: i64 = 1_800_000_000;
@@ -74,6 +79,7 @@ impl Fixture {
             .await
             .unwrap();
         let key = Key::from_bytes(&[7; 32]);
+        let settings_key = key.clone();
         let mut state = AdminState::new(store.clone())
             .with_security(key.clone(), ORIGIN.parse().unwrap())
             .with_clock(|| NOW);
@@ -89,11 +95,29 @@ impl Fixture {
                 get(|_: OrgRequest| async { StatusCode::NO_CONTENT }),
             )
             .with_state(state.clone());
+        let (platform, _changes) = PlatformControl::new(SettingsSource::default(), store.clone(), settings_key);
         Self {
             _directory: directory,
             store,
-            app: admin::router(state).merge(guards),
+            app: admin::router(state).merge(guards).layer(Extension(platform)),
         }
+    }
+
+    async fn form(&self, path: &str, id: i64, fields: &str) -> Response {
+        let cookie = cookie(id);
+        let fields = format!("csrf_token={}&{fields}", csrf_token(&cookie).expose());
+        self.app
+            .clone()
+            .oneshot(
+                Request::post(path)
+                    .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+                    .header(header::ORIGIN, ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(fields))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
     }
 
     async fn request(&self, method: Method, path: &str, id: i64, data: Option<Value>) -> Response {
@@ -149,6 +173,96 @@ async fn body(response: Response) -> Value {
 
 fn rights(admin: bool, create: bool) -> Value {
     json!({"platform_admin": admin, "can_create_organisations": create})
+}
+
+async fn page(response: Response) -> String {
+    String::from_utf8(to_bytes(response.into_body(), 256 * 1024).await.unwrap().to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn an_administrator_chooses_what_sensitive_actions_ask_for() {
+    const SETTINGS: &str = "/platform/settings";
+    const SAVE: &str = "/platform/settings/confirmation";
+    const OTHER: &str = "/api/v1/platform/users/3/rights";
+    let fixture = Fixture::new(false).await;
+    let shown = page(fixture.request(Method::GET, SETTINGS, 1, None).await).await;
+    assert!(shown.contains("<option value=\"password\" selected>"), "{shown}");
+
+    // User 3 is not an administrator, and session 4 confirmed more than five minutes ago.
+    assert_eq!(fixture.form(SAVE, 3, "mode=none").await.status(), StatusCode::FORBIDDEN);
+    let stale = fixture.form(SAVE, 4, "mode=none").await;
+    assert_eq!(stale.status(), StatusCode::FORBIDDEN);
+    let refused = page(stale).await;
+    assert!(
+        refused.contains("href=\"/app/account/reauthenticate?return_to=/platform/settings\""),
+        "{refused}"
+    );
+    assert_eq!(
+        fixture.form(SAVE, 1, "mode=sometimes").await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let saved = fixture.form(SAVE, 1, "mode=none").await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert!(page(saved).await.contains("<option value=\"none\" selected>"));
+    let change = fixture.request(Method::PUT, OTHER, 4, Some(rights(false, true))).await;
+    assert_eq!(change.status(), StatusCode::OK);
+
+    // A new rule ends the confirmations given under the old one.
+    assert_eq!(
+        fixture.form(SAVE, 1, "mode=password_and_code").await.status(),
+        StatusCode::OK
+    );
+    for id in [1, 4] {
+        let refused = fixture
+            .request(Method::PUT, OTHER, id, Some(rights(false, false)))
+            .await;
+        assert_eq!(body(refused).await["code"], "reauthentication_required");
+    }
+}
+
+#[tokio::test]
+async fn an_administrator_revoked_while_the_form_is_sent_cannot_change_the_rule() {
+    let fixture = Fixture::new(false).await;
+    let cookie = cookie(1);
+    let fields = format!("csrf_token={}&mode=none", csrf_token(&cookie).expose());
+    let (reading, read) = oneshot::channel();
+    let (release, released) = oneshot::channel::<()>();
+    let body = Body::from_stream(stream::once(async move {
+        reading.send(()).unwrap();
+        released.await.unwrap();
+        Ok::<_, Infallible>(fields)
+    }));
+    let request = Request::post("/platform/settings/confirmation")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(body)
+        .unwrap();
+    let pending = tokio::spawn(fixture.app.clone().oneshot(request));
+    read.await.unwrap();
+    fixture
+        .store
+        .write(|tx| {
+            tx.execute("UPDATE account SET platform_admin = 0 WHERE id = 1", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    release.send(()).unwrap();
+    assert_eq!(pending.await.unwrap().unwrap().status(), StatusCode::FORBIDDEN);
+    let stored: i64 = fixture
+        .store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT COUNT(*) FROM setting WHERE key = 'sensitive_confirmation'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
 }
 
 #[tokio::test]
