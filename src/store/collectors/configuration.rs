@@ -157,9 +157,13 @@ impl AgentConfiguration for CollectorStore {
         self.store
             .write(move |tx| -> Result<()> {
                 let auth = recheck(tx, &grant, now.max(clock()))?;
+                // The order may be gone: a replacement reaches the server before its health
+                // check ends, and can still be rolled back after that.
                 tx.execute(
-                    "UPDATE collector_update SET failed_at = ?3, reason = ?4
-                     WHERE collector_id = ?1 AND version = ?2 AND failed_at IS NULL",
+                    "INSERT INTO collector_update (collector_id, version, requested_at, failed_at, reason)
+                     VALUES (?1, ?2, ?3, ?3, ?4)
+                     ON CONFLICT (collector_id) DO UPDATE SET failed_at = ?3, reason = ?4
+                     WHERE version = ?2 AND failed_at IS NULL",
                     params![auth.location.id, version, now, reason],
                 )?;
                 Ok(())
