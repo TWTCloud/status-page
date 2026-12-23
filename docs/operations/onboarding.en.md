@@ -30,7 +30,8 @@ On a fresh instance, opening the HTTPS homepage or another page takes you
 to `/setup`. After server setup, the homepage takes you to `/app`.
 
 1. For `docker run`, read `docker logs status-page`. In either set of logs,
-   find the `setup_code` event and keep the `code` value private. The
+   find the line starting with `Code de démarrage :` (setup code, also the
+   `setup_code` event) and keep it private. The
    `setup_certificate` event holds the certificate fingerprint in `sha256`.
 2. Open `https://192.0.2.10:8787/setup`, substituting the Docker host's IP
    address or DNS name and the published HTTPS port. On the Docker host
@@ -63,7 +64,7 @@ first successful entry to finish setup, including after switching browsers
 or clearing the draft. Attempts share an instance-wide limit. The code becomes
 invalid when setup finishes.
 If the assistant says the code has expired, restart the container with
-`docker restart status-page` and read the latest `setup_code` event. With
+`docker restart status-page` and read the latest `Code de démarrage` line. With
 Compose, use `docker compose -f examples/compose.yaml restart status-page`.
 
 ### Verify the certificate from another machine

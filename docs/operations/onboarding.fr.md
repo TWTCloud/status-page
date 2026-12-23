@@ -32,7 +32,7 @@ HTTPS redirigent vers `/setup`. Une fois le serveur configuré, la page
 d’accueil redirige vers `/app`.
 
 1. Avec `docker run`, lisez `docker logs status-page`. Dans les journaux,
-   repérez l’événement `setup_code` et gardez la valeur `code` privée.
+   repérez la ligne « Code de démarrage : » et gardez ce code privé.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
 2. Ouvrez `https://192.0.2.10:8787/setup` en utilisant l’adresse IP ou le nom
@@ -68,8 +68,8 @@ ensuite d’une heure à compter de la première saisie réussie pour terminer l
 parcours, y compris si vous changez de navigateur ou effacez le brouillon.
 Les essais sont limités sur toute l’instance. Le code devient invalide à la
 fin de la configuration. Si l’assistant signale que le code a expiré,
-relancez le conteneur avec `docker restart status-page` et lisez le dernier
-événement `setup_code`.
+relancez le conteneur avec `docker restart status-page` et lisez la dernière
+ligne « Code de démarrage : ».
 Avec Compose, utilisez `docker compose -f examples/compose.yaml restart status-page`.
 
 ### Vérifier le certificat depuis une autre machine

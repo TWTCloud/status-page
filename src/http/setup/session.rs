@@ -346,6 +346,10 @@ fn log_code(code: &Secret) {
         expires_in_seconds = CODE_LIFETIME,
         "First setup code"
     );
+    // The same code on a line a person can spot, on the same stream and under the same log level.
+    if tracing::enabled!(tracing::Level::INFO) {
+        eprintln!("Code de démarrage : {}", code.expose());
+    }
 }
 
 impl Inner {
