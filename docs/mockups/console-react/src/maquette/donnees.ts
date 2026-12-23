@@ -214,13 +214,17 @@ export interface PageStatut {
   liens: { libelle: string; url: string }[];
   /** « Propulsé par Status Page · TWT Cloud » en bas de la page publique. */
   mention: boolean;
+  batons: "pleins" | "arrondis" | "reperes";
+  disposition: "legende" | "liste" | "cartes";
+  /** « auto » suit le navigateur et donne au visiteur un bouton pour changer. */
+  theme: "auto" | "clair" | "sombre";
   groupes: GroupePage[];
   composants: Composant[];
 }
 
 export const PAGES: PageStatut[] = [
   {
-    id: 1, titre: "Exemple Services", slug: "exemple", description: "État du site, de l’application et de l’API.", langue: "fr", visibilite: "public", publiee: true, accent: "", logo: null, favicon: null, mention: true,
+    id: 1, titre: "Exemple Services", slug: "exemple", description: "État du site, de l’application et de l’API.", langue: "fr", visibilite: "public", publiee: true, accent: "", logo: null, favicon: null, mention: true, batons: "pleins", disposition: "legende", theme: "auto",
     liens: [{ libelle: "Site web", url: "https://www.example.com" }, { libelle: "Contact", url: "https://www.example.com/contact" }],
     groupes: [{ id: 1, nom: "Site et application", description: "" }, { id: 2, nom: "Services techniques", description: "Utilisés par les logiciels reliés à l’application." }],
     composants: [
@@ -233,7 +237,7 @@ export const PAGES: PageStatut[] = [
     ],
   },
   {
-    id: 2, titre: "Outils internes", slug: "outils-internes", description: "", langue: "fr", visibilite: "unlisted", publiee: false, accent: "", logo: null, favicon: null, liens: [], mention: true,
+    id: 2, titre: "Outils internes", slug: "outils-internes", description: "", langue: "fr", visibilite: "unlisted", publiee: false, accent: "", logo: null, favicon: null, liens: [], mention: true, batons: "pleins", disposition: "legende", theme: "auto",
     groupes: [],
     composants: [
       { id: 21, moniteur: 7, nom: "Serveur de fichiers", description: "", groupe: null, publie: true, etat: "operational" },

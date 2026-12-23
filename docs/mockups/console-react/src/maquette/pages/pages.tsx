@@ -81,7 +81,7 @@ export function NouvellePage() {
     setEssaye(true);
     if (!titre.trim() || erreurSlug) return;
     const id = nouvelId();
-    modifier((x) => ({ pages: [...x.pages, { id, titre: titre.trim(), slug: identifiant, description, langue: langue as "fr", visibilite: visibilite as "public", publiee: false, accent: "", logo: null, favicon: null, liens: [], mention: true, groupes: [], composants: [] }] }));
+    modifier((x) => ({ pages: [...x.pages, { id, titre: titre.trim(), slug: identifiant, description, langue: langue as "fr", visibilite: visibilite as "public", publiee: false, accent: "", logo: null, favicon: null, liens: [], mention: true, batons: "pleins", disposition: "legende", theme: "auto", groupes: [], composants: [] }] }));
     annoncer("Brouillon créé", "Ajoutez maintenant ce que la page doit montrer.");
     aller(`/pages/${id}`);
   };
@@ -392,9 +392,9 @@ function FenetreRetrait({ p, edition, fermer }: { p: PageStatut; edition: Editio
 function Apparence({ p }: { p: PageStatut }) {
   const { peut } = useDroits();
   const gerer = peut("manage_pages");
-  const [f, setF] = useState({ accent: p.accent, logo: p.logo, favicon: p.favicon, liens: p.liens });
+  const [f, setF] = useState({ accent: p.accent, logo: p.logo, favicon: p.favicon, liens: p.liens, batons: p.batons, disposition: p.disposition, theme: p.theme });
   const [essaye, setEssaye] = useState(false);
-  const change = JSON.stringify(f) !== JSON.stringify({ accent: p.accent, logo: p.logo, favicon: p.favicon, liens: p.liens });
+  const change = JSON.stringify(f) !== JSON.stringify({ accent: p.accent, logo: p.logo, favicon: p.favicon, liens: p.liens, batons: p.batons, disposition: p.disposition, theme: p.theme });
   const valide = f.accent === "" || /^#[a-f0-9]{6}$/i.test(f.accent);
   const contraste = contrasteAccent(f.accent);
   const lienFaux = (l: { libelle: string; url: string }) => (!l.libelle.trim() ? "Donnez un nom à ce lien." : !/^https?:\/\/\S+\.\S+/.test(l.url) ? "L’adresse commence par https://." : undefined);
@@ -411,6 +411,13 @@ function Apparence({ p }: { p: PageStatut }) {
       <div className="grid items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
         {gerer && (
           <div className="flex min-w-0 flex-col gap-6">
+            <Carte titre="Affichage" corps="p-5">
+              <div className="flex flex-col gap-4">
+                <Select label="Mise en page" className="w-full" value={f.disposition} onValueChange={(v) => mettre({ disposition: v as PageStatut["disposition"] })} items={{ legende: "Légende sous les bâtons", liste: "Liste", cartes: "Cartes" }} />
+                <Select label="Bâtons de disponibilité" className="w-full" value={f.batons} onValueChange={(v) => mettre({ batons: v as PageStatut["batons"] })} items={{ pleins: "Pleins", arrondis: "Arrondis", reperes: "Avec repères aux jours d’incident" }} />
+                <Select label="Thème" className="w-full" value={f.theme} onValueChange={(v) => mettre({ theme: v as PageStatut["theme"] })} items={{ auto: "Automatique, avec bouton pour le visiteur", clair: "Toujours clair", sombre: "Toujours sombre" }} />
+              </div>
+            </Carte>
             <Carte titre="Couleur d’accent" corps="p-5">
               <div className="flex items-end gap-3">
                 <label className="relative size-9 shrink-0 cursor-pointer overflow-hidden rounded-lg ring ring-kumo-line focus-within:ring-2 focus-within:ring-kumo-brand">
@@ -445,7 +452,7 @@ function Apparence({ p }: { p: PageStatut }) {
               )}
             </Carte>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {change && <Button variant="secondary" onClick={() => { setEssaye(false); setF({ accent: p.accent, logo: p.logo, favicon: p.favicon, liens: p.liens }); }}>Annuler</Button>}
+              {change && <Button variant="secondary" onClick={() => { setEssaye(false); setF({ accent: p.accent, logo: p.logo, favicon: p.favicon, liens: p.liens, batons: p.batons, disposition: p.disposition, theme: p.theme }); }}>Annuler</Button>}
               <Button variant="primary" disabled={!change} onClick={enregistrer}>Enregistrer</Button>
             </div>
           </div>
