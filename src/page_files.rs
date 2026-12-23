@@ -10,10 +10,12 @@ use url::{Host, Url};
 pub(crate) const INDEX: &str = include_str!("../web/public-status/index.html");
 pub(crate) const NOT_FOUND: &str = include_str!("../web/public-status/not-found.html");
 pub(crate) const UI_TOKENS: &[u8] = include_bytes!("../web/public-status/ui-tokens.css");
-pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+pub(crate) const FONT: &str = "font/woff2";
 
 /// Files served under `/public-status/`: name, media type, content.
-pub(crate) const ASSETS: [(&str, &str, &[u8]); 6] = [
+pub(crate) const ASSETS: [(&str, &str, &[u8]); 10] = [
     ("ui-tokens.css", "text/css; charset=utf-8", UI_TOKENS),
     (
         "status.css",
@@ -39,6 +41,26 @@ pub(crate) const ASSETS: [(&str, &str, &[u8]); 6] = [
         "widget.js",
         "application/javascript",
         include_bytes!("../web/public-status/widget.js"),
+    ),
+    (
+        "theme.js",
+        "application/javascript",
+        include_bytes!("../web/public-status/theme.js"),
+    ),
+    (
+        "appearance.js",
+        "application/javascript",
+        include_bytes!("../web/public-status/appearance.js"),
+    ),
+    (
+        "hanken-grotesk-latin.woff2",
+        FONT,
+        include_bytes!("../web/fonts/hanken-grotesk-latin.woff2"),
+    ),
+    (
+        "OFL-hankengrotesk.txt",
+        "text/plain; charset=utf-8",
+        include_bytes!("../web/fonts/OFL-hankengrotesk.txt"),
     ),
 ];
 

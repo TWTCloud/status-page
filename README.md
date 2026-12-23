@@ -347,6 +347,12 @@ incidents (`/api/v1/incidents`) and their updates use the same token. An
 `"visibility":"unlisted"` page is reachable by its URL and asks search engines
 not to index it.
 
+A page also has four appearance fields, in the API and in its settings form:
+`bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
+`cards`), `theme` (`auto`, `light` or `dark`) and `powered_by`. The first
+value of each list and `true` are the defaults. A `PUT` that omits a field
+sets it back to its default.
+
 The published page is served at `/p/{slug}/`, with its history at
 `/p/{slug}/history`. The browser loads a static shell and reads public JSON
 from the same origin: `summary.json`, `history.json`, `incidents.json`,
@@ -386,7 +392,8 @@ so the page can keep unlisted pages out of search indexes.
 `status-page export-shell` writes the page files for that static host. It
 needs no settings, database or network access, so a CI job can run it from
 the same image as the server and deploy pages that always match the server's
-version. `--api` is the data origin, and the optional `--page` names the page
+version. The files hold no page setting: a change of title, theme or layout
+reaches the deployed page without a new export. `--api` is the data origin, and the optional `--page` names the page
 shown at `/`, `/history` and `/incidents/{id}`; paths under `/p/{slug}/` keep
 naming their own page. The output directory must be missing or empty.
 

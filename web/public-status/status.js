@@ -1,3 +1,4 @@
+import { appearance, lastDays } from "./appearance.js";
 import { strings } from "./i18n.js";
 import { dataSource, pageAsset, publicId } from "./source.js";
 
@@ -9,6 +10,9 @@ const historyControls = document.querySelector("#history-controls");
 const snapshotLifetime = 24 * 60 * 60 * 1000;
 // Matches the CDN cache of the public JSON: reading sooner returns the same copy.
 const refreshInterval = 60_000;
+const narrow = matchMedia("(max-width: 640px)");
+const theme = window.statusTheme;
+const themeToggle = document.querySelector("#theme-toggle");
 
 const route = pageRoute(location.pathname);
 const path = (endpoint = "") => route.scope + "/" + endpoint;
@@ -29,6 +33,7 @@ let expiryTimer;
 let refreshTimer;
 let lastRead = 0;
 let readCount = 0;
+let shown;
 let shownResult;
 let shownState;
 
@@ -72,6 +77,8 @@ const paths = {
   target: circle + " M12.7 10a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0Z",
   chevron: "m5.5 8 4.5 4.5L14.5 8",
   back: "m11 5-5 5 5 5m-5-5h10",
+  sun: "M13.5 10a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM10 1.8v1.7m0 13v1.7M1.8 10h1.7m13 0h1.7M4.2 4.2l1.2 1.2m9.2 9.2 1.2 1.2m0-11.6-1.2 1.2m-9.2 9.2-1.2 1.2",
+  moon: "M17 11.8A7.3 7.3 0 0 1 8.2 3a7.3 7.3 0 1 0 8.8 8.8Z",
 };
 
 function pageRoute(pathname) {
@@ -180,7 +187,29 @@ function setAccent(color) {
   }
 }
 
+function labelThemeToggle() {
+  const dark = theme.shown() === "dark";
+  const label = dark ? copy.lightTheme : copy.darkTheme;
+  themeToggle.setAttribute("aria-label", label);
+  themeToggle.title = label;
+  themeToggle.replaceChildren(icon(dark ? "sun" : "moon"));
+}
+
+function applyAppearance(page) {
+  // Without data the page keeps the last theme it knows and offers no choice it cannot check.
+  if (page) {
+    const look = appearance(page);
+    theme.receive(look.theme);
+    themeToggle.hidden = look.theme !== "auto";
+    document.querySelector("#powered-by").hidden = !look.poweredBy;
+  } else {
+    document.querySelector("#powered-by").hidden = true;
+  }
+  labelThemeToggle();
+}
+
 function applyPage(page) {
+  applyAppearance(page);
   const name = page?.name ?? copy.statusTitle;
   document.title = page ? screenTitle.textContent + " · " + name : screenTitle.textContent;
   document.querySelector("[data-brand]").textContent = name;
@@ -353,6 +382,7 @@ function chart(service, series) {
   const days = series.days.map((day) => {
     const bar = node("span", "day-bar");
     bar.dataset.tone = componentStates[day.status][0];
+    bar.classList.toggle("has-incident", day.incidents.length > 0);
     return bar;
   });
   bars.append(...days);
@@ -439,17 +469,44 @@ function stateLabel(component) {
   return component.data_delayed ? label + " · " + copy.delayed : label;
 }
 
-function componentRow(component, series) {
-  const [tone, symbol] = componentStates[component.status];
+function stateDot(component) {
+  const state = node("span", "component-state");
+  state.dataset.tone = componentStates[component.status][0];
+  const dot = node("i", "state-dot");
+  dot.setAttribute("aria-hidden", "true");
+  state.append(dot, stateLabel(component));
+  return state;
+}
+
+function cardMeasure(uptime, days) {
+  const measure = node("p", "component-measure");
+  const value = node("strong", "", percent(uptime));
+  value.prepend(node("span", "sr-only", copy.measuredAvailability("")));
+  measure.append(value, node("span", "meta", copy.lastDays(days)));
+  return measure;
+}
+
+function chartFooter(availability, days) {
+  const footer = node("div", "chart-footer");
+  const rule = () => {
+    const line = node("hr");
+    line.setAttribute("aria-hidden", "true");
+    return line;
+  };
+  footer.append(node("span", "", copy.days(days)), rule(), node("span", "", availability), rule(), node("span", "", copy.today));
+  return footer;
+}
+
+function componentRow(component, series, layout) {
   const status = stateLabel(component);
-  const row = node("article", "component-row");
+  const row = node("article", layout === "cards" ? "card component-row" : "component-row");
   row.dataset.component = component.id;
   row.dataset.key = "component:" + component.id;
   const heading = node("div", "component-heading");
   const name = node("div", "component-label");
-  name.dataset.tone = tone;
+  name.dataset.tone = componentStates[component.status][0];
   const title = node("h3", "", component.name);
-  title.append(node("span", "sr-only", " · " + status));
+  if (layout === "list") title.append(node("span", "sr-only", " · " + status));
 
   const info = node("details", "component-info");
   info.name = "component-information";
@@ -462,24 +519,38 @@ function componentRow(component, series) {
   info.addEventListener("keydown", (event) => {
     if (event.key === "Escape") info.open = false;
   });
-  name.append(icon(symbol), title, info);
-  const availability = series?.uptime_percent == null ? copy.unknownAvailability : copy.availability(percent(series.uptime_percent));
-  heading.append(name, node("p", "availability", availability));
+  name.append(title, info);
+  const uptime = series?.uptime_percent;
+  const availability = uptime == null ? copy.unknownAvailability : copy.availability(percent(uptime));
+  if (layout === "cards") {
+    const identity = node("div");
+    identity.append(name, stateDot(component));
+    heading.append(identity, uptime == null ? node("p", "availability", availability) : cardMeasure(uptime, series.days.length));
+  } else {
+    heading.append(name, layout === "list" ? node("p", "availability", availability) : stateDot(component));
+  }
   row.append(heading);
   if (series) row.append(chart(component, series));
+  if (layout === "legend") {
+    row.append(series ? chartFooter(availability, series.days.length) : node("p", "availability", availability));
+  }
   return row;
 }
 
 function systemPanel(summary, history) {
+  const { barStyle, layout } = appearance(summary.page);
   const section = node("section", "system-panel");
+  section.dataset.bars = barStyle;
+  section.dataset.layout = layout;
   section.setAttribute("aria-labelledby", "system-title");
-  const panel = node("div", "card");
+  const panel = node("div", layout === "cards" ? "component-cards" : "card");
   const header = node("div", "system-heading");
   const heading = node("h2", "", copy.system);
   heading.id = "system-title";
   header.append(heading);
-  const seriesById = new Map((history?.components ?? []).map((series) => [series.id, series]));
-  const historyDays = history?.components[0]?.days;
+  const allSeries = (history?.components ?? []).map((series) => lastDays(series, narrow.matches ? 45 : 90));
+  const seriesById = new Map(allSeries.map((series) => [series.id, series]));
+  const historyDays = allSeries[0]?.days;
   if (historyDays) {
     const from = historyDays[0].date;
     const to = historyDays.at(-1).date;
@@ -503,7 +574,7 @@ function systemPanel(summary, history) {
   }
   for (const entry of members.get(null) ?? []) {
     if (!entry.group) {
-      panel.append(componentRow(entry, seriesById.get(entry.id)));
+      panel.append(componentRow(entry, seriesById.get(entry.id), layout));
       continue;
     }
     const children = members.get(entry.id) ?? [];
@@ -511,14 +582,10 @@ function systemPanel(summary, history) {
     group.dataset.key = "group:" + entry.id;
     group.open = true;
     const label = node("summary");
-    const [tone, symbol] = componentStates[entry.status];
-    const state = node("span", "meta group-state");
-    state.dataset.tone = tone;
-    state.append(icon(symbol), stateLabel(entry));
-    label.append(node("strong", "", entry.name), icon("chevron"), node("span", "meta", copy.componentCount(children.length)), state);
+    label.append(node("strong", "", entry.name), icon("chevron"), node("span", "meta", copy.componentCount(children.length)), stateDot(entry));
     group.append(label);
     if (entry.description) group.append(node("p", "meta group-description", entry.description));
-    for (const child of children) group.append(componentRow(child, seriesById.get(child.id)));
+    for (const child of children) group.append(componentRow(child, seriesById.get(child.id), layout));
     panel.append(group);
   }
 
@@ -835,7 +902,8 @@ function readerState() {
     focus: focused && {
       place: place(focused),
       tag: focused.localName,
-      value: focused.localName === "input" ? focused.value : null,
+      // Counted from today, since a narrower window shows fewer days.
+      daysAgo: focused.localName === "input" ? focused.max - focused.value : null,
     },
     anchor: anchor && { key: anchor.dataset.key, top: anchor.getBoundingClientRect().top },
   };
@@ -847,7 +915,7 @@ function restoreReader({ focus, anchor }) {
   }
   if (focus) {
     const target = [...view.querySelectorAll(focus.tag)].find((element) => place(element) === focus.place);
-    if (target && focus.value !== null) target.value = focus.value;
+    if (target && focus.daysAgo !== null) target.value = Math.max(0, target.max - focus.daysAgo);
     (target ?? document.querySelector("#main")).focus({ preventScroll: true });
   }
   if (anchor) {
@@ -869,6 +937,7 @@ function show(result, announce) {
     result = null;
     state = unavailable();
   }
+  shown = result;
   restoreReader(reader);
   if (announce && state !== shownState) announcement.textContent = state;
   shownState = state;
@@ -920,6 +989,16 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("pointerdown", (event) => {
   if (activeChart && !activeChart.element.contains(event.target)) activeChart.dismiss();
+});
+themeToggle.addEventListener("click", () => {
+  theme.toggle();
+  labelThemeToggle();
+});
+theme.onBrowserChange(labelThemeToggle);
+narrow.addEventListener("change", () => {
+  if (!shown) return;
+  shownResult = undefined;
+  show(shown, false);
 });
 document.addEventListener("visibilitychange", resume);
 window.addEventListener("pageshow", resume);
