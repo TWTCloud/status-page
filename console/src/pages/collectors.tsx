@@ -12,7 +12,7 @@ import { t } from "../i18n.ts";
 import { go, href } from "../route.ts";
 import { useCan, useSession } from "../session.ts";
 import { useAction } from "../toast.ts";
-import { Card, ClassicLink, CommandBlock, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, fieldError, Header, IconFrame, MonitorBadge, NoAccess, NotFound, Page, Read, StatusBadge, type MonitorStatus, type Tone } from "../ui.tsx";
+import { Card, CommandBlock, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, fieldError, Header, IconFrame, MonitorBadge, NoAccess, NotFound, Page, Read, StatusBadge, type MonitorStatus, type Tone } from "../ui.tsx";
 import { isTypeId, monitorType } from "./monitor-types.ts";
 
 type CollectorState = "available" | "waiting" | "online" | "offline" | "suspended";
@@ -147,7 +147,7 @@ function AddressBanner() {
       icon={<WarningIcon size={18} weight="fill" />}
       title={t("Le serveur n’a pas encore d’adresse publique", "The server has no public address yet")}
       description={me.platform_admin ? needed : `${needed} ${t("Demandez à un administrateur de la plateforme de régler cette adresse.", "Ask a platform administrator to set this address.")}`}
-      {...(me.platform_admin ? { action: <ClassicLink path="/platform/settings" primary>{t("Régler l’adresse", "Set the address")}</ClassicLink> } : {})}
+      {...(me.platform_admin ? { action: <LinkButton href={href("/platform/settings")} variant="primary">{t("Régler l’adresse", "Set the address")}</LinkButton> } : {})}
     />
   );
 }

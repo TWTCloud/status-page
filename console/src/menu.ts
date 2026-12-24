@@ -14,8 +14,6 @@ export interface Entry {
   rights?: Permission[];
   /** Extra words for the quick search. */
   words?: string;
-  /** A screen of the previous administration. */
-  classic?: string;
 }
 
 export interface Group {
@@ -43,8 +41,8 @@ export const menu = (): Group[] => [
   { title: t("Plateforme", "Platform"), platform: true, entries: [
     { id: "platform-users", title: t("Utilisateurs", "Users"), path: "/platform/users", icon: IdentificationBadgeIcon },
     { id: "platform-collectors", title: t("Collecteurs partagés", "Shared collectors"), path: "/platform/collectors", icon: HardDrivesIcon },
-    { id: "platform-settings", title: t("Réglages du serveur", "Server settings"), path: "/platform/settings", classic: "/platform/settings", icon: SlidersHorizontalIcon, words: "smtp oidc telegram" },
-    { id: "platform-updates", title: t("Mises à jour", "Updates"), path: "/platform/updates", classic: "/platform/updates", icon: ArrowsClockwiseIcon, words: "version docker" },
+    { id: "platform-settings", title: t("Réglages du serveur", "Server settings"), path: "/platform/settings", icon: SlidersHorizontalIcon, words: "smtp oidc telegram" },
+    { id: "platform-updates", title: t("Mises à jour", "Updates"), path: "/platform/updates", icon: ArrowsClockwiseIcon, words: "version docker" },
   ] },
 ];
 

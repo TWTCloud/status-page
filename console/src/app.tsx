@@ -14,10 +14,12 @@ import { MonitorForm } from "./pages/monitor-form.tsx";
 import { MonitorDetail, Monitors } from "./pages/monitors.tsx";
 import { ChannelForm, Notifications } from "./pages/notifications.tsx";
 import { AccountPage, AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
+import { ServerSettings } from "./pages/platform-settings.tsx";
 import { PlatformUsers } from "./pages/platform.tsx";
 import { Setup } from "./pages/setup.tsx";
 import { SignIn } from "./pages/sign-in.tsx";
 import { NewStatusPage, StatusPageDetail, StatusPages } from "./pages/status-pages.tsx";
+import { Updates } from "./pages/updates.tsx";
 import { useRoute } from "./route.ts";
 import { loadSession, pickOrganisation, rememberOrganisation, SessionContext, type Account, type Me, type Session } from "./session.ts";
 import { Shell } from "./shell.tsx";
@@ -67,7 +69,8 @@ function Screen() {
   if (a === "platform") {
     if (b === "users") return <PlatformUsers />;
     if (b === "collectors") return !c ? <Collectors shared /> : c === "new" ? <NewCollector shared /> : <CollectorDetail key={c} id={Number(c)} shared />;
-    if (b === "settings" || b === "updates") return <NotFound title={t("Cet écran reste dans l’ancienne administration", "This screen is still in the previous administration")} />;
+    if (b === "settings") return <ServerSettings />;
+    if (b === "updates") return <Updates />;
   }
   return <NotFound key={d} />;
 }
