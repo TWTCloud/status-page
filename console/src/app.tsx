@@ -15,6 +15,7 @@ import { MonitorDetail, Monitors } from "./pages/monitors.tsx";
 import { ChannelForm, Notifications } from "./pages/notifications.tsx";
 import { AccountPage, AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
 import { PlatformUsers } from "./pages/platform.tsx";
+import { Setup } from "./pages/setup.tsx";
 import { SignIn } from "./pages/sign-in.tsx";
 import { NewStatusPage, StatusPageDetail, StatusPages } from "./pages/status-pages.tsx";
 import { useRoute } from "./route.ts";
@@ -28,6 +29,8 @@ type State =
   | { step: "loading" }
   | { step: "signed-out" }
   | { step: "failed"; error: unknown }
+  // A server not configured yet answers nothing but its setup.
+  | { step: "setup" }
   | { step: "ready"; me: Me; account: Account; slug: string | null };
 
 function Screen() {
@@ -81,6 +84,7 @@ export function App() {
       setOrganisation(slug);
       setState((old) => ({ step: "ready", me, account, slug: old.step === "ready" && me.organisations.some((o) => o.slug === old.slug) ? old.slug : slug }));
     } catch (error) {
+      if (error instanceof ApiError && error.code === "setup_required") return setState({ step: "setup" });
       setState(error instanceof ApiError && error.status === 401 ? { step: "signed-out" } : { step: "failed", error });
     }
   };
@@ -94,6 +98,7 @@ export function App() {
 
   if (state.step === "loading") return <Page><Loading /></Page>;
   if (state.step === "signed-out") return <SignIn done={() => { setState({ step: "loading" }); setTurn((value) => value + 1); }} />;
+  if (state.step === "setup") return <Setup done={() => { setState({ step: "loading" }); setTurn((value) => value + 1); }} />;
   if (state.step === "failed")
     return (
       <Page narrow>
