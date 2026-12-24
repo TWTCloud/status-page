@@ -278,6 +278,10 @@ version. Il télécharge lui-même l’image officielle de cette version et rest
 son ancien conteneur si le nouveau s’arrête ; la page affiche alors la raison.
 Sous Kubernetes, Swarm ou Podman, la commande à copier reste affichée.
 
+Une version Stable est l’une des versions Test de son numéro. Un collecteur resté
+sur un Test plus récent que celui dont vient la Stable du serveur n’est ni
+proposé à la mise à jour ni ramené en arrière : la page le dit plus récent.
+
 ### Si le bouton Mettre à jour est indisponible
 
 - **La mise à jour depuis le navigateur est désactivée.** Recréez le conteneur

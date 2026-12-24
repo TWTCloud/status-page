@@ -51,6 +51,12 @@ pub fn installed_version() -> &'static str {
     &installed_image().1
 }
 
+/// The numbered build of this binary. A Stable installation keeps the one of the Test it was
+/// promoted from, which its version no longer shows.
+pub(crate) fn build_version() -> &'static str {
+    BUILD_VERSION
+}
+
 pub(crate) fn installed_channel() -> Channel {
     installed_image().0
 }
@@ -127,6 +133,17 @@ pub(crate) fn newer_version(version: &str, than: &str) -> bool {
     match (parse_version(version), parse_version(than)) {
         (Some((a, b, c, seq)), Some((x, y, z, other))) => {
             (a, b, c, seq.unwrap_or(u64::MAX)) > (x, y, z, other.unwrap_or(u64::MAX))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `version` is known to carry later code than the numbered build `build`. A Stable release
+/// is one of the Test builds of its number, although `newer_version` puts it after all of them.
+pub(crate) fn built_after(version: &str, build: &str) -> bool {
+    match (parse_version(version), parse_version(build)) {
+        (Some((a, b, c, seq)), Some((x, y, z, other))) => {
+            (a, b, c) > (x, y, z) || (a, b, c) == (x, y, z) && matches!((seq, other), (Some(s), Some(o)) if s > o)
         }
         _ => false,
     }
@@ -399,6 +416,27 @@ mod tests {
         .is_err());
         assert!(parse_version("1.3.0-test.10") > parse_version("1.3.0-test.9"));
         assert!(parse_version("1.3.0-test.010").is_none());
+    }
+
+    #[test]
+    fn only_a_known_later_build_counts_as_built_after() {
+        // Stable 1.4.0, promoted from 1.4.0-test.368.
+        let build = "1.4.0-test.368";
+        assert!(newer_version("1.4.0", "1.4.0-test.400"), "by release name alone");
+        for later in ["1.4.0-test.400", "1.5.0-test.401", "1.5.0"] {
+            assert!(built_after(later, build), "{later}");
+        }
+        // A Stable of the same number does not say which build it is.
+        for other in [
+            "1.4.0-test.368",
+            "1.4.0-test.9",
+            "1.4.0",
+            "1.3.0-test.999",
+            "1.3.0",
+            "dev",
+        ] {
+            assert!(!built_after(other, build), "{other}");
+        }
     }
 
     #[test]
