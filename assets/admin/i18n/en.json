@@ -397,6 +397,7 @@
   "pages.visibility.help": "Anyone with the link can open an unlisted page.",
   "pages.visibility.public": "Public",
   "pages.visibility.unlisted": "Unlisted",
+  "shell.published_by": "Published by",
   "shell.administration": "Administration",
   "shell.breadcrumbs": "Breadcrumb",
   "shell.menu": "Menu",

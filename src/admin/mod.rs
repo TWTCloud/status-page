@@ -516,6 +516,11 @@ impl Shell<'_> {
     pub fn text<'a>(&self, key: &'a str) -> &'a str {
         self.locale.text(key)
     }
+
+    /// Shown in the signature under every administration screen.
+    pub fn version(&self) -> &'static str {
+        crate::updates::installed_version()
+    }
 }
 
 #[derive(Clone, Copy)]
