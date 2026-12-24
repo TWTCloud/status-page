@@ -113,7 +113,8 @@ export function App() {
     choose: (slug) => {
       rememberOrganisation(slug);
       setOrganisation(slug);
-      setState({ ...state, slug });
+      // Also called right after a reload: what was drawn before it must not come back.
+      setState((old) => (old.step === "ready" ? { ...old, slug } : old));
     },
     reload: open,
   };
