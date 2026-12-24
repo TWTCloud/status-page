@@ -79,6 +79,7 @@
   "updates.collectors": "Collecteurs sur une version différente",
   "updates.collectors_current": "Aucun collecteur ne signale une version différente du serveur.",
   "updates.collectors_help": "Les collecteurs installés avec l’accès aux mises à jour se mettent à jour d’ici. Pour les autres, exécutez la commande sur leur hôte Docker.",
+  "updates.collector.ahead": "Ce collecteur est plus récent que le serveur : il n’y a rien à installer dessus.",
   "updates.collector.apply": "Mettre à jour",
   "updates.collector.apply_all": "Tout mettre à jour",
   "updates.collector.requested": "Mise à jour demandée : le collecteur la lance à son prochain contact.",

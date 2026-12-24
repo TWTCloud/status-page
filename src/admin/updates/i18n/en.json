@@ -79,6 +79,7 @@
   "updates.collectors": "Collectors on a different version",
   "updates.collectors_current": "No collectors report a version different from the server.",
   "updates.collectors_help": "Collectors installed with update access can be updated from here. For the others, run the command on their Docker host.",
+  "updates.collector.ahead": "This collector is newer than the server: there is nothing to install on it.",
   "updates.collector.apply": "Update",
   "updates.collector.apply_all": "Update all",
   "updates.collector.requested": "Update requested: the collector starts it at its next contact.",

@@ -152,7 +152,9 @@
       <li class="stack inline-rule">
         <h3 class="update-wrap" id="update-collector-{{ collector.id }}">{{ collector.name }}</h3>
         <p class="small muted">{{ shell.page.text("updates.installed") }} · <code class="update-wrap">{{ collector.version }}</code></p>
-        {% if collector.pending %}
+        {% if collector.ahead %}
+        <p class="small muted">{{ shell.page.text("updates.collector.ahead") }}</p>
+        {% elif collector.pending %}
         <p class="small" role="status">{{ shell.page.text("updates.collector.requested") }}</p>
         {% elif collector.updatable %}
           {% if collector.failed %}

@@ -265,6 +265,10 @@ downloads the official image of that version itself and restores its previous
 container if the new one stops; the page then shows the reason. On Kubernetes,
 Swarm or Podman, the command to copy remains.
 
+A Stable release is one of the Test builds of its number. A collector left on a
+later Test than the one the server's Stable release was made from is neither
+offered the update nor taken back to it: the page shows it as newer.
+
 ### If the Update button is unavailable
 
 - **Browser updates are disabled.** Recreate the container with
