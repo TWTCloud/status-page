@@ -1,6 +1,6 @@
 use super::super::roles::{MAX_DESCRIPTION, MAX_NAME};
 use super::api::{
-    ASSIGNABLE_ROLES, AUDIT, DUPLICATE_ROLE, INVITATION, INVITATIONS, MEMBER, MEMBERS, ORGANISATION, ORGANISATIONS,
+    ASSIGNABLE_ROLES, AUDIT, DUPLICATE_ROLE, INVITATION, INVITATIONS, ME, MEMBER, MEMBERS, ORGANISATION, ORGANISATIONS,
     RESEND, ROLE, ROLES, TOKEN, TOKENS,
 };
 use crate::http::admin::{OpenApiOperation, Permission};
@@ -261,6 +261,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         (Method::GET, TOKEN, "Read token metadata", 200, false, None),
         (Method::DELETE, TOKEN, "Revoke a token", 204, false, None),
         (Method::GET, AUDIT, "List recent audit events", 200, true, None),
+        (Method::GET, ME, "Read the signed-in account's organisations and rights", 200, false, None),
         (
             Method::POST,
             PUSH,
@@ -286,7 +287,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             || (path == ROLE && (method == Method::PATCH || method == Method::DELETE));
         let creating_organisation = path == ORGANISATIONS;
         let mut parameters = Vec::new();
-        if !creating_organisation {
+        if !(creating_organisation || path == ME) {
             parameters.push(json!({"$ref": "#/components/parameters/Organisation"}));
         }
         if method != Method::GET && path != PUSH {
@@ -345,6 +346,10 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         if creating_organisation {
             operation["security"] = json!([{"sessionAuth": []}]);
             operation["description"] = json!("Requires platform administration or permission to create organisations.");
+        }
+        if path == ME {
+            operation["security"] = json!([{"sessionAuth": []}]);
+            operation["description"] = json!("Requires a browser session.");
         }
         if path == PUSH {
             operation["security"] = json!([{"bearerAuth": []}]);

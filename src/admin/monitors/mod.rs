@@ -222,7 +222,21 @@ impl ListQuery {
 
 async fn list(State(state): State<AdminState>, org: OrgRequest, OriginalUri(uri): OriginalUri) -> Result<Json<Value>, ApiProblem> {
     let (page, next) = query::<ListQuery>(&uri)?.listing(&state, org.actor()).await?;
-    Ok(Json(json!({"items": page.items, "total": page.matching, "next_cursor": next})))
+    Ok(Json(list_body(&state, org.actor(), page, next).await?))
+}
+
+/// One snapshot of the list, for the route and for its event stream.
+async fn list_body(state: &AdminState, actor: &Actor, page: repo::Listing, next: Option<String>) -> Result<Value, ApiProblem> {
+    let ids = page.items.iter().map(|item| item.id).collect();
+    let mut targets = repo::targets(&state.store, actor.scope(), state.instance_key()?, ids).await?;
+    let mut items = Vec::with_capacity(page.items.len());
+    for card in page.items {
+        let target = targets.remove(&card.id).unwrap_or_default();
+        let mut item = serde_json::to_value(card).map_err(|_| ApiProblem::internal())?;
+        item["target"] = json!(target);
+        items.push(item);
+    }
+    Ok(json!({"items": items, "total": page.matching, "next_cursor": next}))
 }
 
 async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId) -> Result<Json<Value>, ApiProblem> {
@@ -231,8 +245,20 @@ async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id):
     actor.require(Permission::Read)?;
     let detail = repo::detail(&state.store, actor.scope(), state.instance_key()?, id).await?;
     let reason = detail.placement.check(detail.monitor.kind.name(), detail.monitor.kind.transport())?;
+    let status = match detail.recent.first() {
+        _ if !detail.monitor.active => Health::Paused,
+        Some(latest) if reason.is_none() => latest.status,
+        _ => Health::Unknown,
+    };
+    let target = model::target(detail.monitor.kind.clone())?;
+    let changed_at = detail.events.first().map(|beat| beat.time);
+    let collector = detail.placement.remote_name();
     let mut response = configuration(detail.monitor, detail.tags, detail.children);
     response["unavailable_reason"] = json!(reason);
+    response["status"] = json!(status);
+    response["changed_at"] = json!(changed_at);
+    response["target"] = json!(target);
+    response["collector"] = json!(collector);
     response["certificate"] = json!(detail.certificate.as_ref().map(repo::certificate_json));
     response["important_events"] = json!(detail.events);
     Ok(Json(response))
@@ -320,11 +346,10 @@ fn events(
             Event::default().comment("keep-alive")
         } else {
             let (page, next) = query.listing(&state, &current).await.ok()?;
+            let body = list_body(&state, &current, page, next).await.ok()?;
             // No queued snapshots survive revocation during a database read or slow consumption.
             actor.revalidate(&state).await.ok()?.require(Permission::Read).ok()?;
-            Event::default().event("monitors").json_data(json!({
-                "items": page.items, "total": page.matching, "next_cursor": next,
-            })).ok()?
+            Event::default().event("monitors").json_data(body).ok()?
         };
         Some((Ok::<_, Infallible>(event), (state, actor, query, timer, Some(revision))))
     });
