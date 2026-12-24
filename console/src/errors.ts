@@ -15,6 +15,9 @@ const messages = (): Record<string, string> => ({
   monitor_test_rate_limited: t("Un test vient d’être fait. Patientez avant le suivant.", "Just tested. Wait before testing again."),
   remote_test_unavailable: t("Le test immédiat n’existe que pour le collecteur intégré.", "Testing now works only on the built-in collector."),
   role_in_use: t("Ce rôle est encore attribué.", "This role is still assigned."),
+  location_probe_unavailable: t("Ce collecteur ne prend pas en charge le moniteur enregistré.", "This collector does not support the saved monitor."),
+  channel_name_exists: t("Un canal porte déjà ce nom.", "A channel already has this name."),
+  channel_disabled: t("Ce canal est désactivé.", "This channel is turned off."),
 });
 
 export function describe(error: unknown): string {

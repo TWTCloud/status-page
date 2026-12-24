@@ -24,6 +24,7 @@ use model::{configuration, CloneInput, Filters, Health, MonitorInput, MonitorTyp
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -236,7 +237,9 @@ async fn list_body(state: &AdminState, actor: &Actor, page: repo::Listing, next:
         item["target"] = json!(target);
         items.push(item);
     }
-    Ok(json!({"items": items, "total": page.matching, "next_cursor": next}))
+    // Over the whole organisation, whatever the filters ask for.
+    let counts: BTreeMap<_, _> = page.counts.into_iter().map(|(status, count)| (status.code(), count)).collect();
+    Ok(json!({"items": items, "total": page.matching, "next_cursor": next, "counts": counts, "tags": page.tags}))
 }
 
 async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId) -> Result<Json<Value>, ApiProblem> {

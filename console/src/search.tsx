@@ -2,7 +2,7 @@
 import { CommandPalette } from "@cloudflare/kumo";
 import { BroadcastIcon, HardDrivesIcon, PlusIcon, PulseIcon, type Icon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { get, type Paginated } from "./api.ts";
+import { get, getAll, type Paginated } from "./api.ts";
 import { useCombined } from "./data.ts";
 import { t } from "./i18n.ts";
 import { visibleMenu } from "./menu.ts";
@@ -23,11 +23,14 @@ interface Found {
 
 async function load(): Promise<Found> {
   // A list the role cannot read, or a feature that is off, is simply left out.
-  const list = <T,>(path: string) => get<Paginated<T>>(path).then((page) => page.items, () => [] as T[]);
   const [monitors, pages, collectors] = await Promise.all([
-    list<Found["monitors"][number]>("/api/v1/monitors?limit=100"),
-    list<Found["pages"][number]>("/api/v1/pages?limit=100"),
-    list<Found["collectors"][number]>("/api/v1/collectors"),
+    get<Paginated<Found["monitors"][number]>>("/api/v1/monitors?limit=100").then((page) => page.items, () => []),
+    getAll<Found["pages"][number]>("/api/v1/pages").catch(() => []),
+    get<{ locations: { id: number; name?: string }[] }>("/api/v1/collectors").then(
+      // The built-in collector has no name of its own.
+      (answer) => answer.locations.flatMap((location) => (location.name ? [{ id: location.id, name: location.name }] : [])),
+      () => [],
+    ),
   ]);
   return { monitors, pages, collectors };
 }
