@@ -8,7 +8,7 @@ import { count } from "../format.ts";
 import { t } from "../i18n.ts";
 import { roleName, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
-import { Card, ClassicLink, CommandBlock, ConfirmDialog, fieldError, FormDialog, Header, NoAccess, Page, Read } from "../ui.tsx";
+import { Card, CommandBlock, ConfirmDialog, CopyValue, fieldError, FormDialog, Header, NoAccess, Page, Read } from "../ui.tsx";
 import { onField, refusedFields, useAsked } from "./access.tsx";
 
 interface PlatformUser {
@@ -104,8 +104,8 @@ export function PlatformUsers() {
         text={t(`Ce serveur n’envoie pas d’e-mails. Donnez ce code à ${handover?.email ?? ""} : il n’est affiché qu’une fois et vaut 7 jours.`, `This server sends no email. Give this code to ${handover?.email ?? ""}: it is shown only once and lasts 7 days.`)}
       >
         {handover && <CommandBlock text={handover.code} label={t("Copier le code", "Copy the code")} primary />}
-        <div className="flex flex-wrap justify-end gap-2">
-          <ClassicLink path="/app/invitations/accept">{t("Page où le saisir", "Page where it is entered")}</ClassicLink>
+        <p className="m-0 text-sm text-kumo-subtle">{t("Page où le saisir :", "Page where it is entered:")} <CopyValue value={`${window.location.origin}/console/#/invitation`} /></p>
+        <div className="flex justify-end">
           <Button variant="secondary" onClick={() => setHandover(null)}>{t("J’ai terminé", "I am done")}</Button>
         </div>
       </FormDialog>

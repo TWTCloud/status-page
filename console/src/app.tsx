@@ -6,6 +6,7 @@ import { describe } from "./errors.ts";
 import { locale, t } from "./i18n.ts";
 import { IdentityDialog } from "./identity.tsx";
 import { NewRole, RoleDetail, Members, Roles, Tokens } from "./pages/access.tsx";
+import { AccountPage } from "./pages/account.tsx";
 import { CollectorDetail, Collectors, NewCollector } from "./pages/collectors.tsx";
 import { Home } from "./pages/home.tsx";
 import { IncidentDetail, Incidents, NewIncident, TemplateForm, Templates } from "./pages/incidents.tsx";
@@ -13,7 +14,7 @@ import { MaintenanceForm, Maintenances } from "./pages/maintenances.tsx";
 import { MonitorForm } from "./pages/monitor-form.tsx";
 import { MonitorDetail, Monitors } from "./pages/monitors.tsx";
 import { ChannelForm, Notifications } from "./pages/notifications.tsx";
-import { AccountPage, AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
+import { AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
 import { ServerSettings } from "./pages/platform-settings.tsx";
 import { PlatformUsers } from "./pages/platform.tsx";
 import { Setup } from "./pages/setup.tsx";
@@ -65,7 +66,9 @@ function Screen() {
   if (a === "audit") return <AuditLog />;
   if (a === "settings") return <Settings />;
   if (a === "organisations") return b ? <NewOrganisation /> : <Organisations />;
-  if (a === "account") return <AccountPage />;
+  // An invitation is accepted on the account screen once signed in.
+  if (a === "account" || a === "invitation") return <AccountPage />;
+  if (a === "sign-in" || a === "recover" || a === "email-sign-in") return <Home />;
   if (a === "platform") {
     if (b === "users") return <PlatformUsers />;
     if (b === "collectors") return !c ? <Collectors shared /> : c === "new" ? <NewCollector shared /> : <CollectorDetail key={c} id={Number(c)} shared />;
