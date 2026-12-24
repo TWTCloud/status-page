@@ -790,7 +790,7 @@ function Situation({ monitor, pages }: { monitor: Detail; pages: Placement[] }) 
       </div>
       {reason !== null
         ? monitor.collector !== null && <LinkButton href={href(`/collectors/${monitor.location_id}`)} size="sm" variant="secondary">{t("Voir le collecteur", "View the collector")}</LinkButton>
-        : declare && <LinkButton href={href("/incidents/new")} size="sm" variant="secondary">{t("Déclarer un incident", "Report an incident")}</LinkButton>}
+        : declare && <LinkButton href={href(`/incidents/new?monitor=${monitor.id}`)} size="sm" variant="secondary">{t("Déclarer un incident", "Report an incident")}</LinkButton>}
     </div>
   );
 }
