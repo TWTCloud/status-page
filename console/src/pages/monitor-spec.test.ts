@@ -53,10 +53,13 @@ const specs: Record<TypeId, Json | undefined> = {
   "sip-options": { uri: "sip:reception@example.com", host: "192.0.2.8", port: 5060, transport: "udp", statuses: [200, 486] },
 };
 
+/** As parsed from a response: no object is found twice, unlike in the constants above. */
+const fromServer = (value: Json): Json => JSON.parse(JSON.stringify(value)) as Json;
+
 function saved(type: TypeId, extra: Json = {}): Json {
   const spec = specs[type];
   return {
-    id: 7, name: "Example", description: "Internal", active: true, location_id: LOCAL, kind: spec ? { type, spec: structuredClone(spec) } : { type },
+    id: 7, name: "Example", description: "Internal", active: true, location_id: LOCAL, kind: spec ? { type, spec: fromServer(spec) } : { type },
     interval: 60, retry_interval: 30, max_retries: 2, timeout: 20, resend_interval: 0, parent: 3, upside_down: false,
     expiry_notification: true, notifications: [1, 2], tags: ["public"], children: type === "group" ? [4, 5] : [],
     status: "up", unavailable_reason: null, ...extra,
