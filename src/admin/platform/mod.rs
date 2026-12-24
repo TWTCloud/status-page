@@ -1,5 +1,6 @@
 //! Instance settings for authenticated platform administrators.
 
+mod api;
 pub(in super::super) mod permissions;
 mod users;
 mod view;
@@ -35,12 +36,15 @@ pub fn routes() -> Router<AdminState> {
         .route("/platform/settings/oidc", post(save_oidc))
         .route("/platform/settings/oidc/disable", post(disable_oidc))
         .route("/platform/settings/confirmation", post(save_confirmation))
+        .merge(api::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(users::routes())
 }
 
 pub fn openapi() -> Vec<OpenApiOperation> {
-    users::openapi()
+    let mut operations = users::openapi();
+    operations.extend(api::openapi());
+    operations
 }
 
 type Reply = std::result::Result<Response, ApiProblem>;
@@ -76,21 +80,30 @@ impl Editor {
     }
 
     async fn save(mut self, state: &AdminState, draft: Draft<'_>, candidate: Result<PlatformSettings>) -> Reply {
+        match self.commit(candidate).await? {
+            Ok(origin_changed) => {
+                self.render(state, Draft::None, Feedback::Saved { origin_changed })
+                    .await
+            }
+            Err(error) => self.render(state, draft, Feedback::error(error)).await,
+        }
+    }
+
+    /// Applies a candidate. The inner error is a refusal to show; `true` means the public origin moved.
+    async fn commit(&mut self, candidate: Result<PlatformSettings>) -> std::result::Result<Result<bool>, ApiProblem> {
         let candidate = match candidate {
             Ok(candidate) => candidate,
-            Err(error) => return self.render(state, draft, Feedback::error(error)).await,
+            Err(error) => return Ok(Err(error)),
         };
         if let Err(error) = self.control.apply(candidate).await {
             if Feedback::stale(&error) {
                 self.refresh().await?;
             }
-            return self.render(state, draft, Feedback::error(error)).await;
+            return Ok(Err(error));
         }
         let previous = self.effective.settings.public_url.origin();
         self.refresh().await?;
-        let origin_changed = self.effective.settings.public_url.origin() != previous;
-        self.render(state, Draft::None, Feedback::Saved { origin_changed })
-            .await
+        Ok(Ok(self.effective.settings.public_url.origin() != previous))
     }
 
     async fn refresh(&mut self) -> Result<()> {
@@ -237,8 +250,14 @@ async fn test_smtp(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, SmtpForm>,
 ) -> Reply {
     let editor = Editor::load(guard, control).await?;
+    let feedback = send_test(&editor, &form).await;
+    editor.render(&state, Draft::Smtp(&form), feedback).await
+}
+
+/// Sends the test message through the relay in the form, or the one in force when it is read-only.
+async fn send_test(editor: &Editor, form: &SmtpForm) -> Feedback {
     let transport = if writable(editor.effective.sources.smtp) {
-        form.apply(&editor).and_then(|candidate| {
+        form.apply(editor).and_then(|candidate| {
             editor
                 .control
                 .source()
@@ -249,7 +268,7 @@ async fn test_smtp(
         Ok(editor.effective.smtp.clone())
     };
     let locale = editor.session.identity.locale;
-    let feedback = match transport {
+    match transport {
         Err(error) => Feedback::error(error),
         Ok(None) => Feedback::error(invalid("smtp.host")),
         Ok(Some(transport)) => match transport
@@ -264,8 +283,7 @@ async fn test_smtp(
             Err(super::mail::SmtpError::InvalidRecipient) => Feedback::error(invalid("smtp.recipient")),
             Err(_) => Feedback::MailFailed,
         },
-    };
-    editor.render(&state, Draft::Smtp(&form), feedback).await
+    }
 }
 
 #[derive(Deserialize)]
@@ -279,12 +297,15 @@ async fn disable_smtp(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, RevisionForm>,
 ) -> Reply {
     let editor = Editor::load(guard, control).await?;
-    let candidate = require_writable(editor.effective.sources.smtp).and_then(|()| {
-        let mut candidate = editor.candidate(form.revision)?;
-        candidate.smtp = None;
-        Ok(candidate)
-    });
+    let candidate = without_smtp(&editor, form.revision);
     editor.save(&state, Draft::None, candidate).await
+}
+
+fn without_smtp(editor: &Editor, revision: i64) -> Result<PlatformSettings> {
+    require_writable(editor.effective.sources.smtp)?;
+    let mut candidate = editor.candidate(revision)?;
+    candidate.smtp = None;
+    Ok(candidate)
 }
 
 #[derive(Deserialize)]
@@ -343,12 +364,15 @@ async fn disable_oidc(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, RevisionForm>,
 ) -> Reply {
     let editor = Editor::load(guard, control).await?;
-    let candidate = require_writable(editor.effective.sources.oidc).and_then(|()| {
-        let mut candidate = editor.candidate(form.revision)?;
-        candidate.oidc = None;
-        Ok(candidate)
-    });
+    let candidate = without_oidc(&editor, form.revision);
     editor.save(&state, Draft::None, candidate).await
+}
+
+fn without_oidc(editor: &Editor, revision: i64) -> Result<PlatformSettings> {
+    require_writable(editor.effective.sources.oidc)?;
+    let mut candidate = editor.candidate(revision)?;
+    candidate.oidc = None;
+    Ok(candidate)
 }
 
 #[derive(Deserialize)]
@@ -367,9 +391,27 @@ async fn save_confirmation(
         let feedback = Feedback::error(invalid("confirmation"));
         return editor.render(&state, Draft::None, feedback).await;
     };
+    let changed = change_confirmation(&state, &editor.session, mode).await;
+    let feedback = match changed {
+        Ok(()) => {
+            editor.session.identity.confirmation = mode;
+            editor.session.identity.reauthenticated_at = None;
+            Feedback::Saved { origin_changed: false }
+        }
+        Err(problem) if problem.code() == "reauthentication_required" => Feedback::Unconfirmed,
+        Err(problem) => return Err(problem),
+    };
+    editor.render(&state, Draft::None, feedback).await
+}
+
+async fn change_confirmation(
+    state: &AdminState,
+    session: &SessionRequest,
+    mode: Confirmation,
+) -> std::result::Result<(), ApiProblem> {
     let now = state.now();
-    let session = editor.session.clone();
-    let saved = state
+    let session = session.clone();
+    state
         .store
         .write_with(move |tx| -> std::result::Result<(), ApiProblem> {
             // The request was authorized before its body arrived. This rule guards the others,
@@ -380,17 +422,7 @@ async fn save_confirmation(
             current.require_recent_reauthentication(now)?;
             Ok(mode.save(tx, current.account_id, now)?)
         })
-        .await;
-    let feedback = match saved {
-        Ok(()) => {
-            editor.session.identity.confirmation = mode;
-            editor.session.identity.reauthenticated_at = None;
-            Feedback::Saved { origin_changed: false }
-        }
-        Err(problem) if problem.code() == "reauthentication_required" => Feedback::Unconfirmed,
-        Err(problem) => return Err(problem),
-    };
-    editor.render(&state, Draft::None, feedback).await
+        .await
 }
 
 fn writable(source: SettingSource) -> bool {
