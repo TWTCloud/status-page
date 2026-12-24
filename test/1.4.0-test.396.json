@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.396",
+  "revision": "cfc5e39473b29382689a29e1f793b5daa8256f73",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:2185c54c3abf97cf177d2b6b4ee23ff48a05ee1e07650701bebf8cbca37e26c2",
+  "notes": "Merge pull request #168 from TWTCloud/fix/canaux-melanges\n\nCanaux mélangés : ne plus ramener un collecteur en test vers une stable plus ancienne"
+}

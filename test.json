@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.382",
-  "revision": "1a8ae74ea58540363e7e60799bdcda1a3809fc6b",
+  "version": "1.4.0-test.396",
+  "revision": "cfc5e39473b29382689a29e1f793b5daa8256f73",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:544b99f6afecc1706be1ff624d8f011d0307c10092acb17077e66610babb8ba6",
-  "notes": "Contrôle l'image promue avec les vérifications de sa propre révision (#164)\n\nLa promotion appliquait à une version Test déjà construite les scripts de main :\nla ligne « Code de démarrage » exigée depuis #161 faisait échouer la promotion\nde 1.3.0-test.368, et toute vérification ajoutée plus tard ferait de même."
+  "digest": "sha256:2185c54c3abf97cf177d2b6b4ee23ff48a05ee1e07650701bebf8cbca37e26c2",
+  "notes": "Merge pull request #168 from TWTCloud/fix/canaux-melanges\n\nCanaux mélangés : ne plus ramener un collecteur en test vers une stable plus ancienne"
 }
