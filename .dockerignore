@@ -13,5 +13,8 @@
 !web/style.css
 !web/fonts/
 !web/public-status/
+!console/
+console/node_modules
+console/dist
 !LICENSE-MIT
 !LICENSE-APACHE

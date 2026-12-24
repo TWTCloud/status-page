@@ -191,6 +191,14 @@ relay, `username` and `password_file`. The default is required STARTTLS on
 port 587. Use `tls: "implicit"` for implicit TLS on port 465. Set `telegram_api`
 to the instance's Bot API base URL. Settings files default to `mode: "self-hosted"`.
 
+### New console (preview)
+
+A React console is being built beside the administration. Start the server with
+`STATUS_PAGE_CONSOLE=1` and open `/console/`. It uses the same accounts and
+sessions, and links to the current screens for what it does not do yet. Without
+the variable nothing changes. Its [plan](docs/plans/2026-12-24-admin-console.md)
+lists what each area covers.
+
 ### Monitor addresses and check results
 
 In the monitor form, enter `example.com` to use HTTPS for HTTP, keyword and
@@ -624,7 +632,11 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 (cd web && node --test)
+(cd console && npm ci && npm run typecheck && npm test && npm run build)
 ```
+
+The console is embedded when `console/dist` exists at compile time: build it
+before `cargo build` to serve it.
 
 The container build uses static musl and a distroless runtime. The image workflow
 tests the running container on native amd64 and arm64 runners. See the
