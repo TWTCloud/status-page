@@ -30,10 +30,10 @@ published. Screen texts are French first, English second.
 3. Screens wired to the API: home, monitors, incidents, maintenances, status pages,
    collectors, notifications, members and roles, tokens, audit, settings, organisations,
    account, platform users, shared collectors, sign-in.
-4. Server routes still missing, then the screens that need them (see "Left to do").
+4. Server routes still missing, then the screens that need them.
 5. Switch `/app` to the console, after the user's approval.
 
-This branch delivers steps 1 to 3.
+`feat/console-admin` delivers steps 1 to 3; `feat/console-screens`, stacked on it, step 4.
 
 ## Parity list
 
@@ -43,47 +43,41 @@ existing screen; the existing screen keeps working in every case.
 | Area | Functions of the current administration | State |
 | --- | --- | --- |
 | Shell | menu by permission, organisation switcher, breadcrumbs, account link, sign out, French and English, error messages | console |
-| Home | getting-started checklist (server, mail, Telegram, OIDC items, dismiss) | old screen; the console home shows what needs action |
+| Home | getting-started checklist (server, mail, Telegram, OIDC items, dismiss) | console |
 | Monitors, list | counts per state, search by name, state, type and tag filters, bulk pause and resume, live refresh, 24 h uptime, recent checks | console; groups and ordering by state apply to the rows loaded |
 | Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date |
 | Monitors, form | 22 types with their fields, location, group, tags, channels, timing, secrets kept unless changed, clone, group members | console; snmp, sqlserver, mongodb, rabbitmq, radius and grpc-keyword are cloned as a new paused monitor, secrets to type again |
 | Status pages | list, create, settings, appearance, footer links, publish, unpublish, delete | console |
-| Status pages, content | components, groups, visibility with confirmation, forced status, reorder | console; the private reason of a forced status stays on the old screen (the route takes none and clears the stored one) |
-| Status pages, images | logo and favicon upload and removal | old screen (no API route) |
+| Status pages, content | components, groups, visibility with confirmation, forced status and its private reason, reorder | console |
+| Status pages, images | logo and favicon upload and removal | console |
 | Incidents | list by view, create with template, preview, publish, updates, edit, resolve | console; the preview shows the text as typed, not as published |
 | Incidents, templates | list, create, edit, use | console, without preview |
-| Incidents, scheduled announcements | list and follow | old screen (no API route) |
+| Incidents, scheduled announcements | list and follow | console |
 | Maintenance | week, rules, create, edit, delete, start, end, immediate maintenance | console; the week shows current and coming windows only |
-| Maintenance, announcements | compose, preview, publish, withdraw, history | old screen (no API route for occurrences, preview, history) |
+| Maintenance, announcements | compose, preview, publish, withdraw, history | console; the publish route, unlike the form, does not require a review token nor a future occurrence |
 | Notifications | list, create, edit, assigned monitors, test, delete | console |
-| Collectors | list, states, detail, assigned monitors, create, revoke, delete | console; cutting the link is offered once paired, an unused code is cancelled on the old screen |
-| Collectors, pairing | one-time command, first contact, replace a container, recent events | old screen (no API route) |
+| Collectors | list, states, detail, assigned monitors, create, revoke, delete | console |
+| Collectors, pairing | one-time command, first contact, replace a container, recent events | console |
 | Members | members, invitations, roles, resend, revoke | console; no warning when the server cannot send e-mail |
 | Roles | built-in and custom roles, create, edit, duplicate, delete | console |
 | API tokens | list, issue (shown once), revoke | console |
 | Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation gives no counts |
 | Audit log | entries, role changes before and after | console; authors are named only if the role can list members or tokens, objects show their number |
 | Organisations | list, choose, create, accept an invitation | console |
-| Account | language, time zone, address verification, two-factor setup, replace, disable | console, key without QR code; password change on the old screen |
-| Account, linked providers | link and unlink OpenID Connect or proxy identities | old screen (no API route) |
+| Account | language, time zone, address verification, two-factor setup, replace, disable, password | console; the password is changed through recovery, as in the current screens |
+| Account, linked providers | link and unlink OpenID Connect or proxy identities | console |
 | Platform users | list, rights, disable, reactivate, invite | console |
-| Shared collectors | list, create, revoke, delete | console; pairing on the old screen |
-| Platform settings | address, proxies, Telegram, SMTP, OIDC, confirmation rule | old screen (no API route) |
-| Updates | check, apply, progress, command, collectors | old screen (no API route) |
-| Sign in | email and password, second factor, recovery, email code, invitation | console for password and second factor; other methods on the old screens |
-| Setup assistant | first configuration | old screen (no API route) |
+| Shared collectors | list, create, pair, revoke, delete | console |
+| Platform settings | address, proxies, Telegram, SMTP, OIDC, confirmation rule | console |
+| Updates | check, apply, progress, command, collectors | console |
+| Sign in | email and password, second factor, providers and proxy, recovery, email code, invitation | console |
+| Setup assistant | first configuration | console, reached at `/console/` when `STATUS_PAGE_CONSOLE` is set; `/` still leads to `/setup` |
 
 ## Left to do
-
-Server routes, then their screens: platform settings, updates, collector pairing and events,
-branding images, maintenance announcements (occurrences, preview, history), scheduled incident
-announcements, linked providers, getting-started state, setup assistant.
 
 Additions to existing routes:
 
 - Failure cause of a check (`heartbeat.msg` as a code that can be translated).
-- The private reason on component overrides, and the public address on status pages (the console
-  links `/p/{slug}/` on its own host).
 - Author and object names in audit entries.
 - Day marks per maintenance rule in the calendar (the console reads one rule per request).
 - One incident list per organisation with a phase filter, and an error `code` on incident refusals.
