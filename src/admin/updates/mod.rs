@@ -9,7 +9,9 @@ use crate::error::Error;
 use crate::http::admin::{identity, ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::store::collectors::{outdated_collectors_in, request_collector_updates_in, UpdateRequest};
 use crate::update_docker::{FailureReason, UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
-use crate::updates::{installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
+use crate::updates::{
+    build_version, installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE,
+};
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::StatusCode;
@@ -169,6 +171,7 @@ async fn update_collectors(
                 tx,
                 form.collector,
                 version,
+                build_version(),
                 current.account_id,
                 now,
             )?)
@@ -290,12 +293,12 @@ async fn render(
     let channel = updates.channel();
     let collectors: Vec<_> = state
         .store
-        .read(|db| outdated_collectors_in(db, installed_version()))
+        .read(|db| outdated_collectors_in(db, installed_version(), build_version()))
         .await?
         .into_iter()
         .map(|collector| CollectorView {
             id: collector.id,
-            command: if collector.updatable {
+            command: if collector.updatable || collector.ahead {
                 String::new()
             } else {
                 collector_command(collector.id, channel)
@@ -303,6 +306,7 @@ async fn render(
             name: collector.name,
             version: collector.version,
             updatable: collector.updatable,
+            ahead: collector.ahead,
             pending: collector.request == UpdateRequest::Pending,
             failed: matches!(collector.request, UpdateRequest::Failed(_)),
             failure_key: match collector.request {

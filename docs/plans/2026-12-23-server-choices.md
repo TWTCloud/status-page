@@ -137,8 +137,7 @@ Engine.
 
 ## Not covered
 
-- A stable release counts as newer than every test version of the same number, as for the server:
-  with mixed channels, a collector left on the test channel can be offered a stable release promoted
-  from an older test.
+- A test server does not offer its release to a stable collector of the same number: the collector
+  reports the release number only, not the test build it was promoted from.
 - An update that fails before the current container is stopped (image pull, helper creation,
   unsupported configuration) keeps its general message.

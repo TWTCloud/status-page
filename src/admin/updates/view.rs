@@ -47,9 +47,10 @@ pub(super) struct CollectorView {
     pub(super) id: i64,
     pub(super) name: String,
     pub(super) version: String,
-    /// Empty for a collector that can be asked from here.
+    /// Empty for a collector that can be asked from here, or that the server's release would take back.
     pub(super) command: String,
     pub(super) updatable: bool,
+    pub(super) ahead: bool,
     pub(super) pending: bool,
     pub(super) failed: bool,
     pub(super) failure_key: Option<&'static str>,
