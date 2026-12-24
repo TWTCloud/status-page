@@ -82,6 +82,9 @@ templates, and the decision on the home page as first screen.
 
 ## Verification
 
+Deferred at the maintainer's request on 2026-12-24: code first, checks at the end. The pull
+request description lists what remains to be verified.
+
 - CI: format, clippy, Rust tests, console type check, unit tests and build, image build, visual
   comparison of the old screens (every screen changes by the footer).
 - On the development Mac: the console against a real server with invented data, captures at
