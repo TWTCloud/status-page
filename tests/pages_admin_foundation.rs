@@ -205,7 +205,7 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
 }
 
 async fn bytes(response: Response) -> axum::body::Bytes {
-    to_bytes(response.into_body(), 262_144).await.unwrap()
+    to_bytes(response.into_body(), 1024 * 1024).await.unwrap()
 }
 
 async fn json_body(response: Response) -> Value {

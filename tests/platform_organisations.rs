@@ -99,7 +99,7 @@ impl Fixture {
 }
 
 async fn body(response: Response) -> String {
-    String::from_utf8(to_bytes(response.into_body(), 262_144).await.unwrap().to_vec()).unwrap()
+    String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
 }
 
 #[tokio::test]
