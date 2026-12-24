@@ -18,6 +18,17 @@ const messages = (): Record<string, string> => ({
   location_probe_unavailable: t("Ce collecteur ne prend pas en charge le moniteur enregistré.", "This collector does not support the saved monitor."),
   channel_name_exists: t("Un canal porte déjà ce nom.", "A channel already has this name."),
   channel_disabled: t("Ce canal est désactivé.", "This channel is turned off."),
+  manual_only: t("Seule une maintenance manuelle se termine ainsi.", "Only a manual maintenance ends this way."),
+  maintenance_disabled: t("Cette maintenance est désactivée.", "This maintenance is turned off."),
+  invalid_name: t("Le nom est refusé.", "The name is refused."),
+  invalid_cron: t("L’expression cron est refusée.", "The cron expression is refused."),
+  invalid_days: t("Les jours choisis sont refusés.", "The chosen days are refused."),
+  invalid_start: t("L’heure de début est refusée.", "The start time is refused."),
+  invalid_duration: t("La durée est refusée.", "The duration is refused."),
+  invalid_now_duration: t("La durée est refusée.", "The duration is refused."),
+  invalid_interval: t("L’intervalle est refusé.", "The interval is refused."),
+  invalid_targets: t("Choisissez au moins un moniteur.", "Choose at least one monitor."),
+  invalid_time: t("La date ou l’heure est refusée.", "The date or time is refused."),
 });
 
 export function describe(error: unknown): string {
