@@ -46,7 +46,7 @@ existing screen; the existing screen keeps working in every case.
 | Home | getting-started checklist (server, mail, Telegram, OIDC items, dismiss) | old screen; the console home shows what needs action |
 | Monitors, list | counts per state, search by name, state, type and tag filters, bulk pause and resume, live refresh, 24 h uptime, recent checks | console; groups and ordering by state apply to the rows loaded |
 | Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date |
-| Monitors, form | 22 types with their fields, location, group, tags, channels, timing, secrets kept unless changed, clone, group members | console |
+| Monitors, form | 22 types with their fields, location, group, tags, channels, timing, secrets kept unless changed, clone, group members | console; snmp, sqlserver, mongodb, rabbitmq, radius and grpc-keyword are cloned as a new paused monitor, secrets to type again |
 | Status pages | list, create, settings, appearance, footer links, publish, unpublish, delete | console |
 | Status pages, content | components, groups, visibility with confirmation, forced status, reorder | console; the private reason of a forced status stays on the old screen (the route takes none and clears the stored one) |
 | Status pages, images | logo and favicon upload and removal | old screen (no API route) |
@@ -87,6 +87,9 @@ Additions to existing routes:
 - Author and object names in audit entries.
 - Day marks per maintenance rule in the calendar (the console reads one rule per request).
 - One incident list per organisation with a phase filter, and an error `code` on incident refusals.
+- Which location can run which monitor, in `GET /api/v1/collectors` (the form only applies two
+  fixed rules).
+- A paused clone without credentials for the types that require them.
 
 Then: switching `/app`, removing the old templates, and the decision on the home page as first
 screen.

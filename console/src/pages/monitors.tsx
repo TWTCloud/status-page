@@ -17,6 +17,7 @@ import {
   Card, CheckBars, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, Header, IconFrame, Loading, MonitorBadge, NotFound, Page, Read, RouteTabs, monitorStatus, type MonitorStatus,
 } from "../ui.tsx";
 import { Measures, ResponseChart, latency, periodName, ratio, type Bucket, type Period, type Summary } from "./chart.tsx";
+import { locationReason } from "./monitor-spec.ts";
 
 const REFRESH = 15_000;
 const PAGE_SIZE = 50;
@@ -120,15 +121,6 @@ export function monitorType(kind: string): { name: string; icon: Icon } {
   return { name, icon };
 }
 
-const placementReason = (code: string): string =>
-  ({
-    location_local_only: t("Les moniteurs push et les groupes nécessitent le collecteur local.", "Push monitors and groups need the local collector."),
-    location_policy: t("Cet emplacement n’autorise pas ce type de moniteur ou de transport.", "This location does not allow this type of monitor or transport."),
-    location_suspended: t("Ce collecteur est suspendu.", "This collector is suspended."),
-    location_unsupported_kind: t("Le collecteur ne prend pas en charge ce type de moniteur.", "The collector does not support this type of monitor."),
-    location_unsupported_transport: t("Le collecteur ne prend pas en charge ce transport.", "The collector does not support this transport."),
-    location_invalid_configuration: t("Le collecteur ne peut pas exécuter cette configuration.", "The collector cannot run this configuration."),
-  })[code] ?? t("Le collecteur ne peut pas exécuter ce moniteur.", "The collector cannot run this monitor.");
 
 const RANK: Record<MonitorStatus, number> = { down: 0, unknown: 1, pending: 2, maintenance: 3, up: 4, paused: 5 };
 export const byState = (a: { status: MonitorStatus }, b: { status: MonitorStatus }): number => RANK[a.status] - RANK[b.status];
@@ -780,7 +772,7 @@ function Situation({ monitor, pages }: { monitor: Detail; pages: Placement[] }) 
     <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-lg bg-kumo-base px-4 py-3.5 ring ring-kumo-danger/45">
       <WarningOctagonIcon size={20} weight="fill" className="shrink-0 text-kumo-danger" />
       <div className="min-w-0 flex-1 basis-60">
-        <div className="text-base font-medium text-kumo-default">{reason !== null ? placementReason(reason) : t("Aucune réponse", "No answer")}</div>
+        <div className="text-base font-medium text-kumo-default">{reason !== null ? locationReason(reason) : t("Aucune réponse", "No answer")}</div>
         <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
           {reason !== null ? t("L’état réel n’est pas connu.", "The real state is unknown.")
             : monitor.notifications.length ? t("Status Page continue de vérifier et vous préviendra au retour.", "Status Page keeps checking and will tell you when it is back.")
