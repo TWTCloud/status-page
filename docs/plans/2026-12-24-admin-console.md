@@ -44,26 +44,27 @@ existing screen; the existing screen keeps working in every case.
 | --- | --- | --- |
 | Shell | menu by permission, organisation switcher, breadcrumbs, account link, sign out, French and English, error messages | console |
 | Home | getting-started checklist (server, mail, Telegram, OIDC items, dismiss) | old screen; the console home shows what needs action |
-| Monitors, list | counts per state, search, state, type and tag filters, bulk pause and resume, live refresh, 24 h uptime, recent checks | console |
-| Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console |
+| Monitors, list | counts per state, search by name, state, type and tag filters, bulk pause and resume, live refresh, 24 h uptime, recent checks | console; groups and ordering by state apply to the rows loaded |
+| Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date |
 | Monitors, form | 22 types with their fields, location, group, tags, channels, timing, secrets kept unless changed, clone, group members | console |
 | Status pages | list, create, settings, appearance, footer links, publish, unpublish, delete | console |
-| Status pages, content | components, groups, visibility with confirmation, forced status, reorder | console |
+| Status pages, content | components, groups, visibility with confirmation, forced status, reorder | console; the private reason of a forced status stays on the old screen (the route takes none and clears the stored one) |
 | Status pages, images | logo and favicon upload and removal | old screen (no API route) |
-| Incidents | list by view, create with template, preview, publish, updates, edit, resolve | console |
-| Incidents, templates | list, create, edit, use | console |
-| Maintenance | week, rules, create, edit, delete, start, end, immediate maintenance | console |
+| Incidents | list by view, create with template, preview, publish, updates, edit, resolve | console; the preview shows the text as typed, not as published |
+| Incidents, templates | list, create, edit, use | console, without preview |
+| Incidents, scheduled announcements | list and follow | old screen (no API route) |
+| Maintenance | week, rules, create, edit, delete, start, end, immediate maintenance | console; the week shows current and coming windows only |
 | Maintenance, announcements | compose, preview, publish, withdraw, history | old screen (no API route for occurrences, preview, history) |
 | Notifications | list, create, edit, assigned monitors, test, delete | console |
-| Collectors | list, states, detail, assigned monitors, create, revoke, delete | console |
+| Collectors | list, states, detail, assigned monitors, create, revoke, delete | console; cutting the link is offered once paired, an unused code is cancelled on the old screen |
 | Collectors, pairing | one-time command, first contact, replace a container, recent events | old screen (no API route) |
-| Members | members, invitations, roles, resend, revoke | console |
+| Members | members, invitations, roles, resend, revoke | console; no warning when the server cannot send e-mail |
 | Roles | built-in and custom roles, create, edit, duplicate, delete | console |
 | API tokens | list, issue (shown once), revoke | console |
-| Organisation settings | name, slug, time zone, default channel, audit retention, delete | console |
-| Audit log | entries, role changes before and after | console |
+| Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation gives no counts |
+| Audit log | entries, role changes before and after | console; authors are named only if the role can list members or tokens, objects show their number |
 | Organisations | list, choose, create, accept an invitation | console |
-| Account | language, time zone, address verification, two-factor setup, replace, disable | console |
+| Account | language, time zone, address verification, two-factor setup, replace, disable | console, key without QR code; password change on the old screen |
 | Account, linked providers | link and unlink OpenID Connect or proxy identities | old screen (no API route) |
 | Platform users | list, rights, disable, reactivate, invite | console |
 | Shared collectors | list, create, revoke, delete | console; pairing on the old screen |
@@ -75,10 +76,20 @@ existing screen; the existing screen keeps working in every case.
 ## Left to do
 
 Server routes, then their screens: platform settings, updates, collector pairing and events,
-branding images, maintenance announcements (occurrences, preview, history), linked providers,
-getting-started state, setup assistant, failure cause of a check (`heartbeat.msg` as a code that
-can be translated), object names in the audit log. Then: switching `/app`, removing the old
-templates, and the decision on the home page as first screen.
+branding images, maintenance announcements (occurrences, preview, history), scheduled incident
+announcements, linked providers, getting-started state, setup assistant.
+
+Additions to existing routes:
+
+- Failure cause of a check (`heartbeat.msg` as a code that can be translated).
+- The private reason on component overrides, and the public address on status pages (the console
+  links `/p/{slug}/` on its own host).
+- Author and object names in audit entries.
+- Day marks per maintenance rule in the calendar (the console reads one rule per request).
+- One incident list per organisation with a phase filter, and an error `code` on incident refusals.
+
+Then: switching `/app`, removing the old templates, and the decision on the home page as first
+screen.
 
 ## Verification
 
