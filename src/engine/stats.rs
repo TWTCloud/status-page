@@ -67,6 +67,6 @@ impl Stats {
 
     pub fn uptime(self) -> Option<f64> {
         let total = self.up + self.down;
-        (total != 0).then(|| self.up as f64 / total as f64)
+        (total != 0).then_some(self.up as f64 / total as f64)
     }
 }
