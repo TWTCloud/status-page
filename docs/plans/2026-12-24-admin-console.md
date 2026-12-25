@@ -39,6 +39,8 @@ published. Screen texts are French first, English second.
 `feat/console-organisations` adds the screens of the hosted mode, stacked on `feat/politique-cibles`.
 `feat/console-groupes`, stacked on it, adds the user groups: the platform's, and those with access to an
 organisation.
+A last branch, stacked on it, adds two warnings: before an invitation when the server cannot send
+email, and before an organisation is deleted.
 
 ## Parity list
 
@@ -63,11 +65,11 @@ existing screen; the existing screen keeps working in every case.
 | Notifications | list, create, edit, assigned monitors, test, delete | console |
 | Collectors | list, states, detail, assigned monitors, create, revoke, delete | console |
 | Collectors, pairing | one-time command, first contact, replace a container, recent events | console |
-| Members | members, invitations, roles, resend, revoke | console; no warning when the server cannot send e-mail |
+| Members | members, invitations, roles, resend, revoke | console; says beforehand when the server cannot send email, without a link to copy: the code of an invitation exists only in its email |
 | Members, groups with access | list with role and members, withdraw a group from the organisation | console |
 | Roles | built-in and custom roles, create, edit, duplicate, delete | console |
 | API tokens | list, issue (shown once), revoke | console |
-| Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation gives no counts |
+| Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation counts the monitors, pages, incidents and members |
 | Audit log | entries, role changes before and after | console; authors are named only if the role can list members or tokens, objects show their number |
 | Organisations | list, choose, create, accept an invitation | console |
 | Account | language, time zone, address verification, two-factor setup, replace, disable, password | console; the password is changed through recovery, as in the current screens |
