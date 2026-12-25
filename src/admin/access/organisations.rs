@@ -1,6 +1,6 @@
 use super::super::contract::{Membership, Role};
 use super::super::{append_audit, append_audit_detail, append_audit_for, AuditAction, AuditDetail, AuditResource};
-use super::lookup::{membership, read_organisation, read_role, require_current, scoped, Access};
+use super::lookup::{account_roles, combined, membership, read_organisation, require_current, scoped, Access};
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::platform::permissions;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
@@ -306,7 +306,8 @@ pub(super) async fn delete(
 
 pub(super) struct Choice {
     pub membership: Membership,
-    pub role_name: Option<String>,
+    /// The direct role and the roles given by groups, to name them.
+    pub roles: Vec<(Role, Option<String>)>,
     pub preferred: bool,
 }
 
@@ -317,27 +318,36 @@ pub(super) async fn choices(store: &Store, session: &SessionRequest) -> Result<V
 async fn live_choices(store: &Store, id: i64, digest: [u8; 32]) -> Result<Vec<Choice>> {
     store
         .read(move |conn| {
-            let mut query = conn.prepare(
-                "SELECT o.id, o.slug, o.name, m.role, coalesce(o.id = s.preferred_org_id, 0), r.permissions, r.name
-             FROM membership m JOIN organization o ON o.id = m.org_id
-             JOIN account a ON a.id = m.account_id AND a.disabled_at IS NULL
-             LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
-             LEFT JOIN account_session s ON s.account_id = m.account_id AND s.token_hash = ?2
-                                        AND s.revoked_at IS NULL
-             WHERE m.account_id = ?1 AND o.suspended_at IS NULL
-             ORDER BY 5 DESC, o.name COLLATE NOCASE, o.id",
+            let snapshot = conn.unchecked_transaction()?;
+            let mut query = snapshot.prepare(
+                "SELECT o.id, o.slug, o.name, coalesce(o.id = s.preferred_org_id, 0)
+             FROM organization o
+             JOIN account a ON a.id = ?1 AND a.disabled_at IS NULL
+             LEFT JOIN account_session s ON s.account_id = a.id AND s.token_hash = ?2 AND s.revoked_at IS NULL
+             WHERE o.suspended_at IS NULL
+               AND EXISTS (SELECT 1 FROM account_access x WHERE x.org_id = o.id AND x.account_id = a.id)
+             ORDER BY 4 DESC, o.name COLLATE NOCASE, o.id",
             )?;
-            let rows = query.query_map(params![id, digest.as_slice()], |row| {
-                Ok(Choice {
-                    membership: Membership {
-                        organisation: read_organisation(row)?,
-                        role: read_role(row, 3, 5)?,
-                    },
-                    preferred: row.get(4)?,
-                    role_name: row.get(6)?,
-                })
-            })?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+            let organisations = query
+                .query_map(params![id, digest.as_slice()], |row| {
+                    Ok((read_organisation(row)?, row.get::<_, bool>(3)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut choices = Vec::with_capacity(organisations.len());
+            for (organisation, preferred) in organisations {
+                let roles = account_roles(&snapshot, organisation.scope.org_id, id)?;
+                if let Some(permissions) = combined(&roles) {
+                    choices.push(Choice {
+                        membership: Membership {
+                            organisation,
+                            permissions,
+                        },
+                        roles,
+                        preferred,
+                    });
+                }
+            }
+            Ok(choices)
         })
         .await
 }
@@ -396,6 +406,18 @@ pub(super) async fn channels(store: &Store, scope: OrgScope) -> Result<Vec<(i64,
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
         .await
+}
+
+/// Name every role that gives an account its rights in an organisation.
+pub(super) fn role_labels(locale: Locale, roles: &[(Role, Option<String>)]) -> String {
+    let mut labels: Vec<&str> = Vec::new();
+    for (role, name) in roles {
+        let label = role_label(locale, *role, name.as_deref());
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    labels.join(", ")
 }
 
 pub(in super::super) fn role_label(locale: Locale, role: Role, name: Option<&str>) -> &str {

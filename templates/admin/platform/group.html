@@ -1,0 +1,131 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <h1>{{ group.name }}</h1>
+{% endcall %}
+<div class="stack-lg">
+  {% call ui::notice(notice) %}{% endcall %}
+  {% if let Some(message) = error %}<p class="callout" role="alert">{{ message }}</p>{% endif %}
+  {% if !fresh %}
+  <div class="cluster">
+    <p>{{ shell.page.text("platform.groups.reauthenticate_help") }}</p>
+    {% call ui::link_button(reauth, shell.page.text("access.reauthenticate"), "", true) %}{% endcall %}
+  </div>
+  {% endif %}
+  {% if !group.manageable %}<p class="callout">{{ shell.page.text("platform.groups.not_manageable") }}</p>{% endif %}
+
+  {% call ui::section("panel", "group-members-heading", "group-members") %}
+    <header class="panel-head"><h2 id="group-members-heading">{{ shell.page.text("platform.groups.members") }}</h2></header>
+    {% if group.members.is_empty() %}
+      <p class="pad muted">{{ shell.page.text("platform.groups.no_members") }}</p>
+    {% else %}
+      {% call ui::table("data-table", shell.page.text("platform.groups.members"), true, "group-members-heading") %}
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">{{ shell.page.text("access.email") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.status") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.action") }}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for member in group.members %}
+        <tr role="row">
+          <td role="cell">{{ member.email }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.status") }}</span>
+            {% if member.active %}{% call ui::badge("up", shell.page.text("access.members.active")) %}{% endcall %}
+            {% else %}{% call ui::badge("paused", shell.page.text("access.members.disabled")) %}{% endcall %}{% endif %}
+          </td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+            {% if group.manageable && fresh %}
+              {% call ui::confirmation(shell.page, (root ~ "/members/" ~ member.account_id ~ "/remove"), member.email, shell.page.text("platform.groups.remove_member"), shell.page.text("platform.groups.remove_member_help"), shell.page.text("platform.groups.remove_member")) %}{% endcall %}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endcall %}
+    {% endif %}
+    {% if group.manageable && fresh %}
+    <form class="stack pad content-narrow" method="post" action="{{ root }}/members">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::field("group-member-email", shell.page.text("platform.groups.add_member_email")) %}
+        <input id="group-member-email" name="email" type="email" maxlength="254" required autocomplete="off" placeholder="name@example.test" value="{{ email }}"{% call ui::validation_attributes(refusal, "email") %}{% endcall %}>
+        {% call ui::validation_message(refusal, "email") %}{% endcall %}
+      {% endcall %}
+      <div>{% call ui::button(shell.page.text("platform.groups.add_member"), "primary") %}{% endcall %}</div>
+    </form>
+    {% endif %}
+  {% endcall %}
+
+  {% call ui::section("panel", "group-roles-heading", "group-roles") %}
+    <header class="panel-head"><h2 id="group-roles-heading">{{ shell.page.text("platform.groups.roles") }}</h2></header>
+    {% if group.organisations.is_empty() %}
+      <p class="pad muted">{{ shell.page.text("platform.groups.no_roles") }}</p>
+    {% else %}
+      {% call ui::table("data-table", shell.page.text("platform.groups.roles"), true, "group-roles-heading") %}
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.groups.organisation") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.role") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.action") }}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for grant in group.organisations %}
+        <tr role="row">
+          <td role="cell">{{ grant.name }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.role") }}</span>{{ self.grant_label(grant) }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+            {% if grant.removable && fresh %}
+              {% call ui::confirmation(shell.page, (root ~ "/organisations/" ~ grant.id ~ "/remove"), grant.name, shell.page.text("platform.groups.withdraw"), shell.page.text("platform.groups.withdraw_help"), shell.page.text("platform.groups.withdraw")) %}{% endcall %}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endcall %}
+    {% endif %}
+    <div class="pad stack content-narrow">
+      <p class="small muted">{{ shell.page.text("platform.groups.assign_help") }}</p>
+      {% if group.assignable.is_empty() %}
+        <p class="muted">{{ shell.page.text("platform.groups.nothing_assignable") }}</p>
+      {% else if fresh %}
+      <form class="stack" method="post" action="{{ root }}/organisations">
+        {% call ui::csrf(shell.page) %}{% endcall %}
+        {% call ui::field("group-grant", shell.page.text("platform.groups.grant")) %}
+          <select id="group-grant" name="grant" required>
+            <option value="">{{ shell.page.text("platform.groups.choose") }}</option>
+            {% for organisation in group.assignable %}
+            <optgroup label="{{ organisation.name }}">
+              {% for choice in organisation.roles %}
+              <option value="{{ organisation.id }}:{{ choice.role.key() }}">{{ organisation.name }} · {{ self.choice_label(choice) }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+        {% endcall %}
+        <div>{% call ui::button(shell.page.text("platform.groups.assign"), "primary") %}{% endcall %}</div>
+      </form>
+      {% endif %}
+    </div>
+  {% endcall %}
+
+  {% call ui::section("panel pad stack content-narrow", "group-settings-heading", "group-settings") %}
+    <h2 id="group-settings-heading">{{ shell.page.text("platform.groups.settings") }}</h2>
+    <form class="stack" method="post" action="{{ root }}/name">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::field("platform-group-name", shell.page.text("platform.groups.name")) %}
+        <input id="platform-group-name" name="name" type="text" maxlength="64" required autocomplete="off" value="{{ name }}"{% call ui::validation_attributes(refusal, "name") %}{% endcall %}>
+        {% call ui::validation_message(refusal, "name") %}{% endcall %}
+      {% endcall %}
+      <div>{% call ui::button(shell.page.text("access.save")) %}{% endcall %}</div>
+    </form>
+    {% if group.manageable && fresh %}
+    <div>
+      {% call ui::confirmation(shell.page, (root ~ "/delete"), group.name, shell.page.text("platform.groups.delete"), shell.page.text("platform.groups.delete_help"), shell.page.text("platform.groups.delete")) %}{% endcall %}
+    </div>
+    {% endif %}
+  {% endcall %}
+</div>
+{% endblock %}

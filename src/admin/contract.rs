@@ -243,7 +243,8 @@ pub struct Organisation {
 #[derive(Debug, Clone)]
 pub struct Membership {
     pub organisation: Organisation,
-    pub role: Role,
+    /// The union of the direct role and the group roles held in this organisation.
+    pub permissions: Permissions,
 }
 
 #[derive(Debug, Clone)]
@@ -251,8 +252,8 @@ pub struct TokenIdentity {
     pub id: i64,
     pub organisation: Organisation,
     pub scope: TokenScope,
-    /// The issuer's current role. Imported push tokens can have no issuer.
-    pub issuer_role: Option<Role>,
+    /// The issuer's current rights, groups included. Imported push tokens can have no issuer.
+    pub issuer_permissions: Option<Permissions>,
 }
 
 /// Account-owned authentication. Accepts only digests of the current cookies.
