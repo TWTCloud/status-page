@@ -5,7 +5,7 @@ use crate::error::{invalid, Error, Result};
 use crate::http::admin::platform::permissions;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
 use crate::http::admin::{Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest, Zone};
-use crate::store::{OrgScope, Store};
+use crate::store::{quotas::Quota, OrgScope, Store};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::{sync::watch, time};
@@ -295,6 +295,7 @@ pub(super) async fn delete(
                 .map_err(Error::from)?;
             tx.execute("DELETE FROM location WHERE org_id = ?1", [scope.org_id])
                 .map_err(Error::from)?;
+            Quota::clear(tx, scope)?;
             // Preferences, memberships, invitations, scoped mail and audit cascade.
             // Preferred organisation is nulled on surviving account sessions.
             tx.execute("DELETE FROM organization WHERE id = ?1", [scope.org_id])

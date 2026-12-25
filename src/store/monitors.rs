@@ -1,4 +1,4 @@
-use super::{collectors, OrgScope, Store};
+use super::{collectors, quotas, OrgScope, Store};
 use crate::collector_contract::{eligibility, Capabilities, Transport, UnavailableReason};
 use crate::crypto::{open_with_aad, seal_with_aad, Key, Secret};
 use crate::engine::group::validate_groups;
@@ -219,6 +219,7 @@ pub(super) fn save(
     }
     validate(&monitor).map_err(Error::Validation)?;
     validate_references(scope, tx, &monitor)?;
+    quotas::check_monitor(tx, *scope, &monitor, !update_existing)?;
 
     if find_id(scope, tx, &monitor.name)?.is_some_and(|id| id != monitor.id) {
         return Err(invalid("name"));
