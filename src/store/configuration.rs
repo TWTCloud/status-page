@@ -140,7 +140,7 @@ const PAGE_ORDER: &str = "ORDER BY lifecycle = 'published' DESC, id";
 fn save_page_appearance(scope: &OrgScope, tx: &Transaction<'_>, row: &PageAppearance) -> Result<bool> {
     let changed = tx.execute(
         &format!(
-            "UPDATE status_page SET bar_style = ?3, layout = ?4, theme = ?5, powered_by = ?6
+            "UPDATE status_page SET bar_style = ?3, layout = ?4, theme = ?5, powered_by = ?6, github_link = ?7
              WHERE id = (SELECT id FROM status_page WHERE org_id = ?1 AND slug = ?2 {PAGE_ORDER} LIMIT 1)"
         ),
         params![
@@ -149,7 +149,8 @@ fn save_page_appearance(scope: &OrgScope, tx: &Transaction<'_>, row: &PageAppear
             row.bar_style.as_str(),
             row.layout.as_str(),
             row.theme.as_str(),
-            row.powered_by
+            row.powered_by,
+            row.github_link
         ],
     )?;
     Ok(changed == 1)
@@ -159,7 +160,7 @@ fn save_page_appearance(scope: &OrgScope, tx: &Transaction<'_>, row: &PageAppear
 fn page_appearances(scope: &OrgScope, conn: &Connection) -> Result<Vec<PageAppearance>> {
     // An export also reads databases from before these settings.
     if !conn
-        .prepare("SELECT 1 FROM pragma_table_info('status_page') WHERE name = 'powered_by'")?
+        .prepare("SELECT 1 FROM pragma_table_info('status_page') WHERE name = 'github_link'")?
         .exists([])?
     {
         return Ok(Vec::new());
@@ -174,10 +175,12 @@ fn page_appearances(scope: &OrgScope, conn: &Connection) -> Result<Vec<PageAppea
             layout: fields.layout,
             theme: fields.theme,
             powered_by: fields.powered_by,
+            github_link: fields.github_link,
         };
         let default = PageAppearance {
             slug: appearance.slug.clone(),
             powered_by: true,
+            github_link: true,
             ..PageAppearance::default()
         };
         if seen.insert(appearance.slug.clone()) && appearance != default {

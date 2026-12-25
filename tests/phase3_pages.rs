@@ -747,6 +747,7 @@ async fn appearance_defaults_and_refuses_unknown_values() {
         ("layout", json!("legend")),
         ("theme", json!("auto")),
         ("powered_by", json!(true)),
+        ("github_link", json!(true)),
     ] {
         assert_eq!(page[field], value);
     }
@@ -756,6 +757,7 @@ async fn appearance_defaults_and_refuses_unknown_values() {
         ("layout", "grid"),
         ("theme", "sepia"),
         ("powered_by", "yes"),
+        ("github_link", "yes"),
     ] {
         let mut input = input.clone();
         input[field] = json!(value);
@@ -767,6 +769,7 @@ async fn appearance_defaults_and_refuses_unknown_values() {
         ("layout", json!("list")),
         ("theme", json!("light")),
         ("powered_by", json!(false)),
+        ("github_link", json!(false)),
     ] {
         let before = f.call(f.first, Method::GET, &path, Value::Null, StatusCode::OK).await;
         let mut input = input.clone();

@@ -197,7 +197,7 @@ pub(super) fn render(view: View<'_>) -> Response {
     } else {
         step.name()
     };
-    let title = text(locale, &format!("setup.step.{step_name}.title"), "Set up Status Page");
+    let title = text(locale, &format!("setup.step.{step_name}.title"), "Set up TWT Status");
     let detail = text(locale, &format!("setup.step.{step_name}.detail"), "");
     let progress = (has_step && !view.resume && step != Step::Collector).then(|| {
         locale

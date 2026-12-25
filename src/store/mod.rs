@@ -76,6 +76,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0020_page_appearance.sql")),
     M::up(include_str!("migrations/0021_collector_update.sql")),
     M::up(include_str!("migrations/0022_user_groups.sql")),
+    M::up(include_str!("migrations/0025_page_github_link.sql")),
     NOTIFICATION_REBUILD,
     MONITOR_REBUILD,
 ];
