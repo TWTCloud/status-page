@@ -78,7 +78,7 @@ async fn run(
 #[tokio::test]
 async fn one_probe_measures_the_target() {
     let mut http = spec(GlobalpingMeasurement::Http, "https://example.com:8443/health");
-    http.token = Some(Secret::new(TOKEN.into()));
+    http.token = Some(Secret::new(TOKEN));
     let answer = json!({"status": "finished", "statusCode": 204, "timings": {"total": 81}});
     let (result, requests) = run(&http, StatusCode::ACCEPTED, answer, 1, BUDGET).await;
     assert_eq!((result.verdict, result.ping_ms), (Verdict::Up, Some(81)));
