@@ -1,5 +1,4 @@
-use axum::extract::Query;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -9,6 +8,7 @@ use status_page::probe::{tailscale_ping, Failure, Verdict};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::net::UnixListener;
+use url::form_urlencoded;
 
 const BUDGET: Duration = Duration::from_secs(3);
 
@@ -16,7 +16,10 @@ fn spec(host: &str) -> TailscalePingSpec {
     TailscalePingSpec { host: host.into() }
 }
 
-async fn ping(Query(query): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+async fn ping(uri: Uri, headers: HeaderMap) -> Response {
+    let query: HashMap<_, _> = form_urlencoded::parse(uri.query().unwrap().as_bytes())
+        .into_owned()
+        .collect();
     if headers[header::HOST] != "local-tailscaled.sock" || query["type"] != "disco" {
         return StatusCode::FORBIDDEN.into_response();
     }
