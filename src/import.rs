@@ -93,6 +93,8 @@ pub(crate) struct PageAppearance {
     pub theme: Theme,
     #[serde(default = "shown")]
     pub powered_by: bool,
+    #[serde(default = "shown")]
+    pub github_link: bool,
 }
 
 fn default_organization() -> String {
