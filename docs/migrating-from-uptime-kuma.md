@@ -43,6 +43,8 @@ What to expect:
   new address and header, [described below](#push-senders).
 - Database monitors with a password are imported paused unless the connection
   already uses TLS, because Status Page sends a password over verified TLS only.
+- Docker monitors that used the local socket stay down until the operator
+  [declares it](operations/phase5-monitors.md#docker-containers).
 - JSONata expressions that only follow members, such as `data.items[0].state`,
   become JSONPath. Others are skipped, see
   [the conversion examples](#convert-jsonata-expressions-to-jsonpath).
@@ -93,6 +95,7 @@ JSONPath outcomes. Test these transitions if Kuma used status-code-only retries.
 | TCP Port | `port` | Map `hostname` and `port` to `spec.host` and `spec.port`. Enable `spec.tls` to check the TLS handshake and collect certificate details. |
 | Ping | `ping` | Map `hostname` to `spec.host` and `ping_count` to `spec.packet_count`. The overall monitor timeout covers all requests. Use explicit IPv4 or IPv6 targets if the two families must be checked independently. The platform must allow unprivileged datagram ICMP. |
 | Push | `push` | Use a top-level `token` with a fresh, random value prefixed with `sp_`. Update the sender as described below. |
+| Docker Container | `docker` | Map `docker_container` to `spec.container`. For a TCP Docker host, set `spec.url` to its `http://` or `https://` address. Otherwise [declare the socket](operations/phase5-monitors.md#docker-containers). |
 | Group | `group` | Set each child's `parent` to the group name. Groups may nest up to five levels. |
 
 For `http`, `keyword` and `json-query`, copy `url` and `method`, convert `headers`
@@ -148,7 +151,7 @@ through the proxy.
 
 ## Probes and options outside the current import
 
-- Docker Container, GameDig, Steam, Tailscale Ping, Globalping and real-browser
+- GameDig, Steam, Tailscale Ping, Globalping and real-browser
   checks require another checker. Keep them in Kuma if you still need those
   checks during migration.
 - Browser flows, dynamic HTTP auth, ICMP packet size and

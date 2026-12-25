@@ -381,7 +381,7 @@ function writeHeaders(draft: Draft, field: Field, body: Json): void {
 
 /** The name a monitor takes from its address when none is typed. */
 export function addressName(draft: Draft): string {
-  for (const key of ["url", "websocket_url", "host", "sip_uri"]) {
+  for (const key of ["url", "websocket_url", "host", "sip_uri", "container"]) {
     if (!fieldOf(draft.type, key)) continue;
     const address = text(draft, key).trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^sips?:/i, "");
     return address.split(/[/?#]/)[0] ?? "";
