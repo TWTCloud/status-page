@@ -1,6 +1,6 @@
-# status-page
+# TWT Status
 
-status-page is a self-hosted monitoring service and status page, written in
+TWT Status is a self-hosted monitoring service and status page, written in
 Rust and shipped as one container image and as Debian packages.
 
 - **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, WebSocket, push and
@@ -18,6 +18,8 @@ Rust and shipped as one container image and as Debian packages.
   that use the same image and connect outbound over HTTPS.
 - **Operations:** import from an Uptime Kuma export, scheduled backups to
   S3-compatible storage and a frozen copy of public pages for outages.
+
+The repository, the packages, the image and the program are named `status-page`.
 
 ## Start with Docker
 

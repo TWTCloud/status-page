@@ -93,12 +93,12 @@ Pour appairer la machine avec un autre serveur, supprimez
 **Plateforme → Mises à jour** vérifie la source, affiche la version et ses notes,
 puis l’installe après confirmation. Le service `status-page` n’a aucun droit
 sur le système : il dépose une demande, que `status-page-update.service`
-exécute en `root` avec APT, sur la seule source Status Page.
+exécute en `root` avec APT, sur la seule source TWT Status.
 
 - La base est d’abord copiée dans
   `/var/lib/status-page/before-update.sqlite3` (la copie précédente est
   remplacée).
-- Seul le paquet Status Page est mis à jour, sans retrait de paquet. Si une
+- Seul le paquet TWT Status est mis à jour, sans retrait de paquet. Si une
   version demande un nouveau paquet Debian, l’interface signale l’échec :
   lancez alors la commande ci-dessous.
 - Il n’y a pas de retour arrière automatique. En cas d’échec, lisez
