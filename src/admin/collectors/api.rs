@@ -1,6 +1,7 @@
 use super::web::{pairing_commands, pairing_origin, pairing_progress};
 use super::{credential_request, repo, Caller, Resource, StateCode, PLATFORM_API};
 use crate::collector_contract::{CollectorChange, CollectorCommand, CollectorSummary, LocationKind};
+use crate::crypto::Secret;
 use crate::http::admin::{single_header, AdminState, ApiJson, ApiProblem, OpenApiOperation};
 use axum::extract::{OriginalUri, State};
 use axum::http::{HeaderMap, Method, StatusCode};
