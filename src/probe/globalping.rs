@@ -84,7 +84,10 @@ pub async fn check_at(spec: &GlobalpingSpec, timeout: Duration, ctx: &ProbeCtx, 
 async fn measure(spec: &GlobalpingSpec, timeout: Duration, ctx: &ProbeCtx, api: &str) -> Result<Outcome, Failure> {
     let created: Created = reply(
         spec,
-        ctx.client.post(api).json(&request(spec, timeout)?),
+        ctx.client
+            .post(api)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(request(spec, timeout)?.to_string()),
         StatusCode::ACCEPTED,
     )
     .await?;
