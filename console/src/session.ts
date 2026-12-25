@@ -12,8 +12,7 @@ export type Permission =
 export interface MyOrganisation {
   slug: string;
   name: string;
-  role: string;
-  role_name: string | null;
+  roles: { role: string; role_name: string | null }[];
   permissions: Permission[];
   preferred: boolean;
 }
@@ -93,3 +92,6 @@ export const roleName = (role: string, custom?: string | null): string =>
     editor: t("Éditeur", "Editor"),
     viewer: t("Lecteur", "Viewer"),
   }[role] ?? role);
+
+export const organisationRoleNames = (organisation: MyOrganisation): string =>
+  organisation.roles.map(({ role, role_name }) => roleName(role, role_name)).join(", ");

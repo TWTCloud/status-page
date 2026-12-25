@@ -14,8 +14,9 @@ import { platformOnly } from "./platform-settings.tsx";
 
 const API = "/api/v1/platform/updates";
 
-type Stage = "pulling" | "preparing" | "stopping" | "backing_up" | "recreating" | "checking_health" | "rolling_back" | "succeeded" | "rolled_back" | "failed" | "rollback_failed";
+type Stage = "pulling" | "preparing" | "installing" | "stopping" | "backing_up" | "recreating" | "checking_health" | "rolling_back" | "succeeded" | "rolled_back" | "failed" | "rollback_failed";
 type Cause = "stop" | "backup" | "create" | "start" | "exited" | "timeout" | "health_check";
+type PackageCause = "source" | "refresh" | "held" | "changed" | "install" | "health" | "interrupted";
 type CheckState = "disabled" | "pending" | "failed" | "available" | "current";
 
 interface Release {
@@ -41,12 +42,13 @@ interface Status {
   channel: "test" | "stable";
   checking_enabled: boolean;
   checking_locked: boolean;
-  check: { state: CheckState; at: number | null; failure: "unavailable" | "invalid" | null };
+  check: { state: CheckState; at: number | null; failure: "unavailable" | "invalid" | "source" | "held" | null };
   latest: Release | null;
   can_apply: boolean;
+  apt: boolean;
   docker_reason: string | null;
   manual_command: string;
-  operation: { stage: Stage; reason: Cause | null; in_progress: boolean } | null;
+  operation: { stage: Stage; reason: Cause | PackageCause | null; in_progress: boolean } | null;
   collectors: Collector[];
 }
 
@@ -110,7 +112,7 @@ export function Updates() {
                 {status.checking_locked && <p className="m-0 text-sm text-pretty text-kumo-default">{t("La vérification est désactivée dans l’environnement de lancement.", "Update checks are disabled in the launch environment.")}</p>}
                 <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Le serveur consulte les informations de version publiques, sans transmettre d’informations d’authentification ni d’identifiant d’instance. Rien ne s’installe sans votre accord.", "The server reads the public release information without sending credentials or an instance identifier. Nothing is installed without your agreement.")}</p>
                 <Expandable title={t("Changer de canal", "Change channel")} summary={channelName(status.channel)}>
-                  <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Recréez le conteneur avec l’étiquette :test pour le canal Test ou :stable pour le canal Stable. Conservez ses volumes et sa configuration.", "Recreate the container with the :test image tag for Test or :stable for Stable. Keep its volumes and configuration.")}</p>
+                  <p className="m-0 text-sm text-pretty text-kumo-subtle">{status.apt ? t("Modifiez la suite APT dans le fichier de la source, puis redémarrez Status Page.", "Change the APT suite in the source file, then restart Status Page.") : t("Recréez le conteneur avec l’étiquette :test pour le canal Test ou :stable pour le canal Stable. Conservez ses volumes et sa configuration.", "Recreate the container with the :test image tag for Test or :stable for Stable. Keep its volumes and configuration.")}</p>
                 </Expandable>
               </div>
             </Card>
@@ -145,12 +147,20 @@ const checkState = (state: CheckState): { label: string; tone: Tone } =>
     current: { label: t("À jour", "Up to date"), tone: "success" as const },
   })[state];
 
-const checkFailure = (failure: Status["check"]["failure"]) =>
-  failure === "invalid"
-    ? t("Le canal de mise à jour a renvoyé des informations invalides.", "The update channel returned invalid information.")
-    : t("Le canal de mise à jour est inaccessible.", "The update channel is unavailable.");
+const checkFailure = (failure: Status["check"]["failure"]) => {
+  switch (failure) {
+    case "invalid":
+      return t("Le canal de mise à jour a renvoyé des informations invalides.", "The update channel returned invalid information.");
+    case "source":
+      return t("La source APT est absente ou illisible.", "The APT source is missing or unreadable.");
+    case "held":
+      return t("Le paquet Status Page est bloqué par APT.", "The Status Page package is held by APT.");
+    default:
+      return t("Le canal de mise à jour est inaccessible.", "The update channel is unavailable.");
+  }
+};
 
-const serverCause = (cause: Cause) =>
+const serverCause = (cause: Cause | PackageCause) =>
   ({
     stop: t("Cause : Docker n’a pas pu arrêter le serveur actuel.", "Cause: Docker could not stop the current server."),
     backup: t("Cause : la base SQLite n’a pas pu être sauvegardée.", "Cause: the SQLite database could not be backed up."),
@@ -159,6 +169,13 @@ const serverCause = (cause: Cause) =>
     exited: t("Cause : le nouveau serveur s’est arrêté avant de réussir le contrôle de santé.", "Cause: the new server stopped before passing its health check."),
     timeout: t("Cause : le nouveau serveur n’a pas réussi le contrôle de santé en 60 secondes.", "Cause: the new server did not pass its health check within 60 seconds."),
     health_check: t("Cause : le contrôle de santé du nouveau serveur n’a pas pu être exécuté.", "Cause: the health check of the new server could not be run."),
+    source: checkFailure("source"),
+    refresh: t("La liste des paquets n’a pas pu être actualisée.", "The package lists could not be refreshed."),
+    held: checkFailure("held"),
+    changed: t("La version disponible a changé. Vérifiez à nouveau.", "The available version changed. Check again."),
+    install: t("APT n’a pas pu installer le paquet.", "APT could not install the package."),
+    health: t("Le serveur n’a pas répondu au contrôle de santé.", "The server did not pass its health check."),
+    interrupted: t("L’installation du paquet a été interrompue.", "The package installation was interrupted."),
   })[cause];
 
 /** As `serverCause`, for the causes whose wording names the server. */
@@ -172,6 +189,8 @@ const collectorCause = (cause: Cause) => {
 /** Why this server cannot replace itself, and what to do about it. */
 const blocked = (reason: string): { why: string; action?: string } => {
   switch (reason) {
+    case "apt_no_source":
+      return { why: checkFailure("source"), action: t("Vérifiez la configuration du dépôt APT.", "Check the APT repository configuration.") };
     case "recovery_needed":
       return { why: t("Terminez la restauration précédente sur l’hôte Docker avant de réessayer.", "Finish recovering the previous update on the Docker host before trying again.") };
     case "disabled":
@@ -197,8 +216,9 @@ const blocked = (reason: string): { why: string; action?: string } => {
   }
 };
 
-const guide = () =>
-  t("https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker", "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.en.md#docker-updates");
+const guide = (apt: boolean) => apt
+  ? t("https://github.com/TWTCloud/status-page/blob/main/docs/operations/debian.fr.md#updates", "https://github.com/TWTCloud/status-page/blob/main/docs/operations/debian.en.md#updates")
+  : t("https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker", "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.en.md#docker-updates");
 
 /** The version written into this console by the server that served it. */
 const consoleVersion = () => {
@@ -214,7 +234,7 @@ function Outcome({ status }: { status: Status }) {
   const built = consoleVersion();
   const failures: Partial<Record<Stage, string>> = {
     rolled_back: t("La mise à jour a échoué. L’ancien conteneur et sa base ont été restaurés.", "The update failed. The previous container and its database were restored."),
-    failed: t("La mise à jour a échoué. Consultez les journaux du conteneur auxiliaire sur l’hôte.", "The update failed. Check the update helper logs on the host."),
+    failed: status.apt ? t("La mise à jour du paquet a échoué.", "The package update failed.") : t("La mise à jour a échoué. Consultez les journaux du conteneur auxiliaire sur l’hôte.", "The update failed. Check the update helper logs on the host."),
     rollback_failed: t("La restauration de l’ancien conteneur ou de sa base est incomplète. Consultez les journaux du conteneur auxiliaire sur l’hôte.", "The previous container or database could not be fully restored. Check the update helper logs on the host."),
   };
   const failure = operation && failures[operation.stage];
@@ -236,8 +256,12 @@ function Outcome({ status }: { status: Status }) {
   );
 }
 
-function Progress({ status, stage, cause }: { status: Status; stage: Stage; cause: Cause | null }) {
-  const steps: [Stage, string][] = [
+function Progress({ status, stage, cause }: { status: Status; stage: Stage; cause: Cause | PackageCause | null }) {
+  const steps: [Stage, string][] = status.apt ? [
+    ["preparing", t("Préparation de la mise à jour", "Preparing the update")],
+    ["installing", t("Installation du paquet", "Installing the package")],
+    ["checking_health", t("Vérification de la santé du nouveau serveur", "Checking the health of the new server")],
+  ] : [
     ["pulling", t("Téléchargement de l’image vérifiée", "Downloading the verified image")],
     ["preparing", t("Préparation de la mise à jour", "Preparing the update")],
     ["stopping", t("Arrêt du serveur actuel", "Stopping the current server")],
@@ -279,11 +303,11 @@ function Progress({ status, stage, cause }: { status: Status; stage: Stage; caus
   );
 }
 
-function ServerCommand({ command, open }: { command: string; open?: boolean }) {
+function ServerCommand({ command, apt, open }: { command: string; apt: boolean; open?: boolean }) {
   if (!command) return null;
   const block = (
     <div className="flex flex-col gap-2">
-      <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Exécutez cette commande sur l’hôte Docker du serveur.", "Run this command on the server’s Docker host.")}</p>
+      <p className="m-0 text-sm text-pretty text-kumo-subtle">{apt ? t("Exécutez cette commande sur le serveur Debian.", "Run this command on the Debian server.") : t("Exécutez cette commande sur l’hôte Docker du serveur.", "Run this command on the server’s Docker host.")}</p>
       <CommandBlock text={command} primary={open ?? false} />
     </div>
   );
@@ -291,7 +315,7 @@ function ServerCommand({ command, open }: { command: string; open?: boolean }) {
 }
 
 /** Why the server cannot be replaced from here. */
-function Blocked({ reason }: { reason: string }) {
+function Blocked({ reason, apt }: { reason: string; apt: boolean }) {
   const { why, action } = blocked(reason);
   return (
     <Banner
@@ -303,7 +327,7 @@ function Blocked({ reason }: { reason: string }) {
             description: (
               <>
                 {action}{" "}
-                <a className="underline underline-offset-2" href={guide()} target="_blank" rel="noopener noreferrer">{t("Mises à jour Docker", "Docker updates")}<span className="sr-only">{t(" (nouvel onglet)", " (new tab)")}</span></a>
+                <a className="underline underline-offset-2" href={guide(apt)} target="_blank" rel="noopener noreferrer">{apt ? t("Mises à jour Debian", "Debian updates") : t("Mises à jour Docker", "Docker updates")}<span className="sr-only">{t(" (nouvel onglet)", " (new tab)")}</span></a>
               </>
             ),
           }
@@ -325,8 +349,8 @@ function Available({ status, release, busy, confirm }: { status: Status; release
           <p className="m-0 text-base whitespace-pre-wrap break-words text-kumo-default">{release.notes || t("Aucune note de version disponible.", "No release notes are available.")}</p>
         </div>
         {/* The recovery notice already stands at the top of the screen. */}
-        {status.docker_reason && status.docker_reason !== "recovery_needed" && <Blocked reason={status.docker_reason} />}
-        <ServerCommand command={status.manual_command} open={!status.can_apply} />
+        {status.docker_reason && status.docker_reason !== "recovery_needed" && <Blocked reason={status.docker_reason} apt={status.apt} />}
+        <ServerCommand command={status.manual_command} apt={status.apt} open={!status.can_apply} />
       </div>
     </Card>
   );
@@ -358,8 +382,8 @@ function Installed({ status }: { status: Status }) {
           ]}
         />
         {check.state === "failed" && <p className="m-0 text-sm text-pretty text-kumo-danger">{checkFailure(check.failure)}</p>}
-        {alone && status.docker_reason && status.docker_reason !== "recovery_needed" && <Blocked reason={status.docker_reason} />}
-        {alone && <ServerCommand command={status.manual_command} />}
+        {alone && status.docker_reason && status.docker_reason !== "recovery_needed" && <Blocked reason={status.docker_reason} apt={status.apt} />}
+        {alone && <ServerCommand command={status.manual_command} apt={status.apt} />}
       </div>
     </Card>
   );

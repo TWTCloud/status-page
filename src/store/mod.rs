@@ -70,6 +70,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0019_organisation_roles.sql")).foreign_key_check(),
     M::up(include_str!("migrations/0020_page_appearance.sql")),
     M::up(include_str!("migrations/0021_collector_update.sql")),
+    M::up(include_str!("migrations/0022_user_groups.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

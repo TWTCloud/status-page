@@ -1,7 +1,8 @@
 //! The update screen as JSON, for the console.
 
 use super::{
-    install, overview, request_collectors, service, set_checking, ApplyForm, CollectorsForm, Overview, SettingsForm,
+    install, overview, request_collectors, service, set_checking, ApplyForm, CollectorsForm, InstallationOperation,
+    Overview, SettingsForm,
 };
 use crate::http::admin::{AdminState, ApiJson, ApiProblem, OpenApiOperation, SessionRequest};
 use crate::store::collectors::UpdateRequest;
@@ -72,11 +73,8 @@ async fn document(state: &AdminState, updates: &UpdateService) -> Reply {
     let Overview {
         checking_enabled,
         check,
-        progress,
-        recovery_needed,
-        blocked,
+        platform,
         can_apply,
-        manual_command,
         collectors,
     } = overview(state, updates).await?;
     let (check_state, at, failure, release) = match (checking_enabled, check) {
@@ -86,6 +84,8 @@ async fn document(state: &AdminState, updates: &UpdateService) -> Reply {
             let failure = match reason {
                 CheckFailure::Unavailable => "unavailable",
                 CheckFailure::Invalid => "invalid",
+                CheckFailure::Source => "source",
+                CheckFailure::Held => "held",
             };
             ("failed", Some(at), Some(failure), None)
         }
@@ -102,12 +102,13 @@ async fn document(state: &AdminState, updates: &UpdateService) -> Reply {
             "update_available": release.is_newer()
         })
     });
-    let operation = progress.map(|progress| {
-        json!({
-            "stage": progress.stage,
-            "reason": progress.reason,
-            "in_progress": progress.stage.is_active()
-        })
+    let operation = platform.operation.as_ref().map(|operation| match operation {
+        InstallationOperation::Container(progress) => json!({
+            "stage": progress.stage, "reason": progress.reason, "in_progress": operation.is_active()
+        }),
+        InstallationOperation::Package(report) => json!({
+            "stage": report.stage, "reason": report.problem, "in_progress": operation.is_active()
+        }),
     });
     let collectors: Vec<Value> = collectors
         .into_iter()
@@ -136,8 +137,9 @@ async fn document(state: &AdminState, updates: &UpdateService) -> Reply {
         "check": {"state": check_state, "at": at, "failure": failure},
         "latest": latest,
         "can_apply": can_apply,
-        "docker_reason": if recovery_needed { Some("recovery_needed") } else { blocked },
-        "manual_command": manual_command,
+        "apt": updates.apt().is_some(),
+        "docker_reason": platform.blocker_code,
+        "manual_command": platform.manual_command,
         "operation": operation,
         "collectors": collectors
     })))
@@ -168,10 +170,11 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
         "type": ["object", "null"],
         "properties": {
             "stage": {"enum": [
-                "pulling", "preparing", "stopping", "backing_up", "recreating", "checking_health",
+                "pulling", "preparing", "installing", "stopping", "backing_up", "recreating", "checking_health",
                 "rolling_back", "succeeded", "rolled_back", "failed", "rollback_failed"
             ]},
-            "reason": cause,
+            "reason": {"enum": ["stop", "backup", "create", "start", "exited", "timeout", "health_check",
+                "source", "refresh", "held", "changed", "install", "health", "interrupted", null]},
             "in_progress": boolean
         }
     });
@@ -179,7 +182,7 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
         "type": "object",
         "required": [
             "installed_version", "channel", "checking_enabled", "checking_locked", "check", "latest", "can_apply",
-            "docker_reason", "manual_command", "operation", "collectors"
+            "apt", "docker_reason", "manual_command", "operation", "collectors"
         ],
         "properties": {
             "installed_version": text,
@@ -189,10 +192,11 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
             "check": {"type": "object", "properties": {
                 "state": {"enum": ["disabled", "pending", "failed", "available", "current"]},
                 "at": {"type": ["integer", "null"]},
-                "failure": {"enum": ["unavailable", "invalid", null]}
+                "failure": {"enum": ["unavailable", "invalid", "source", "held", null]}
             }},
             "latest": latest,
             "can_apply": boolean,
+            "apt": boolean,
             "docker_reason": {"type": ["string", "null"], "description": "Why the server cannot be replaced from here."},
             "manual_command": text,
             "operation": operation_schema,
