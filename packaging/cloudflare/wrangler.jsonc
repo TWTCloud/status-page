@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The APT repository, served as static files. The workflow passes them with --assets, and the
+  // domain with --domain: the address is a repository variable, not a fact of the code.
+  "name": "status-page-packages",
+  "compatibility_date": "2026-11-12",
+  "workers_dev": false
+}

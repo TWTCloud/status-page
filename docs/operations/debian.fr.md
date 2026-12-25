@@ -134,3 +134,34 @@ la même instance. Pour tout effacer, après une sauvegarde :
 sudo rm -rf /var/lib/status-page /var/lib/status-page-collector /etc/status-page
 sudo userdel status-page
 ```
+
+## Publier le dépôt (mainteneur)
+
+Rien ne se publie tout seul : le workflow **Publish APT** se lance à la main, sur
+`main`. Avant la première fois, renseignez dans le dépôt GitHub :
+
+| Nom | Type | Contenu |
+| --- | --- | --- |
+| `APT_REPOSITORY_URL` | variable | adresse publique du dépôt, par exemple `https://packages.example.com/apt` |
+| `APT_MAINTAINER` | variable facultative | champ `Maintainer` des paquets, `Nom <adresse>` |
+| `CLOUDFLARE_ACCOUNT_ID` | variable | compte qui porte la zone du domaine |
+| `CLOUDFLARE_API_TOKEN` | secret | droit de déployer un Worker et son domaine |
+| `APT_SIGNING_KEY` | secret | clé privée OpenPGP dédiée, au format texte |
+| `APT_SIGNING_PASSPHRASE` | secret facultatif | phrase de passe de cette clé |
+
+Le workflow ne crée ni clé ni secret. Le dépôt est un Worker Cloudflare de
+fichiers statiques (`status-page-packages`), attaché au domaine de l’adresse.
+
+Avant la première publication, l’adresse doit déjà répondre 404 : attachez son
+domaine au Worker `status-page-packages` sans y mettre de dépôt (une page
+d’accueil suffit). Un nom absent du DNS, une erreur réseau ou tout autre statut
+arrête le workflow, car rien ne prouve alors qu’aucun dépôt n’est publié.
+
+1. **Test** : lancez *Publish APT* avec `channel: test` et le numéro d’une
+   version Test publiée. La première fois, cochez `first_publication`.
+2. **Stable** : lancez *Promote Stable* (images Docker), puis *Publish APT* avec
+   `channel: stable` et le même numéro. Stable reçoit les fichiers mêmes de Test.
+
+Chaque publication repart de ce qui est en ligne, vérifié avec la clé, et garde
+les cinq dernières versions de chaque canal. Changer de clé de signature demande
+de republier le dépôt à la main et de redistribuer la clé aux machines.
