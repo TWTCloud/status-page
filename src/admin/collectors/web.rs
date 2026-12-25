@@ -629,6 +629,8 @@ struct Pairing<'a> {
     command: &'a str,
     /// The same command, with what lets the collector replace its container.
     updates_command: &'a str,
+    /// On a server installed from a package, how to install the collector from one too.
+    package_command: Option<&'a str>,
     port_command: &'a str,
 }
 
@@ -715,6 +717,14 @@ fn render_pairing(
         "-e STATUS_PAGE_DOCKER_UPDATES=1",
     ]);
     let port_command = format!("docker port {name} 8788/tcp");
+    let package_command = crate::apt::installed_package().map(|_| {
+        Secret::new(format!(
+            "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
+             sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
+            shell_arg(code.expose()),
+            shell_arg(origin)
+        ))
+    });
     page.render(
         page.text("collectors.pairing_title"),
         false,
@@ -729,6 +739,7 @@ fn render_pairing(
                 status_href: &status_href,
                 command: command.expose(),
                 updates_command: updates_command.expose(),
+                package_command: package_command.as_ref().map(Secret::expose),
                 port_command: &port_command,
             }
             .render()

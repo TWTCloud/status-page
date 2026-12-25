@@ -67,7 +67,10 @@ docker run --detach --name "$container" --publish 127.0.0.1::27017 \
       --tlsAllowConnectionsWithoutCertificates
   ' >/dev/null
 
-shell_args=(mongosh --norc --quiet --host 127.0.0.1 --tls --tlsCAFile /tmp/ca.pem)
+# The image sets HOME=/data/db. Before starting mongod, its entrypoint chowns that directory file
+# by file under `set -e`, while mongosh writes and removes lock files under HOME: one removed in
+# between stops the container. Keep our shell out of the data directory.
+shell_args=(env HOME=/tmp mongosh --norc --quiet --host 127.0.0.1 --tls --tlsCAFile /tmp/ca.pem)
 ready=false
 for ((attempt = 0; attempt < 30; attempt++)); do
   if timeout 3s docker exec "$container" "${shell_args[@]}" \
@@ -93,6 +96,12 @@ timeout 15s docker exec --env MONGO_FIXTURE_ADMIN_PASSWORD --env MONGO_FIXTURE_P
     echo 'MongoDB fixture bootstrap failed' >&2
     exit 1
   }
+
+# The race above only shows now and then; this fails on every run if the shell writes there again.
+docker exec "$container" test ! -e /data/db/.mongodb || {
+  echo 'The fixture shell wrote into the MongoDB data directory' >&2
+  exit 1
+}
 
 fixture_addr=$(docker port "$container" 27017/tcp)
 export MONGO_FIXTURE_PORT="${fixture_addr##*:}"

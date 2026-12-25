@@ -1,5 +1,6 @@
 //! Instance settings for authenticated platform administrators.
 
+mod groups;
 pub(in super::super) mod permissions;
 mod users;
 mod view;
@@ -37,10 +38,13 @@ pub fn routes() -> Router<AdminState> {
         .route("/platform/settings/confirmation", post(save_confirmation))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(users::routes())
+        .merge(groups::routes())
 }
 
 pub fn openapi() -> Vec<OpenApiOperation> {
-    users::openapi()
+    let mut operations = users::openapi();
+    operations.extend(groups::openapi());
+    operations
 }
 
 type Reply = std::result::Result<Response, ApiProblem>;

@@ -7,7 +7,7 @@ import { useCombined, useResource } from "../data.ts";
 import { accountTimeZone, count, dateTime } from "../format.ts";
 import { t } from "../i18n.ts";
 import { go, href } from "../route.ts";
-import { rememberOrganisation, roleName, useCan, useSession } from "../session.ts";
+import { organisationRoleNames, rememberOrganisation, roleName, useCan, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
 import { Card, ClassicLink, CommandBlock, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, fieldError, FormDialog, Header, NoAccess, Page, Read, SecretField } from "../ui.tsx";
 import { onField, permissionName, refusedFields } from "./access.tsx";
@@ -386,7 +386,7 @@ export function Organisations() {
               <li key={item.slug} className="flex flex-wrap items-center justify-between gap-3 border-t border-kumo-hairline px-4 py-3.5 first:border-t-0">
                 <div className="min-w-0">
                   <div className="text-base font-medium break-words">{item.name}</div>
-                  <div className="mt-0.5 text-sm text-kumo-subtle">{roleName(item.role, item.role_name)}</div>
+                  <div className="mt-0.5 text-sm text-kumo-subtle">{organisationRoleNames(item)}</div>
                 </div>
                 {item.slug === organisation?.slug
                   ? <Badge variant="outline">{t("Ouverte", "Open")}</Badge>

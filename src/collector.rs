@@ -15,17 +15,45 @@ use tokio::task::JoinSet;
 
 pub const PAIRING_CODE_ENV: &str = "STATUS_PAGE_AGENT_PAIRING_CODE";
 
-pub async fn pair_command(directory: &Path, server: &str, shutdown: impl Future<Output = ()>) -> Result<()> {
-    let settings = Settings {
+/// Serve a collector: pair it first when a server is named, else resume its pairing.
+pub async fn agent_command(
+    directory: &Path,
+    server: Option<&str>,
+    listen: Option<SocketAddr>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<()> {
+    let mut settings = Settings {
         data_dir: directory.to_owned(),
         ..Settings::default()
     };
+    if let Some(listen) = listen {
+        settings.listen = listen;
+    }
     let _database_guard = status_page::backup::lock_database(directory)?;
     let _role_guard = crate::agent::installation::lock(directory)?;
     let tls = client_tls()?;
-    let code = std::env::var(PAIRING_CODE_ENV).ok().map(Secret::new);
-    let installed = Installation::pair(directory, server, code, None, tls.clone()).await;
+    let installed = match server {
+        Some(server) => Installation::pair(directory, server, pairing_code(), None, tls.clone()).await,
+        None => Ok(Installation::resume(directory, true, client_tls)
+            .await?
+            .ok_or(Error::Code("this collector is not paired yet"))?),
+    };
     serve(&settings, installed, tls, shutdown).await
+}
+
+/// Pair a collector and stop there, for the service that will run it.
+pub async fn pair_only(directory: &Path, server: &str) -> Result<()> {
+    let _database_guard = status_page::backup::lock_database(directory)?;
+    let _role_guard = crate::agent::installation::lock(directory)?;
+    let installed = Installation::pair(directory, server, pairing_code(), None, client_tls()?)
+        .await
+        .map_err(|error| Error::Code(error.message()))?;
+    println!("Paired with {}", installed.server());
+    Ok(())
+}
+
+fn pairing_code() -> Option<Secret> {
+    std::env::var(PAIRING_CODE_ENV).ok().map(Secret::new)
 }
 
 pub fn start_worker(

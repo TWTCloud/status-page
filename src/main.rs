@@ -3,6 +3,7 @@ mod collector;
 mod local_tls;
 mod server;
 
+use status_page::apt;
 use status_page::backup::{self, RestoreSource, S3Storage};
 use status_page::clock;
 use status_page::crypto::Key;
@@ -23,7 +24,7 @@ use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent --server-url URL [--token-file PATH] --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR\n       status-page --version";
+const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent [--server-url URL] [--token-file PATH] --data-dir DIR [--listen ADDRESS]\n       status-page pair --server-url URL --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR\n       status-page --version";
 
 enum Command {
     Server,
@@ -53,9 +54,19 @@ enum Args {
         data_dir: PathBuf,
     },
     Agent {
-        server_url: String,
+        /// Absent for a collector that resumes its pairing.
+        server_url: Option<String>,
         token_file: Option<PathBuf>,
         data_dir: PathBuf,
+        listen: Option<SocketAddr>,
+    },
+    Pair {
+        server_url: String,
+        data_dir: PathBuf,
+    },
+    /// What `status-page-update.service` runs, as root; not for a person to type.
+    AptUpdateHelper {
+        recover: bool,
     },
     Server {
         command: Command,
@@ -72,19 +83,38 @@ fn parse_agent(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     let mut server_url = None;
     let mut token_file = None;
     let mut data_dir = None;
+    let mut listen = None;
     while let Some(flag) = args.next() {
         match flag.to_str()? {
             "--server-url" if server_url.is_none() => server_url = Some(args.next()?.into_string().ok()?),
             "--token-file" if token_file.is_none() => token_file = Some(args.next()?.into()),
             "--data-dir" if data_dir.is_none() => data_dir = Some(args.next()?.into()),
+            "--listen" if listen.is_none() => listen = Some(args.next()?.to_str()?.parse().ok()?),
             _ => return None,
         }
     }
+    // A token file runs without a saved pairing: it needs its server, and serves no page.
+    if token_file.is_some() && (server_url.is_none() || listen.is_some()) {
+        return None;
+    }
     Some(Args::Agent {
-        server_url: server_url?,
+        server_url,
         token_file,
         data_dir: data_dir?,
+        listen,
     })
+}
+
+fn parse_pair(args: impl Iterator<Item = OsString>) -> Option<Args> {
+    match parse_agent(args)? {
+        Args::Agent {
+            server_url: Some(server_url),
+            token_file: None,
+            data_dir,
+            listen: None,
+        } => Some(Args::Pair { server_url, data_dir }),
+        _ => None,
+    }
 }
 
 fn parse_export_shell(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
@@ -130,6 +160,15 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
                 .then_some(Args::DockerUpdateContainer { name, image, data_dir });
         }
         "agent" => return parse_agent(args),
+        "pair" => return parse_pair(args),
+        "apt-update-helper" => {
+            let recover = match args.next() {
+                None => false,
+                Some(flag) if flag.to_str() == Some("--recover") && args.next().is_none() => true,
+                Some(_) => return None,
+            };
+            return Some(Args::AptUpdateHelper { recover });
+        }
         "export-shell" => return parse_export_shell(args),
         "server" => Command::Server,
         "snapshot-gateway" => Command::SnapshotGateway,
@@ -229,14 +268,31 @@ async fn run(args: Args) -> Result<()> {
             server_url,
             token_file,
             data_dir,
+            listen,
         } => {
             init_tracing("info");
             let shutdown = shutdown_signal()?;
-            if let Some(token_file) = token_file {
-                agent::run(&server_url, &token_file, &data_dir, shutdown).await
-            } else {
-                collector::pair_command(&data_dir, &server_url, shutdown).await
+            match (server_url, token_file) {
+                (Some(server_url), Some(token_file)) => agent::run(&server_url, &token_file, &data_dir, shutdown).await,
+                (server_url, _) => collector::agent_command(&data_dir, server_url.as_deref(), listen, shutdown).await,
             }
+        }
+        Args::AptUpdateHelper { recover } => {
+            init_tracing("info");
+            let updater = apt::Updater {
+                paths: apt::Paths::default(),
+                package: apt::installed_package().ok_or(Error::Code("not installed from a Debian package"))?,
+                machine: apt::Host,
+            };
+            if recover {
+                updater.recover()
+            } else {
+                updater.serve()
+            }
+        }
+        Args::Pair { server_url, data_dir } => {
+            init_tracing("info");
+            collector::pair_only(&data_dir, &server_url).await
         }
         Args::ExportShell { api, page, out } => {
             init_tracing("info");
@@ -467,6 +523,38 @@ mod tests {
             ]),
             Some(Args::Agent { token_file: None, .. })
         ));
+        // The collector package's unit resumes a pairing, and listens on loopback only.
+        assert!(matches!(
+            parse(&["agent", "--data-dir", "/tmp/collector", "--listen", "127.0.0.1:8787"]),
+            Some(Args::Agent {
+                server_url: None,
+                listen: Some(_),
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&[
+                "pair",
+                "--server-url",
+                "https://example.com",
+                "--data-dir",
+                "/tmp/collector"
+            ]),
+            Some(Args::Pair { .. })
+        ));
+        for refused in [
+            &["pair", "--data-dir", "/tmp/collector"][..],
+            &[
+                "agent",
+                "--data-dir",
+                "/tmp/collector",
+                "--token-file",
+                "/tmp/collector.key",
+            ],
+            &["agent", "--data-dir", "/tmp/collector", "--listen", "localhost"],
+        ] {
+            assert!(parse(refused).is_none(), "{refused:?}");
+        }
         assert!(matches!(
             parse(&[]),
             Some(Args::Server {
