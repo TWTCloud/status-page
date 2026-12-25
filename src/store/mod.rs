@@ -71,7 +71,8 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0020_page_appearance.sql")),
     M::up(include_str!("migrations/0021_collector_update.sql")),
     M::up(include_str!("migrations/0022_user_groups.sql")),
-    M::up(include_str!("migrations/0023_page_domains.sql")),
+    M::up(include_str!("migrations/0025_page_github_link.sql")),
+    M::up(include_str!("migrations/0026_page_domains.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -458,8 +459,8 @@ mod tests {
         }).await.unwrap();
     }
 
-    /// `0022_user_groups.sql` reached `main` first: databases already at version 22 hold the groups,
-    /// and must still receive the domains.
+    /// `0022_user_groups.sql` and `0025_page_github_link.sql` reached `main` first: databases already
+    /// at version 23 hold both, and must still receive the domains.
     #[tokio::test]
     async fn a_database_with_user_groups_receives_page_domains() {
         fn groups(conn: &Connection) -> Result<Vec<String>> {
@@ -473,7 +474,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let data = directory.path().join("data");
-        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..22])
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..23])
             .await
             .unwrap();
         previous
@@ -485,8 +486,8 @@ mod tests {
                      INSERT INTO user_group VALUES (1, 'Support', 'support', 100);
                      INSERT INTO user_group_member VALUES (1, 2, 100);
                      INSERT INTO user_group_role VALUES (1, 1, 'editor', 100);
-                     INSERT INTO status_page (id, org_id, slug, visibility, title, description, locale, footer_links)
-                     VALUES (7, 1, 'example', 'public', 'Example', '', 'en', '[]');",
+                     INSERT INTO status_page (id, org_id, slug, visibility, title, description, locale, footer_links, github_link)
+                     VALUES (7, 1, 'example', 'public', 'Example', '', 'en', '[]', 0);",
                 )?;
                 Ok(())
             })

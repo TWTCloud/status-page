@@ -39,7 +39,7 @@ not change.
 
 | Piece | File |
 | --- | --- |
-| Table `page_domain` | `src/store/migrations/0023_page_domains.sql` (0022 exists on `main`) |
+| Table `page_domain` | `src/store/migrations/0026_page_domains.sql` (after 0025, already on `main`) |
 | Scoped reads and writes, checks to do, host binding | `src/store/pages/domains.rs` |
 | Name rules, DNS, checks, worker | `src/page_domains.rs` |
 | Sorting by host, certificate question | `src/http/custom_domains.rs` |

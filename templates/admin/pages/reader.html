@@ -23,6 +23,7 @@
       <dt>{{ shell.page.text("pages.layout") }}</dt><dd>{{ self.choice_text("layout", editor.fields.layout) }}</dd>
       <dt>{{ shell.page.text("pages.theme") }}</dt><dd>{{ self.choice_text("theme", editor.fields.theme) }}</dd>
       <dt>{{ shell.page.text("pages.powered_by") }}</dt><dd>{% if editor.fields.powered_by.is_some() %}{{ shell.page.text("pages.powered_by.shown") }}{% else %}{{ shell.page.text("pages.powered_by.hidden") }}{% endif %}</dd>
+      <dt>{{ shell.page.text("pages.github_link") }}</dt><dd>{% if editor.fields.github_link.is_some() %}{{ shell.page.text("pages.github_link.shown") }}{% else %}{{ shell.page.text("pages.github_link.hidden") }}{% endif %}</dd>
     </dl>
     {% include "admin/pages/preview.html" %}
   {% endcall %}
