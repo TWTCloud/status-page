@@ -202,7 +202,7 @@ async fn send(app: &Router, mut request: axum::http::request::Builder, input: Va
 
 async fn read(response: Response, expected: StatusCode) -> Value {
     assert_eq!(response.status(), expected);
-    serde_json::from_slice(&to_bytes(response.into_body(), 262_144).await.unwrap()).unwrap()
+    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
 }
 
 async fn poll(app: &Router, secret: &str, kinds: &str, tag: Option<HeaderValue>) -> Response {

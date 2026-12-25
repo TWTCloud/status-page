@@ -237,7 +237,7 @@ impl Fixture {
 }
 
 async fn text(response: Response) -> String {
-    String::from_utf8(to_bytes(response.into_body(), 256 * 1024).await.unwrap().to_vec()).unwrap()
+    String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
 }
 
 async fn body(response: Response, expected: StatusCode) -> Value {
