@@ -6,6 +6,7 @@ import { get, getAll, patch, post, remove, type Paginated } from "../api.ts";
 import { useCombined, useResource } from "../data.ts";
 import { accountTimeZone, count, dateTime } from "../format.ts";
 import { t } from "../i18n.ts";
+import { lossesOf, type Losses } from "../losses.ts";
 import { go, href } from "../route.ts";
 import { rememberOrganisation, roleName, roleNames, useCan, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
@@ -86,6 +87,9 @@ function SettingsForm({ settings, channels }: { settings: OrganisationSettings; 
   const [refused, setRefused] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState(false);
   const [typed, setTyped] = useState("");
+  const losses = useResource<Losses>(deleting ? "/api/v1/organisation/deletion" : null);
+  const counted = losses.data ? lossesOf(losses.data)
+    : losses.error ? t("Le serveur n’a pas pu compter ce qui sera perdu.", "The server could not count what will be lost.") : t("Calcul de ce qui sera perdu…", "Counting what will be lost…");
   const [busy, run] = useAction();
 
   const nameProblem = !name.trim() ? t("Donnez un nom.", "Give it a name.") : refused["name"] ? t("Valeur refusée.", "Value refused.") : undefined;
@@ -179,8 +183,8 @@ function SettingsForm({ settings, channels }: { settings: OrganisationSettings; 
         danger
         title={t(`Supprimer « ${saved.name} » ?`, `Delete “${saved.name}”?`)}
         action={t("Supprimer l’organisation", "Delete the organisation")}
-        disabled={typed !== saved.name}
-        text={t("Ses moniteurs, ses pages, ses canaux, ses jetons et tout l’historique sont effacés. Rien ne peut être récupéré.", "Its monitors, pages, channels, tokens and all history are erased. Nothing can be recovered.")}
+        disabled={typed !== saved.name || losses.loading}
+        text={<>{counted} {t("Ses moniteurs, ses pages, ses canaux, ses jetons et tout l’historique sont effacés. Rien ne peut être récupéré.", "Its monitors, pages, channels, tokens and all history are erased. Nothing can be recovered.")}</>}
         onConfirm={() => void erase()}
       >
         <Input
