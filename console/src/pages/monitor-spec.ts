@@ -134,7 +134,7 @@ export const hasSecrets = (server: Json): boolean => holdsSecret(valueAt(server,
 
 /** The server validates a copy before saving it: without these secrets it refuses to make one. */
 export function needsSecrets(server: Json): boolean {
-  const draft = copyDraft(server, 0);
+  const draft = copyDraft(server);
   if (!draft) return false;
   const errors = validate(draft);
   return specFields(draft.type).some((field) => field.codec === "secret" && errors[field.key] !== undefined);
