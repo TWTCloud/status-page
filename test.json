@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.399",
-  "revision": "945b4ce2e79aa9957f2420922adb29b4d27904e2",
+  "version": "1.4.0-test.404",
+  "revision": "88dff9290b73ea05d82807bbb4f28a292c5a4f80",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:2ca8270cfc38546b1b2e35807e7520fade270b69b0f7e4fd42b227fd12e1286c",
-  "notes": "Merge pull request #170 from TWTCloud/fix/clippy-rust-1-101\n\nRendre main verte avec le clippy de Rust 1.101"
+  "digest": "sha256:a0c366c14a837188ed728ad1220a898e647820ef29a0c91d70ff11103cf99fe8",
+  "notes": "Merge pull request #167 from TWTCloud/fix/essai-mongodb-instable\n\nEssai MongoDB : ne plus arrêter le conteneur pendant son démarrage"
 }
