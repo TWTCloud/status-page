@@ -476,6 +476,7 @@ fn convert(row: &Row, related: &Related) -> Conversions<Converted> {
             json!({"url": row.text("url"), "subprotocol": row.text("ws_subprotocol")}),
         ),
         kind @ ("mysql" | "postgres" | "redis") => database(row, kind)?,
+        "docker" => docker(row, related),
         _ => return Err(NO_EQUIVALENT),
     };
     if row
