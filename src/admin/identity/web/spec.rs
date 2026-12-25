@@ -58,13 +58,17 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         post(RECOVER, "Request a password reset code", PreSession, email.clone(), 202, accepted.clone()),
         post(RESET, "Reset a password using its emailed code", PreSession,
             object_with_password(vec![("code", secret())], &["code"]), 204, Value::Null),
-        post(EMAIL_SIGN_IN, "Request an email sign-in code", PreSession, email, 202, accepted.clone()),
+        post(EMAIL_SIGN_IN, "Request an email sign-in code", PreSession, email.clone(), 202, accepted.clone()),
         post(EMAIL_CONFIRM, "Confirm sign-in using an emailed code", PreSession, code.clone(), 200, next),
         post(SIGN_OUT, "Revoke the current session", Session, object(&[], &[]), 204, Value::Null),
         post(INVITE, "Accept an invitation by creating an account", PreSession,
             object_with_password(invite.clone(), &["email", "code"]), 204, Value::Null),
         post(INVITE_EXISTING, "Accept an invitation with a verified account", Session,
             object(&invite, &["email", "code"]), 204, Value::Null),
+        post(SIGN_UP, "Request a sign-up code, where sign-up is open", PreSession, email.clone(), 202, accepted.clone()),
+        post(SIGN_UP_CONFIRM, "Create an account and its organisation using an emailed code", PreSession,
+            object_with_password(vec![("email", text()), ("code", secret()), ("organisation", text())],
+                &["email", "code", "organisation"]), 204, Value::Null),
         get(ACCOUNT.api, "Read account preferences and security status", Session, account),
         post(PREFERENCES, "Update personal preferences", Session, prefs, 204, Value::Null),
         post(VERIFY_SEND, "Request an email verification code", Session, object(&[], &[]), 202, accepted),
@@ -154,7 +158,8 @@ fn operation(
     responses.insert(status.to_string(), success);
     for (status, description) in [
         ("400", "Malformed request"), ("401", "Invalid credentials or expired session"),
-        ("403", "Invalid request origin or CSRF token"), ("422", "Invalid input"),
+        ("403", "Invalid request origin or CSRF token"), ("404", "Not offered by this instance"),
+        ("422", "Invalid input"),
         ("429", "Retry after the delay in Retry-After"), ("503", "Identity service unavailable"),
     ] {
         responses.insert(status.to_owned(), problem(description));

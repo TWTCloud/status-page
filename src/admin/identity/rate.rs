@@ -4,9 +4,11 @@ use crate::http::admin::credential_digest;
 use axum::http::HeaderMap;
 use ipnet::IpNet;
 use rusqlite::{params, Connection, Transaction};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 const WINDOW: i64 = 15 * 60;
+const HOUR: i64 = 60 * 60;
+const DAY: i64 = 24 * HOUR;
 const ADDRESS_ATTEMPTS: i64 = 30;
 const MAX_PROXY_HOPS: usize = 16;
 const FAILURE_THRESHOLD: usize = 5;
@@ -48,6 +50,35 @@ pub(super) fn admit_pre_session(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> R
 
 pub(super) fn admit_mail(tx: &Transaction<'_>, purpose: &str, email: &str, now: i64) -> Result<bool> {
     Ok(bucket(tx, "account", &format!("mail/{purpose}/{email}"), now, 60, 1)?.is_none())
+}
+
+/// One code by email for a sign-up. The narrowest limits come first, so that one network cannot use
+/// up what the whole instance may send.
+pub(super) fn admit_sign_up_code(tx: &Transaction<'_>, ip: IpAddr, email: &str, now: i64) -> Result<bool> {
+    let limits = [
+        ("address", format!("sign-up/code/{}", network(ip)), HOUR, 5),
+        ("account", format!("sign-up/minute/{email}"), 60, 1),
+        ("account", format!("sign-up/day/{email}"), DAY, 5),
+        ("address", "sign-up/instance".to_owned(), HOUR, 100),
+    ];
+    for (subject_type, subject, window, quota) in limits {
+        if bucket(tx, subject_type, &subject, now, window, quota)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn admit_sign_up(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    bucket(tx, "address", &format!("sign-up/account/{}", network(ip)), now, DAY, 3)
+}
+
+/// One subscriber usually holds a whole IPv6 /64.
+fn network(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & !u128::from(u64::MAX))),
+    }
 }
 
 fn bucket(

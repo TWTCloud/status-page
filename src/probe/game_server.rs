@@ -25,13 +25,13 @@ pub fn validate(_spec: &GameServerSpec) -> Result<(), Vec<FieldError>> {
     Ok(())
 }
 
-pub async fn check(spec: &GameServerSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &GameServerSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     let deadline = Deadline::new(timeout);
     let answer = deadline
         .run(async {
             match spec.protocol {
-                GameProtocol::Source => source(spec, deadline).await,
-                GameProtocol::Minecraft => minecraft(spec, deadline).await,
+                GameProtocol::Source => source(spec, deadline, ctx).await,
+                GameProtocol::Minecraft => minecraft(spec, deadline, ctx).await,
             }
         })
         .await;
@@ -46,8 +46,8 @@ pub async fn check(spec: &GameServerSpec, timeout: Duration, _ctx: &ProbeCtx) ->
     }
 }
 
-async fn source(spec: &GameServerSpec, deadline: Deadline) -> Result<(), Failure> {
-    let addresses = deadline.resolve(&spec.host, spec.port).await?;
+async fn source(spec: &GameServerSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<(), Failure> {
+    let addresses = ctx.resolve(deadline, &spec.host, spec.port).await?;
     let socket = connect_udp(&addresses, deadline).await?;
     let mut request = SOURCE_REQUEST.to_vec();
     let mut reply = [0; MAX_DATAGRAM];
@@ -72,8 +72,8 @@ async fn source(spec: &GameServerSpec, deadline: Deadline) -> Result<(), Failure
     Err(Failure::UnexpectedReply)
 }
 
-async fn minecraft(spec: &GameServerSpec, deadline: Deadline) -> Result<(), Failure> {
-    let addresses = deadline.resolve(&spec.host, spec.port).await?;
+async fn minecraft(spec: &GameServerSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<(), Failure> {
+    let addresses = ctx.resolve(deadline, &spec.host, spec.port).await?;
     let mut stream = TcpStream::connect(addresses.as_slice())
         .await
         .map_err(|error| Failure::from_io(&error))?;

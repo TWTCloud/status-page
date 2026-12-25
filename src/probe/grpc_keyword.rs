@@ -22,7 +22,7 @@ pub async fn check(_spec: &GrpcKeywordSpec, _timeout: Duration, _ctx: &ProbeCtx)
 }
 
 #[cfg(feature = "probe-grpc-keyword")]
-pub async fn check(spec: &GrpcKeywordSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &GrpcKeywordSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     use super::Deadline;
     use tracing::instrument::WithSubscriber;
 
@@ -31,7 +31,7 @@ pub async fn check(spec: &GrpcKeywordSpec, timeout: Duration, _ctx: &ProbeCtx) -
     };
     let deadline = Deadline::new(timeout);
     deadline
-        .run(enabled::probe(spec, pool, deadline).with_subscriber(tracing::Dispatch::none()))
+        .run(enabled::probe(spec, pool, deadline, ctx).with_subscriber(tracing::Dispatch::none()))
         .await
         .and_then(std::convert::identity)
         .unwrap_or_else(Failure::result)
@@ -41,7 +41,7 @@ pub async fn check(spec: &GrpcKeywordSpec, timeout: Duration, _ctx: &ProbeCtx) -
 mod enabled {
     use super::{Duration, Failure, FieldError, GrpcKeywordSpec, ProbeResult};
     use crate::monitor::GrpcSchema;
-    use crate::probe::{tls, Deadline, Verdict};
+    use crate::probe::{tls, Deadline, ProbeCtx, Verdict};
     use aws_lc_rs::digest::{Context as Digest, SHA256};
     use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
     use base64::{alphabet, engine::DecodePaddingMode, Engine};
@@ -391,6 +391,7 @@ mod enabled {
         spec: &GrpcKeywordSpec,
         pool: DescriptorPool,
         deadline: Deadline,
+        ctx: &ProbeCtx,
     ) -> Result<ProbeResult, Failure> {
         let call = prepare_call(spec, &pool).map_err(|_| Failure::InvalidConfiguration)?;
         if spec.address.port == 0 || spec.keyword.trim().is_empty() || spec.keyword.len() > 4096 {
@@ -423,7 +424,7 @@ mod enabled {
         } else {
             None
         };
-        let addresses = deadline.resolve(&host, spec.address.port).await?;
+        let addresses = ctx.resolve(deadline, &host, spec.address.port).await?;
         let socket = TcpStream::connect(addresses.as_slice())
             .await
             .map_err(|error| Failure::from_io(&error))?;

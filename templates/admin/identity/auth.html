@@ -9,7 +9,7 @@
   {% endif %}
   {% if shell.csrf_token.is_some() %}
   {% match page %}
-  {% when AuthPage::SignIn %}
+  {% when AuthPage::SignIn with { sign_up } %}
     {% if !providers.is_empty() || proxy %}
     <div class="stack">
       {% for provider in providers %}
@@ -37,6 +37,7 @@
       <a href="/app/recover">{{ shell.text("identity.forgot_password_link") }}</a>
       <a href="/app/invitations/accept">{{ shell.text("identity.invitation") }}</a>
       <a href="/app/email-sign-in">{{ shell.text("identity.email_sign_in") }}</a>
+      {% if sign_up %}<a href="/app/sign-up">{{ shell.text("identity.sign_up") }}</a>{% endif %}
     </div>
     {% if !local %}</details>{% endif %}
   {% when AuthPage::SecondFactor %}
@@ -97,6 +98,25 @@
         {% endif %}
       {% endif %}
     </form>
+  {% when AuthPage::SignUp %}
+    <form class="stack" method="post" action="/app/sign-up">
+      {% call ui::csrf(shell) %}{% endcall %}
+      {% call ui::email_field("email", shell.text("identity.email"), shell.text("identity.example_email")) %}{% endcall %}
+      {% call ui::button(shell.text("identity.send_code"), "primary") %}{% endcall %}
+    </form>
+    <details class="inline-rule"{% if notice.error() %} open{% endif %}>
+      <summary>{{ shell.text("identity.received_code") }}</summary>
+      <form class="stack" method="post" action="/app/sign-up/confirm">
+        {% call ui::csrf(shell) %}{% endcall %}
+        {% call ui::email_field("sign-up-email", shell.text("identity.email"), shell.text("identity.example_email")) %}{% endcall %}
+        {% call ui::one_time_code("sign-up-code", "code", shell.text("identity.email_code"), 256) %}{% endcall %}
+        {% call ui::field("sign-up-organisation", shell.text("identity.sign_up_organisation")) %}
+          <input id="sign-up-organisation" name="organisation" type="text" maxlength="128" required autocomplete="organization">
+        {% endcall %}
+        {% call ui::password_field("sign-up-password", shell.text("identity.new_password"), shell.text("identity.password_length")) %}{% endcall %}
+        {% call ui::button(shell.text("identity.sign_up"), "primary") %}{% endcall %}
+      </form>
+    </details>
   {% when AuthPage::ResetDone or AuthPage::Continue or AuthPage::Refused %}{% endmatch %}
   {% endif %}
   {% if let Some(destination) = destination %}

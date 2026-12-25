@@ -1,6 +1,8 @@
 //! State of one container, read from the Docker Engine API.
 
-use super::{limited_body, operator_socket, socket_client, Deadline, Failure, ProbeCtx, ProbeResult, Verdict};
+use super::{
+    limited_body, operator_socket, send_failure, socket_client, Deadline, Failure, ProbeCtx, ProbeResult, Verdict,
+};
 use crate::monitor::{DockerSpec, FieldError};
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -67,7 +69,7 @@ pub async fn check_with_socket(
 
 async fn probe(spec: &DockerSpec, ctx: &ProbeCtx, socket: Option<&Path>) -> Result<(), Failure> {
     let (client, mut url) = match (&spec.url, socket) {
-        (Some(url), _) => (ctx.client.clone(), url.clone()),
+        (Some(url), _) => (ctx.client_for(url)?, url.clone()),
         (None, Some(socket)) => (
             socket_client(socket)?,
             Url::parse("http://localhost").expect("constant URL"),
@@ -78,7 +80,7 @@ async fn probe(spec: &DockerSpec, ctx: &ProbeCtx, socket: Option<&Path>) -> Resu
         .map_err(|()| Failure::InvalidConfiguration)?
         .pop_if_empty()
         .extend(["containers", spec.container.as_str(), "json"]);
-    let response = client.get(url).send().await.map_err(|_| Failure::ConnectionFailed)?;
+    let response = client.get(url).send().await.map_err(send_failure)?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err(Failure::ContainerMissing),

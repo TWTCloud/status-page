@@ -11,6 +11,7 @@ use crate::http::admin::{
     BrowserForm, IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest, Permission, SessionRequest,
     Shell, Zone, ZoneName, REGISTERED_FEATURES,
 };
+use crate::store::quotas;
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, OriginalUri, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
@@ -156,6 +157,7 @@ impl Refusal {
             code @ "push_token_exists" => ("monitor_id", code),
             _ => match problem.field()? {
                 "mail.recipient" => ("email", "email"),
+                field @ quotas::FIELD => ("email", field),
                 field => (field, field),
             },
         };
@@ -283,6 +285,7 @@ impl Context {
         }
         let message = self
             .message(&format!("access.error.{}", problem.code()))
+            .or_else(|| self.refusal(&problem).map(|refusal| refusal.message))
             .unwrap_or_else(|| self.locale().text("access.error.invalid"));
         let link = self.reauthentication(section).filter(|_| reauthenticate);
         let response = self.render(section, |shell, root| {

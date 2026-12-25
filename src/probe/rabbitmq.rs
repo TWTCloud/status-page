@@ -51,13 +51,13 @@ pub async fn check(_spec: &RabbitMqSpec, _timeout: Duration, _ctx: &ProbeCtx) ->
 }
 
 #[cfg(feature = "probe-rabbitmq")]
-pub async fn check(spec: &RabbitMqSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &RabbitMqSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     use super::{Deadline, Verdict};
     use tracing::instrument::WithSubscriber;
 
     let deadline = Deadline::new(timeout);
     match deadline
-        .run(enabled::probe(spec, deadline))
+        .run(enabled::probe(spec, deadline, ctx))
         .with_subscriber(tracing::Dispatch::none())
         .await
         .flatten()
@@ -75,7 +75,7 @@ pub async fn check(spec: &RabbitMqSpec, timeout: Duration, _ctx: &ProbeCtx) -> P
 #[cfg(feature = "probe-rabbitmq")]
 mod enabled {
     use super::{validate, Failure, RabbitMqSpec, LOCALE, MIN_FRAME_SIZE, START_OK_PREFIX};
-    use crate::probe::{tls, Deadline, TlsInfo};
+    use crate::probe::{tls, Deadline, ProbeCtx, TlsInfo};
     use rustls::pki_types::ServerName;
     use std::{io, sync::Arc, time::Duration};
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -114,7 +114,11 @@ mod enabled {
         password: &'a str,
     }
 
-    pub(super) async fn probe(spec: &RabbitMqSpec, deadline: Deadline) -> Result<(u32, Option<TlsInfo>), Failure> {
+    pub(super) async fn probe(
+        spec: &RabbitMqSpec,
+        deadline: Deadline,
+        ctx: &ProbeCtx,
+    ) -> Result<(u32, Option<TlsInfo>), Failure> {
         validate(spec).map_err(|_| Failure::InvalidConfiguration)?;
         let (Some(username), Some(password)) = (&spec.username, &spec.password) else {
             return Err(Failure::InvalidConfiguration);
@@ -129,7 +133,7 @@ mod enabled {
             username: username.expose(),
             password: password.expose(),
         };
-        let addresses = deadline.resolve(host, spec.port).await?;
+        let addresses = ctx.resolve(deadline, host, spec.port).await?;
         let socket = TcpStream::connect(addresses.as_slice())
             .await
             .map_err(|error| Failure::from_io(&error))?;

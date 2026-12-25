@@ -4,8 +4,8 @@ use crate::collector_contract::{
     AgentAuthority, AgentAuthorization, AgentConfiguration, AgentGrant, HeartbeatBatch, HeartbeatIngestion,
     ProtocolError, ProtocolOffer, ProtocolResult, ProtocolVersion, ReceiveClock, UpdateFailure,
     AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES, MONITORS_PATH,
-    OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, SELF_UPDATE_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
-    VERSION_HEADER,
+    OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, SELF_UPDATE_OPTION, TARGETS_HEADER, UPDATE_FAILED_HEADER,
+    UPDATE_HEADER, VERSION_HEADER,
 };
 use crate::crypto::Secret;
 use crate::error::Error;
@@ -271,10 +271,18 @@ async fn monitors(State(api): State<Arc<AgentApi>>, request: Request) -> Result<
                 reply
                     .headers_mut()
                     .insert(PROTOCOL_HEADER, HeaderValue::from(version.get()));
-                if let AgentAuthority::Organisation(owner) = grant.principal.authority {
-                    reply
-                        .headers_mut()
-                        .insert(AGENT_ORGANISATION_HEADER, HeaderValue::from(owner.org_id));
+                match grant.principal.authority {
+                    AgentAuthority::Organisation(owner) => {
+                        reply
+                            .headers_mut()
+                            .insert(AGENT_ORGANISATION_HEADER, HeaderValue::from(owner.org_id));
+                    }
+                    AgentAuthority::Platform => {
+                        if let Some(rules) = api.configuration.target_rules(&grant).await? {
+                            let rules = rules.header().parse().map_err(|_| ApiProblem::internal())?;
+                            reply.headers_mut().insert(TARGETS_HEADER, rules);
+                        }
+                    }
                 }
                 if updates_itself {
                     if let Some(release) = api.configuration.requested_update(&grant).await? {

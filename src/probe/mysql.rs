@@ -21,9 +21,9 @@ pub async fn check(_spec: &MysqlSpec, _timeout: Duration, _ctx: &ProbeCtx) -> Pr
 }
 
 #[cfg(feature = "probe-mysql")]
-pub async fn check(spec: &MysqlSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &MysqlSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     let deadline = super::Deadline::new(timeout);
-    match enabled::probe(spec, deadline).await {
+    match enabled::probe(spec, deadline, ctx).await {
         Ok(ping_ms) => ProbeResult {
             verdict: super::Verdict::Up,
             msg: "ok".into(),
@@ -40,7 +40,7 @@ mod enabled {
     use super::{Failure, MysqlSpec, SqlDialect};
     use crate::crypto::Secret;
     use crate::monitor::Scalar;
-    use crate::probe::Deadline;
+    use crate::probe::{Deadline, ProbeCtx};
     use mysql_async::{
         prelude::Queryable, Conn, DriverError, Error, IoError, OptsBuilder, Params, Row, SslOpts, Value,
     };
@@ -50,7 +50,7 @@ mod enabled {
 
     const MAX_PACKET_BYTES: usize = 1024 * 1024;
 
-    pub(super) async fn probe(spec: &MysqlSpec, deadline: Deadline) -> Result<u32, Failure> {
+    pub(super) async fn probe(spec: &MysqlSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<u32, Failure> {
         // Validate and generate the statement before any network I/O, including DNS.
         let read = spec
             .read
@@ -66,8 +66,8 @@ mod enabled {
             let certs = spec.tls.ca_pem().map(|pem| pem.as_bytes().to_vec().into());
             SslOpts::default().with_root_certs(certs.into_iter().collect())
         });
-        let ips: Vec<_> = deadline
-            .resolve(&spec.host, spec.port)
+        let ips: Vec<_> = ctx
+            .resolve(deadline, &spec.host, spec.port)
             .await?
             .iter()
             .map(SocketAddr::ip)

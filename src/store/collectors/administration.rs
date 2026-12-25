@@ -11,7 +11,7 @@ use crate::http::admin::{
     append_audit, credential_digest, fingerprint, valid_timestamp, Actor, ApiProblem, AuditAction, AuditResource,
     Permission,
 };
-use crate::store::OrgScope;
+use crate::store::{quotas, OrgScope};
 use async_trait::async_trait;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use uuid::Uuid;
@@ -431,6 +431,9 @@ fn create(tx: &Transaction<'_>, org: Option<i64>, name: &str, region: Option<&st
         _ => return Err(invalid("region")),
     };
     available_name(tx, org, name, None)?;
+    if let Some(org_id) = org {
+        quotas::check_new_collector(tx, OrgScope { org_id })?;
+    }
     Ok(tx.query_row(
         "INSERT INTO location (org_id, name, kind, region) VALUES (?1, ?2, 'agent', ?3) RETURNING id",
         params![org, name, region],

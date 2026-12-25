@@ -321,6 +321,7 @@
   "pages.error.locale": "Choose a page language.",
   "pages.error.slug": "Use lowercase letters, digits and hyphens. Start and end with a letter or digit.",
   "pages.error.slug_taken": "A published page already uses this address. Choose another address.",
+  "pages.error.quota": "This organisation has reached its status page limit.",
   "pages.error.summary": "The page could not be saved or published",
   "pages.error.theme": "Choose the theme.",
   "pages.error.title": "Enter a page title.",

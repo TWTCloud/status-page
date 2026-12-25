@@ -82,6 +82,16 @@ impl Draft {
         draft
     }
 
+    /// Starts a new monitor at the fastest rate its organisation may use, when the usual one is faster.
+    pub fn slow_down(&mut self, minimum: Option<u32>) {
+        let timing = Timing::default();
+        for (field, usual) in [("interval", timing.interval), ("retry_interval", timing.retry_interval)] {
+            if let Some(minimum) = minimum.filter(|minimum| *minimum > usual) {
+                self.set(field, minimum.to_string());
+            }
+        }
+    }
+
     fn set(&mut self, field: &'static str, value: impl Into<String>) {
         self.fields.insert(field, value.into());
     }

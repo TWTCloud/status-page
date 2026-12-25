@@ -22,7 +22,8 @@ use crate::http::admin::mail::SmtpTransport;
 use crate::monitor::valid_web_url;
 use crate::probe::{restricted_client, tls};
 use crate::store::collectors::CollectorEvent;
-use crate::store::{OrgScope, OutboxEvent, PendingDelivery, Store};
+use crate::store::{quotas, OrgScope, OutboxEvent, PendingDelivery, Store};
+use crate::target_policy::{is_refused, Targets};
 use channel::{Credentials, Field, Kind};
 use http::{header, HeaderMap, StatusCode};
 use std::time::{Duration, UNIX_EPOCH};
@@ -45,6 +46,7 @@ pub struct Worker {
     smtp: Option<SmtpTransport>,
     telegram_api: Option<Url>,
     pushover_api: Url,
+    targets: Targets,
 }
 
 impl Worker {
@@ -57,7 +59,14 @@ impl Worker {
             smtp: None,
             telegram_api: None,
             pushover_api: Url::parse(pushover::API).or_code("invalid Pushover API base URL")?,
+            targets: Targets::default(),
         })
+    }
+
+    /// Follow the target policy of the process, now and after each change.
+    pub fn with_targets(mut self, targets: Targets) -> Self {
+        self.targets = targets;
+        self
     }
 
     pub fn with_smtp(mut self, smtp: SmtpTransport) -> Self {
@@ -113,11 +122,20 @@ impl Worker {
                     Err(error) => return Err(error),
                 };
                 let expires_at = job.created_at.saturating_add(clock::DAY);
-                let remaining = expires_at.saturating_sub(now());
+                let started_at = now();
+                let remaining = expires_at.saturating_sub(started_at);
+                let is_email = job.kind == Kind::Email.code();
                 let outcome = if remaining <= 0 {
                     Outcome::Dropped("expired")
                 } else if !job.enabled {
                     Outcome::Dropped("disabled")
+                } else if is_email
+                    && !self
+                        .store
+                        .read(move |conn| quotas::has_room_for_email(conn, scope, started_at))
+                        .await?
+                {
+                    Outcome::Dropped("mail_limit_reached")
                 } else {
                     let deadline = SEND_TIMEOUT.min(Duration::from_secs(remaining as u64));
                     time::timeout(
@@ -135,9 +153,15 @@ impl Worker {
                     None => (outcome.code(), None),
                 };
                 tracing::debug!(outcome = %code, "notification delivery attempt");
+                let sent_email = is_email && matches!(outcome, Outcome::Sent);
                 self.store
                     .finish_delivery(&scope, job, attempted_at, code, next_attempt)
                     .await?;
+                if sent_email {
+                    self.store
+                        .write(move |tx| quotas::count_email(tx, scope, attempted_at))
+                        .await?;
+                }
             }
         }
         Ok(())
@@ -153,24 +177,32 @@ impl Worker {
         let Ok(credentials) = Credentials::open(kind, *scope, &self.key, &job.config) else {
             return Outcome::Dropped("invalid_channel");
         };
+        let guard = match kind {
+            // One address for everyone, chosen by the operator.
+            Kind::Telegram | Kind::Pushover => None,
+            _ => self.targets.guard(),
+        };
+        let client = guard.as_deref().map_or(&self.client, |guard| guard.client(false));
         let request = match kind {
-            Kind::Ntfy => ntfy::request(&self.client, &credentials, &message.text),
-            Kind::Telegram => telegram::request(&self.client, self.telegram_api.as_ref(), &credentials, &message.text),
-            Kind::Gotify => gotify::request(&self.client, &credentials, &message.text),
-            Kind::Pushover => pushover::request(&self.client, &self.pushover_api, &credentials, &message.text),
-            Kind::Matrix => matrix::request(&self.client, &credentials, job, &message.text),
-            Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text).await,
-            _ => self.webhook_request(kind, &credentials, &event, &message),
+            Kind::Ntfy => ntfy::request(client, &credentials, &message.text),
+            Kind::Telegram => telegram::request(client, self.telegram_api.as_ref(), &credentials, &message.text),
+            Kind::Gotify => gotify::request(client, &credentials, &message.text),
+            Kind::Pushover => pushover::request(client, &self.pushover_api, &credentials, &message.text),
+            Kind::Matrix => matrix::request(client, &credentials, job, &message.text),
+            Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text, guard.is_some()).await,
+            _ => webhook_request(client, kind, &credentials, &event, &message),
         };
         let request = match request {
-            Ok(request) => request,
+            Ok(request) => request.header(header::CONTENT_TYPE, "application/json").build(),
             Err(outcome) => return outcome,
         };
-        let response = request
-            .header(header::CONTENT_TYPE, "application/json")
-            .send()
-            .await
-            .map_err(reqwest::Error::without_url);
+        let Ok(request) = request else {
+            return Outcome::Transport("network_error");
+        };
+        if guard.as_deref().is_some_and(|guard| !guard.allows_url(request.url())) {
+            return Outcome::Dropped("target_refused");
+        }
+        let response = client.execute(request).await.map_err(reqwest::Error::without_url);
         match response {
             Ok(response) => {
                 let outcome = Outcome::from_response(response.status(), response.headers());
@@ -183,33 +215,34 @@ impl Worker {
                 outcome
             }
             Err(error) if error.is_timeout() => Outcome::Transport("timeout"),
+            Err(error) if is_refused(&error) => Outcome::Dropped("target_refused"),
             Err(_) => Outcome::Transport("network_error"),
         }
     }
+}
 
-    fn webhook_request(
-        &self,
-        kind: Kind,
-        credentials: &Credentials,
-        event: &DeliveryEvent<'_>,
-        message: &Message,
-    ) -> std::result::Result<reqwest::RequestBuilder, Outcome> {
-        let url = destination(credentials, Field::Url)?;
-        let body = match kind {
-            Kind::Webhook => match event {
-                DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message),
-                DeliveryEvent::Collector(event) => webhook::collector_body(event, message),
-            },
-            Kind::Discord => discord::body(&message.text),
-            Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
-            Kind::Teams => Ok(teams::payload(&message.text).to_string().into_bytes()),
-            Kind::GoogleChat => Ok(serde_json::json!({"text": message.text}).to_string().into_bytes()),
-            Kind::Mattermost => Ok(mattermost::payload(&message.text).to_string().into_bytes()),
-            _ => return Err(Outcome::Dropped("invalid_channel")),
-        }
-        .map_err(|_| Outcome::Dropped("invalid_event"))?;
-        Ok(self.client.post(url).body(body))
+fn webhook_request(
+    client: &reqwest::Client,
+    kind: Kind,
+    credentials: &Credentials,
+    event: &DeliveryEvent<'_>,
+    message: &Message,
+) -> std::result::Result<reqwest::RequestBuilder, Outcome> {
+    let url = destination(credentials, Field::Url)?;
+    let body = match kind {
+        Kind::Webhook => match event {
+            DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message),
+            DeliveryEvent::Collector(event) => webhook::collector_body(event, message),
+        },
+        Kind::Discord => discord::body(&message.text),
+        Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
+        Kind::Teams => Ok(teams::payload(&message.text).to_string().into_bytes()),
+        Kind::GoogleChat => Ok(serde_json::json!({"text": message.text}).to_string().into_bytes()),
+        Kind::Mattermost => Ok(mattermost::payload(&message.text).to_string().into_bytes()),
+        _ => return Err(Outcome::Dropped("invalid_channel")),
     }
+    .map_err(|_| Outcome::Dropped("invalid_event"))?;
+    Ok(client.post(url).body(body))
 }
 
 fn destination(credentials: &Credentials, field: Field) -> std::result::Result<Url, Outcome> {
@@ -284,6 +317,8 @@ pub(crate) fn known_delivery_outcome(code: &str) -> bool {
             | "smtp_protocol"
             | "smtp_network"
             | "telegram_unavailable"
+            | "target_refused"
+            | "mail_limit_reached"
     )
 }
 

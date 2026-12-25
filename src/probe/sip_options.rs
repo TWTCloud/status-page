@@ -44,9 +44,9 @@ pub async fn check(spec: &SipOptionsSpec, timeout: Duration, ctx: &ProbeCtx) -> 
 }
 
 #[doc(hidden)]
-pub async fn check_with_ca(spec: &SipOptionsSpec, timeout: Duration, _ctx: &ProbeCtx, ca: Option<&str>) -> ProbeResult {
+pub async fn check_with_ca(spec: &SipOptionsSpec, timeout: Duration, ctx: &ProbeCtx, ca: Option<&str>) -> ProbeResult {
     let deadline = Deadline::new(timeout);
-    match probe(spec, deadline, ca)
+    match probe(spec, deadline, ctx, ca)
         .with_subscriber(tracing::Dispatch::none())
         .await
     {
@@ -112,10 +112,16 @@ fn target_host(host: &str) -> Option<Cow<'_, str>> {
     Some(host)
 }
 
-async fn probe(spec: &SipOptionsSpec, deadline: Deadline, ca: Option<&str>) -> Result<ProbeResult, Failure> {
+async fn probe(
+    spec: &SipOptionsSpec,
+    deadline: Deadline,
+    ctx: &ProbeCtx,
+    ca: Option<&str>,
+) -> Result<ProbeResult, Failure> {
     let uri = target_uri(spec).ok_or(Failure::UnexpectedReply)?;
     let host = target_host(&spec.host).ok_or(Failure::ConnectionRefused)?;
     let addresses = deadline.resolve(&host, spec.port).await.map_err(connection_failure)?;
+    let addresses = ctx.allowed(addresses)?;
 
     let (status, tls) = match spec.transport {
         SipTransport::Udp => {

@@ -22,6 +22,7 @@ pub mod pages;
 mod phase3;
 pub mod public_status;
 mod push;
+pub(crate) mod quotas;
 
 pub(crate) use phase3::Phase3Store;
 

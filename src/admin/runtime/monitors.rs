@@ -4,8 +4,9 @@ use crate::crypto::Key;
 use crate::engine::{self, Registry};
 use crate::error::{Error, Result};
 use crate::monitor::{Kind, Monitor};
-use crate::probe::{ProbeCtx, Verdict};
+use crate::probe::{Failure, ProbeCtx, Verdict};
 use crate::store::{monitors::active_local_for_reconciliation, OrgScope, Store, StoreSink};
+use crate::target_policy::HOST_BUSY;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -117,25 +118,33 @@ impl MonitorRuntime for Monitors {
                 .map_err(|_| Error::Code("monitor tests busy"))?;
             let limit = Duration::from_secs(u64::from(monitor.timing.timeout.min(30)));
             let attempt = time::timeout(limit, async {
+                let skipped = |code| TestProbe {
+                    up: false,
+                    code,
+                    ping_ms: None,
+                };
                 if self.maintenance.in_maintenance(scope, monitor.id, clock::now()).await? {
-                    return Ok(TestProbe {
-                        up: false,
-                        code: "maintenance",
-                        ping_ms: None,
-                    });
+                    return Ok(skipped("maintenance"));
                 }
-                let result = engine::check(&monitor, &probes).await?;
+                // The person waits for an answer: a full host is told at once.
+                if !probes.claim_hosts(&monitor.kind) {
+                    return Ok(skipped(HOST_BUSY));
+                }
+                let result = match engine::check(&monitor, &probes).await {
+                    Err(Error::Code(HOST_BUSY)) => return Ok(skipped(HOST_BUSY)),
+                    result => result?,
+                };
                 let up = result.verdict == Verdict::Up;
+                let phase5 =
+                    crate::collector_contract::phase5_configuration(monitor.kind.name(), monitor.kind.transport());
                 Ok(TestProbe {
                     up,
                     code: if up {
                         "ok"
-                    } else if crate::collector_contract::phase5_configuration(
-                        monitor.kind.name(),
-                        monitor.kind.transport(),
-                    ) && result.msg == crate::probe::Failure::Timeout.message()
-                    {
-                        crate::probe::Failure::Timeout.test_code()
+                    } else if result.msg == Failure::TargetNotAllowed.message() {
+                        Failure::TargetNotAllowed.test_code()
+                    } else if phase5 && result.msg == Failure::Timeout.message() {
+                        Failure::Timeout.test_code()
                     } else {
                         "failed"
                     },

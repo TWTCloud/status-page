@@ -12,7 +12,7 @@ use status_page::collector_contract::fixtures::{self, NOW};
 use status_page::collector_contract::{
     AckOutcome, BatchAck, BeatAck, BeatEnvelope, HeartbeatBatch, ReplayAck, AGENT_PAIR_PATH, HEARTBEATS_PATH,
     MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, PROTOCOL_HEADER, REPLAY_HORIZON_S,
-    SELF_UPDATE_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
+    SELF_UPDATE_OPTION, TARGETS_HEADER, TARGET_POLICY_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
 };
 use status_page::collector_update::{CollectorUpdate, Replacement};
 use status_page::crypto::Secret;
@@ -265,11 +265,14 @@ struct Scenario {
     lose_pairing_reply: AtomicBool,
     order: Mutex<Option<String>>,
     failed_updates: Mutex<Vec<(String, String)>>,
+    targets: Mutex<Option<&'static str>>,
 }
 
 async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Response {
     assert_eq!(headers[PROTOCOL_HEADER], "1");
     assert!(headers.contains_key(header::AUTHORIZATION));
+    let options = headers[OPTIONS_HEADER].to_str().unwrap();
+    assert!(options.split(',').any(|option| option == TARGET_POLICY_OPTION));
     if let Some(key) = state.expected_key.lock().unwrap().as_ref() {
         let received = headers[header::AUTHORIZATION].to_str().unwrap();
         if received.strip_prefix("Bearer ") != Some(key.expose()) {
@@ -277,8 +280,7 @@ async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Respo
         }
     }
     if let Some(failed) = headers.get(UPDATE_FAILED_HEADER) {
-        let options = headers[OPTIONS_HEADER].to_str().unwrap().to_owned();
-        let report = (options, failed.to_str().unwrap().to_owned());
+        let report = (options.to_owned(), failed.to_str().unwrap().to_owned());
         state.failed_updates.lock().unwrap().push(report);
         state.order.lock().unwrap().take();
     }
@@ -310,6 +312,9 @@ async fn config(State(state): State<Arc<Scenario>>, headers: HeaderMap) -> Respo
     }
     if let Some(version) = ordered {
         reply.headers_mut().insert(UPDATE_HEADER, version.parse().unwrap());
+    }
+    if let Some(rules) = *state.targets.lock().unwrap() {
+        reply.headers_mut().insert(TARGETS_HEADER, rules.parse().unwrap());
     }
     reply
 }
@@ -462,6 +467,7 @@ impl Server {
             lose_pairing_reply: AtomicBool::new(false),
             order: Mutex::default(),
             failed_updates: Mutex::default(),
+            targets: Mutex::default(),
         });
         let app = Router::new()
             .route(MONITORS_PATH, get(config))
@@ -790,6 +796,50 @@ async fn agent_without_authenticated_organisation_retains_shared_policy() {
     assert!(timeout(Duration::from_millis(300), listener.accept()).await.is_err());
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_shared_agent_applies_the_target_rules_it_receives() {
+    let restricted = Some(r#"{"checks_per_minute":12,"denied_networks":[]}"#);
+    for rules in [None, restricted] {
+        let mut server = Server::start([], COLLECTOR).await;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut snapshot = fixtures::snapshot();
+        snapshot["collector_id"] = COLLECTOR.into();
+        snapshot["assignments"][0]["settings"]["timing"]["max_retries"] = 0.into();
+        snapshot["assignments"][0]["probe"] = serde_json::json!({
+            "type":"port",
+            "spec":{"host":Ipv4Addr::LOCALHOST.to_string(), "port":listener.local_addr().unwrap().port()}
+        });
+        let monitor = snapshot["assignments"][0]["settings"]["monitor_id"].as_i64().unwrap();
+        *server.state.snapshot.lock().unwrap() = snapshot;
+        *server.state.targets.lock().unwrap() = rules;
+        server.state.now.store(status_page::clock::now(), Relaxed);
+        let dir = tempdir().unwrap();
+        let (stop, task) = server.run(dir.path());
+
+        let beat = loop {
+            let (_, batch) = server.next_batch().await;
+            if let Some(beat) = batch.beats.into_iter().find(|beat| beat.monitor_id == monitor) {
+                break beat;
+            }
+        };
+        let contacted = timeout(Duration::from_millis(100), listener.accept()).await.is_ok();
+        assert_eq!(contacted, rules.is_none());
+        assert_eq!(beat.status == status_page::engine::Status::Up, rules.is_none());
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_read_new_target_rules_stops() {
+    let mut server = Server::start([], COLLECTOR).await;
+    let dir = tempdir().unwrap();
+    let (_stop, task) = server.run(dir.path());
+    server.next_batch().await;
+    *server.state.targets.lock().unwrap() = Some("12");
+    assert!(timeout(Duration::from_secs(10), task).await.unwrap().unwrap().is_err());
 }
 
 #[tokio::test]

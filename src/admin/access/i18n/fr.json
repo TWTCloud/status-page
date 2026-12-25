@@ -93,6 +93,7 @@
   "access.error.permissions": "Choisissez les droits dans la liste.",
   "access.error.predefined_role": "Les rôles prédéfinis sont fixes. Vous pouvez les dupliquer.",
   "access.error.push_token_exists": "Révoquez le jeton Push actuel avant d’en créer un autre pour ce moniteur.",
+  "access.error.quota": "Votre organisation a envoyé tous les e-mails autorisés pour aujourd’hui. Réessayez demain.",
   "access.error.reauthentication_required": "Vérifiez votre identité avant de réessayer.",
   "access.error.role_in_use": "Avant de supprimer ce rôle, réattribuez un rôle aux membres, modifiez ou révoquez les invitations en attente et retirez-le aux groupes.",
   "access.error.role_name_in_use": "Un rôle porte déjà ce nom.",

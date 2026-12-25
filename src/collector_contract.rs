@@ -9,6 +9,7 @@ use crate::http::admin::{single_header, Actor, ApiProblem, OpenApiOperation, Ses
 use crate::monitor::{self, wire::WireKind, Kind, Monitor, Timing};
 use crate::probe::TlsInfo;
 use crate::store::OrgScope;
+use crate::target_policy::TargetRules;
 use crate::update_docker::FailureReason;
 use async_trait::async_trait;
 use http::{HeaderMap, Method, StatusCode};
@@ -31,6 +32,10 @@ pub const SELF_UPDATE_OPTION: &str = "self-update";
 pub const UPDATE_HEADER: &str = "status-page-agent-update";
 /// The release a collector could not install, followed by the reason when it is known.
 pub const UPDATE_FAILED_HEADER: &str = "status-page-agent-update-failed";
+/// Option of a collector that applies the target policy.
+pub const TARGET_POLICY_OPTION: &str = "target-policy";
+/// The rules a shared collector applies, absent while nothing is restricted.
+pub const TARGETS_HEADER: &str = "status-page-agent-targets";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateFailure {
@@ -1120,6 +1125,11 @@ pub trait AgentConfiguration: Send + Sync {
     async fn requested_update(&self, _grant: &AgentGrant) -> ProtocolResult<Option<String>> {
         Ok(None)
     }
+
+    /// What this collector may contact, unless it belongs to an organisation.
+    async fn target_rules(&self, _grant: &AgentGrant) -> ProtocolResult<Option<TargetRules>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -1573,7 +1583,9 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         (AGENT_ORGANISATION_HEADER):{"schema":{"type":"integer","minimum":1},
             "description":"Owner of the authenticated private collector. Omitted for shared collectors."},
         (UPDATE_HEADER):{"schema":{"type":"string"},
-            "description":"Release to install, a version number. Sent to a collector with the self-update option while an administrator asks for it."}
+            "description":"Release to install, a version number. Sent to a collector with the self-update option while an administrator asks for it."},
+        (TARGETS_HEADER):{"schema":{"type":"string"},
+            "description":"JSON object with checks_per_minute, the limit for one host, and denied_networks, refused on top of private and reserved addresses. Sent to a shared collector while the target policy is on."}
     });
     let security = json!([{"bearerAuth":[]}]);
     let get = json!({

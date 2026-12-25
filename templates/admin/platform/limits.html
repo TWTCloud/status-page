@@ -1,0 +1,13 @@
+{% import "admin/components.html" as ui %}
+<div class="form-grid">
+  {% for limit in fields %}
+  {% let id = "limit-{}"|format(limit.name) %}
+  {% let help = "limit-{}-help"|format(limit.name) %}
+  {% let problem = "limit-{}-error"|format(limit.name) %}
+  {% call ui::field(id, limit.label) %}
+    <input id="{{ id }}" name="{{ limit.name }}" type="number" inputmode="numeric" min="{{ limit.min }}" max="{{ limit.max }}" step="1" value="{{ limit.value }}"{% if limit.error.is_some() %} aria-invalid="true" aria-describedby="{{ problem }}"{% else if limit.used.is_some() %} aria-describedby="{{ help }}"{% endif %}>
+    {% if let Some(used) = limit.used %}<small id="{{ help }}">{{ shell.page.text("platform.organisations.used") }} {{ used }}</small>{% endif %}
+    {% if let Some(message) = limit.error %}{% call ui::field_error(problem, message) %}{% endcall %}{% endif %}
+  {% endcall %}
+  {% endfor %}
+</div>
