@@ -54,6 +54,7 @@ const specs: Record<TypeId, Json | undefined> = {
   docker: { container: "web-1", url: "http://docker-proxy:2375" },
   "game-server": { host: "192.0.2.12", port: 27015, protocol: "source" },
   "tailscale-ping": { host: "100.100.10.20" },
+  globalping: { measurement: "http", target: "https://example.com/", location: "France", token: set },
 };
 
 /** As parsed from a response: no object is found twice, unlike in the constants above. */
@@ -229,6 +230,7 @@ const filled: Record<TypeId, Record<string, string>> = {
   docker: { container: "web-1" },
   "game-server": { host: "192.0.2.12" },
   "tailscale-ping": { host: "100.100.10.20" },
+  globalping: { target: "https://example.com" },
 };
 
 test("every type can be created from its essential fields", () => {

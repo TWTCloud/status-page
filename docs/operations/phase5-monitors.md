@@ -15,7 +15,7 @@ the server and collector before assigning Phase 5 monitors to a collector.
 
 | Probe | Enabled by |
 | --- | --- |
-| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, game servers, Tailscale, HTTP/SOCKS proxies | Every build |
+| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, game servers, Tailscale, Globalping, HTTP/SOCKS proxies | Every build |
 | SNMP | `probe-snmp` |
 | MySQL/MariaDB | `probe-mysql` |
 | PostgreSQL | `probe-postgres` |
@@ -109,6 +109,28 @@ Only addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48` are accepted. A name
 must resolve to one of them from Status Page: give the address, or the full
 MagicDNS name if the container uses the DNS of the host. Without the variable,
 the check reports `invalid probe configuration`.
+
+## Globalping
+
+A `globalping` monitor asks one probe of the public
+[Globalping](https://globalping.io) network to check a public address from
+another place. `ping` is UP when a packet comes back, `http` when a GET answers
+with a status from 200 to 399 without following redirects, and `dns` when the A
+query returns an answer. The location is a country, a city, a continent or a
+network, in English.
+
+The target leaves the server: Globalping receives it and keeps the result. A URL
+with a query is refused, because a query can hold a key.
+
+Without a token, Globalping grants 250 measurements per hour to the IP address of
+the server, about four monitors checked every minute. A token raises this quota
+and is needed for a URL with a path. It is encrypted like the other monitor
+secrets.
+
+An exhausted quota, an unavailable service, a location without a probe or a
+measurement that takes longer than the timeout records no beat: none says
+anything about the target. Keep a timeout of at least 20 seconds. If a new
+monitor stays without a result, check its location and the quota first.
 
 ## Certificate expiry
 

@@ -1,7 +1,7 @@
 /** Monitors: the list with its filters and groups, and one monitor's detail. */
 import { Badge, Button, DropdownMenu, InputGroup, LayerCard, LinkButton, Loader, Select, Table, Toolbar, cn, useSidebar } from "@cloudflare/kumo";
 import {
-  ArrowSquareOutIcon, BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CaretRightIcon, CheckCircleIcon, CopySimpleIcon, CubeIcon, DatabaseIcon, DotsThreeIcon, EnvelopeSimpleIcon, EyeIcon, FolderIcon, FunnelSimpleIcon, GameControllerIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, LightningIcon, MagnifyingGlassIcon, NetworkIcon, PauseIcon, PencilSimpleIcon, PhoneIcon, PlayIcon, PlugIcon, PlugsConnectedIcon, PlusIcon, PulseIcon, QueueIcon, TagIcon, TextAaIcon, TrashIcon, TreeStructureIcon, WarningOctagonIcon, WaveformIcon, XIcon, type Icon,
+  ArrowSquareOutIcon, BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CaretRightIcon, CheckCircleIcon, CopySimpleIcon, CubeIcon, DatabaseIcon, DotsThreeIcon, EnvelopeSimpleIcon, EyeIcon, FolderIcon, FunnelSimpleIcon, GameControllerIcon, GlobeHemisphereWestIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, LightningIcon, MagnifyingGlassIcon, NetworkIcon, PauseIcon, PencilSimpleIcon, PhoneIcon, PlayIcon, PlugIcon, PlugsConnectedIcon, PlusIcon, PulseIcon, QueueIcon, TagIcon, TextAaIcon, TrashIcon, TreeStructureIcon, WarningOctagonIcon, WaveformIcon, XIcon, type Icon,
 } from "@phosphor-icons/react";
 import { Fragment, useRef, useState, type MouseEvent } from "react";
 import { ApiError, get, getAll, post, remove, type Paginated } from "../api.ts";
@@ -119,6 +119,7 @@ export function monitorType(kind: string): { name: string; icon: Icon } {
     docker: [t("Conteneur Docker", "Docker container"), CubeIcon],
     "game-server": [t("Serveur de jeu", "Game server"), GameControllerIcon],
     "tailscale-ping": [t("Machine Tailscale", "Tailscale machine"), NetworkIcon],
+    globalping: ["Globalping", GlobeHemisphereWestIcon],
   };
   const [name, icon] = types[kind] ?? [kind, PulseIcon];
   return { name, icon };

@@ -428,6 +428,22 @@ pub struct TailscalePingSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum GlobalpingMeasurement {
+    Ping,
+    Http,
+    Dns,
+}
+
+spec!(GlobalpingSpec {
+    measurement: GlobalpingMeasurement,
+    /// URL for `http`, public host name or address otherwise.
+    target: String,
+    /// Country, city, network or cloud region, in the words of Globalping.
+    location: String,
+} secrets { token });
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ProxyScheme {
     Http,
     Https,
@@ -699,6 +715,25 @@ pub(super) fn validate(kind: &Kind, check: &mut impl FnMut(bool, &'static str)) 
             );
         }
         Kind::GameServer(s) => endpoint!(s),
+        Kind::Globalping(s) => {
+            check(
+                match s.measurement {
+                    // Globalping publishes what it measures, and a query can hold a key.
+                    GlobalpingMeasurement::Http => {
+                        s.target.len() <= 2048
+                            && Url::parse(&s.target)
+                                .is_ok_and(|url| super::valid_web_url(&url) && url.query().is_none())
+                    }
+                    GlobalpingMeasurement::Ping | GlobalpingMeasurement::Dns => valid_host(&s.target),
+                },
+                "target",
+            );
+            check(
+                nonempty(&s.location, 255) && !s.location.trim().is_empty(),
+                "probe_location",
+            );
+            check(header(&s.token), "token");
+        }
         Kind::TailscalePing(s) => check(
             valid_host(&s.host)
                 && s.host
