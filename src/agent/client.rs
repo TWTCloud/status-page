@@ -6,13 +6,14 @@ use serde::{de::DeserializeOwned, Serialize};
 use status_page::collector_contract::{
     BatchAck, ExecutionSnapshot, HeartbeatBatch, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolResult,
     ProtocolVersion, AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
-    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, UPDATE_FAILED_HEADER,
-    UPDATE_HEADER, VERSION_HEADER,
+    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, TARGETS_HEADER,
+    UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
 };
 use status_page::collector_update::CollectorUpdate;
 use status_page::error::{Error, Result};
 use status_page::http::setup::{Contact, ContactIssue};
 use status_page::store::OrgScope;
+use status_page::target_policy::TargetRules;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -39,6 +40,7 @@ pub(super) struct ConfigReply {
     pub(super) tag: HeaderValue,
     pub(super) snapshot: Option<ExecutionSnapshot>,
     pub(super) organisation: Option<OrgScope>,
+    pub(super) target_rules: Option<TargetRules>,
 }
 
 struct Failure {
@@ -218,6 +220,15 @@ impl Client {
             .cloned()
             .ok_or(ProtocolError::InvalidHeaders)?;
         let organisation = configuration_owner(response.headers())?;
+        // Without readable rules, checking anything could reach what the platform refuses.
+        let target_rules = response
+            .headers()
+            .get(TARGETS_HEADER)
+            .map(|value| {
+                let rules = value.to_str().ok().and_then(TargetRules::parse);
+                rules.ok_or(ProtocolError::InvalidHeaders)
+            })
+            .transpose()?;
         let snapshot = if status == StatusCode::OK {
             Some(json(response, MAX_CONFIG_BYTES).await?)
         } else if previous != Some(&tag) {
@@ -229,6 +240,7 @@ impl Client {
             tag,
             snapshot,
             organisation,
+            target_rules,
         })
     }
 

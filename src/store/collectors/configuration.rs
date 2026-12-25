@@ -1,13 +1,14 @@
 use super::{authorization::recheck, episodes::record_contact_in, protocol_error, CollectorStore};
 use crate::collector_contract::{
     AgentConfiguration, AgentGrant, AssignmentGeneration, Capabilities, ConfigRead, ConfigRevision,
-    ExecutionAssignment, ExecutionSettings, ExecutionSnapshot, KindName, ProjectionError, ProtocolResult,
-    ScopedAssignment, UnavailableAssignment, UnavailableReason, UpdateFailure,
+    ExecutionAssignment, ExecutionSettings, ExecutionSnapshot, KindName, LocationKind, ProjectionError, ProtocolResult,
+    ScopedAssignment, UnavailableAssignment, UnavailableReason, UpdateFailure, TARGET_POLICY_OPTION,
 };
 use crate::error::{Context, Error, Result};
 use crate::http::admin::maintenance::execution_rules_in;
 use crate::monitor::Timing;
 use crate::store::{monitors, OrgScope};
+use crate::target_policy::{TargetPolicy, TargetRules};
 use async_trait::async_trait;
 use aws_lc_rs::digest::{digest, SHA256};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -25,6 +26,10 @@ impl AgentConfiguration for CollectorStore {
                 let snapshot = conn.unchecked_transaction()?;
                 let auth = recheck(&snapshot, &grant, now)?;
                 let collector_id = auth.location.id;
+                // An earlier version would check private addresses for every organisation.
+                let ignores_policy = matches!(auth.location.kind, LocationKind::Shared { .. })
+                    && !caps.options.iter().any(|option| option == TARGET_POLICY_OPTION)
+                    && TargetPolicy::load(&snapshot)?.enabled;
                 let mut query = snapshot.prepare(
                     "SELECT m.org_id, m.id, m.assignment_generation, m.kind, m.interval, m.retry_interval,
                         m.max_retries, m.timeout, m.resend_interval, m.upside_down, m.spec
@@ -65,15 +70,20 @@ impl AgentConfiguration for CollectorStore {
                     let mut settings = ExecutionSettings::new(assignment, timing);
                     settings.upside_down = upside_down;
                     settings.transport = transport;
-                    let failure = match ExecutionAssignment::project(
-                        grant.principal,
-                        assignment,
-                        &auth.location,
-                        &caps,
-                        settings,
-                        &kind,
-                        || Ok(monitors::get_in(&scope, &snapshot, &key, monitor_id)?.kind),
-                    ) {
+                    let projection = if ignores_policy {
+                        Err(ProjectionError::Unavailable(UnavailableReason::LocationPolicy))
+                    } else {
+                        ExecutionAssignment::project(
+                            grant.principal,
+                            assignment,
+                            &auth.location,
+                            &caps,
+                            settings,
+                            &kind,
+                            || Ok(monitors::get_in(&scope, &snapshot, &key, monitor_id)?.kind),
+                        )
+                    };
+                    let failure = match projection {
                         Ok(mut execution) => {
                             execution.settings.maintenance = execution_rules_in(&snapshot, scope, monitor_id)?;
                             assignments.push(execution);
@@ -186,6 +196,10 @@ impl AgentConfiguration for CollectorStore {
             })
             .await
             .map_err(protocol_error)
+    }
+
+    async fn target_rules(&self, _grant: &AgentGrant) -> ProtocolResult<Option<TargetRules>> {
+        self.store.read(TargetRules::load).await.map_err(protocol_error)
     }
 }
 

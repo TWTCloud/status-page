@@ -756,6 +756,60 @@ async fn poll_releases_only_current_snapshot_and_commits_contact_once() {
 }
 
 #[tokio::test]
+async fn a_shared_collector_that_ignores_the_target_policy_receives_no_monitor_while_it_is_on() {
+    use status_page::collector_contract::TARGET_POLICY_OPTION;
+    use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+    use status_page::target_policy::TargetPolicy;
+    use url::Url;
+
+    let (_dir, store) = fixture().await;
+    let scope = OrgScope { org_id: 1 };
+    for (name, location_id) in [("On the private collector", 10), ("On the shared collector", 20)] {
+        let monitor = Monitor {
+            id: 0,
+            org_id: scope.org_id,
+            name: name.into(),
+            description: None,
+            active: true,
+            location_id,
+            kind: Kind::Http(HttpSpec::new(Url::parse("https://example.net").unwrap())),
+            timing: Timing::default(),
+            parent: None,
+            upside_down: false,
+            expiry_notification: false,
+            notifications: Vec::new(),
+        };
+        repo::create(&scope, &store, &key(), monitor).await.unwrap();
+    }
+    let repo = adapter(&store);
+    let earlier = Capabilities::compiled();
+    let mut current = Capabilities::compiled();
+    current.options.push(TARGET_POLICY_OPTION.into());
+    for (enabled, credential, caps, assigned) in [
+        (false, SHARED, &earlier, 1),
+        (true, SHARED, &earlier, 0),
+        (true, SHARED, &current, 1),
+        (true, PRIVATE, &earlier, 1),
+    ] {
+        let policy = TargetPolicy {
+            enabled,
+            denied_networks: Vec::new(),
+        };
+        store.write(move |tx| policy.save(tx)).await.unwrap();
+        let grant = repo.authorize(credential, NOW).await.unwrap();
+        assert_eq!(repo.target_rules(&grant).await.unwrap().is_some(), enabled);
+        let snapshot = repo.read(&grant, caps, NOW).await.unwrap().snapshot;
+        assert_eq!(snapshot.assignments.len(), assigned);
+        if assigned == 0 {
+            let sent = serde_json::to_value(snapshot.wire()).unwrap();
+            let unavailable = sent["unavailable"].as_array().unwrap();
+            assert_eq!(unavailable.len(), 2);
+            assert!(unavailable.iter().all(|monitor| monitor["reason"] == "location_policy"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn shared_collector_events_reach_the_worker_and_the_platform_mail_queue() {
     let (_dir, store) = fixture().await;
     let repo = adapter(&store);
