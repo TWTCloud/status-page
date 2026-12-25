@@ -410,7 +410,7 @@ async fn api_and_form_report_unavailable_without_running_or_revealing_credential
     };
     async fn read(response: Response, expected: StatusCode) -> Value {
         let status = response.status();
-        let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
         serde_json::from_slice(&body).unwrap()
     }

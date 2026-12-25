@@ -96,7 +96,7 @@ fn preserve_owner(tx: &Transaction<'_>, scope: OrgScope, member: &Member) -> Com
         .ok_or_else(|| ApiProblem::conflict("last_owner"))
 }
 
-fn revoke_sessions(tx: &Transaction<'_>, account_id: i64, now: i64) -> Result<()> {
+pub(super) fn revoke_sessions(tx: &Transaction<'_>, account_id: i64, now: i64) -> Result<()> {
     // The target must authenticate again so an existing cookie does not inherit new privileges.
     tx.execute(
         "UPDATE account_session SET revoked_at = ?2 WHERE account_id = ?1 AND revoked_at IS NULL",
