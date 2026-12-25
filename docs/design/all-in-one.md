@@ -247,7 +247,7 @@ hosted from the plan), deleted in batches.
 | `radius`, `sip-options`, `websocket-upgrade` | RADIUS, SIP Options, WebSocket Upgrade | 5 | |
 | — | HTTP and SOCKS proxies per monitor | 5 | Kuma's "Proxies" setting |
 | `gamedig`, `steam` | GameDig, Steam | 7 | |
-| `docker` | Docker Container | 7 | needs the Docker socket |
+| `docker` | Docker Container | 7 | a read-only proxy, or a socket declared by the operator |
 | `tailscale-ping`, `globalping` | Tailscale Ping, Globalping | 7 | depend on an external tool or service |
 | — | Real browser | not planned | needs Chromium, too heavy |
 

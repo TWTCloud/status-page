@@ -3,6 +3,7 @@ use crate::crypto::Key;
 use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind};
 
 pub mod dns;
+pub mod docker;
 pub mod grpc_keyword;
 pub mod http;
 pub mod kafka_producer;
@@ -86,14 +87,16 @@ impl ProbeContextFactory for ProbeCtx {
 }
 
 pub(crate) fn restricted_client(config: rustls::ClientConfig) -> Result<reqwest::Client, reqwest::Error> {
+    restricted_builder(config).build().map_err(reqwest::Error::without_url)
+}
+
+fn restricted_builder(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_preconfigured(config)
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .no_proxy()
         .retry(reqwest::retry::never())
-        .build()
-        .map_err(reqwest::Error::without_url)
 }
 
 /// The additional content check to run after an accepted HTTP status.
@@ -127,7 +130,7 @@ pub struct TlsInfo {
 }
 
 /// Canonical wire names and the executable status of this build's phase 5 probes.
-pub(crate) fn phase5_probes() -> [(&'static str, bool); 14] {
+pub(crate) fn phase5_probes() -> [(&'static str, bool); 15] {
     [
         ("snmp", cfg!(feature = "probe-snmp") && snmp::available()),
         ("mysql", cfg!(feature = "probe-mysql") && mysql::available()),
@@ -149,6 +152,7 @@ pub(crate) fn phase5_probes() -> [(&'static str, bool); 14] {
         ("radius", radius::available()),
         ("sip-options", sip_options::available()),
         ("websocket-upgrade", websocket_upgrade::available()),
+        ("docker", docker::available()),
     ]
 }
 
@@ -171,6 +175,7 @@ pub(crate) fn validate_details(kind: &Kind) -> Result<(), Vec<FieldError>> {
         Kind::Radius(spec) => radius::validate(spec),
         Kind::SipOptions(spec) => sip_options::validate(spec),
         Kind::WebSocketUpgrade(spec) => websocket_upgrade::validate(spec),
+        Kind::Docker(spec) => docker::validate(spec),
         _ => Ok(()),
     }
 }
@@ -188,10 +193,12 @@ pub enum Failure {
     Timeout,
     InvalidConfiguration,
     Unavailable,
+    ContainerMissing,
+    ContainerDown,
 }
 
 impl Failure {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::ConnectionRefused,
         Self::ConnectionFailed,
         Self::ResolutionFailed,
@@ -202,6 +209,8 @@ impl Failure {
         Self::Timeout,
         Self::InvalidConfiguration,
         Self::Unavailable,
+        Self::ContainerMissing,
+        Self::ContainerDown,
     ];
 
     pub const fn message(self) -> &'static str {
@@ -216,6 +225,8 @@ impl Failure {
             Self::Timeout => "timeout",
             Self::InvalidConfiguration => "invalid probe configuration",
             Self::Unavailable => "probe unavailable at this location",
+            Self::ContainerMissing => "container not found",
+            Self::ContainerDown => "container not running or unhealthy",
         }
     }
 

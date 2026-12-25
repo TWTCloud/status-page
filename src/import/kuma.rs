@@ -103,6 +103,17 @@ impl Row {
         rows.collect::<rusqlite::Result<_>>().or_code(UNREADABLE)
     }
 
+    /// Empty when the database comes from a version without this table.
+    fn by_id(conn: &Connection, table: &'static str) -> Result<HashMap<i64, Self>> {
+        if !conn.table_exists(None, table).or_code(UNREADABLE)? {
+            return Ok(HashMap::new());
+        }
+        Ok(Self::all(conn, table)?
+            .into_iter()
+            .filter_map(|row| Some((row.integer("id")?, row)))
+            .collect())
+    }
+
     fn text(&self, column: &str) -> Option<String> {
         match self.0.get(column)? {
             Cell::Text(text) if !text.trim().is_empty() => Some(text.clone()),
@@ -170,6 +181,12 @@ impl Converted {
     }
 }
 
+/// Rows that a monitor points to.
+struct Related {
+    proxies: HashMap<i64, Row>,
+    docker_hosts: HashMap<i64, Row>,
+}
+
 /// The reason names what stands in the way, never a value read from the database.
 type Conversions<T> = std::result::Result<T, &'static str>;
 
@@ -184,12 +201,14 @@ impl Conversion {
                 links.entry(monitor).or_default().extend(names.iter().cloned());
             }
         }
-        let proxies = Row::all(conn, "proxy")?
-            .into_iter()
-            .filter(|proxy| proxy.flag("active"))
-            .filter_map(|proxy| Some((proxy.integer("id")?, proxy)))
-            .collect();
-        conversion.monitors(&Row::all(conn, "monitor")?, &links, &proxies);
+        let related = Related {
+            proxies: Row::by_id(conn, "proxy")?
+                .into_iter()
+                .filter(|(_, proxy)| proxy.flag("active"))
+                .collect(),
+            docker_hosts: Row::by_id(conn, "docker_host")?,
+        };
+        conversion.monitors(&Row::all(conn, "monitor")?, &links, &related);
         Ok(conversion)
     }
 
@@ -259,7 +278,7 @@ impl Conversion {
         }));
     }
 
-    fn monitors(&mut self, rows: &[Row], links: &HashMap<i64, Vec<String>>, proxies: &HashMap<i64, Row>) {
+    fn monitors(&mut self, rows: &[Row], links: &HashMap<i64, Vec<String>>, related: &Related) {
         let by_id = rows
             .iter()
             .filter_map(|row| Some((row.integer("id")?, row)))
@@ -277,7 +296,7 @@ impl Conversion {
                 continue;
             };
             let ancestors = ancestors(row, &by_id);
-            let mut converted = match convert(row, proxies) {
+            let mut converted = match convert(row, related) {
                 Ok(converted) => converted,
                 Err(reason) => {
                     self.skip("monitor", name.clone(), reason);
@@ -393,18 +412,18 @@ fn timing(row: &Row) -> (Map<String, Value>, bool) {
     (fields, adjusted)
 }
 
-fn convert(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Converted> {
+fn convert(row: &Row, related: &Related) -> Conversions<Converted> {
     let host = || row.text("hostname").map(|host| host.trim().to_owned());
     let mut converted = match row.text("type").as_deref().unwrap_or_default() {
-        "http" => Converted::new("http", http(row, proxies)?),
+        "http" => Converted::new("http", http(row, related)?),
         "keyword" => Converted::new(
             "keyword",
             json!({
-                "http": http(row, proxies)?,
+                "http": http(row, related)?,
                 "check": {"keyword": row.text("keyword").unwrap_or_default(), "inverted": row.flag("invert_keyword")},
             }),
         ),
-        "json-query" => json_query(row, proxies)?,
+        "json-query" => json_query(row, related)?,
         "dns" => Converted::new(
             "dns",
             json!({
@@ -468,7 +487,7 @@ fn convert(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Converted> {
     Ok(converted)
 }
 
-fn http(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Value> {
+fn http(row: &Row, related: &Related) -> Conversions<Value> {
     let mut url = row
         .text("url")
         .and_then(|url| Url::parse(url.trim()).ok())
@@ -513,7 +532,7 @@ fn http(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Value> {
         Some(_) => return Err("this authentication method is not supported"),
     }
     let mut proxy = Value::Null;
-    if let Some(found) = row.integer("proxy_id").and_then(|id| proxies.get(&id)) {
+    if let Some(found) = row.integer("proxy_id").and_then(|id| related.proxies.get(&id)) {
         proxy = json!({"scheme": found.text("protocol"), "host": found.text("host"), "port": found.port(None)});
         if found.flag("auth") {
             proxy["auth"] = json!({"username": found.text("username"), "password": found.text("password")});
@@ -536,7 +555,7 @@ fn http(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Value> {
     }))
 }
 
-fn json_query(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Converted> {
+fn json_query(row: &Row, related: &Related) -> Conversions<Converted> {
     let operator = row.text("json_path_operator").unwrap_or_else(|| "==".into());
     let path = json_path(&row.text("json_path").unwrap_or_else(|| "$".into()))
         .ok_or("rewrite its JSONata expression in JSONPath")?;
@@ -551,7 +570,7 @@ fn json_query(row: &Row, proxies: &HashMap<i64, Row>) -> Conversions<Converted> 
     let mut converted = Converted::new(
         "json-query",
         json!({
-            "http": http(row, proxies)?,
+            "http": http(row, related)?,
             "check": {"path": path, "operator": operator, "expected": expected},
         }),
     );
@@ -636,6 +655,26 @@ fn snmp(row: &Row) -> Conversions<Converted> {
         spec["security"] = json!("noAuthNoPriv");
     }
     Ok(Converted::new("snmp", spec))
+}
+
+fn docker(row: &Row, related: &Related) -> Converted {
+    let address = row
+        .integer("docker_host")
+        .and_then(|id| related.docker_hosts.get(&id))
+        .filter(|host| host.text("docker_type").as_deref() == Some("tcp"))
+        .and_then(|host| host.text("docker_daemon"))
+        .map(|address| address.trim().replacen("tcp://", "http://", 1));
+    let remark = if address.is_some() {
+        "a Docker address that needs a client certificate is not supported"
+    } else {
+        "declare the Docker socket in STATUS_PAGE_DOCKER_SOCKET, or give the address of a read-only proxy"
+    };
+    let mut converted = Converted::new(
+        "docker",
+        json!({"container": row.text("docker_container"), "url": address}),
+    );
+    converted.remarks.push(remark);
+    converted
 }
 
 fn database(row: &Row, kind: &str) -> Conversions<Converted> {

@@ -50,6 +50,8 @@ pub(crate) enum WireKind<S> {
     SipOptions(SipOptionsSpec),
     #[serde(rename = "websocket-upgrade")]
     WebSocketUpgrade(WebSocketUpgradeSpec<S>),
+    #[serde(rename = "docker")]
+    Docker(DockerSpec),
 }
 
 impl From<Kind> for WireKind<Secret> {
@@ -77,6 +79,7 @@ impl From<Kind> for WireKind<Secret> {
             Kind::Radius(spec) => Self::Radius(spec),
             Kind::SipOptions(spec) => Self::SipOptions(spec),
             Kind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
+            Kind::Docker(spec) => Self::Docker(spec),
         }
     }
 }
@@ -106,6 +109,7 @@ impl From<WireKind<Secret>> for Kind {
             WireKind::Radius(spec) => Self::Radius(spec),
             WireKind::SipOptions(spec) => Self::SipOptions(spec),
             WireKind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
+            WireKind::Docker(spec) => Self::Docker(spec),
         }
     }
 }
@@ -156,6 +160,7 @@ impl<S> WireKind<S> {
             Self::Radius(spec) => WireKind::Radius(spec.map_secrets(&mut map_phase5)?),
             Self::SipOptions(spec) => WireKind::SipOptions(spec),
             Self::WebSocketUpgrade(spec) => WireKind::WebSocketUpgrade(spec.map_secrets(&mut map_phase5)?),
+            Self::Docker(spec) => WireKind::Docker(spec),
         })
     }
 }

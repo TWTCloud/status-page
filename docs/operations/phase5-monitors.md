@@ -15,7 +15,7 @@ the server and collector before assigning Phase 5 monitors to a collector.
 
 | Probe | Enabled by |
 | --- | --- |
-| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, HTTP/SOCKS proxies | Every build |
+| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, HTTP/SOCKS proxies | Every build |
 | SNMP | `probe-snmp` |
 | MySQL/MariaDB | `probe-mysql` |
 | PostgreSQL | `probe-postgres` |
@@ -44,6 +44,38 @@ through the bundled database, independently of the host's zoneinfo tree and
 Review changes to the form catalogue and the UTC start times of scheduled
 maintenance before rolling out the rebuilt binary.
 Administration accepts civil dates from 0001-01-01 through 9999-12-31 in UTC.
+
+## Docker containers
+
+A `docker` monitor reads the state of one container. It is UP while the
+container runs and is neither paused, restarting nor `unhealthy`. A health
+check that is still starting counts as UP.
+
+The preferred setup is a proxy that only allows reading containers, on a
+network shared with Status Page. Give its address in the monitor, for example
+`http://docker-proxy:2375`. The probe only sends `GET /containers/NAME/json`.
+
+Status Page can also read a local socket. Access to the Docker socket amounts to
+root access on the host, so a monitor cannot name one: the operator declares it
+on the server, or on the collector that runs the check. Mount it, give the
+container the group that owns it, and set the variable.
+
+```yaml
+services:
+  status-page:
+    environment:
+      STATUS_PAGE_DOCKER_SOCKET: /var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    group_add:
+      - "999" # stat -c %g /var/run/docker.sock
+```
+
+Mounting it read-only does not limit what the API accepts. Once declared, every
+account that can edit monitors on this server can learn whether a container with
+a given name runs. Without the variable and without an address, the check
+reports `invalid probe configuration`. The variable is separate from the
+one-click updates setting.
 
 ## Certificate expiry
 

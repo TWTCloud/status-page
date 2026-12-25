@@ -77,6 +77,7 @@ pub enum Kind {
     Radius(RadiusSpec),
     SipOptions(SipOptionsSpec),
     WebSocketUpgrade(WebSocketUpgradeSpec),
+    Docker(DockerSpec),
 }
 
 impl Kind {
@@ -114,6 +115,7 @@ impl Kind {
             Self::Radius(_) => "radius",
             Self::SipOptions(_) => "sip-options",
             Self::WebSocketUpgrade(_) => "websocket-upgrade",
+            Self::Docker(_) => "docker",
         }
     }
 }
