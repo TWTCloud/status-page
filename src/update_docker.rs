@@ -216,15 +216,24 @@ impl Docker {
         Ok(())
     }
 
-    /// The immutable reference of the official image published for a version.
-    async fn release(&self, version: &str) -> Result<String> {
+    /// The immutable reference of the official image published for a version, refused when `build`
+    /// is later than the one that image was made from.
+    async fn release(&self, version: &str, build: &str) -> Result<String> {
         if !crate::updates::is_release_version(version) {
             return Err(Error::Code("invalid release version"));
         }
         self.download(&[("fromImage", OFFICIAL_IMAGE), ("tag", version)])
             .await?;
         let official = format!("{OFFICIAL_IMAGE}@sha256:");
-        digest_list(&self.image(&format!("{OFFICIAL_IMAGE}:{version}")).await?)
+        let image = self.image(&format!("{OFFICIAL_IMAGE}:{version}")).await?;
+        // A Stable image keeps the label of the Test build it was promoted from.
+        if image["Config"]["Labels"]["org.opencontainers.image.version"]
+            .as_str()
+            .is_some_and(|label| crate::updates::built_after(build, label))
+        {
+            return Err(Error::Code("Docker image is older than this build"));
+        }
+        digest_list(&image)
             .into_iter()
             .find(|digest| digest.starts_with(&official))
             .ok_or(Error::Code("Docker image has no official digest"))
@@ -832,7 +841,7 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
 
 /// Pull the official image of a release and give the immutable reference that names it.
 pub async fn release_image(version: &str) -> Result<String> {
-    Docker::new()?.release(version).await
+    Docker::new()?.release(version, crate::updates::build_version()).await
 }
 
 pub async fn launch(data_dir: &Path, image: &str, announced_digest: &str) -> Result<()> {
@@ -1818,16 +1827,27 @@ mod tests {
                 if method == Verb::POST && uri.path() == "/images/create" && uri.query() == Some(pulled) {
                     (Status::OK, "{}".to_owned())
                 } else if uri.path() == format!("/images/{OFFICIAL_IMAGE}:1.5.0/json") {
-                    (Status::OK, json!({"RepoDigests": digests}).to_string())
+                    let labels = json!({"org.opencontainers.image.version": "1.5.0-test.42"});
+                    let image = json!({"RepoDigests": digests, "Config": {"Labels": labels}});
+                    (Status::OK, image.to_string())
                 } else {
                     (Status::NOT_FOUND, "{}".to_owned())
                 }
             }
         });
         let (docker, engine) = fake_engine(directory.path(), app);
-        assert_eq!(docker.release("1.5.0").await, Ok(pinned));
-        assert!(docker.release("1.6.0").await.is_err(), "an unpublished tag");
-        assert!(docker.release("1.5.0/../../x").await.is_err(), "only release numbers");
+        for build in ["1.4.0", "1.5.0-test.42"] {
+            assert_eq!(docker.release("1.5.0", build).await, Ok(pinned.clone()), "{build}");
+        }
+        assert!(
+            docker.release("1.5.0", "1.5.0-test.43").await.is_err(),
+            "a Stable promoted from an earlier Test"
+        );
+        assert!(docker.release("1.6.0", "1.4.0").await.is_err(), "an unpublished tag");
+        assert!(
+            docker.release("1.5.0/../../x", "1.4.0").await.is_err(),
+            "only release numbers"
+        );
         engine.abort();
     }
 

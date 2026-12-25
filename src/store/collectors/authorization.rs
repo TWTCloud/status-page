@@ -3,7 +3,7 @@ use crate::collector_contract::{
     AgentAuthorization, AgentGrant, AgentPrincipal, ConfigRevision, Location, ProtocolResult,
 };
 use crate::error::{Error, Result};
-use crate::http::admin::access::read_optional_role;
+use crate::http::admin::access::account_permissions;
 use crate::http::admin::Permission;
 use async_trait::async_trait;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
@@ -18,17 +18,15 @@ pub(super) struct Authorized {
 fn lookup(conn: &Connection, digest: [u8; 32], now: i64) -> Result<Authorized> {
     let row = conn
         .query_row(
-            "SELECT l.id, l.kind, l.org_id, l.region, l.config_revision, t.hash, m.role, r.permissions
+            "SELECT l.id, l.kind, l.org_id, l.region, l.config_revision, t.hash, a.id
              FROM api_token t
              JOIN location l ON l.id = t.agent_id AND l.org_id = t.org_id
              JOIN organization o ON o.id = t.org_id AND o.suspended_at IS NULL
              JOIN account a ON a.id = t.issued_by AND a.disabled_at IS NULL
-             JOIN membership m ON m.account_id = a.id AND m.org_id = t.org_id
-             LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
              WHERE t.hash = ?1 AND t.scope = 'agent' AND t.monitor_id IS NULL AND t.revoked_at IS NULL
                AND (t.expires_at IS NULL OR t.expires_at > ?2) AND l.kind = 'agent' AND l.suspended_at IS NULL
              UNION ALL
-             SELECT l.id, l.kind, l.org_id, l.region, l.config_revision, t.hash, NULL, NULL
+             SELECT l.id, l.kind, l.org_id, l.region, l.config_revision, t.hash, a.id
              FROM platform_agent_token t
              JOIN location l ON l.id = t.collector_id AND l.org_id IS NULL
              JOIN account a ON a.id = t.issued_by AND a.disabled_at IS NULL AND a.platform_admin = 1
@@ -36,15 +34,24 @@ fn lookup(conn: &Connection, digest: [u8; 32], now: i64) -> Result<Authorized> {
                AND l.kind = 'agent' AND l.suspended_at IS NULL",
             params![digest.as_slice(), now],
             |r| {
-                let authorised = r.get::<_, Option<i64>>(2)?.is_none()
-                    || read_optional_role(r, 6, 7)?.is_some_and(|role| role.allows(Permission::IssueTokens));
-                Ok((decode_location(r)?, r.get(4)?, r.get::<_, Vec<u8>>(5)?, authorised))
+                Ok((
+                    decode_location(r)?,
+                    r.get(4)?,
+                    r.get::<_, Vec<u8>>(5)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, i64>(6)?,
+                ))
             },
         )
         .optional()?;
-    let (location, revision, _, _) = row
-        .filter(|(_, _, stored, authorised)| *authorised && verify_slices_are_equal(stored, &digest).is_ok())
-        .ok_or(Error::NotFound)?;
+    let (location, revision, stored, org, issuer) = row.ok_or(Error::NotFound)?;
+    let authorised = match org {
+        Some(org) => account_permissions(conn, org, issuer)?.is_some_and(|held| held.contains(Permission::IssueTokens)),
+        None => true,
+    };
+    if !authorised || verify_slices_are_equal(&stored, &digest).is_err() {
+        return Err(Error::NotFound);
+    }
     let principal = match location.kind {
         crate::collector_contract::LocationKind::Private { owner } => AgentPrincipal::private(location.id, owner),
         _ => AgentPrincipal::shared(location.id),

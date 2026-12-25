@@ -50,6 +50,14 @@ struct User {
     status: UserStatus,
     rights: Rights,
     organisations: Vec<UserMembership>,
+    groups: Vec<UserGroup>,
+}
+
+/// A group the account belongs to. Its roles come on top of the direct memberships.
+#[derive(Serialize)]
+struct UserGroup {
+    id: i64,
+    name: String,
 }
 
 struct UserPage {
@@ -136,6 +144,7 @@ fn read_user(row: &Row<'_>) -> rusqlite::Result<User> {
             can_create_organisations: row.get(4)?,
         },
         organisations: Vec::new(),
+        groups: Vec::new(),
     })
 }
 
@@ -166,6 +175,18 @@ fn load_memberships(conn: &Connection, user: &mut User) -> Result<()> {
                 slug: row.get(2)?,
                 role: read_role(row, 3, 4)?,
                 role_name: row.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut statement = conn.prepare(
+        "SELECT g.id, g.name FROM user_group_member m JOIN user_group g ON g.id = m.group_id
+         WHERE m.account_id = ?1 ORDER BY g.name_key, g.id",
+    )?;
+    user.groups = statement
+        .query_map([id], |row| {
+            Ok(UserGroup {
+                id: row.get(0)?,
+                name: row.get(1)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

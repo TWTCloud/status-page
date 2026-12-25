@@ -2,7 +2,7 @@ use super::{OrgScope, Store};
 use crate::clock;
 use crate::engine::push::{PushError, PushGrant};
 use crate::error::Result;
-use crate::http::admin::access::read_optional_role;
+use crate::http::admin::access::account_permissions;
 use crate::http::admin::Permission;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -38,10 +38,8 @@ fn authorize_scoped(
 ) -> Result<std::result::Result<PushGrant, PushError>> {
     let owner = conn
         .query_row(
-            "SELECT t.org_id, t.monitor_id, t.hash, t.issued_by, m.role, r.permissions FROM api_token t
-             LEFT JOIN membership m ON m.org_id = t.org_id AND m.account_id = t.issued_by
+            "SELECT t.org_id, t.monitor_id, t.hash, t.issued_by FROM api_token t
              LEFT JOIN account a ON a.id = t.issued_by
-             LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
              WHERE t.hash = ?1 AND t.scope = 'push' AND t.revoked_at IS NULL
                AND (t.expires_at IS NULL OR t.expires_at > ?2)
                AND (t.issued_by IS NULL OR (a.id IS NOT NULL AND a.disabled_at IS NULL))",
@@ -51,15 +49,21 @@ fn authorize_scoped(
                     OrgScope { org_id: r.get(0)? },
                     r.get::<_, i64>(1)?,
                     r.get::<_, Vec<u8>>(2)?,
-                    r.get::<_, Option<i64>>(3)?.is_none()
-                        || read_optional_role(r, 4, 5)?.is_some_and(|role| role.allows(Permission::IssueTokens)),
+                    r.get::<_, Option<i64>>(3)?,
                 ))
             },
         )
         .optional()?;
-    let Some((scope, bound_id, stored, true)) = owner else {
+    let Some((scope, bound_id, stored, issuer)) = owner else {
         return Ok(Err(PushError::Unauthorized));
     };
+    if let Some(issuer) = issuer {
+        let may_issue =
+            account_permissions(conn, scope.org_id, issuer)?.is_some_and(|held| held.contains(Permission::IssueTokens));
+        if !may_issue {
+            return Ok(Err(PushError::Unauthorized));
+        }
+    }
     if verify_slices_are_equal(&stored, &fingerprint).is_err() {
         return Ok(Err(PushError::Unauthorized));
     }

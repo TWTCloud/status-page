@@ -439,7 +439,7 @@ async fn invitation_is_listed_without_membership_or_code_and_grants_are_audited(
         first["items"],
         json!([{
             "email": "invited@example.test", "id": null, "status": "pending", "rights": rights(false, false),
-            "organisations": []
+            "organisations": [], "groups": []
         }])
     );
     let cursor = first["next_cursor"].as_i64().unwrap();

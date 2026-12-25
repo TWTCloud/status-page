@@ -1,6 +1,7 @@
 use super::web::{pairing_commands, pairing_origin, pairing_progress};
 use super::{credential_request, repo, Caller, Resource, StateCode, PLATFORM_API};
 use crate::collector_contract::{CollectorChange, CollectorCommand, CollectorSummary, LocationKind};
+use crate::crypto::Secret;
 use crate::http::admin::{single_header, AdminState, ApiJson, ApiProblem, OpenApiOperation};
 use axum::extract::{OriginalUri, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -162,6 +163,7 @@ async fn issue_pairing_code(
             let body = json!({
                 "id": collector_id, "installation": installation, "code": secret.expose(), "server_url": origin,
                 "command": commands.command.expose(), "updates_command": commands.updates_command.expose(),
+                "package_command": commands.package_command.as_ref().map(Secret::expose),
                 "port_command": commands.port_command
             });
             Ok((StatusCode::CREATED, Json(body)).into_response())
@@ -374,12 +376,14 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             } else if pairing {
                 operation["responses"][*status]["content"] = json!({"application/json":{"schema":{
                     "type":"object",
-                    "required":["id","installation","code","server_url","command","updates_command","port_command"],
+                    "required":["id","installation","code","server_url","command","updates_command","package_command","port_command"],
                     "properties":{
                         "id":{"type":"integer"}, "installation":{"type":"string","format":"uuid"},
                         "code":{"type":"string","format":"password"}, "server_url":{"type":"string","format":"uri"},
                         "command":{"type":"string","format":"password"},
-                        "updates_command":{"type":"string","format":"password"}, "port_command":{"type":"string"}
+                        "updates_command":{"type":"string","format":"password"},
+                        "package_command":{"type":["string","null"],"format":"password","description":"On a server installed from a Debian package."},
+                        "port_command":{"type":"string"}
                     }
                 }}});
             } else if status_read {
