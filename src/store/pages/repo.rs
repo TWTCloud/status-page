@@ -556,7 +556,11 @@ impl PageRepo {
         visible_layout(scope, tx, page)
     }
 
-    async fn write<T: Send + 'static>(
+    pub(super) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub(super) async fn write<T: Send + 'static>(
         &self,
         scope: &OrgScope,
         actor: AuditActor,
@@ -583,7 +587,7 @@ impl PageRepo {
     }
 }
 
-fn page_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Page> {
+pub(super) fn page_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Page> {
     conn.query_row(
         &format!("{PAGE_SELECT} AND id = ?2"),
         params![scope.org_id, id],
@@ -766,7 +770,7 @@ fn require_name(field: &'static str, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn require_changed(rows: usize) -> Result<()> {
+pub(super) fn require_changed(rows: usize) -> Result<()> {
     if rows == 0 {
         return Err(Error::NotFound);
     }

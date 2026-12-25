@@ -10,6 +10,7 @@ use status_page::error::{Error, Result};
 use status_page::http::admin::runtime::{identity_providers, instance_identity};
 use status_page::http::{healthcheck, snapshot_gateway};
 use status_page::import;
+use status_page::page_domains::{CustomDomains, SystemDns};
 use status_page::phase3::Phase3;
 use status_page::public_snapshot::SnapshotStorage;
 use status_page::settings::{Mode, Settings, SettingsSource};
@@ -372,7 +373,7 @@ fn configure_phase3(store: Store, key: &Key, settings: &Settings) -> Result<Phas
                 .map(|storage| Arc::new(storage) as Arc<dyn SnapshotStorage>)
         })
         .transpose()?;
-    Phase3::with_shell_origin(
+    let phase3 = Phase3::with_shell_origin(
         store,
         key,
         settings.status_origin().clone(),
@@ -380,7 +381,13 @@ fn configure_phase3(store: Store, key: &Key, settings: &Settings) -> Result<Phas
         settings.trusted_proxies.clone(),
         storage,
         Arc::new(status_page::clock::now),
-    )
+    )?;
+    let Some(custom) = &settings.custom_domains else {
+        return Ok(phase3);
+    };
+    let own = [&settings.public_url, settings.status_origin()];
+    let custom = CustomDomains::new(&custom.target, own, Arc::new(SystemDns))?;
+    Ok(phase3.with_custom_domains(custom))
 }
 
 async fn restore_database(settings: &Settings, source: OsString, checksum: Option<String>) -> Result<()> {

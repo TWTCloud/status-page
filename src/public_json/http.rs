@@ -94,19 +94,7 @@ impl PublicIngress {
         let client = self.client_address(peer.ip().to_canonical(), request.headers());
         self.consume(client, now)?;
 
-        let mut hosts = request.headers().get_all(header::HOST).iter();
-        let from_header = hosts
-            .next()
-            .map(|value| value.to_str())
-            .transpose()
-            .map_err(|_| IngressError::InvalidHost)?;
-        let from_uri = request.uri().authority().map(|authority| authority.as_str());
-        if hosts.next().is_some()
-            || matches!((from_header, from_uri), (Some(header), Some(uri)) if !header.eq_ignore_ascii_case(uri))
-        {
-            return Err(IngressError::InvalidHost);
-        }
-        let host = from_header.or(from_uri).ok_or(IngressError::InvalidHost)?;
+        let host = request_host(request)?;
         Ok(PublicRequest { host, now })
     }
 
@@ -159,6 +147,23 @@ impl PublicIngress {
         *count += 1;
         Ok(())
     }
+}
+
+/// The one authority a request names. Two different ones are refused.
+pub(crate) fn request_host(request: &Request) -> std::result::Result<&str, IngressError> {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let from_header = hosts
+        .next()
+        .map(|value| value.to_str())
+        .transpose()
+        .map_err(|_| IngressError::InvalidHost)?;
+    let from_uri = request.uri().authority().map(|authority| authority.as_str());
+    if hosts.next().is_some()
+        || matches!((from_header, from_uri), (Some(header), Some(uri)) if !header.eq_ignore_ascii_case(uri))
+    {
+        return Err(IngressError::InvalidHost);
+    }
+    from_header.or(from_uri).ok_or(IngressError::InvalidHost)
 }
 
 type HtmlDetail<P> = fn(&P, &HeaderMap, &Uri) -> Response;

@@ -21,6 +21,8 @@
   "access.audit.action.page.component.update": "Component updated",
   "access.audit.action.page.create": "Created",
   "access.audit.action.page.delete": "Deleted",
+  "access.audit.action.page.domain.create": "Domain added",
+  "access.audit.action.page.domain.delete": "Domain removed",
   "access.audit.action.page.group.create": "Group created",
   "access.audit.action.page.group.delete": "Group deleted",
   "access.audit.action.page.group.reorder": "Groups reordered",

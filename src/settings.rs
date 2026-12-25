@@ -2,6 +2,7 @@ use crate::backup::{self, BackupSettings, S3Settings};
 use crate::error::{invalid, Context, Error, Result};
 use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
 use crate::monitor::valid_web_url;
+use crate::page_domains;
 use crate::platform_settings::PlatformSettings;
 use crate::public_snapshot::S3SnapshotStorage;
 use ipnet::IpNet;
@@ -37,6 +38,15 @@ pub struct Settings {
     /// Sign-in through identity providers and trusted proxies, under one-auth's names. Without
     /// this block, the `AUTH_*` environment variables give the same settings.
     pub auth: Option<AuthSettings>,
+    /// Lets organisations serve their pages on their own host names.
+    pub custom_domains: Option<CustomDomainSettings>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomDomainSettings {
+    /// The host name customers point their `CNAME` to.
+    pub target: String,
 }
 
 impl Default for Settings {
@@ -56,6 +66,7 @@ impl Default for Settings {
             smtp: None,
             telegram_api: None,
             auth: None,
+            custom_domains: None,
         }
     }
 }
@@ -113,6 +124,8 @@ fn configured_auth_environment(names: impl IntoIterator<Item = String>) -> bool 
 
 const DEFAULT_FILE: &str = "/etc/status-page/settings.json";
 const TRUSTED_PROXIES_ENV: &str = "STATUS_PAGE_TRUSTED_PROXIES";
+const CUSTOM_DOMAINS_TARGET_ENV: &str = "STATUS_PAGE_CUSTOM_DOMAINS_TARGET";
+const INVALID_CUSTOM_DOMAINS: Error = Error::Code("invalid custom domain target (expected a host name)");
 const INVALID_TRUSTED_PROXIES_ENV: Error =
     Error::Code("invalid STATUS_PAGE_TRUSTED_PROXIES (expected comma-separated CIDR ranges)");
 
@@ -165,6 +178,11 @@ impl SettingsSource {
             Err(std::env::VarError::NotPresent) => {}
             Err(std::env::VarError::NotUnicode(_)) => return Err(INVALID_TRUSTED_PROXIES_ENV),
         }
+        match std::env::var(CUSTOM_DOMAINS_TARGET_ENV) {
+            Ok(target) => source.set_environment_custom_domains(&target)?,
+            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => return Err(INVALID_CUSTOM_DOMAINS),
+        }
         Ok(source)
     }
 
@@ -213,6 +231,13 @@ impl SettingsSource {
         };
         self.trusted_proxies_from_environment = true;
         Ok(())
+    }
+
+    /// An empty value turns custom domains off.
+    fn set_environment_custom_domains(&mut self, target: &str) -> Result<()> {
+        let target = target.trim();
+        self.settings.custom_domains = (!target.is_empty()).then(|| CustomDomainSettings { target: target.into() });
+        validate_custom_domains(&self.settings)
     }
 
     pub fn file_present(&self) -> bool {
@@ -403,6 +428,7 @@ fn validate_settings(settings: &Settings) -> Result<()> {
             return Err(Error::Code("invalid shell_origin"));
         }
     }
+    validate_custom_domains(settings)?;
     if let Some(snapshot) = &settings.snapshot {
         if snapshot.s3.endpoint.scheme() != "https" || !is_http_origin(&snapshot.s3.endpoint) {
             return Err(Error::Code("invalid public snapshot S3 origin"));
@@ -438,6 +464,13 @@ fn validate_settings(settings: &Settings) -> Result<()> {
         return Err(Error::Code("invalid log_level"));
     }
     Ok(())
+}
+
+fn validate_custom_domains(settings: &Settings) -> Result<()> {
+    match &settings.custom_domains {
+        Some(custom) if page_domains::hostname(&custom.target).is_none() => Err(INVALID_CUSTOM_DOMAINS),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -574,6 +607,29 @@ mod tests {
         assert_eq!(active.sources.oidc, SettingSource::Environment);
         assert!(active.auth.oidc.providers.is_empty());
         assert!(!active.auth.local.enabled);
+    }
+
+    #[test]
+    fn the_launch_target_of_custom_domains_overrides_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        std::fs::write(&path, br#"{"custom_domains": {"target": "https://pages.example.com"}}"#).unwrap();
+        assert!(SettingsSource::load_path(&path, true).is_err());
+        std::fs::write(&path, br#"{"custom_domains": {"target": "pages.example.com"}}"#).unwrap();
+        let mut source = SettingsSource::load_path(&path, true).unwrap();
+        let target = |source: &SettingsSource| {
+            source
+                .base()
+                .custom_domains
+                .as_ref()
+                .map(|custom| custom.target.clone())
+        };
+        assert_eq!(target(&source).as_deref(), Some("pages.example.com"));
+        source.set_environment_custom_domains("cname.example.net").unwrap();
+        assert_eq!(target(&source).as_deref(), Some("cname.example.net"));
+        assert!(source.set_environment_custom_domains("192.0.2.1").is_err());
+        source.set_environment_custom_domains("").unwrap();
+        assert_eq!(target(&source), None);
     }
 
     #[test]
