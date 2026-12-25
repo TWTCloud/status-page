@@ -2,13 +2,13 @@
 
 use super::public_pages;
 use crate::error::Error;
-use crate::page_domains::{hostname, CustomDomains, PageDomains};
+use crate::page_domains::{hostname, CustomDomains};
 use crate::public_json::{page_error, request_host};
 use crate::store::pages::ServedDomains;
 use crate::store::Store;
-use axum::extract::{rejection::QueryRejection, Query, Request, State};
+use axum::extract::{Request, State};
 use axum::http::uri::Authority;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::get;
 use axum::Router;
@@ -82,8 +82,12 @@ struct Question {
     domain: String,
 }
 
-async fn allowed(State(store): State<Store>, question: Result<Query<Question>, QueryRejection>) -> StatusCode {
-    let Some(name) = question.ok().and_then(|Query(question)| hostname(&question.domain)) else {
+fn question(uri: &Uri) -> Option<Question> {
+    serde_urlencoded::from_str(uri.query()?).ok()
+}
+
+async fn allowed(State(store): State<Store>, uri: Uri) -> StatusCode {
+    let Some(name) = question(&uri).and_then(|question| hostname(&question.domain)) else {
         return StatusCode::NOT_FOUND;
     };
     match ServedDomains::contains(&store, name).await {
