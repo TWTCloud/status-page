@@ -270,6 +270,8 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
         unreachable!();
     };
     release.digest = "1.3.0~test.42".into();
+    // The shared fixture's notes are about Docker, which this page must not mention.
+    release.notes = String::new();
 
     for source in [true, false] {
         if source {
