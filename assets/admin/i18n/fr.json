@@ -399,6 +399,8 @@
   "pages.visibility.unlisted": "Non répertoriée",
   "shell.administration": "Administration",
   "shell.breadcrumbs": "Fil d’Ariane",
+  "shell.copied": "Copié",
+  "shell.copy": "Copier",
   "shell.menu": "Menu",
   "shell.request_expired": "Votre session a expiré.",
   "shell.request_failed": "La demande a échoué. Rechargez la page et réessayez.",

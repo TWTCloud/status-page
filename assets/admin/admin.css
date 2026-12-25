@@ -469,6 +469,42 @@ small, .small { font-size: var(--text-caption); }
 .field textarea { resize: vertical; min-block-size: 64px; }
 .field small { color: var(--muted); }
 .field .field-error { color: var(--outage-ink); }
+/* A word to type in a confirmation: a pill that copies it (ui::copy_word). */
+.copy-word { position: relative; display: inline-block; max-inline-size: 100%; }
+.copy-word-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-compact);
+  max-inline-size: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--unknown-wash);
+  color: var(--ink);
+  font: 500 .95em/1.6 ui-monospace, Menlo, Consolas, monospace;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* Chrome often refuses to start a selection inside a button: a drag takes the whole word. */
+  -webkit-user-select: all;
+  user-select: all;
+}
+.copy-word-button svg { flex: none; color: var(--muted); }
+.copy-word-status:not(:empty) {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--unknown-wash);
+  white-space: nowrap;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.copy-word-buffer { position: fixed; inset: 0 auto auto 0; opacity: 0; }
 /* Focus scrolls to the control. Keep its message in view too. */
 .field [aria-invalid="true"] { border-color: var(--outage-bar); scroll-margin-block: 80px; }
 fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }

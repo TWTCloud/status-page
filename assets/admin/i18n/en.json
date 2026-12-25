@@ -399,6 +399,8 @@
   "pages.visibility.unlisted": "Unlisted",
   "shell.administration": "Administration",
   "shell.breadcrumbs": "Breadcrumb",
+  "shell.copied": "Copied",
+  "shell.copy": "Copy",
   "shell.menu": "Menu",
   "shell.request_expired": "Your session has ended.",
   "shell.request_failed": "The request failed. Reload the page and try again.",

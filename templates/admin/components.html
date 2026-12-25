@@ -135,3 +135,8 @@ btn{% if !variant.is_empty() %} {{ variant }}{% endif %}{% if compact %} compact
   </form>
 </details>
 {%- endmacro %}
+
+{# Every confirmation that asks for a word or a name shows it with this macro, inside the `<label for>` of the input: a click copies it and returns focus to the input. #}
+{% macro copy_word(page, word) -%}
+<span class="copy-word"><button type="button" class="copy-word-button" title="{{ page.text("shell.copy") }}" data-copy-word="{{ word }}" data-copied="{{ page.text("shell.copied") }}">{{ word }}<svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="12" height="12"><path d="M5.5 5.5h8v8h-8zM10.5 2.5h-8v8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button><span class="copy-word-status" role="status"></span></span>
+{%- endmacro %}
