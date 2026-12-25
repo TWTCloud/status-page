@@ -15,7 +15,7 @@ import { useAction } from "../toast.ts";
 import { Card, Expandable, Header, IconFrame, NoAccess, NotFound, Page, Read, SecretField, fieldError } from "../ui.tsx";
 import {
   addressName, changeType, clearSecret, copyDraft, copyOf, editDraft, hasSecrets, isDirty, locationBlock, locationReason, needsSecrets, newDraft, restoreSecret, savedHeaders,
-  secretState, serverErrors, serverMessage, setText, text, toggleHeader, toRequest, usesProxy, validate, visible, type Draft, type Json, type Refusal,
+  secretState, serverErrors, serverMessage, setText, text, toggleHeader, toRequest, validate, visible, type Draft, type Json, type Refusal, type Unavailable,
 } from "./monitor-spec.ts";
 import { commonFields, isTypeId, LOCAL_TYPES, monitorType, TYPE_IDS, type Field, type TypeId } from "./monitor-types.ts";
 
@@ -40,6 +40,7 @@ interface Location {
   name?: string;
   region?: string | null;
   state?: string;
+  unavailable: Unavailable;
 }
 
 interface Lists {
@@ -49,7 +50,7 @@ interface Lists {
 }
 
 /** `GET /api/v1/monitors/{id}`. */
-type Saved = Json & { name: string; location_id: number; kind: { type: string }; unavailable_reason: string | null };
+type Saved = Json & { name: string; location_id: number; kind: { type: string } };
 
 const ICONS: Record<TypeId, Icon> = {
   http: BrowserIcon, keyword: TextAaIcon, "json-query": BracketsCurlyIcon, dns: GlobeSimpleIcon, port: PlugIcon, ping: WaveformIcon,
@@ -198,7 +199,7 @@ function EditMonitor({ id }: { id: number }) {
             <Header title={saved.name} text={t("Réglages du moniteur", "Monitor settings")} />
             <Read resource={lists} what={formSettings()}>
               {(data) => isTypeId(saved.kind.type)
-                ? <Editor id={id} saved={saved} lists={data} back={`/monitors/${id}`} initial={() => editDraft(saved, localId(data)) as Draft} />
+                ? <Editor id={id} saved={saved} lists={data} back={`/monitors/${id}`} initial={() => editDraft(saved) as Draft} />
                 : <Unsupported />}
             </Read>
           </>
@@ -285,7 +286,7 @@ function CopyByHand({ id, saved }: { id: number; saved: Saved }) {
         text={t("Les identifiants et secrets ne sont pas recopiés, et ce moniteur en demande : saisissez-les. La copie est créée en pause.", "Credentials and secrets are not copied, and this monitor needs them: type them. The copy is created paused.")}
       />
       <Read resource={lists} what={formSettings()}>
-        {(data) => <Editor saved={saved} lists={data} back={`/monitors/${id}`} initial={() => copyDraft(saved, localId(data)) as Draft} />}
+        {(data) => <Editor saved={saved} lists={data} back={`/monitors/${id}`} initial={() => copyDraft(saved) as Draft} />}
       </Read>
     </>
   );
@@ -320,12 +321,10 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
   const local = LOCAL_TYPES.includes(draft.type);
 
   const selected = text(draft, "location_id");
-  const proxy = usesProxy(draft);
   const location = lists.locations.find((candidate) => String(candidate.id) === selected);
-  const blocked = location ? locationBlock(draft.type, proxy, location.kind) : null;
+  const blocked = location ? locationBlock(draft, location.unavailable) : null;
 
-  const blockedError: Record<string, string> = blocked ? { location_id: locationReason(blocked) } : {};
-  const errors: Record<string, string> = { ...(tried ? validate(draft) : {}), ...refused.fields, ...blockedError };
+  const errors: Record<string, string> = { ...(tried ? validate(draft) : {}), ...refused.fields, ...(blocked ? { location_id: locationReason(blocked) } : {}) };
 
   /** An edit also withdraws what the server said about the value it replaces. */
   const editField = (key: string): Edit => (next) => {
@@ -359,7 +358,8 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
     const form = event.currentTarget;
     setTried(true);
     setRefused(NOTHING);
-    const found = { ...validate(draft), ...blockedError };
+    // The server has the last word on the location: its collector may have changed since the form was opened.
+    const found = validate(draft);
     if (Object.keys(found).length > 0) return reveal(found, form);
     const body = toRequest(draft);
     void run(
@@ -402,16 +402,36 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
     const base = candidate.name ?? candidate.region ?? `#${candidate.id}`;
     return candidate.kind === "shared" ? t(`${base} (partagé)`, `${base} (shared)`) : base;
   };
-  const blockOf = (candidate: Location): string | null =>
-    locationBlock(draft.type, proxy, candidate.kind) ?? (candidate.state === "suspended" ? "location_suspended" : null);
   // A collector that never answered is offered only when it was chosen already.
-  const offered = lists.locations.filter((candidate) => String(candidate.id) === selected || (local ? candidate.kind === "local" : candidate.state !== "waiting"));
-  const unavailable = local ? [] : offered.filter((candidate) => blockOf(candidate) !== null);
+  const offered = lists.locations.filter((candidate) => String(candidate.id) === selected || candidate.state !== "waiting");
+  // The chosen one stays in the list: its own reason is the error of the field.
+  const unavailable = offered.flatMap((candidate) => {
+    const reason = String(candidate.id) === selected ? null : locationBlock(draft, candidate.unavailable);
+    return reason ? [{ id: candidate.id, name: locationName(candidate), reason: locationReason(reason) }] : [];
+  });
   const locationItems = {
     ...(location ? {} : { [selected]: `#${selected}` }),
-    ...Object.fromEntries(offered.map((candidate) => [String(candidate.id), { label: locationName(candidate), disabled: blockOf(candidate) !== null && String(candidate.id) !== selected }])),
+    ...Object.fromEntries(offered.map((candidate) => [String(candidate.id), { label: locationName(candidate), disabled: unavailable.some(({ id }) => id === candidate.id) }])),
   };
-  const savedReason = id !== undefined && saved && draft.type === saved.kind.type && selected === String(saved.location_id) ? saved.unavailable_reason : null;
+
+  const place = (
+    <div className="flex min-w-0 flex-col gap-2" data-invalid={errors["location_id"] ? "" : undefined}>
+      <Select
+        label={t("Vérifier depuis", "Check from")}
+        className="w-full"
+        value={selected}
+        onValueChange={(value) => write("location_id", String(value))}
+        items={locationItems}
+        description={local ? t("Toujours le serveur pour ce type.", "Always the server for this type.") : t("Pour un réseau privé, prenez le collecteur installé sur place.", "For a private network, take the collector installed there.")}
+        {...(errors["location_id"] ? { error: errors["location_id"] } : {})}
+      />
+      {unavailable.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm text-pretty text-kumo-subtle">
+          {unavailable.map(({ id, name, reason }) => <li key={id}>{t(`${name} : ${reason}`, `${name}: ${reason}`)}</li>)}
+        </ul>
+      )}
+    </div>
+  );
 
   const locked = draft.creating ? defaultChannels(lists) : [];
   const listed = (key: string): string[] => text(draft, key).split(",").filter(Boolean);
@@ -529,26 +549,11 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
 
           <Card title={group ? t("Alertes", "Alerts") : t("Vérification et alertes", "Checks and alerts")} bodyClassName="p-5">
             <div className="flex flex-col gap-5">
+              {/* A group is checked from nowhere: the choice shows only while it has to be corrected. */}
+              {group && errors["location_id"] && place}
               {!group && (
                 <div className="grid items-start gap-5 sm:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-2" data-invalid={errors["location_id"] ? "" : undefined}>
-                    <Select
-                      label={t("Vérifier depuis", "Check from")}
-                      className="w-full"
-                      value={selected}
-                      disabled={local && location?.kind === "local"}
-                      onValueChange={(value) => write("location_id", String(value))}
-                      items={locationItems}
-                      description={local ? t("Toujours le serveur pour ce type.", "Always the server for this type.") : t("Pour un réseau privé, prenez le collecteur installé sur place.", "For a private network, take the collector installed there.")}
-                      {...(errors["location_id"] ? { error: errors["location_id"] } : {})}
-                    />
-                    {savedReason && !errors["location_id"] && <p className="m-0 text-sm text-pretty text-kumo-warning">{locationReason(savedReason)}</p>}
-                    {unavailable.length > 0 && (
-                      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm text-pretty text-kumo-subtle">
-                        {unavailable.map((candidate) => <li key={candidate.id}>{t(`${locationName(candidate)} : `, `${locationName(candidate)}: `)}{locationReason(blockOf(candidate) as string)}</li>)}
-                      </ul>
-                    )}
-                  </div>
+                  {place}
                   <div className="flex min-w-0 flex-col gap-3">
                     <div data-invalid={errors["interval"] && !customInterval ? "" : undefined}>
                       <Select
