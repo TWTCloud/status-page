@@ -400,10 +400,10 @@ pub(crate) fn target(kind: Kind) -> Result<String> {
             _ => host.to_owned(),
         })
     };
-    Ok(text(&spec["url"])
+    Ok(text(&spec["container"])
+        .or_else(|| text(&spec["url"]))
         .or_else(|| text(&spec["http"]["url"]))
         .or_else(|| text(&spec["uri"]))
-        .or_else(|| text(&spec["container"]))
         .or_else(|| host_port(spec))
         .or_else(|| host_port(&spec["address"]))
         .or_else(|| host_port(&spec["bootstrap"][0]))
