@@ -195,9 +195,10 @@ to the instance's Bot API base URL. Settings files default to `mode: "self-hoste
 
 A React console is being built beside the administration. Start the server with
 `STATUS_PAGE_CONSOLE=1` and open `/console/`. It uses the same accounts and
-sessions, and links to the current screens for what it does not do yet. Without
-the variable nothing changes. Its [plan](docs/plans/2026-12-24-admin-console.md)
-lists what each area covers.
+sessions, and links to the current screens for what it does not do yet. On a
+collector, `/console/` shows what `/collector` shows. Without the variable
+nothing changes. Its [plan](docs/plans/2026-12-24-admin-console.md) lists what
+each area covers.
 
 ### Monitor addresses and check results
 
