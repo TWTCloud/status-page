@@ -55,7 +55,7 @@ next_debian=${next/-test./\~test.}
 export GNUPGHOME=/root/fixture-gnupg
 install -d -m 0700 "$GNUPGHOME"
 gpg --batch --quiet --passphrase '' --quick-generate-key 'Package test <packages@example.invalid>' ed25519 sign 1d
-key="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+key="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" && !found { print $10; found = 1 }')"
 install -d -m 0755 /etc/apt/keyrings
 gpg --export "$key" > /etc/apt/keyrings/status-page.gpg
 bash /source/packaging/build-deb.sh /usr/bin/status-page "$next" "$arch" /tmp/next
@@ -91,6 +91,11 @@ sed -i 's/^Suites: test$/Suites: stable/' /etc/apt/sources.list.d/status-page.so
 systemctl restart status-page.service
 wait_healthy
 python3 /source/packaging/test/browser.py signed-in "${VERSION%-test.*}"
+
+step "A later publication starts from what is published"
+bash /source/packaging/apt-repo.sh fetch /tmp/published file:///srv/apt /etc/apt/keyrings/status-page.gpg
+pool() { (cd "$1" && find pool -type f -exec sha256sum {} + | sort); }
+[[ "$(pool /tmp/published)" == "$(pool /srv/apt)" ]] || fail "the fetched repository differs"
 
 step "The collector package replaces the server package and waits for its pairing"
 apt-get install -y "$collector_deb"
