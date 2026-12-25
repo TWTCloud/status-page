@@ -371,7 +371,8 @@ impl UpdateService {
         }
         let (version, package, notes) = match report.upgrade {
             Some(package) => {
-                let version = apt::release_version(&package, self.0.channel).or_code("invalid update feed")?;
+                let version =
+                    apt::release_version(&package, self.0.channel).ok_or(Error::Code("invalid update feed"))?;
                 let notes = self.notes(&version).await;
                 (version, package, notes)
             }
