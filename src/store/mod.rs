@@ -48,6 +48,9 @@ const MONITOR_TLS: &str = include_str!("migrations/0004_monitor_tls.sql");
 const STATUS_PAGES: &str = pages::SCHEMA;
 const INCIDENTS: &str = incidents::SCHEMA;
 const PHASE5_REBUILD: M<'_> = M::up(include_str!("migrations/0011_phase5_monitors.sql")).foreign_key_check();
+const NOTIFICATION_REBUILD: M<'_> = M::up(include_str!("migrations/0023_notification_kinds.sql")).foreign_key_check();
+/// Steps that drop a table others refer to. They run with foreign keys off, then checked.
+const REBUILDS: &[M<'_>] = &[PHASE5_REBUILD, NOTIFICATION_REBUILD];
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
     M::up(CERT_NOTICE),
@@ -71,6 +74,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0020_page_appearance.sql")),
     M::up(include_str!("migrations/0021_collector_update.sql")),
     M::up(include_str!("migrations/0022_user_groups.sql")),
+    NOTIFICATION_REBUILD,
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -275,7 +279,7 @@ fn migrate(conn: &mut Connection, data_dir: &Path, steps: &[M<'_>]) -> Result<()
     for next in current + 1..=steps.len() {
         let snapshot = data_dir.join(format!("before-{next:04}.sqlite3"));
         backup_to(conn, &snapshot, true)?;
-        let rebuild = steps[next - 1] == PHASE5_REBUILD;
+        let rebuild = REBUILDS.contains(&steps[next - 1]);
         if rebuild {
             conn.pragma_update(None, "foreign_keys", false)?;
         }
