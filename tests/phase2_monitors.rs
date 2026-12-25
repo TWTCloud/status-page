@@ -829,6 +829,64 @@ async fn detail_uses_phase_one_uptime() {
 }
 
 #[tokio::test]
+async fn failure_causes_are_coded_for_those_who_manage_monitors() {
+    let fixture = Fixture::new().await;
+    let website = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;
+    let backup = create_monitor(&fixture.store, DEFAULT, "Backup", Kind::Push).await;
+    for (monitor, offset, status, msg) in [
+        (&website, 0, Status::Down, "HTTP 503"),
+        (&website, 1, Status::Pending, "timeout"),
+        (&website, 2, Status::Up, "HTTP 200"),
+        (&website, 3, Status::Down, "fixture-beat-message"),
+        (&backup, 0, Status::Down, "timeout"),
+    ] {
+        StoreSink::new(fixture.store.clone())
+            .record(
+                Beat {
+                    uuid: Uuid::new_v4(),
+                    org_id: DEFAULT.org_id,
+                    monitor_id: monitor.id,
+                    time: NOW + offset,
+                    status,
+                    msg: msg.into(),
+                    ping_ms: None,
+                    important: true,
+                    duration_s: 0,
+                    retries: 0,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    let known = json!([
+        {"code": "other", "text": "fixture-beat-message"},
+        null,
+        {"code": "timeout"},
+        {"code": "http_status", "status": 503}
+    ]);
+    let written_by_script = json!([{"code": "other", "text": "timeout"}]);
+    let hidden = [json!([null, null, null, null]), json!([null])];
+    for (role, website_causes, backup_causes) in [
+        (Role::Admin, &known, &written_by_script),
+        (Role::Viewer, &hidden[0], &hidden[1]),
+    ] {
+        *fixture.adapters.role.lock().unwrap() = Some(role);
+        for (monitor, expected) in [(&website, website_causes), (&backup, backup_causes)] {
+            let path = format!("{API}/{}", monitor.id);
+            let detail = response_json(fixture.json(Method::GET, &path, Value::Null).await).await;
+            let path = format!("{path}/heartbeats");
+            let page = response_json(fixture.json(Method::GET, &path, Value::Null).await).await;
+            for list in [&detail["important_events"], &page["items"]] {
+                let beats = list.as_array().unwrap();
+                let causes: Value = beats.iter().map(|beat| beat["cause"].clone()).collect();
+                assert_eq!(&causes, expected);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn detail_displays_only_periods_the_monitor_has_existed_for() {
     let fixture = Fixture::new().await;
     for (name, age) in [("Young probe", 600), ("Older probe", 8 * 86_400)] {
