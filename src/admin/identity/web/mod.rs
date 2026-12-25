@@ -713,7 +713,9 @@ fn return_path(uri: &Uri) -> Option<String> {
 }
 
 fn safe_return(path: &str) -> bool {
-    (matches!(path, "/platform/settings" | "/platform/users") || path.starts_with("/app/"))
+    (matches!(path, "/platform/settings" | "/platform/users")
+        || path.starts_with("/platform/groups/")
+        || path.starts_with("/app/"))
         && !path.contains("//")
         && !path.contains("..")
         && path.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'))

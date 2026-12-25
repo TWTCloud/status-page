@@ -1,7 +1,7 @@
 use super::super::roles::{MAX_DESCRIPTION, MAX_NAME};
 use super::api::{
-    ASSIGNABLE_ROLES, AUDIT, DUPLICATE_ROLE, INVITATION, INVITATIONS, ME, MEMBER, MEMBERS, ORGANISATION, ORGANISATIONS,
-    RESEND, ROLE, ROLES, TOKEN, TOKENS,
+    ASSIGNABLE_ROLES, AUDIT, DUPLICATE_ROLE, GROUP, GROUPS, INVITATION, INVITATIONS, ME, MEMBER, MEMBERS, ORGANISATION,
+    ORGANISATIONS, RESEND, ROLE, ROLES, TOKEN, TOKENS,
 };
 use crate::http::admin::{OpenApiOperation, Permission};
 use axum::http::Method;
@@ -30,7 +30,7 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
         }
     });
     let role_definition = json!({"type": "object",
-        "required": ["key", "name", "description", "permissions", "members", "invitations", "predefined"],
+        "required": ["key", "name", "description", "permissions", "members", "invitations", "groups", "predefined"],
         "properties": {
             "key": role_key,
             "name": {"type": "string"},
@@ -38,6 +38,7 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
             "permissions": {"type": "array", "items": permissions},
             "members": {"type": "integer", "minimum": 0},
             "invitations": {"type": "integer", "minimum": 0, "description": "Pending, unexpired invitations."},
+            "groups": {"type": "integer", "minimum": 0, "description": "User groups holding this role."},
             "predefined": {"type": "boolean"}
         }
     });
@@ -50,6 +51,16 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
             "role_name": {"type": "string", "description": "Custom role name, when applicable."},
             "created_at": {"type": "integer"},
             "active": {"type": "boolean"}
+        }
+    });
+    let group_view = json!({"type": "object",
+        "required": ["id", "name", "role", "members"],
+        "properties": {
+            "id": {"type": "integer"},
+            "name": {"type": "string"},
+            "role": role_key,
+            "role_name": {"type": "string", "description": "Custom role name, when applicable."},
+            "members": {"type": "array", "items": {"type": "string", "format": "email"}}
         }
     });
     let invitation_view = json!({"type": "object",
@@ -89,6 +100,14 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
                     "after": {"oneOf": [role_key, {"type": "null"}]},
                     "before_name": {"type": "string", "description": "Previous custom role name, when applicable."},
                     "after_name": {"type": "string", "description": "New custom role name, when applicable."}
+                }},
+                {"type": "object", "required": ["kind", "name", "before", "after"], "properties": {
+                    "kind": {"const": "group_access"},
+                    "name": {"type": "string", "description": "User group the role is held through."},
+                    "before": {"oneOf": [role_key, {"type": "null"}]},
+                    "after": {"oneOf": [role_key, {"type": "null"}]},
+                    "before_name": {"type": "string", "description": "Previous custom role name, when applicable."},
+                    "after_name": {"type": "string", "description": "New custom role name, when applicable."}
                 }}
             ]}
         }
@@ -98,6 +117,7 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
         ("OrganisationRoleInput", role_input),
         ("OrganisationRole", role_definition),
         ("OrganisationMember", member_view),
+        ("OrganisationGroup", group_view),
         ("OrganisationInvitation", invitation_view),
         ("OrganisationAuditEntry", audit_view),
     ]
@@ -262,6 +282,8 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         (Method::DELETE, TOKEN, "Revoke a token", 204, false, None),
         (Method::GET, AUDIT, "List recent audit events", 200, true, None),
         (Method::GET, ME, "Read the signed-in account's organisations and rights", 200, false, None),
+        (Method::GET, GROUPS, "List the user groups with access to the organisation", 200, false, None),
+        (Method::DELETE, GROUP, "Withdraw a user group's access to the organisation", 204, false, None),
         (
             Method::POST,
             PUSH,
@@ -361,7 +383,8 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 "content": {"application/problem+json": {"schema": {"type": "object", "properties": {
                     "code": {"enum": ["role_in_use", "predefined_role", "idempotency_conflict"]},
                     "members": {"type": "integer", "minimum": 0, "description": "Present when role_in_use."},
-                    "invitations": {"type": "integer", "minimum": 0, "description": "Present when role_in_use."}
+                    "invitations": {"type": "integer", "minimum": 0, "description": "Present when role_in_use."},
+                    "groups": {"type": "integer", "minimum": 0, "description": "Present when role_in_use."}
                 }}}}
             });
         }
@@ -401,6 +424,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 ROLES if method == Method::GET => json!({"type": "array", "items": schema("OrganisationRole")}),
                 ROLES | ROLE | DUPLICATE_ROLE => schema("OrganisationRole"),
                 ASSIGNABLE_ROLES => json!({"type": "array", "items": role_option}),
+                GROUPS => json!({"type": "array", "items": schema("OrganisationGroup")}),
                 MEMBER => schema("OrganisationMember"),
                 INVITATIONS | INVITATION | RESEND => schema("OrganisationInvitation"),
                 _ => json!({"type": "object"}),
