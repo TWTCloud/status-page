@@ -147,6 +147,112 @@ async fn five_providers_map_payloads() {
 }
 
 #[tokio::test]
+async fn self_hosted_and_push_providers_map_payloads() {
+    const ROOM: &str = "!fixture-room:example.org";
+    const NAME: &str = "Fixture *probe*";
+    let http = HttpFixture::start([StatusCode::OK; 5]).await;
+    let fixture = Fixture::open().await;
+    let probe = fixture.monitor(NAME).await;
+    let configs = [
+        (
+            "gotify",
+            json!({"server": http.url("/gotify/"), "app_token": "fixture-gotify"}),
+        ),
+        (
+            "pushover",
+            json!({"app_token": "fixture-pushover", "user_key": "fixture-user"}),
+        ),
+        (
+            "matrix",
+            json!({"server": http.url("/"), "access_token": "fixture-matrix", "room_id": ROOM}),
+        ),
+        (
+            "google_chat",
+            json!({"url": http.url("/chat?key=fixture-key&token=fixture-token")}),
+        ),
+        ("mattermost", json!({"url": http.url("/hooks/fixture-hook")})),
+    ];
+    let mut ids = Vec::new();
+    for (provider, secrets) in configs {
+        let id = fixture.create(provider, secrets).await;
+        let (status, row) = fixture.patch(id, json!({"monitor_ids": [probe]})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!row.to_string().contains("fixture-"));
+        ids.push(id);
+    }
+    let beat = Beat {
+        uuid: uuid::Uuid::new_v4(),
+        org_id: DEFAULT.org_id,
+        monitor_id: probe,
+        time: NOW,
+        status: Status::Down,
+        msg: "timeout".into(),
+        ping_ms: None,
+        important: true,
+        duration_s: 0,
+        retries: 0,
+    };
+    StoreSink::new(fixture.store.clone())
+        .record(beat, Some(Notify::Down))
+        .await
+        .unwrap();
+    fixture
+        .worker()
+        .with_pushover_api(http.url("/pushover/"))
+        .run_once(NOW)
+        .await
+        .unwrap();
+    for id in ids {
+        assert_eq!(fixture.channel(id).await["last_delivery_outcome"], "sent");
+    }
+
+    let requests = http.requests.lock().unwrap();
+    let sent = |prefix: &str| {
+        requests
+            .iter()
+            .find(|request| request.target.starts_with(prefix))
+            .unwrap()
+    };
+    let gotify = sent("/gotify");
+    assert_eq!(gotify.target, "/gotify/message");
+    assert_eq!(gotify.headers["x-gotify-key"], "fixture-gotify");
+    let text = gotify.body["message"].as_str().unwrap();
+    assert!(text.contains("[Fixture *probe*] is down: timeout"));
+    assert_eq!(gotify.body["priority"], 8);
+
+    let pushover = sent("/pushover");
+    assert_eq!(pushover.target, "/pushover/1/messages.json");
+    assert_eq!(pushover.body["token"], "fixture-pushover");
+    assert_eq!(pushover.body["user"], "fixture-user");
+    assert_eq!(pushover.body["message"], text);
+
+    let matrix = sent("/_matrix");
+    assert_eq!(matrix.method, Method::PUT);
+    assert!(matrix.target.starts_with(&format!(
+        "/_matrix/client/v3/rooms/{ROOM}/send/m.room.message/status-page-{NOW}-"
+    )));
+    assert_eq!(matrix.headers[header::AUTHORIZATION], "Bearer fixture-matrix");
+    assert_eq!(matrix.body, json!({"msgtype": "m.text", "body": text}));
+
+    let chat = sent("/chat");
+    assert_eq!(chat.target, "/chat?key=fixture-key&token=fixture-token");
+    assert_eq!(chat.body, json!({"text": text}));
+    let mattermost = sent("/hooks");
+    assert!(mattermost.body["text"]
+        .as_str()
+        .unwrap()
+        .contains("\\[Fixture \\*probe\\*\\] is down"));
+    drop(requests);
+
+    let alias = json!({"type": "matrix", "name": "Alias", "secrets": {
+        "server": "https://matrix.example.org", "access_token": "fixture-matrix", "room_id": "#room:example.org"
+    }});
+    let (status, problem) = fixture.json(Method::POST, API, ADMIN, None, alias).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["errors"][0]["field"], "room_id");
+}
+
+#[tokio::test]
 async fn provider_failures_redact_destinations() {
     let http = HttpFixture::start([StatusCode::FOUND, StatusCode::GONE, StatusCode::UNAUTHORIZED]).await;
     let smtp = SmtpFixture::start("550 rejected fixture-recipient@example.com").await;

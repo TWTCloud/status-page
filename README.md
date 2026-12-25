@@ -6,8 +6,8 @@ Rust and shipped as one container image.
 - **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, WebSocket, push and
   group monitors, with certificate expiry checks. Check results and uptime
   statistics are stored in SQLite.
-- **Notifications:** webhook, Discord, ntfy, Telegram, Slack, Microsoft Teams
-  and email.
+- **Notifications:** webhook, Discord, ntfy, Telegram, Slack, Microsoft Teams,
+  Gotify, Pushover, Matrix, Google Chat, Mattermost and email.
 - **Administration:** accounts with two-factor authentication, organisations,
   roles, API tokens, maintenance windows and an audit log, in English and
   French, with a versioned HTTP API described by OpenAPI.
