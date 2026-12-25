@@ -6,13 +6,16 @@ pub mod view;
 use super::collectors::{collector_container_name, shell_arg};
 use super::status_admin::{DisplayDate, StatusSection};
 use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
+use crate::apt::{self, InstallReport, Problem, Stage};
 use crate::error::Error;
 use crate::http::admin::{identity, ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
 use crate::store::collectors::{
     outdated_collectors_in, request_collector_updates_in, OutdatedCollector, UpdateRequest,
 };
 use crate::update_docker::{FailureReason, UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
-use crate::updates::{installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE};
+use crate::updates::{
+    build_version, installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE,
+};
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::StatusCode;
@@ -184,6 +187,7 @@ async fn request_collectors(
                 tx,
                 collector,
                 version,
+                build_version(),
                 current.account_id,
                 now,
             )?)
@@ -196,12 +200,8 @@ struct Overview {
     checking_enabled: bool,
     /// `Pending` while checking is turned off.
     check: CheckState,
-    progress: Option<UpdateProgress>,
-    recovery_needed: bool,
-    /// Why Docker cannot replace this server.
-    blocked: Option<&'static str>,
+    platform: Installation,
     can_apply: bool,
-    manual_command: String,
     /// Each outdated collector, with the command to run when it cannot be asked from here.
     collectors: Vec<(OutdatedCollector, String)>,
 }
@@ -217,35 +217,25 @@ async fn overview(state: &AdminState, updates: &UpdateService) -> Result<Overvie
         CheckState::Checked { release, .. } => Some(release),
         _ => None,
     };
-    let (docker, progress) = updates.docker_status().await;
-    let recovery_needed = progress
-        .as_ref()
-        .is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed);
+    let platform = match updates.apt() {
+        Some(paths) => packaged_installation(paths),
+        None => container_installation(updates, release).await,
+    };
     let can_apply = checking_enabled
-        && docker.reason.is_none()
-        && !recovery_needed
-        && progress.as_ref().is_none_or(|progress| !progress.stage.is_active());
-    let container_name = docker
-        .container_name
-        .or_else(|| std::env::var("STATUS_PAGE_CONTAINER_NAME").ok())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "status-page".to_owned());
-    let manual_command = server_command(
-        &container_name,
-        updates.channel(),
-        release,
-        updates.data_dir(),
-        docker.reason,
-        docker.swarm_service.as_deref(),
-    );
+        && platform.blocker.is_none()
+        && !platform.recovery_needed
+        && platform
+            .operation
+            .as_ref()
+            .is_none_or(|operation| !operation.in_progress());
     let channel = updates.channel();
     let collectors = state
         .store
-        .read(|db| outdated_collectors_in(db, installed_version()))
+        .read(|db| outdated_collectors_in(db, installed_version(), build_version()))
         .await?
         .into_iter()
         .map(|collector| {
-            let command = if collector.updatable {
+            let command = if collector.updatable || collector.ahead {
                 String::new()
             } else {
                 collector_command(collector.id, channel)
@@ -256,11 +246,8 @@ async fn overview(state: &AdminState, updates: &UpdateService) -> Result<Overvie
     Ok(Overview {
         checking_enabled,
         check,
-        progress,
-        recovery_needed,
-        blocked: docker.reason,
+        platform,
         can_apply,
-        manual_command,
         collectors,
     })
 }
@@ -309,11 +296,8 @@ async fn render(
     let Overview {
         checking_enabled,
         check,
-        progress,
-        recovery_needed,
-        blocked,
+        platform,
         can_apply,
-        manual_command,
         collectors,
     } = overview(state, updates).await?;
     let (release, check_state_key, at, failure_key) = match (checking_enabled, check) {
@@ -323,6 +307,8 @@ async fn render(
             let reason = match reason {
                 CheckFailure::Unavailable => "updates.check.unavailable",
                 CheckFailure::Invalid => "updates.check.invalid",
+                CheckFailure::Source => "updates.check.source",
+                CheckFailure::Held => "updates.check.held",
             };
             (None, "updates.check.failed", Some(at), reason)
         }
@@ -346,12 +332,11 @@ async fn render(
         }
         None => format!("{}. {}", locale.text("updates.check.failed"), locale.text(failure_key)),
     });
-    let operation = progress.as_ref().map(operation_view);
-    let docker_help = blocked.filter(|_| !recovery_needed).map(docker_reason);
-    let docker_reason_key = if recovery_needed {
+    let help = platform.blocker.filter(|_| !platform.recovery_needed).map(blocker_keys);
+    let reason_key = if platform.recovery_needed {
         Some("updates.docker.recovery_needed")
     } else {
-        docker_help.map(|(reason, _)| reason)
+        help.map(|(reason, _)| reason)
     };
     let latest = release.map(|release| ReleaseView {
         update_available: release.is_newer(),
@@ -367,6 +352,7 @@ async fn render(
             name: collector.name,
             version: collector.version,
             updatable: collector.updatable,
+            ahead: collector.ahead,
             pending: collector.request == UpdateRequest::Pending,
             failed: matches!(collector.request, UpdateRequest::Failed(_)),
             failure_key: match collector.request {
@@ -387,15 +373,16 @@ async fn render(
         checking_enabled,
         checking_locked: updates.checking_locked(),
         can_apply,
-        docker_reason_key,
-        docker_action_key: docker_help.map(|(_, action)| action),
-        manual_command,
-        operation,
+        apt: updates.apt().is_some(),
+        docker_reason_key: reason_key,
+        docker_action_key: help.map(|(_, action)| action),
+        manual_command: platform.manual_command,
+        operation: platform.operation.as_ref().map(operation_view),
         update_all: collectors.iter().filter(|collector| collector.updatable).count() > 1,
         collectors,
         unconfirmed: matches!(feedback, Some(Feedback::Unconfirmed)),
         feedback_key: match feedback {
-            Some(Feedback::Notice(key)) if Some(key) != docker_reason_key => Some(key),
+            Some(Feedback::Notice(key)) if Some(key) != reason_key => Some(key),
             _ => None,
         },
         check_feedback,
@@ -406,8 +393,99 @@ async fn render(
     Ok((status, Html(html)).into_response())
 }
 
-fn docker_reason(reason: &str) -> (&'static str, &'static str) {
-    match reason {
+/// What depends on how this server was installed.
+struct Installation {
+    operation: Option<Operation>,
+    recovery_needed: bool,
+    /// The code of why nothing can be installed from here.
+    blocker: Option<&'static str>,
+    manual_command: String,
+}
+
+enum Operation {
+    Container(UpdateProgress),
+    Package(InstallReport),
+}
+
+impl Operation {
+    fn in_progress(&self) -> bool {
+        match self {
+            Self::Container(progress) => progress.stage.is_active(),
+            Self::Package(report) => report.stage.is_active(),
+        }
+    }
+}
+
+fn packaged_installation(paths: &apt::Paths) -> Installation {
+    Installation {
+        operation: paths.install_report().map(Operation::Package),
+        recovery_needed: false,
+        blocker: paths.read_source().is_none().then_some("no_source"),
+        manual_command: format!(
+            "sudo apt-get update &&\nsudo apt-get install --only-upgrade {}",
+            apt::SERVER_PACKAGE
+        ),
+    }
+}
+
+async fn container_installation(updates: &UpdateService, release: Option<&Release>) -> Installation {
+    let (docker, progress) = updates.docker_status().await;
+    let container_name = docker
+        .container_name
+        .or_else(|| std::env::var("STATUS_PAGE_CONTAINER_NAME").ok())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "status-page".to_owned());
+    let manual_command = server_command(
+        &container_name,
+        updates.channel(),
+        release,
+        updates.data_dir(),
+        docker.reason,
+        docker.swarm_service.as_deref(),
+    );
+    Installation {
+        recovery_needed: progress
+            .as_ref()
+            .is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed),
+        operation: progress.map(Operation::Container),
+        blocker: docker.reason,
+        manual_command,
+    }
+}
+
+fn operation_view(operation: &Operation) -> OperationView {
+    match operation {
+        Operation::Container(progress) => container_operation(progress),
+        Operation::Package(report) => package_operation(report),
+    }
+}
+
+fn package_operation(report: &InstallReport) -> OperationView {
+    OperationView {
+        status_key: match report.stage {
+            Stage::Preparing => "updates.operation.preparing",
+            Stage::Installing => "updates.apt.operation.installing",
+            Stage::CheckingHealth => "updates.operation.checking_health",
+            Stage::Succeeded => "updates.operation.succeeded",
+            Stage::Failed => "updates.apt.operation.failed",
+        },
+        reason_key: report.problem.map(|problem| match problem {
+            Problem::Source => "updates.check.source",
+            Problem::Refresh => "updates.apt.failure.refresh",
+            Problem::Held => "updates.check.held",
+            Problem::Changed => "updates.feedback.release_changed",
+            Problem::Install => "updates.apt.failure.install",
+            Problem::Health => "updates.apt.failure.health",
+            Problem::Interrupted => "updates.apt.failure.interrupted",
+        }),
+        in_progress: report.stage.is_active(),
+    }
+}
+
+/// Why nothing can be installed from here, and what to do about it.
+fn blocker_keys(blocker: &str) -> (&'static str, &'static str) {
+    match blocker {
+        "no_source" => ("updates.apt.no_source", "updates.apt.no_source.action"),
         "disabled" => ("updates.docker.disabled", "updates.docker.disabled.action"),
         "no_socket" => ("updates.docker.missing", "updates.docker.missing.action"),
         "socket_read_only" => ("updates.docker.read_only", "updates.docker.read_only.action"),
@@ -415,13 +493,19 @@ fn docker_reason(reason: &str) -> (&'static str, &'static str) {
         "swarm" => ("updates.docker.swarm", "updates.docker.swarm.action"),
         "kubernetes" => ("updates.docker.kubernetes", "updates.docker.kubernetes.action"),
         "not_docker" => ("updates.docker.podman", "updates.docker.podman.action"),
-        "container_unknown" => ("updates.docker.container_unknown", "updates.docker.container_unknown.action"),
-        "data_not_mounted" => ("updates.docker.data_not_mounted", "updates.docker.data_not_mounted.action"),
+        "container_unknown" => (
+            "updates.docker.container_unknown",
+            "updates.docker.container_unknown.action",
+        ),
+        "data_not_mounted" => (
+            "updates.docker.data_not_mounted",
+            "updates.docker.data_not_mounted.action",
+        ),
         _ => ("updates.docker.unsupported", "updates.docker.unsupported.action"),
     }
 }
 
-fn operation_view(progress: &UpdateProgress) -> OperationView {
+fn container_operation(progress: &UpdateProgress) -> OperationView {
     let status_key = match progress.stage {
         UpdateStage::Pulling => "updates.operation.pulling",
         UpdateStage::Preparing => "updates.operation.preparing",

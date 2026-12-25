@@ -1,0 +1,24 @@
+#!/bin/sh
+# Pair this collector with its server, then start it.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: sudo STATUS_PAGE_AGENT_PAIRING_CODE=CODE status-page-collector-pair SERVER_URL" >&2
+    exit 2
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this command with sudo." >&2
+    exit 1
+fi
+if [ -z "${STATUS_PAGE_AGENT_PAIRING_CODE:-}" ]; then
+    printf 'Pairing code: ' >&2
+    IFS= read -r STATUS_PAGE_AGENT_PAIRING_CODE
+fi
+export STATUS_PAGE_AGENT_PAIRING_CODE
+
+systemctl stop status-page-collector.service
+# A collector that was already paired starts again even if this attempt fails.
+trap 'systemctl start status-page-collector.service' EXIT
+runuser -u status-page -- /usr/bin/status-page pair \
+    --server-url "$1" --data-dir /var/lib/status-page-collector
+systemctl enable --quiet status-page-collector.service
