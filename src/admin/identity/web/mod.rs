@@ -445,6 +445,7 @@ async fn open_pre_session(ctx: Context, state: &AdminState, page: AuthPage) -> R
         Json(json!({
             "csrf_token": csrf.expose(), "providers": providers.entries(),
             "proxy": providers.proxy_enabled(), "local": providers.local_enabled(),
+            "sign_up": matches!(page, AuthPage::SignIn { sign_up: true }),
         }))
         .into_response()
     } else {
@@ -457,7 +458,8 @@ async fn open_pre_session(ctx: Context, state: &AdminState, page: AuthPage) -> R
 }
 
 async fn pre_session_api(ctx: Context, State(state): State<AdminState>) -> Reply {
-    open_pre_session(ctx, &state, AuthPage::SignIn { sign_up: false }).await
+    let page = AuthPage::SignIn { sign_up: sign_up_open(&ctx, &state).await? };
+    open_pre_session(ctx, &state, page).await
 }
 
 /// Without a mail relay nobody could receive a code, whatever the setting says.
