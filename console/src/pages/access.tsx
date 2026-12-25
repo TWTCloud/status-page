@@ -6,6 +6,7 @@ import { ApiError, get, getAll, patch, post, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useList, useResource } from "../data.ts";
 import { ago, count, date } from "../format.ts";
+import { accessLost, roleHolders, type OrganisationGroup } from "../groups.ts";
 import { locale, t } from "../i18n.ts";
 import { visibleMenu } from "../menu.ts";
 import { go, href } from "../route.ts";
@@ -70,6 +71,7 @@ interface RoleRecord {
   permissions: Permission[];
   members: number;
   invitations: number;
+  groups: number;
   predefined: boolean;
 }
 
@@ -149,22 +151,24 @@ interface RoleChoice {
 }
 
 export function Members() {
-  const { account } = useSession();
+  const { account, me, organisation } = useSession();
   const manage = useCan("manage_members");
   const manageRoles = useCan("manage_roles");
   const data = useCombined(manage ? "members" : null, async () => {
-    const [members, invitations, assignable, roles] = await Promise.all([
+    const [members, invitations, groups, assignable, roles] = await Promise.all([
       getAll<Member>("/api/v1/members"),
       getAll<Invitation>("/api/v1/invitations"),
+      get<OrganisationGroup[]>("/api/v1/groups"),
       get<RoleChoice[]>("/api/v1/roles/assignable"),
       manageRoles ? get<RoleRecord[]>("/api/v1/roles") : Promise.resolve<RoleRecord[]>([]),
     ]);
-    return { members, invitations: invitations.filter((i) => i.accepted_at === null && i.revoked_at === null), assignable, roles };
+    return { members, invitations: invitations.filter((i) => i.accepted_at === null && i.revoked_at === null), groups, assignable, roles };
   });
   const [inviting, setInviting] = useState(false);
   const change = useAsked<{ member: Member; role: string; label: string; description: string }>();
   const removal = useAsked<Member>();
   const cancellation = useAsked<Invitation>();
+  const withdrawal = useAsked<OrganisationGroup>();
   const [busy, run] = useAction();
 
   if (!manage) return manageRoles ? <ClosedTab title={t("Vous ne gérez pas les membres", "You do not manage members")} /> : <NoAccess title={t("Vous ne gérez pas les membres", "You do not manage members")} />;
@@ -181,7 +185,7 @@ export function Members() {
     <Page>
       <AccessHeader actions={<Button variant="primary" icon={PlusIcon} disabled={!data.data} onClick={() => setInviting(true)}>{t("Inviter quelqu’un", "Invite someone")}</Button>} />
       <Read resource={data} what={t("les membres", "the members")} rows={4}>
-        {({ members, invitations }) => {
+        {({ members, invitations, groups }) => {
           const owners = members.filter((member) => member.role === "owner" && member.active).length;
           return (
             <div className="flex flex-col gap-6">
@@ -221,6 +225,25 @@ export function Members() {
                   })}
                 </ul>
               </Card>
+              {groups.length > 0 && (
+                <Card title={t("Groupes", "Groups")} text={t("Gérés par la plateforme. Leurs membres reçoivent ce rôle en plus de leurs propres droits.", "Managed by the platform. Their members get this role on top of their own rights.")} bodyClassName="p-0">
+                  {groups.map((group) => {
+                    // As for a member: a role beyond one's own rights cannot be taken away.
+                    const removable = assignable(group.role);
+                    return (
+                      <Row
+                        key={group.id}
+                        title={group.name}
+                        {...(me.platform_admin ? { to: `/platform/users/groups/${group.id}` } : {})}
+                        text={group.members.length > 0 ? <span className="wrap-anywhere">{group.members.join(", ")}</span> : t("Aucun membre", "No member")}
+                      >
+                        <Badge variant="outline">{roleName(group.role, group.role_name)}</Badge>
+                        <Button variant="ghost" shape="square" icon={UserMinusIcon} aria-label={t(`Retirer l’accès du groupe ${group.name}`, `Withdraw the access of the group ${group.name}`)} disabled={!removable || busy} className={cn(!removable && "invisible max-sm:hidden")} onClick={() => withdrawal.ask(group)} />
+                      </Row>
+                    );
+                  })}
+                </Card>
+              )}
               {invitations.length > 0 && (
                 <Card title="Invitations" bodyClassName="p-0">
                   {invitations.map((invitation) => {
@@ -278,6 +301,18 @@ export function Members() {
         onConfirm={() => {
           const member = removal.target;
           if (member) void write(() => remove(`/api/v1/members/${member.account_id}`), t("Membre retiré", "Member removed"));
+        }}
+      />
+      <ConfirmDialog
+        open={withdrawal.open}
+        close={withdrawal.close}
+        danger
+        title={t(`Retirer l’accès du groupe « ${withdrawal.target?.name ?? ""} » ?`, `Withdraw the access of the group “${withdrawal.target?.name ?? ""}”?`)}
+        action={t("Retirer l’accès", "Withdraw access")}
+        text={withdrawal.target && accessLost(withdrawal.target, roleName(withdrawal.target.role, withdrawal.target.role_name), organisation?.name ?? "")}
+        onConfirm={() => {
+          const group = withdrawal.target;
+          if (group) void write(() => remove(`/api/v1/groups/${group.id}`), t("Le groupe n’a plus accès", "The group no longer has access"));
         }}
       />
       <ConfirmDialog
@@ -361,12 +396,12 @@ export function Roles() {
   // A right one does not hold can neither be given nor taken away.
   const holds = (permissions: Permission[]) => permissions.every((permission) => organisation?.permissions.includes(permission));
   const canCopy = (role: RoleRecord) => holds(role.permissions.filter((permission) => delegable().includes(permission)));
-  const members = (role: RoleRecord) => (role.members === 0 ? t("Aucun membre", "No member") : count(role.members, t("membre", "member"), t("membres", "members")));
+  const members = (role: RoleRecord) => roleHolders(role) ?? t("Aucun membre", "No member");
   const summary = (role: RoleRecord) => {
     const rights = role.permissions.filter((permission) => permission !== "read").length;
     return rights === 0 ? t("Lecture seule", "Read only") : rights === 1 ? t("Lecture et 1 droit", "Read and 1 right") : t(`Lecture et ${rights} droits`, `Read and ${rights} rights`);
   };
-  const holders = deletion.target ? deletion.target.members + deletion.target.invitations : 0;
+  const holders = deletion.target && roleHolders(deletion.target);
 
   return (
     <Page>
@@ -424,13 +459,13 @@ export function Roles() {
         open={deletion.open}
         close={deletion.close}
         danger
-        disabled={holders > 0}
+        disabled={holders !== undefined}
         title={t(`Supprimer le rôle « ${deletion.target?.name ?? ""} » ?`, `Delete the role “${deletion.target?.name ?? ""}”?`)}
         action={t("Supprimer le rôle", "Delete the role")}
-        text={holders > 0 ? (
+        text={holders ? (
           <>
-            {holders === 1 ? t("Impossible pour le moment : une personne l’a, membre ou invitée.", "Not possible yet: one person holds it, member or invited.") : t(`Impossible pour le moment : ${holders} personnes l’ont, membres ou invitées.`, `Not possible yet: ${holders} people hold it, members or invited.`)}{" "}
-            <a className="text-kumo-link" href={href("/members")} onClick={deletion.close}>{t("Donnez-leur d’abord un autre rôle", "Give them another role first")}</a>.
+            {t(`Impossible pour le moment, ce rôle est encore utilisé : ${holders}.`, `Not possible yet, this role is still in use: ${holders}.`)}{" "}
+            <a className="text-kumo-link" href={href("/members")} onClick={deletion.close}>{t("Changez ou retirez d’abord ces accès", "Change or withdraw these first")}</a>.
           </>
         ) : t("Cette suppression est définitive.", "This cannot be undone.")}
         onConfirm={async () => {
@@ -503,7 +538,8 @@ function RoleForm({ role, source }: { role?: RoleRecord; source?: RoleRecord }) 
       : !name.trim() ? t("Donnez un nom au rôle.", "Give the role a name.")
         : name.trim().length > 64 ? t("64 caractères au plus.", "64 characters at most.") : undefined;
   const tooLong = description.trim().length > 240;
-  const concerned = role?.members ?? 0;
+  // An invitation gives no right yet.
+  const concerned = role && roleHolders({ ...role, invitations: 0 });
   const seen = visibleMenu(["read", ...rights], false).flatMap((group) => group.entries.map((entry) => ({ id: entry.id, title: entry.title })));
 
   const submit = async (event: FormEvent) => {
@@ -560,9 +596,9 @@ function RoleForm({ role, source }: { role?: RoleRecord; source?: RoleRecord }) 
               </fieldset>
             ))}
           </Card>
-          {concerned > 0 && (
+          {concerned && (
             <p className="m-0 text-sm text-kumo-subtle">
-              {concerned === 1 ? t("Le changement s’applique tout de suite au membre qui a ce rôle.", "The change applies right away to the member holding this role.") : t(`Le changement s’applique tout de suite aux ${concerned} membres qui ont ce rôle.`, `The change applies right away to the ${concerned} members holding this role.`)}
+              {t(`Le changement s’applique tout de suite à ceux qui ont ce rôle : ${concerned}.`, `The change applies right away to those holding this role: ${concerned}.`)}
             </p>
           )}
           <div className="flex justify-end gap-2">

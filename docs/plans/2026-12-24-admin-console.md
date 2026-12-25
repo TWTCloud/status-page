@@ -37,7 +37,8 @@ published. Screen texts are French first, English second.
 
 `feat/console-admin` delivers steps 1 to 3; `feat/console-screens`, stacked on it, step 4.
 `feat/console-organisations` adds the screens of the hosted mode, stacked on `feat/politique-cibles`.
-`feat/console-groupes`, stacked on it, adds the user groups of the platform.
+`feat/console-groupes`, stacked on it, adds the user groups: the platform's, and those with access to an
+organisation.
 
 ## Parity list
 
@@ -63,8 +64,8 @@ existing screen; the existing screen keeps working in every case.
 | Collectors | list, states, detail, assigned monitors, create, revoke, delete | console |
 | Collectors, pairing | one-time command, first contact, replace a container, recent events | console |
 | Members | members, invitations, roles, resend, revoke | console; no warning when the server cannot send e-mail |
-| Members, groups with access | list and withdraw a group from the organisation | old screen, without a link from the console |
-| Roles | built-in and custom roles, create, edit, duplicate, delete | console; the delete window does not count the groups holding the role, the server then refuses |
+| Members, groups with access | list with role and members, withdraw a group from the organisation | console |
+| Roles | built-in and custom roles, create, edit, duplicate, delete | console |
 | API tokens | list, issue (shown once), revoke | console |
 | Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation gives no counts |
 | Audit log | entries, role changes before and after | console; authors are named only if the role can list members or tokens, objects show their number |
@@ -93,11 +94,6 @@ Additions to existing routes:
 - Which location can run which monitor, in `GET /api/v1/collectors` (the form only applies two
   fixed rules).
 - A paused clone without credentials for the types that require them.
-
-Console screens, on routes that exist (`/api/v1/groups`, `groups` in `/api/v1/roles`):
-
-- The groups with access to an organisation, in "Members and roles", and their withdrawal.
-- The groups holding a role, in its delete window.
 
 Then: switching `/app`, removing the old templates, and the decision on the home page as first
 screen.

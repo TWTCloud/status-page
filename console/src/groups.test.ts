@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { nameRefused, outsiders, replacements, withoutRole, type Group } from "./groups.ts";
+import { accessLost, nameRefused, outsiders, replacements, roleHolders, withoutRole, type Group } from "./groups.ts";
+import { setLocale } from "./i18n.ts";
 
 const group: Group = {
   id: 1,
@@ -31,4 +32,19 @@ test("a role is given where the group has none, and replaced where it has one", 
 test("members and pending invitations are not offered", () => {
   const accounts = [{ id: null, email: "invite@example.test" }, { id: 7, email: "sept@example.test" }, { id: 8, email: "huit@example.test" }];
   assert.deepEqual(outsiders(accounts, group).map(({ id }) => id), [8]);
+});
+
+test("a role held only by a group is still in use", () => {
+  setLocale("fr");
+  assert.equal(roleHolders({ members: 0, invitations: 0, groups: 0 }), undefined);
+  assert.equal(roleHolders({ members: 0, invitations: 0, groups: 1 }), "1 groupe");
+  assert.equal(roleHolders({ members: 2, invitations: 1, groups: 3 }), "2 membres, 1 invitation et 3 groupes");
+});
+
+test("withdrawing a group says what its members lose, and nothing lost when it is empty", () => {
+  setLocale("fr");
+  const support = { id: 1, name: "Support", role: "editor", members: ["un@example.test", "deux@example.test"] };
+  const said = accessLost(support, "Éditeur", "Atelier");
+  for (const expected of ["Les 2 membres", "« Éditeur » dans Atelier", "jetons d’API", "administrateur de la plateforme"]) assert.ok(said.includes(expected), said);
+  assert.match(accessLost({ ...support, members: [] }, "Éditeur", "Atelier"), /personne ne perd d’accès/);
 });
