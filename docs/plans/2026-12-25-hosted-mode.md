@@ -45,13 +45,12 @@ depends on them.
 
 ## 4. Before opening sign-up to the Internet
 
-The switch is enough for a company or a trusted network. These are missing for strangers, and the
-screen says so:
+The switch is enough for a company or a trusted network. These were missing for strangers. The
+[target policy](2026-12-25-target-policy.md) covers them:
 
 1. **Target policy (§7).** Nothing stops a monitor on the built-in or a shared collector, or a
    webhook channel, from reaching a private address. The check belongs on the address actually
-   connected to, after each redirect, in `src/probe/` and `src/notify/`. Next lot, after the pull
-   requests that add monitor types and channels, which change the same files.
+   connected to, after each redirect, in `src/probe/` and `src/notify/`.
 2. **Mail sent by organisations.** Invitations and email channels have no limit per organisation.
 3. **Per-host limit** of 12 checks a minute for the whole instance (§7).
 

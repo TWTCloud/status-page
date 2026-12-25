@@ -226,10 +226,11 @@ intervals with recorded checks, newest first, up to 50 per page.
 ### Several organisations on one instance
 
 A platform administrator can limit the monitors, pages, private collectors and
-shortest interval of an organisation, suspend it, and open sign-up. By default
-there is no limit and sign-up is closed. Read
-[quotas, suspension and open sign-up](docs/operations/hosted-mode.md) first:
-sign-up must not be opened to the Internet yet.
+shortest interval of an organisation, its emails a day and the addresses its
+monitors may contact, suspend it, and open sign-up. By default there is no
+limit and sign-up is closed. Read
+[quotas, allowed targets and open sign-up](docs/operations/hosted-mode.md)
+before opening sign-up to the Internet.
 
 ### Sign-in through an identity provider
 

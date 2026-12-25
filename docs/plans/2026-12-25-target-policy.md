@@ -2,13 +2,15 @@
 
 Third lot of phase 6 of the [design](../design/all-in-one.md) (§7), listed in the
 [hosted mode plan](2026-12-25-hosted-mode.md) §4. It removes what prevents opening sign-up to the
-Internet: today a stranger can make a monitor or a webhook reach an address of the internal network.
+Internet: without it a stranger can make a monitor or a webhook reach an address of the internal
+network.
 
-Status: plan only. No code is written until the base is chosen (§1).
+Status: written, in review. The base is 183 and 186 merged together (§1). The guide for operators is
+[hosted-mode.md](../operations/hosted-mode.md).
 
 ## 1. Base
 
-None of the pull requests that change the same files is merged. All are drafts.
+None of the pull requests that change the same files was merged when this lot started.
 
 | Pull request | Branch | Stands on | Brings here |
 | --- | --- | --- | --- |
@@ -23,7 +25,7 @@ only, nothing was compiled).
 
 | Base | For | Against |
 | --- | --- | --- |
-| **186 and 183 merged together** (proposed) | Every type and channel is covered and tested once. The email limit and the screen of 186 are there | The pull request targets `feat/moniteur-globalping`, so its diff also shows 186 until 186 is on `main` and the chain is updated |
+| **186 and 183 merged together** (chosen) | Every type and channel is covered and tested once. The email limit and the screen of 186 are there | The pull request targets `feat/moniteur-globalping`, so its diff also shows 186 until 186 is on `main` and the chain is updated |
 | Wait for `main` | Cleanest diff | Nine chained pull requests and 186 have to be merged first |
 | 186 alone | Short diff on top of 186 | The 4 types and 5 channels above are not covered. A second lot is needed before sign-up can open |
 
@@ -37,7 +39,7 @@ only, nothing was compiled).
 | Where the address is checked | On the resolved `SocketAddr`, just before the connection. The connection then uses that address, with no second lookup | A name can resolve to something else a moment later (DNS rebinding) |
 | Several addresses for a name | Refused ones are removed. Nothing left means refused | Only the remaining ones can be contacted |
 | A new monitor type or channel | Exhaustive `match` with no default arm | The build fails until its author says how it is guarded |
-| Result of a refusal | Monitor down with a fixed message, "address not allowed". Channel: outcome `target_refused`, no retry | Visible, and never confused with an outage |
+| Result of a refusal | Monitor down with a fixed message, "target not allowed". Channel: outcome `target_refused`, no retry | Visible, and never confused with an outage |
 | Opening sign-up without the policy | Still possible, with the current warning | A company may open sign-up on its own network. The warning goes away once the policy is on |
 
 ### Refused addresses
@@ -55,8 +57,8 @@ only, nothing was compiled).
 
 ## 3. Connection points to cover
 
-Read on the tips of 183 and 186. "Common resolver" is `Deadline::resolve` in `src/probe/mod.rs`:
-the deadline carries the policy, so the check is written once for all the types that use it.
+Read on the tips of 183 and 186. "Common resolver" is `ProbeCtx::resolve` in `src/probe/mod.rs`:
+the context carries the policy, so the check is written once for all the types that use it.
 
 ### Monitors
 
@@ -68,7 +70,7 @@ the deadline carries the policy, so the check is written once for all the types 
 | `ping` | `ping.rs`, `resolve` | Own lookup, first address | Check, then keep the first allowed address |
 | `port` | `port.rs`, `connect` | Own lookup | Check before `TcpStream::connect` |
 | `dns` | `dns.rs`, `query` | Contacts the addresses in `servers` | Check each server. The answer is not a target |
-| `snmp`, `mysql`, `postgres`, `sqlserver`, `mongodb`, `redis`, `smtp`, `grpc-keyword`, `mqtt`, `rabbitmq`, `radius`, `sip-options`, `websocket-upgrade` | One call per file | Common resolver | Build the deadline from the context instead of `Deadline::new` |
+| `snmp`, `mysql`, `postgres`, `sqlserver`, `mongodb`, `redis`, `smtp`, `grpc-keyword`, `mqtt`, `rabbitmq`, `radius`, `sip-options`, `websocket-upgrade` | One call per file | Common resolver | Resolve through the context instead of the deadline |
 | `game-server` (183) | `game_server.rs`, `source` and `minecraft` | Common resolver, twice | Same |
 | `docker` (183) | `docker.rs`, `probe` | Address: shared client. No address: **socket of the operator** | Guarded client. Refuse the socket: any organisation could read the containers of the host |
 | `tailscale-ping` (183) | `tailscale_ping.rs`, `probe` | Socket of the operator, private address by nature | Refuse |
@@ -116,12 +118,13 @@ operator sets those addresses. Custom domains (178) open no outgoing connection.
 
 - New optional number in `Quota` (186): emails a day. Absent means no limit. Required to open
   sign-up, like the four others. No migration.
-- One counter for invitations, sent again included, and email channels, tests included. It uses the
-  existing `login_throttle` table, under a digest of the organisation.
+- One counter for invitations, sent again included, and email channels, tests included, for each UTC
+  day. It is a `setting` row next to the quota: `login_throttle` is emptied on its own schedule.
 - An invitation above the limit is refused with `quota: emails_reached`. An alert above the limit is
   dropped with the outcome `mail_limit_reached`, shown on the channel. It is not retried: old alerts
   would all leave together the next day.
-- An email counts once the relay accepted it, so an outage of the relay does not use up the limit.
+- An alert counts once the relay accepted it, so an outage of the relay does not use up the limit. An
+  invitation counts when it is queued.
 - Password and address codes of an account are not counted: they have their own limits.
 
 ## 5. Twelve checks a minute per host
@@ -133,7 +136,7 @@ operator sets those addresses. Custom domains (178) open no outgoing connection.
   first served, before it takes one of the global check slots. Nothing is reported down: 24
   monitors at 60 seconds on one host each run every two minutes.
 - A redirect to another host counts on that host. If it has no room, no result is recorded and the
-  next check tries again. Otherwise redirects would get around the limit.
+  next check waits for room there too. Otherwise redirects would get around the limit.
 - "Test now" does not wait: it answers `target_busy`.
 - **Whole instance.** Each shared collector is another process. The server divides the 12 between
   the built-in collector and the active shared collectors, at least 1 each, and sends each share in
@@ -171,7 +174,12 @@ Run by the CI of the pull request only, as for the previous lots.
 
 ## 8. Known limits
 
-- Names are resolved by the resolver of the server. "Address not allowed" instead of "DNS resolution
+- Names are resolved by the resolver of the server. "Target not allowed" instead of "DNS resolution
   failed" tells that an internal name exists, not what is behind it.
+- The limit of §5 counts names. Several names of one server count separately.
+- Above 11 shared collectors, one check each makes more than 12 a minute.
+- An operator who opens sign-up without the policy sees the warning and nothing more.
 - A server that reaches IPv4 sites through NAT64 cannot use the policy: `64:ff9b::/96` is refused.
+- An email goes through the relay of the operator, which finds the server of the recipient itself. Only
+  a literal address is refused here.
 - No CAPTCHA and no list of disposable addresses, as in the previous lot.
