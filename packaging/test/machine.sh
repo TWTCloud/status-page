@@ -97,6 +97,34 @@ bash /source/packaging/apt-repo.sh fetch /tmp/published file:///srv/apt /etc/apt
 pool() { (cd "$1" && find pool -type f -exec sha256sum {} + | sort); }
 [[ "$(pool /tmp/published)" == "$(pool /srv/apt)" ]] || fail "the fetched repository differs"
 
+step "Only a 404 opens a first publication"
+python3 - >/dev/null 2>&1 <<'PY' &
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class Status(BaseHTTPRequestHandler):
+    """Answers with the status named by the first segment of the path."""
+
+    def do_GET(self):
+        self.send_response(int(self.path.split("/")[1]))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+ThreadingHTTPServer(("127.0.0.1", 8799), Status).serve_forever()
+PY
+server=$!
+for ((attempt = 0; attempt < 50; attempt++)); do
+  curl --silent --output /dev/null http://127.0.0.1:8799/404 && break
+  sleep 0.1
+done
+bash /source/packaging/apt-repo.sh absent http://127.0.0.1:8799/404 || fail "a 404 was refused"
+# Nothing listens on port 1: a network error.
+for url in http://127.0.0.1:8799/{200,301,403,500,503} http://127.0.0.1:1; do
+  ! bash /source/packaging/apt-repo.sh absent "$url" || fail "$url was taken for an absence"
+done
+kill "$server"
+
 step "The collector package replaces the server package and waits for its pairing"
 apt-get install -y "$collector_deb"
 [[ "$(dpkg-query -W -f='${db:Status-Status}' status-page 2>/dev/null)" != installed ]] ||

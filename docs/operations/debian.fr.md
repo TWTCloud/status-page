@@ -152,6 +152,11 @@ Rien ne se publie tout seul : le workflow **Publish APT** se lance à la main, s
 Le workflow ne crée ni clé ni secret. Le dépôt est un Worker Cloudflare de
 fichiers statiques (`status-page-packages`), attaché au domaine de l’adresse.
 
+Avant la première publication, l’adresse doit déjà répondre 404 : attachez son
+domaine au Worker `status-page-packages` sans y mettre de dépôt (une page
+d’accueil suffit). Un nom absent du DNS, une erreur réseau ou tout autre statut
+arrête le workflow, car rien ne prouve alors qu’aucun dépôt n’est publié.
+
 1. **Test** : lancez *Publish APT* avec `channel: test` et le numéro d’une
    version Test publiée. La première fois, cochez `first_publication`.
 2. **Stable** : lancez *Promote Stable* (images Docker), puis *Publish APT* avec

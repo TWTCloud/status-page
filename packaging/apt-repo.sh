@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Maintain a signed APT repository with a "test" and a "stable" suite.
-# Usage: apt-repo.sh fetch DIRECTORY URL KEYRING
+# Usage: apt-repo.sh absent URL
+#        apt-repo.sh fetch DIRECTORY URL KEYRING
 #        apt-repo.sh add DIRECTORY SUITE PACKAGE.deb...
 #        apt-repo.sh promote DIRECTORY TEST_VERSION
+# "absent" succeeds only when the address answers 404: no repository is published there yet.
 # "fetch" copies the published packages, verified, so that a publication only adds to them.
 # Promotion gives Stable the very files Test serves. The signing key is APT_SIGNING_KEY_ID,
 # already in GNUPGHOME, with APT_SIGNING_PASSPHRASE when it has one. No key is created here.
@@ -80,6 +82,18 @@ add() {
   (cd "$repository"; index test; index stable)
 }
 
+# A failed read proves nothing: taken for an absence, it would rebuild the repository from nothing.
+absent() {
+  local index code
+  index="${1%/}/dists/test/InRelease"
+  # No --location: a redirect is not an absence either.
+  code="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$index")" ||
+    fail "Could not read $index: nothing proves that no repository is published there."
+  [[ "$code" != 200 ]] || fail "A repository is already published at ${1%/}."
+  [[ "$code" == 404 ]] ||
+    fail "$index answered HTTP $code: only a 404 proves that no repository is published there."
+}
+
 download() {
   curl --fail --silent --show-error --location --proto '=https,file' --proto-redir '=https' \
     --retry 3 --max-time 300 --output "$2" "$1"
@@ -112,7 +126,12 @@ fetch() {
   rm -rf "$work"
 }
 
-[[ $# -ge 3 ]] || { sed -n '2,8p' "$0" >&2; exit 2; }
+# No directory to prepare: it only reads the address.
+if [[ "${1:-}" == absent && $# -eq 2 ]]; then
+  absent "$2"
+  exit
+fi
+[[ $# -ge 3 ]] || { sed -n '2,10p' "$0" >&2; exit 2; }
 command=$1
 mkdir -p "$2"
 repository="$(cd -- "$2" && pwd)"

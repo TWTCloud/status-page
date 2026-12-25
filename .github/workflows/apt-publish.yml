@@ -83,8 +83,7 @@ jobs:
           mkdir -p "$repository"
           gpg --batch --export "$key" > "$repository/status-page.gpg"
           if [[ "$FIRST_PUBLICATION" == true ]]; then
-            ! curl --fail --silent --location --max-time 30 --output /dev/null "$URL/dists/test/InRelease" ||
-              fail "A repository is already published at $URL."
+            bash packaging/apt-repo.sh absent "$URL"
           else
             bash packaging/apt-repo.sh fetch "$repository" "$URL" "$repository/status-page.gpg"
           fi

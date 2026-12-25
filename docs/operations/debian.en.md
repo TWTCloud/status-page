@@ -149,6 +149,11 @@ Nothing publishes by itself: the **Publish APT** workflow is started by hand, on
 The workflow creates no key and no secret. The repository is a Cloudflare Worker
 of static files (`status-page-packages`), attached to the domain of the address.
 
+Before the first publication, the address must already answer 404: attach its
+domain to the `status-page-packages` Worker with no repository in it (a home page
+is enough). A name missing from DNS, a network error or any other status stops the
+workflow, since nothing then proves that no repository is published.
+
 1. **Test**: run *Publish APT* with `channel: test` and the number of a published
    Test version. Tick `first_publication` the first time.
 2. **Stable**: run *Promote Stable* (Docker images), then *Publish APT* with
