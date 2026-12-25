@@ -50,7 +50,7 @@ existing screen; the existing screen keeps working in every case.
 | Shell | menu by permission, organisation switcher, breadcrumbs, account link, sign out, French and English, error messages | console |
 | Home | getting-started checklist (server, mail, Telegram, OIDC items, dismiss) | console |
 | Monitors, list | counts per state, search by name, state, type and tag filters, bulk pause and resume, live refresh, 24 h uptime, recent checks | console; groups and ordering by state apply to the rows loaded |
-| Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date |
+| Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date; the cause of a failure, computed from `heartbeat.msg` when read, is given only to those who manage monitors |
 | Monitors, form | 22 types with their fields, location, group, tags, channels, timing, secrets kept unless changed, clone, group members | console; snmp, sqlserver, mongodb, rabbitmq, radius and grpc-keyword are cloned as a new paused monitor, secrets to type again |
 | Status pages | list, create, settings, appearance, footer links, publish, unpublish, delete | console |
 | Status pages, content | components, groups, visibility with confirmation, forced status and its private reason, reorder | console |
@@ -87,7 +87,6 @@ existing screen; the existing screen keeps working in every case.
 
 Additions to existing routes:
 
-- Failure cause of a check (`heartbeat.msg` as a code that can be translated).
 - Author and object names in audit entries.
 - Day marks per maintenance rule in the calendar (the console reads one rule per request).
 - One incident list per organisation with a phase filter, and an error `code` on incident refusals.
