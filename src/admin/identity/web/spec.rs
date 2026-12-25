@@ -49,7 +49,6 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         &["password", "password_sign_in", "proxy", "linked", "available", "reauthenticate"],
     );
     let url = object(&[("url", text())], &["url"]);
-    let linked = object(&[("result", json!({"enum": ["linked", "already_linked"]}))], &["result"]);
     vec![
         get(PRE_SESSION_API, "Start a browser pre-session and list the ways to sign in", Anonymous, pre_session),
         post(SIGN_IN, "Sign in with a password", PreSession,
@@ -60,7 +59,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         post(RESET, "Reset a password using its emailed code", PreSession,
             object_with_password(vec![("code", secret())], &["code"]), 204, Value::Null),
         post(EMAIL_SIGN_IN, "Request an email sign-in code", PreSession, email, 202, accepted.clone()),
-        post(EMAIL_CONFIRM, "Confirm sign-in using an emailed code", PreSession, code.clone(), 200, next.clone()),
+        post(EMAIL_CONFIRM, "Confirm sign-in using an emailed code", PreSession, code.clone(), 200, next),
         post(SIGN_OUT, "Revoke the current session", Session, object(&[], &[]), 204, Value::Null),
         post(INVITE, "Accept an invitation by creating an account", PreSession,
             object_with_password(invite.clone(), &["email", "code"]), 204, Value::Null),
@@ -79,17 +78,11 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             object(&[("recovery_codes", json!({"type": "array", "items": text()}))], &["recovery_codes"])),
         post(TOTP_DISABLE, "Disable two-factor authentication", Session, security, 204, Value::Null),
         post(OIDC_SIGN_IN, "Start a sign-in at an identity provider", PreSession, object(&[], &[]), 200, url.clone()),
-        post(PROXY_SIGN_IN, "Sign in with the identity a trusted proxy asserts", PreSession, object(&[], &[]), 200,
-            next.clone()),
         post(OIDC_INVITE, "Start accepting an invitation at an identity provider", PreSession,
             object(&invite, &["email", "code"]), 200, url.clone()),
-        post(PROXY_INVITE, "Accept an invitation with the identity a trusted proxy asserts", PreSession,
-            object(&invite, &["email", "code"]), 200, next),
         get(IDENTITIES_API, "List the linked identity providers and what may still be linked", Session, identities),
         post(OIDC_LINK, "Start linking an identity provider to the account", Session,
             object(&reauthentication, &[]), 200, url.clone()),
-        post(PROXY_LINK, "Link the identity a trusted proxy asserts", Session,
-            object(&reauthentication, &[]), 200, linked),
         post(UNLINK, "Unlink an identity provider", Session,
             object(&[("identity", integer())], &["identity"]), 204, Value::Null),
         post(OIDC_REAUTH, "Start confirming identity at a linked provider", Session,

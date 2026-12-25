@@ -60,12 +60,12 @@ const REAUTH: Paths = Paths { web: "/app/account/reauthenticate", api: "/api/v1/
 const TOTP_START: Paths = Paths { web: "/app/account/totp/start", api: "/api/v1/account/totp/start" };
 const TOTP_CONFIRM: Paths = Paths { web: "/app/account/totp/confirm", api: "/api/v1/account/totp/confirm" };
 const TOTP_DISABLE: Paths = Paths { web: "/app/account/totp/disable", api: "/api/v1/account/totp/disable" };
-const PROXY_SIGN_IN: Paths = Paths { web: "/app/sign-in/proxy", api: "/api/v1/auth/sign-in/proxy" };
-const PROXY_INVITE: Paths = Paths {
-    web: "/app/invitations/accept/proxy",
-    api: "/api/v1/auth/invitations/accept/proxy",
-};
-const PROXY_LINK: Paths = Paths { web: "/app/account/identities/proxy", api: "/api/v1/account/identities/proxy" };
+// The routes that read the trusted proxy's header stay under `/app/`, where proxies already
+// authenticate people and overwrite that header: one under `/api/`, often left open to API tokens,
+// would pass a forged one on. The console sends them JSON.
+const PROXY_SIGN_IN: &str = "/app/sign-in/proxy";
+const PROXY_INVITE: &str = "/app/invitations/accept/proxy";
+const PROXY_LINK: &str = "/app/account/identities/proxy";
 const UNLINK: Paths = Paths { web: "/app/account/identities/unlink", api: "/api/v1/account/identities/unlink" };
 const OIDC_SIGN_IN: Paths = Paths {
     web: "/app/sign-in/oidc/{provider}",
@@ -199,7 +199,7 @@ impl FromRequestParts<AdminState> for Context {
             peer: peer.ip(),
             locale: browser_locale(&parts.headers),
             identity,
-            api: parts.uri.path().starts_with("/api/v1/"),
+            api: speaks_json(parts.uri.path(), &parts.headers),
             session: cookie(SESSION_COOKIE)?,
             pre: cookie(PRE_SESSION_COOKIE)?,
             pending: cookie(providers::PENDING_COOKIE)?,
@@ -272,6 +272,16 @@ impl Context {
     }
 }
 
+/// Whether the caller is the console: every JSON route, and JSON sent to a route of the proxy.
+fn speaks_json(path: &str, headers: &HeaderMap) -> bool {
+    let json = || {
+        headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|value| value.as_bytes().starts_with(b"application/json"))
+    };
+    path.starts_with("/api/v1/") || ([PROXY_SIGN_IN, PROXY_INVITE, PROXY_LINK].contains(&path) && json())
+}
+
 // Choose the shared A0 guard for each transport. A normal form uses its hidden
 // CSRF field; the JSON representation uses the same guard with a CSRF header.
 struct Input<G, T>(G, T);
@@ -285,7 +295,7 @@ where
     type Rejection = ApiProblem;
 
     async fn from_request(request: Request, state: &AdminState) -> Result<Self, ApiProblem> {
-        if request.uri().path().starts_with("/api/v1/") {
+        if speaks_json(request.uri().path(), request.headers()) {
             let (mut parts, body) = request.into_parts();
             let guard = G::from_request_parts(&mut parts, state).await?;
             let ApiJson(input) = ApiJson::<T>::from_request(Request::from_parts(parts, body), state).await?;
