@@ -1,6 +1,7 @@
-//! What a collector does with the version its server asks for: replace its own container, and
-//! tell the server when it could not.
+//! What a collector does with the version its server asks for: replace its own container or
+//! package, and tell the server when it could not.
 
+use crate::apt;
 use crate::collector_contract::UpdateFailure;
 use crate::error::{Error, Result};
 use crate::update_docker::{self, UpdateProgress, UpdateStage};
@@ -12,7 +13,7 @@ use tokio::task::JoinHandle;
 
 const ORDER: &str = "collector-order.json";
 
-/// The part of an update that needs the Docker Engine.
+/// The part of an update that needs the Docker Engine, or the update service of a package.
 #[async_trait]
 pub trait Replacement: Send + Sync + 'static {
     /// Download the official image of a release and give the reference that names it.
@@ -45,6 +46,41 @@ impl Replacement for Engine {
     }
 }
 
+/// A collector installed from a package: its update service installs what the source offers.
+struct Packaged(apt::Paths);
+
+#[async_trait]
+impl Replacement for Packaged {
+    async fn image(&self, version: &str) -> Result<String> {
+        let report = self.0.check().await?;
+        let channel = self.0.read_source().ok_or(Error::Code("APT source missing"))?.channel;
+        report
+            .upgrade
+            .filter(|package| apt::release_version(package, channel).as_deref() == Some(version))
+            .ok_or(Error::Code("the APT source does not offer this version"))
+    }
+
+    async fn start(&self, image: &str) -> Result<()> {
+        self.0.install(image).await
+    }
+
+    fn progress(&self) -> Option<UpdateProgress> {
+        let report = self.0.install_report()?;
+        Some(UpdateProgress {
+            stage: match report.stage {
+                apt::Stage::Preparing => UpdateStage::Preparing,
+                apt::Stage::Installing => UpdateStage::Recreating,
+                apt::Stage::CheckingHealth => UpdateStage::CheckingHealth,
+                apt::Stage::Succeeded => UpdateStage::Succeeded,
+                apt::Stage::Failed => UpdateStage::Failed,
+            },
+            target: report.version,
+            // The reasons a server can word are those of a container.
+            reason: None,
+        })
+    }
+}
+
 /// Kept on disk because the container that reports the outcome is not the one that started.
 #[derive(Clone, Serialize, Deserialize)]
 struct Order {
@@ -69,15 +105,20 @@ pub struct CollectorUpdate {
 }
 
 impl CollectorUpdate {
-    /// Nothing when this collector cannot replace its own container.
+    /// Nothing when this collector cannot replace itself.
     pub async fn detect(data_dir: &Path) -> Option<Self> {
         let data_dir = data_dir.canonicalize().ok()?;
-        if update_docker::inspect(&data_dir).await.reason.is_some() {
+        let replacement: Arc<dyn Replacement> = if apt::installed_package().is_some() {
+            let paths = apt::Paths::default();
+            paths.read_source()?;
+            Arc::new(Packaged(paths))
+        } else if update_docker::inspect(&data_dir).await.reason.is_none() {
+            Arc::new(Engine {
+                data_dir: data_dir.clone(),
+            })
+        } else {
             return None;
-        }
-        let replacement = Arc::new(Engine {
-            data_dir: data_dir.clone(),
-        });
+        };
         Some(Self::new(&data_dir, crate::updates::installed_version(), replacement))
     }
 
@@ -270,6 +311,26 @@ mod tests {
 
     fn collector(data: &Path, current: &str, fake: &Arc<Fake>) -> CollectorUpdate {
         CollectorUpdate::new(data, current, fake.clone())
+    }
+
+    #[tokio::test]
+    async fn a_packaged_collector_installs_the_version_its_source_offers() {
+        use crate::apt::tests::{answering, paths, Fake};
+
+        let root = tempfile::tempdir().unwrap();
+        let updater = apt::Updater {
+            paths: paths(root.path(), "stable"),
+            package: apt::COLLECTOR_PACKAGE,
+            machine: Fake::new("1.4.0~test.1", "99.1.0~test.2"),
+        };
+        let packaged = Packaged(updater.paths.clone());
+        assert!(answering(&updater, packaged.image("99.2.0")).await.is_err());
+        // Stable names the package after its release, without its Test number.
+        let package = answering(&updater, packaged.image("99.1.0")).await.unwrap();
+        assert_eq!(package, "99.1.0~test.2");
+        answering(&updater, packaged.start(&package)).await.unwrap();
+        let progress = packaged.progress().unwrap();
+        assert_eq!((progress.stage, progress.target), (UpdateStage::Succeeded, package));
     }
 
     #[tokio::test]

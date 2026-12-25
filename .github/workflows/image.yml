@@ -1,7 +1,7 @@
 name: image
 
-# Pull requests: build and test the image on both architectures, publish
-# nothing. main: publish a numbered Test image, `main`, and a commit-specific
+# Pull requests: build and test the image and the Debian packages on both
+# architectures, publish nothing. main: publish a numbered Test image, `main`, and a commit-specific
 # tag for collector pairing. Stable promotion reuses a published Test digest.
 # Registries: GHCR always, Docker Hub when DOCKERHUB_NAMESPACE and
 # DOCKERHUB_USERNAME (variables) and DOCKERHUB_TOKEN (secret) are all set.
@@ -60,6 +60,17 @@ jobs:
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
+      - name: Export the binary the Debian packages will carry
+        run: |
+          container=$(docker create status-page:candidate)
+          docker cp "$container:/usr/local/bin/status-page" "$RUNNER_TEMP/status-page"
+          docker rm "$container"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.arch }}
+          path: ${{ runner.temp }}/status-page
+          if-no-files-found: error
+          retention-days: 1
       - name: Build the sparse agent image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -158,6 +169,46 @@ jobs:
           PY
       - name: Validate the Compose example
         run: docker compose -f examples/compose.yaml config --quiet
+
+  # Packages the binary of the image above, then installs them on Debian 13. Nothing is
+  # published: the APT repository is only ever written by a workflow started by hand.
+  deb:
+    name: deb (${{ matrix.arch }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-${{ matrix.arch }}
+          path: ${{ runner.temp }}/binary
+      - name: Build the packages
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash packaging/build-deb.sh "$RUNNER_TEMP/binary/status-page" "$TEST_VERSION" "$ARCH" "$RUNNER_TEMP/debs"
+      - name: Install, use and remove them on Debian 13
+        run: bash packaging/test/run.sh "$RUNNER_TEMP/debs" "$TEST_VERSION"
+      - name: Keep the packages of a pull request, to try them on a machine
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debian-packages-${{ matrix.arch }}
+          path: ${{ runner.temp }}/debs/*.deb
+          if-no-files-found: error
+          retention-days: 14
 
   publish:
     name: publish (${{ matrix.arch }})

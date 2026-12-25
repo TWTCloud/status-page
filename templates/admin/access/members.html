@@ -76,6 +76,36 @@
     </nav>
     {% endif %}
   {% endcall %}
+  {% if !groups.is_empty() %}
+  {% call ui::section("panel", "member-groups-heading", "member-groups") %}
+    <header class="panel-head"><h2 id="member-groups-heading">{{ shell.page.text("access.groups.title") }}</h2></header>
+    <p class="pad small muted">{{ shell.page.text("access.groups.help") }}</p>
+    {% call ui::table("data-table", shell.page.text("access.groups.title"), true, "member-groups-heading") %}
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">{{ shell.page.text("access.groups.name") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.role") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.groups.members") }}</th>
+        <th scope="col" role="columnheader">{{ shell.page.text("access.action") }}</th>
+      </tr></thead>
+      <tbody role="rowgroup">
+        {% for row in groups %}
+        <tr role="row">
+          <td role="cell">{{ row.group.name }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.role") }}</span>{{ row.role }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.groups.members") }}</span>
+            {% for email in row.group.members %}<p>{{ email }}</p>{% else %}<span class="muted">{{ shell.page.text("access.groups.empty_members") }}</span>{% endfor %}
+          </td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
+            {% if row.removable %}
+              {% call ui::confirmation(shell.page, (root ~ "/groups/" ~ row.group.id ~ "/remove"), row.group.name, shell.page.text("access.groups.withdraw"), shell.page.text("access.groups.withdraw_help"), shell.page.text("access.groups.withdraw_confirm")) %}{% endcall %}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    {% endcall %}
+  {% endcall %}
+  {% endif %}
   <div class="columns">
     <div class="stack">
       {% call ui::section("panel pad stack", "", "invite-member") %}
