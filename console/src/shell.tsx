@@ -5,7 +5,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { post } from "./api.ts";
-import { useLeaf } from "./crumbs.ts";
+import { useLeaf, type Crumb } from "./crumbs.ts";
 import { t } from "./i18n.ts";
 import { menu, visibleMenu } from "./menu.ts";
 import { FirstSteps, Shortcuts } from "./help.tsx";
@@ -128,8 +128,6 @@ function SideMenu({ search }: { search: () => void }) {
 
 /* ----------------------------------------------------------------------- Top bar */
 
-interface Crumb { title: string; to?: string }
-
 function useCrumbs(): Crumb[] {
   const { segments } = useRoute();
   const leaf = useLeaf();
@@ -143,8 +141,8 @@ function useCrumbs(): Crumb[] {
     t("Page introuvable", "Page not found");
   const crumbs: Crumb[] = platform ? [{ title: t("Plateforme", "Platform") }] : [];
   if (segments.length === depth) return [...crumbs, { title: section }];
-  const last = leaf ?? ({ new: t("Nouveau", "New"), templates: t("Gabarits", "Templates"), roles: t("Rôles", "Roles") } as Record<string, string>)[segments[depth] as string] ?? "…";
-  return [...crumbs, { title: section, to: root }, { title: last }];
+  const last = leaf?.name ?? ({ new: t("Nouveau", "New"), templates: t("Gabarits", "Templates"), roles: t("Rôles", "Roles") } as Record<string, string>)[segments[depth] as string] ?? "…";
+  return [...crumbs, { title: section, to: root }, ...(leaf?.parent ? [leaf.parent] : []), { title: last }];
 }
 
 function Trail() {
