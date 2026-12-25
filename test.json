@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.404",
-  "revision": "88dff9290b73ea05d82807bbb4f28a292c5a4f80",
+  "version": "1.4.0-test.415",
+  "revision": "8e3d8d23048ef72a572da757838acc3a14989049",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:a0c366c14a837188ed728ad1220a898e647820ef29a0c91d70ff11103cf99fe8",
-  "notes": "Merge pull request #167 from TWTCloud/fix/essai-mongodb-instable\n\nEssai MongoDB : ne plus arrêter le conteneur pendant son démarrage"
+  "digest": "sha256:0b3ff4d526506f1190b9cc846842286ec0ae8f8fa67e89c42df10efb557d20b4",
+  "notes": "Essai Kafka : ne plus tirer un identifiant de cluster lu comme une option (#171)\n\nL'identifiant est un UUID en base64 URL : une fois sur 64 il commence par « - »,\nkafka-storage le prend pour une option, le formatage échoue et la fixture ne\ndémarre pas (main, 25/12, après la fusion de #170)."
 }

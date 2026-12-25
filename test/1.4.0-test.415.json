@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.415",
+  "revision": "8e3d8d23048ef72a572da757838acc3a14989049",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:0b3ff4d526506f1190b9cc846842286ec0ae8f8fa67e89c42df10efb557d20b4",
+  "notes": "Essai Kafka : ne plus tirer un identifiant de cluster lu comme une option (#171)\n\nL'identifiant est un UUID en base64 URL : une fois sur 64 il commence par « - »,\nkafka-storage le prend pour une option, le formatage échoue et la fixture ne\ndémarre pas (main, 25/12, après la fusion de #170)."
+}
