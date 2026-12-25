@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
-const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent --server-url URL [--token-file PATH] --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR\n       status-page --version";
+const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|import-kuma FILE [--organization SLUG]|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent --server-url URL [--token-file PATH] --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR\n       status-page --version";
 
 enum Command {
     Server,
@@ -34,6 +34,7 @@ enum Command {
     Backup(PathBuf),
     Restore(OsString, Option<String>),
     Import(PathBuf),
+    ImportKuma(PathBuf, String),
     Export(String),
     CreateAdmin {
         email: Option<String>,
@@ -139,6 +140,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         "backup" => Command::Backup(args.next()?.into()),
         "restore" => Command::Restore(args.next()?, None),
         "import" => Command::Import(args.next()?.into()),
+        "import-kuma" => Command::ImportKuma(args.next()?.into(), "default".into()),
         "export" => Command::Export("default".into()),
         "create-admin" => Command::CreateAdmin {
             email: None,
@@ -152,7 +154,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     while let Some(flag) = args.next() {
         match (flag.to_str()?, &mut command) {
             ("--settings", _) if settings.is_none() => settings = Some(PathBuf::from(args.next()?)),
-            ("--organization", Command::Export(_)) if organization.is_none() => {
+            ("--organization", Command::Export(_) | Command::ImportKuma(..)) if organization.is_none() => {
                 organization = Some(args.next()?.into_string().ok()?);
             }
             ("--sha256", Command::Restore(..)) if sha256.is_none() => {
@@ -168,7 +170,10 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         }
     }
     if let Some(slug) = organization {
-        command = Command::Export(slug);
+        match &mut command {
+            Command::Export(target) | Command::ImportKuma(_, target) => *target = slug,
+            _ => return None,
+        }
     }
     if let Command::Restore(_, digest) = &mut command {
         *digest = sha256;
@@ -345,6 +350,15 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
             println!(
                 "{}",
                 serde_json::to_string(&counts).map_err(|_| Error::Code("cannot format import counts"))?
+            );
+            Ok(())
+        }
+        Command::ImportKuma(path, organization) => {
+            let key = Key::load(&settings.secret_key_file)?;
+            let report = import::kuma::import(&store, &key, &path, organization).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|_| Error::Code("cannot format import report"))?
             );
             Ok(())
         }

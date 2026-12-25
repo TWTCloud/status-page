@@ -531,8 +531,9 @@ docker compose -f examples/compose.yaml restart status-page
 If you added a settings mount to `docker run`, pass it to the import container
 too. Imports apply atomically. Monitors and notification channels with matching
 names in the same organisation are updated. The command prints record counts.
-See the [Uptime Kuma migration guide](docs/migrating-from-uptime-kuma.md) for
-field mappings and JSONPath examples.
+`import-kuma` reads the database of an Uptime Kuma installation instead of this
+JSON file. See the [migration guide](docs/migrating-from-uptime-kuma.md) for the
+steps, field mappings and JSONPath examples.
 
 Export writes monitor and notification configuration as JSON. Secret values
 appear as `{"set":true}` markers. Remote monitors export a document-local
