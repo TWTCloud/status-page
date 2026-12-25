@@ -5,7 +5,7 @@ use super::organisations::role_label;
 use super::CommandResult;
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::identity::session_in;
-use crate::http::admin::{Actor, ApiProblem, Permission, Permissions};
+use crate::http::admin::{Actor, ApiProblem, Permission, Permissions, RoleUsage};
 use crate::store::OrgScope;
 use rusqlite::{params, Connection, Row, Transaction};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,7 @@ pub(super) struct RoleDefinition {
     pub permissions: Vec<Permission>,
     pub members: i64,
     pub invitations: i64,
+    pub groups: i64,
     pub predefined: bool,
 }
 
@@ -51,19 +52,21 @@ fn custom_definition(row: &Row<'_>) -> rusqlite::Result<RoleDefinition> {
         permissions: role.permissions().iter().collect(),
         members: row.get(4)?,
         invitations: row.get(5)?,
+        groups: row.get(6)?,
         predefined: false,
     })
 }
 
 fn builtin_definition(conn: &Connection, scope: OrgScope, role: Role, now: i64) -> Result<RoleDefinition> {
     let key = role.key();
-    let (members, invitations) = conn.query_row(
+    let (members, invitations, groups) = conn.query_row(
         "SELECT
             (SELECT count(*) FROM membership WHERE org_id = ?1 AND role = ?2),
             (SELECT count(*) FROM invitation WHERE org_id = ?1 AND role = ?2
-               AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?3)",
+               AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?3),
+            (SELECT count(*) FROM user_group_role WHERE org_id = ?1 AND role = ?2)",
         params![scope.org_id, key, now],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     Ok(RoleDefinition {
         key,
@@ -73,6 +76,7 @@ fn builtin_definition(conn: &Connection, scope: OrgScope, role: Role, now: i64) 
         permissions: role.permissions().iter().collect(),
         members,
         invitations,
+        groups,
         predefined: true,
     })
 }
@@ -80,7 +84,8 @@ fn builtin_definition(conn: &Connection, scope: OrgScope, role: Role, now: i64) 
 const CUSTOM_DEFINITIONS: &str = "SELECT r.id, r.name, r.description, r.permissions,
         (SELECT count(*) FROM membership m WHERE m.org_id = r.org_id AND m.custom_role_id = r.id),
         (SELECT count(*) FROM invitation i WHERE i.org_id = r.org_id AND i.role = 'role-' || r.id
-           AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?2)
+           AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?2),
+        (SELECT count(*) FROM user_group_role x WHERE x.org_id = r.org_id AND x.custom_role_id = r.id)
     FROM organization_role r WHERE r.org_id = ?1";
 
 pub(super) fn list(conn: &Connection, scope: OrgScope, now: i64) -> Result<Vec<RoleDefinition>> {
@@ -352,8 +357,12 @@ pub(super) fn delete(tx: &Transaction<'_>, actor: &Actor, key: RoleKey, now: i64
     };
     require_subset(role.role.permissions(), current)?;
     require_recent(tx, actor, now)?;
-    if role.members > 0 || role.invitations > 0 {
-        return Err(ApiProblem::conflict("role_in_use").with_role_usage(role.members, role.invitations));
+    if role.members > 0 || role.invitations > 0 || role.groups > 0 {
+        return Err(ApiProblem::conflict("role_in_use").with_role_usage(RoleUsage {
+            members: role.members,
+            invitations: role.invitations,
+            groups: role.groups,
+        }));
     }
     tx.execute(
         "UPDATE invitation SET role_name = ?3 WHERE org_id = ?1 AND role = ?2",

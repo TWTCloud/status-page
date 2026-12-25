@@ -29,7 +29,7 @@ impl AccessLookup for Access {
     fn membership(&self, account: i64, slug: &str, _: i64) -> AdapterFuture<'_, Option<Membership>> {
         let membership = (slug == "default").then(|| Membership {
             organisation: organisation(SCOPE),
-            role: if account == 1 { Role::Editor } else { Role::Viewer },
+            permissions: if account == 1 { Role::Editor } else { Role::Viewer }.permissions(),
         });
         Box::pin(async move { Ok(membership) })
     }
@@ -46,7 +46,7 @@ impl AccessLookup for Access {
                         id,
                         organisation: organisation(scope),
                         scope: token_scope,
-                        issuer_role: Some(Role::Editor),
+                        issuer_permissions: Some(Role::Editor.permissions()),
                     }));
                 }
             }
