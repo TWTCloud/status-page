@@ -1,0 +1,67 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("platform.organisations.intro") }}</p></div>
+{% endcall %}
+<div class="stack-lg">
+  {% call ui::notice(notice) %}{% endcall %}
+  {% if let Some(message) = error %}<p class="callout" role="alert">{{ message }}</p>{% endif %}
+  {% call ui::section("panel", "platform-organisations-heading", "platform-organisations") %}
+    <header class="panel-head"><h2 id="platform-organisations-heading">{{ shell.page.text("platform.organisations.usage") }}</h2></header>
+    {% if organisations.is_empty() %}
+      <p class="pad muted">{{ shell.page.text("platform.organisations.empty") }}</p>
+    {% else %}
+      {% call ui::table("data-table", shell.page.text("platform.organisations.usage"), true, "platform-organisations-heading") %}
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.organisations.name") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("access.status") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.organisations.monitors") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.organisations.pages") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.organisations.collectors") }}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for organisation in organisations %}
+        <tr role="row">
+          <td role="cell"><a href="/platform/organisations/{{ organisation.id }}">{{ organisation.name }}</a></td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.status") }}</span>
+            {% if organisation.suspended %}{% call ui::badge("paused", shell.page.text("platform.organisations.suspended")) %}{% endcall %}
+            {% else %}{% call ui::badge("up", shell.page.text("platform.organisations.active")) %}{% endcall %}{% endif %}
+          </td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.organisations.monitors") }}</span>{{ self.monitors(organisation) }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.organisations.pages") }}</span>{{ self.pages(organisation) }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.organisations.collectors") }}</span>{{ self.collectors(organisation) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endcall %}
+    {% endif %}
+    {% if paged || next.is_some() %}
+    <nav class="cluster pad" aria-label="{{ shell.page.text("platform.organisations.usage") }}">
+      {% if paged %}{% call ui::link_button("/platform/organisations", shell.page.text("platform.users.first"), "", true) %}{% endcall %}{% endif %}
+      {% if let Some(after) = next %}{% call ui::link_button(("?after=" ~ after), shell.page.text("platform.organisations.next"), "", true) %}{% endcall %}{% endif %}
+    </nav>
+    {% endif %}
+  {% endcall %}
+  {% call ui::section("panel pad stack content-narrow", "sign-up-heading", "sign-up") %}
+    <h2 id="sign-up-heading">{{ shell.page.text("platform.organisations.sign_up") }}</h2>
+    <p class="small muted">{{ shell.page.text("platform.organisations.sign_up_help") }}</p>
+    <p class="callout">{{ shell.page.text("platform.organisations.sign_up_warning") }}</p>
+    {% if fresh %}
+    <form class="stack" method="post" action="/platform/sign-up">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::checkbox("open", shell.page.text("platform.organisations.sign_up_open"), open) %}{% endcall %}
+      {% include "admin/platform/limits.html" %}
+      <div>{% call ui::button(shell.page.text("access.save"), "primary") %}{% endcall %}</div>
+    </form>
+    {% else %}
+    <div class="cluster">
+      <p>{{ shell.page.text("platform.organisations.reauthenticate_help") }}</p>
+      {% call ui::link_button(reauth, shell.page.text("access.reauthenticate"), "", true) %}{% endcall %}
+    </div>
+    {% endif %}
+  {% endcall %}
+</div>
+{% endblock %}
