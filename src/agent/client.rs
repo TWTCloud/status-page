@@ -40,7 +40,7 @@ pub(super) struct ConfigReply {
     pub(super) tag: HeaderValue,
     pub(super) snapshot: Option<ExecutionSnapshot>,
     pub(super) organisation: Option<OrgScope>,
-    pub(super) target_rules: Option<TargetRules>,
+    pub(super) target_rules: Result<Option<TargetRules>>,
 }
 
 struct Failure {
@@ -220,15 +220,14 @@ impl Client {
             .cloned()
             .ok_or(ProtocolError::InvalidHeaders)?;
         let organisation = configuration_owner(response.headers())?;
-        // Without readable rules, checking anything could reach what the platform refuses.
         let target_rules = response
             .headers()
             .get(TARGETS_HEADER)
             .map(|value| {
                 let rules = value.to_str().ok().and_then(TargetRules::parse);
-                rules.ok_or(ProtocolError::InvalidHeaders)
+                rules.ok_or(Error::Code("agent cannot read the target policy"))
             })
-            .transpose()?;
+            .transpose();
         let snapshot = if status == StatusCode::OK {
             Some(json(response, MAX_CONFIG_BYTES).await?)
         } else if previous != Some(&tag) {

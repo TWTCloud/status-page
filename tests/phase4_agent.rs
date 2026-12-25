@@ -833,6 +833,16 @@ async fn a_shared_agent_applies_the_target_rules_it_receives() {
 }
 
 #[tokio::test]
+async fn an_agent_that_cannot_read_new_target_rules_stops() {
+    let mut server = Server::start([], COLLECTOR).await;
+    let dir = tempdir().unwrap();
+    let (_stop, task) = server.run(dir.path());
+    server.next_batch().await;
+    *server.state.targets.lock().unwrap() = Some("12");
+    assert!(timeout(Duration::from_secs(10), task).await.unwrap().unwrap().is_err());
+}
+
+#[tokio::test]
 async fn production_entry_rejects_plaintext_control_url() {
     let dir = tempdir().unwrap();
     let error = run("http://example.com", dir.path(), dir.path(), std::future::pending())

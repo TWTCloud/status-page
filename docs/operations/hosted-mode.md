@@ -82,14 +82,17 @@ firewall in front of them.
 
 ### Types that stop working
 
-Some monitors choose their address in a way that cannot be checked, or use a
-socket of this server. They are down while the protection is on, except on a
-private collector:
+Some monitors choose their address in a way that cannot be checked, use a socket
+of this server or contact many hosts at once. They are down while the protection
+is on, except on a private collector:
 
 - Kafka, whose servers announce the addresses to contact;
 - Tailscale;
 - Docker without an address, which reads the local socket;
-- HTTP through a proxy.
+- HTTP through a proxy;
+- DNS with more than 4 servers.
+
+An HTTP monitor follows at most 10 redirects, whatever its own setting.
 
 ### Twelve checks a minute for one host
 
@@ -115,7 +118,8 @@ is busy.
    monitors show no data.
 2. Move your own monitors of private addresses to a private collector.
 3. Check that this server reaches IPv4 sites without NAT64: `64:ff9b::/96` is
-   refused.
+   refused. If your network translates with a prefix of its own, add that prefix
+   to the networks to refuse.
 
 A change applies at once on this server, and within 30 seconds on the shared
 collectors.

@@ -45,6 +45,9 @@ pub async fn http(spec: &HttpSpec, extra: HttpCheck<'_>, timeout: Duration, ctx:
     result
 }
 
+/// One check counts once for its host, so it cannot send it hundreds of requests.
+const MAX_GUARDED_REDIRECTS: u8 = 10;
+
 async fn final_response(spec: &HttpSpec, ctx: &ProbeCtx) -> CheckResult<Response> {
     let guard = ctx.guard();
     let client = match &guard {
@@ -52,8 +55,12 @@ async fn final_response(spec: &HttpSpec, ctx: &ProbeCtx) -> CheckResult<Response
         None if spec.ignore_tls => &ctx.unverified_client,
         None => &ctx.no_redirect_client,
     };
+    let max_redirects = match guard {
+        Some(_) => spec.max_redirects.min(MAX_GUARDED_REDIRECTS),
+        None => spec.max_redirects,
+    };
     let mut hosts = Vec::new();
-    let response = follow_redirects(build_request(client, spec)?, spec.max_redirects, |outgoing| {
+    let response = follow_redirects(build_request(client, spec)?, max_redirects, |outgoing| {
         let admitted = match guard.as_deref() {
             Some(guard) => ctx.admit(guard, outgoing.url(), &mut hosts),
             None => Ok(()),

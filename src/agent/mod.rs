@@ -163,7 +163,7 @@ async fn run_client(
     let context = ProbeCtx::new(Key::from_bytes(&key)).map_err(|_| Error::Code("cannot create agent probe context"))?;
     drop(key);
     let targets = Targets::default();
-    targets.restrict(initial.target_rules)?;
+    targets.restrict(initial.target_rules?)?;
     let context = context.with_targets(targets.clone());
     let registry = match initial.organisation {
         Some(owner) => Registry::new_agent(
@@ -234,7 +234,8 @@ async fn poll(
                 if reply.organisation != organisation {
                     return Err(Error::Code("agent location authority changed"));
                 }
-                targets.restrict(reply.target_rules)?;
+                // Going on with the previous rules could reach what the platform now refuses.
+                targets.restrict(reply.target_rules?)?;
                 if let Some(snapshot) = reply.snapshot {
                     if snapshot.collector_id != collector_id {
                         return Err(Error::Code("agent spool identity mismatch"));

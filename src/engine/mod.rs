@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 use crate::http::admin::contract::MaintenanceLookup;
 use crate::http::admin::maintenance::ExecutionMaintenance;
 use crate::monitor::{Kind, Monitor};
-use crate::probe::{self, Failure, HttpCheck, ProbeCtx, ProbeResult, TlsInfo};
+use crate::probe::{self, Failure, HttpCheck, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 use crate::store::OrgScope;
 use crate::target_policy::{target_hosts, HOST_BUSY};
 use async_trait::async_trait;
@@ -622,7 +622,8 @@ pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResu
         Kind::Globalping(spec) => probe::globalping::check(spec, timeout, ctx).await,
         Kind::Push | Kind::Group => return Err(Error::Code("monitor has no active probe")),
     };
-    if result.msg == HOST_BUSY {
+    // An answer that succeeds may contain any text.
+    if result.verdict == Verdict::Down && result.msg == HOST_BUSY {
         return Err(Error::Code(HOST_BUSY));
     }
     if crate::collector_contract::phase5_configuration(monitor.kind.name(), transport) {

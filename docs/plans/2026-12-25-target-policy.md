@@ -137,6 +137,8 @@ operator sets those addresses. Custom domains (178) open no outgoing connection.
   monitors at 60 seconds on one host each run every two minutes.
 - A redirect to another host counts on that host. If it has no room, no result is recorded and the
   next check waits for room there too. Otherwise redirects would get around the limit.
+- One check counts once for its host, so it follows at most 10 redirects. A DNS monitor counts for each
+  server it lists, so more than 4 servers are refused.
 - "Test now" does not wait: it answers `target_busy`.
 - **Whole instance.** Each shared collector is another process. The server divides the 12 between
   the built-in collector and the active shared collectors, at least 1 each, and sends each share in
@@ -179,7 +181,8 @@ Run by the CI of the pull request only, as for the previous lots.
 - The limit of §5 counts names. Several names of one server count separately.
 - Above 11 shared collectors, one check each makes more than 12 a minute.
 - An operator who opens sign-up without the policy sees the warning and nothing more.
-- A server that reaches IPv4 sites through NAT64 cannot use the policy: `64:ff9b::/96` is refused.
+- A server that reaches IPv4 sites through NAT64 cannot use the policy: `64:ff9b::/96` is refused. A
+  NAT64 prefix of the operator is unknown here and belongs to the networks it adds.
 - An email goes through the relay of the operator, which finds the server of the recipient itself. Only
   a literal address is refused here.
 - No CAPTCHA and no list of disposable addresses, as in the previous lot.

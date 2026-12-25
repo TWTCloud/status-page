@@ -12,6 +12,8 @@ use url::{Host, Url};
 
 /// The outcome of a check that found no room on a host it was redirected to.
 pub(crate) const HOST_BUSY: &str = "target_busy";
+/// Each server listed loses a place, asked or not: one monitor must not take one everywhere.
+const MAX_DNS_SERVERS: usize = 4;
 const MINUTE: Duration = Duration::from_secs(60);
 
 impl Targets {
@@ -88,7 +90,7 @@ impl Starts {
     }
 }
 
-/// The hosts a check contacts, or `None` when the addresses it would contact cannot be checked.
+/// The hosts a check contacts, or `None` when the policy refuses it whatever the address.
 /// Without a default arm, so that a new type has to choose.
 pub(crate) fn target_hosts(kind: &Kind) -> Option<Vec<String>> {
     let url_host = |url: &Url| url.host_str().map(host_key);
@@ -99,6 +101,7 @@ pub(crate) fn target_hosts(kind: &Kind) -> Option<Vec<String>> {
             }
             url_host(&spec.url).into_iter().collect()
         }
+        Kind::Dns(spec) if spec.servers.len() > MAX_DNS_SERVERS => return None,
         Kind::Dns(spec) => spec.servers.iter().map(|ip| host_key(&ip.to_string())).collect(),
         Kind::Port(spec) => vec![host_key(&spec.host)],
         Kind::Ping(spec) => vec![host_key(&spec.host)],

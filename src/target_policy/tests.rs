@@ -10,6 +10,7 @@ use crate::monitor::{Kind, Monitor, Timing};
 use crate::probe::{ProbeCtx, ProbeResult, Verdict};
 use crate::store::OrgScope;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -133,8 +134,8 @@ fn contacting(port: u16) -> Vec<Value> {
     ]
 }
 
-/// The addresses these types contact are not known before, or are private by nature.
-fn unverifiable() -> Vec<Value> {
+/// Refused whatever the address: it is not known before, is private by nature, or is one of many.
+fn refused_outright() -> Vec<Value> {
     vec![
         json!({"type": "http", "spec": {
             "url": "https://example.com", "proxy": {"scheme": "http", "host": "proxy.example.com", "port": 8080}
@@ -145,6 +146,10 @@ fn unverifiable() -> Vec<Value> {
         }}),
         json!({"type": "docker", "spec": {"container": "web"}}),
         json!({"type": "tailscale-ping", "spec": {"host": "server.example.ts.net"}}),
+        json!({"type": "dns", "spec": {
+            "host": "example.com", "record_type": "A", "port": 53,
+            "servers": "1.1.1.1, 1.0.0.1, 8.8.8.8, 8.8.4.4, 9.9.9.9"
+        }}),
     ]
 }
 
@@ -258,7 +263,11 @@ fn the_operator_can_refuse_other_networks() {
     }
 
     let networks: Vec<_> = (0..=MAX_DENIED_NETWORKS).map(|i| format!("8.0.0.{i}")).collect();
-    for refused in [vec!["example.com"], networks.iter().map(String::as_str).collect()] {
+    for refused in [
+        vec!["example.com"],
+        vec!["::ffff:8.8.8.8"],
+        networks.iter().map(String::as_str).collect(),
+    ] {
         assert_eq!(
             TargetPolicy::parse(true, refused.into_iter()),
             Err(invalid("denied_networks"))
@@ -295,7 +304,7 @@ async fn no_type_of_monitor_contacts_a_private_address_while_the_policy_is_on() 
     let silent = Silent::bind().await;
     for kind in contacting(silent.port)
         .into_iter()
-        .chain(unverifiable())
+        .chain(refused_outright())
         .filter(compiled)
     {
         let result = engine::check(&monitor(kind.clone()), &ctx).await.unwrap();
@@ -373,12 +382,15 @@ async fn a_name_is_checked_after_its_resolution() {
 }
 
 /// Answers every request with a redirect to `location`, or with a success on `/end`.
-async fn redirecting(location: impl Fn(u16) -> String) -> u16 {
+async fn redirecting(location: impl Fn(u16) -> String) -> (u16, Arc<AtomicU32>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let location = location(port);
+    let received = Arc::new(AtomicU32::new(0));
+    let count = received.clone();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::Relaxed);
             let mut request = vec![0; 4096];
             let read = stream.read(&mut request).await.unwrap_or_default();
             let status = if request[..read].starts_with(b"GET /end ") {
@@ -390,7 +402,7 @@ async fn redirecting(location: impl Fn(u16) -> String) -> u16 {
             let _ = stream.write_all(reply.as_bytes()).await;
         }
     });
-    port
+    (port, received)
 }
 
 fn http(port: u16) -> Monitor {
@@ -401,20 +413,35 @@ fn http(port: u16) -> Monitor {
 async fn every_redirect_is_checked() {
     let targets = Targets::default();
     targets.restrict_outside(Some(rules(12)), except_loopback_2).unwrap();
-    let refused = redirecting(|port| format!("http://127.0.0.2:{port}/end")).await;
+    let (refused, _) = redirecting(|port| format!("http://127.0.0.2:{port}/end")).await;
     let result = engine::check(&http(refused), &context(&targets)).await.unwrap();
     assert!(is_refusal(&result), "{}", result.msg);
 
-    let allowed = redirecting(|_| "/end".into()).await;
+    let (allowed, _) = redirecting(|_| "/end".into()).await;
     let result = engine::check(&http(allowed), &context(&targets)).await.unwrap();
     assert_eq!(result.verdict, Verdict::Up, "{}", result.msg);
+}
+
+#[tokio::test]
+async fn a_site_that_redirects_to_itself_receives_few_requests() {
+    let targets = Targets::default();
+    targets.restrict_outside(Some(rules(12)), except_loopback_2).unwrap();
+    let (port, received) = redirecting(|_| "/again".into()).await;
+    let mut looping = http(port);
+    let Kind::Http(spec) = &mut looping.kind else {
+        unreachable!()
+    };
+    spec.max_redirects = u8::MAX;
+    let result = engine::check(&looping, &context(&targets)).await.unwrap();
+    assert_eq!(result.verdict, Verdict::Down);
+    assert_eq!(received.load(Ordering::Relaxed), 11);
 }
 
 #[tokio::test]
 async fn a_redirect_counts_for_the_host_it_leads_to() {
     let targets = Targets::default();
     targets.restrict_outside(Some(rules(1)), except_loopback_2).unwrap();
-    let port = redirecting(|port| format!("http://localhost:{port}/end")).await;
+    let (port, _) = redirecting(|port| format!("http://localhost:{port}/end")).await;
     let monitor = http(port);
     let ctx = context(&targets);
     let up = engine::check(&monitor, &ctx).await.unwrap();

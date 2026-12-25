@@ -83,8 +83,12 @@ impl TargetPolicy {
             let network = network
                 .parse::<IpNet>()
                 .or_else(|_| network.parse::<IpAddr>().map(IpNet::from))
-                .map_err(|_| invalid("denied_networks"))?
-                .trunc();
+                .map_err(|_| invalid("denied_networks"))?;
+            // Addresses are compared in their IPv4 form, which this network would never contain.
+            if network.addr().to_canonical() != network.addr() {
+                return Err(invalid("denied_networks"));
+            }
+            let network = network.trunc();
             if !denied_networks.contains(&network) {
                 denied_networks.push(network);
             }
@@ -276,12 +280,15 @@ pub struct Targets(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     guard: RwLock<Option<Arc<Guard>>>,
+    refreshing: tokio::sync::Mutex<()>,
     hosts: Hosts,
 }
 
 impl Targets {
     /// Reads the rules of the server again.
     pub async fn refresh(&self, store: &Store) -> Result<()> {
+        // So that an earlier reading never replaces a later one.
+        let _turn = self.0.refreshing.lock().await;
         self.restrict(store.read(TargetRules::load).await?)
     }
 
