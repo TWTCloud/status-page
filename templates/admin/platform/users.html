@@ -61,11 +61,14 @@
           </td>
           <td role="cell">
             <span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.users.organisations") }}</span>
-            {% if row.user.organisations.is_empty() %}
+            {% if row.user.organisations.is_empty() && row.user.groups.is_empty() %}
               <span class="muted">{{ shell.page.text("access.none") }}</span>
             {% else %}
               {% for membership in row.user.organisations %}
                 <p>{{ membership.name }} · {{ self.role_label(membership) }}</p>
+              {% endfor %}
+              {% for group in row.user.groups %}
+                <p class="small">{{ shell.page.text("platform.users.group") }} · <a href="/platform/groups/{{ group.id }}">{{ group.name }}</a></p>
               {% endfor %}
             {% endif %}
           </td>
