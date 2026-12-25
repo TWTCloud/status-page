@@ -5,8 +5,9 @@ instance. They change nothing until an administrator uses them: a new or
 updated instance has no limit, contacts any address and has its sign-up closed.
 
 Everything is under **Platform → Users → Organisations, limits and sign-up**
-(`/platform/organisations`) and in the API under `/api/v1/platform/`. Only a
-platform administrator can read it. Changes ask for a recent confirmation of
+(`/platform/organisations`) and in the API under `/api/v1/platform/`. In the new
+console, when it is enabled, it is **Platform → Organisations**. Only a platform
+administrator can read it. Changes ask for a recent confirmation of
 identity, like the other platform settings, and are written to the platform
 audit.
 

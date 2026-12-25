@@ -1,6 +1,6 @@
 /** One menu, the same on every screen, filtered by rights. */
 import {
-  ArrowsClockwiseIcon, BellRingingIcon, BroadcastIcon, CalendarBlankIcon, ClockCounterClockwiseIcon, GearSixIcon, HardDrivesIcon, HouseIcon, IdentificationBadgeIcon, KeyIcon, PulseIcon, SlidersHorizontalIcon, UsersIcon, WarningDiamondIcon, type Icon,
+  ArrowsClockwiseIcon, BellRingingIcon, BroadcastIcon, BuildingsIcon, CalendarBlankIcon, ClockCounterClockwiseIcon, GearSixIcon, HardDrivesIcon, HouseIcon, IdentificationBadgeIcon, KeyIcon, PulseIcon, SlidersHorizontalIcon, UsersIcon, WarningDiamondIcon, type Icon,
 } from "@phosphor-icons/react";
 import { t } from "./i18n.ts";
 import type { Permission } from "./session.ts";
@@ -40,6 +40,7 @@ export const menu = (): Group[] => [
   ] },
   { title: t("Plateforme", "Platform"), platform: true, entries: [
     { id: "platform-users", title: t("Utilisateurs", "Users"), path: "/platform/users", icon: IdentificationBadgeIcon },
+    { id: "platform-organisations", title: "Organisations", path: "/platform/organisations", icon: BuildingsIcon, words: "quota limites limits inscription sign-up cibles targets suspension" },
     { id: "platform-collectors", title: t("Collecteurs partagés", "Shared collectors"), path: "/platform/collectors", icon: HardDrivesIcon },
     { id: "platform-settings", title: t("Réglages du serveur", "Server settings"), path: "/platform/settings", icon: SlidersHorizontalIcon, words: "smtp oidc telegram" },
     { id: "platform-updates", title: t("Mises à jour", "Updates"), path: "/platform/updates", icon: ArrowsClockwiseIcon, words: "version docker" },

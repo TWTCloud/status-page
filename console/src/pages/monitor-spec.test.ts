@@ -4,6 +4,7 @@ import {
   changeType, clearSecret, copyOf, editDraft, inputOf, locationBlock, needsSecrets, newDraft, restoreSecret, secretState,
   serverErrors, setText, text, toggleHeader, toRequest, validate, type Draft, type Json,
 } from "./monitor-spec.ts";
+import { setLocale } from "../i18n.ts";
 import { specFields, TYPE_IDS, type TypeId } from "./monitor-types.ts";
 
 const LOCAL = 1;
@@ -297,4 +298,12 @@ test("collectors are offered according to what they may run", () => {
   assert.equal(locationBlock("http", true, "shared"), "location_policy");
   assert.equal(locationBlock("http", false, "shared"), null);
   assert.equal(locationBlock("postgres", false, "private"), null);
+});
+
+test("a limit of the platform is explained, on its field when it has one", () => {
+  setLocale("fr");
+  const draft = newDraft("http", { local: LOCAL, notifications: [] });
+  const refusal = serverErrors(draft, toRequest(draft), [{ field: "quota", code: "monitors_reached" }, { field: "interval", code: "below_quota" }]);
+  assert.deepEqual(refusal.other, ["Cette organisation a atteint sa limite de moniteurs."]);
+  assert.deepEqual(refusal.fields, { interval: "Plus court que ce que permet cette plateforme." });
 });

@@ -37,8 +37,11 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         &["name", "label", "reauthenticates"],
     ));
     let pre_session = object(
-        &[("csrf_token", text()), ("providers", providers.clone()), ("proxy", boolean()), ("local", boolean())],
-        &["csrf_token", "providers", "proxy", "local"],
+        &[
+            ("csrf_token", text()), ("providers", providers.clone()), ("proxy", boolean()), ("local", boolean()),
+            ("sign_up", boolean()),
+        ],
+        &["csrf_token", "providers", "proxy", "local", "sign_up"],
     );
     let identities = object(
         &[

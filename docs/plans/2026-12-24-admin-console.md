@@ -7,7 +7,9 @@ published. Screen texts are French first, English second.
 ## Decisions
 
 - The console follows the mockup: React, Tailwind, Kumo, neutral palette, Hanken Grotesk, 8 px
-  corners, one menu. No menu entry beyond the mockup's.
+  corners, one menu. No menu entry beyond the mockup's, except **Platform → Organisations**: the
+  mockup is older than the limits, open sign-up and allowed targets, which the maintainer asked to
+  add to the console on 2026-12-25.
 - It runs **beside** the server-rendered administration, at `/console/`, and only when the server
   starts with `STATUS_PAGE_CONSOLE=1`. Nothing is removed, so no function can be lost by merging.
   Moving `/app` to the console is a later decision, taken once the parity list below is complete.
@@ -34,6 +36,7 @@ published. Screen texts are French first, English second.
 5. Switch `/app` to the console, after the user's approval.
 
 `feat/console-admin` delivers steps 1 to 3; `feat/console-screens`, stacked on it, step 4.
+`feat/console-organisations` adds the screens of the hosted mode, stacked on `feat/politique-cibles`.
 
 ## Parity list
 
@@ -67,10 +70,13 @@ existing screen; the existing screen keeps working in every case.
 | Account | language, time zone, address verification, two-factor setup, replace, disable, password | console; the password is changed through recovery, as in the current screens |
 | Account, linked providers | link and unlink OpenID Connect or proxy identities | console |
 | Platform users | list, rights, disable, reactivate, invite | console |
+| Platform organisations | usage and limits, suspension, open sign-up, allowed targets | console; the list is read whole, without pages |
+| Platform groups | list, members, roles per organisation | old screen, without a link from the console |
 | Shared collectors | list, create, pair, revoke, delete | console |
 | Platform settings | address, proxies, Telegram, SMTP, OIDC, confirmation rule | console |
 | Updates | check, apply, progress, command, collectors | console |
 | Sign in | email and password, second factor, providers and proxy, recovery, email code, invitation | console |
+| Open sign-up | code by email, then account and organisation | old screen; the console links to it while sign-up is open |
 | Setup assistant | first configuration | console, reached at `/console/` when `STATUS_PAGE_CONSOLE` is set; `/` still leads to `/setup` |
 | Collector status page | server, last contact, assigned monitors, error | console, reached at `/console/` on a collector; `/` and `/collector` still show the existing page |
 
