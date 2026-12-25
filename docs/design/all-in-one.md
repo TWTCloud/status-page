@@ -246,7 +246,7 @@ hosted from the plan), deleted in batches.
 | `mqtt`, `rabbitmq`, `kafka-producer` | MQTT, RabbitMQ, Kafka Producer | 5 | |
 | `radius`, `sip-options`, `websocket-upgrade` | RADIUS, SIP Options, WebSocket Upgrade | 5 | |
 | — | HTTP and SOCKS proxies per monitor | 5 | Kuma's "Proxies" setting |
-| `gamedig`, `steam` | GameDig, Steam | 7 | |
+| `game-server` | GameDig, Steam | 7 | Minecraft Java and Source (A2S) queries, other protocols on demand |
 | `docker` | Docker Container | 7 | a read-only proxy, or a socket declared by the operator |
 | `tailscale-ping`, `globalping` | Tailscale Ping, Globalping | 7 | depend on an external tool or service |
 | — | Real browser | not planned | needs Chromium, too heavy |

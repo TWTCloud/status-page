@@ -40,6 +40,7 @@ fn compiled_offer_matches_executable_probes() {
         ("sip-options", probe::sip_options::available()),
         ("websocket-upgrade", probe::websocket_upgrade::available()),
         ("docker", probe::docker::available()),
+        ("game-server", probe::game_server::available()),
     ];
     for (name, available) in expected {
         assert_eq!(caps.supports_kind(name), available, "{name}");

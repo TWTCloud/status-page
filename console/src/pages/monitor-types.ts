@@ -4,7 +4,7 @@ import { t } from "../i18n.ts";
 export const TYPE_IDS = [
   "http", "keyword", "json-query", "dns", "port", "ping", "websocket-upgrade", "push", "group",
   "postgres", "mysql", "sqlserver", "mongodb", "redis", "smtp", "grpc-keyword", "mqtt", "rabbitmq",
-  "kafka-producer", "snmp", "radius", "sip-options", "docker",
+  "kafka-producer", "snmp", "radius", "sip-options", "docker", "game-server",
 ] as const;
 
 export type TypeId = (typeof TYPE_IDS)[number];
@@ -519,6 +519,16 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
       title: t("Accès à Docker", "Access to Docker"),
       fields: [field("docker_url", spec("url"), "url", t("Adresse de l’API Docker", "Docker API address"), { code: true, wide: true, example: "http://docker-proxy:2375", help: t("De préférence un relais limité à la lecture.", "Preferably a relay restricted to reads.") })],
     }],
+  }),
+  "game-server": () => ({
+    name: t("Serveur de jeu", "Game server"),
+    text: t("Le serveur répond à une demande d’état.", "The server answers a status query."),
+    essentials: [
+      field("game_protocol", spec("protocol"), "select", t("Protocole", "Protocol"), { initial: "minecraft", options: [["minecraft", "Minecraft Java"], ["source", "Source (Steam)"]] }),
+      host("192.0.2.12"),
+      field("port", spec("port"), "integer", "Port", { initial: 25565, required: true, min: 1, max: 65535, help: t("Port d’interrogation. 25565 pour Minecraft, souvent 27015 pour Source.", "Query port. 25565 for Minecraft, often 27015 for Source.") }),
+    ],
+    advanced: [],
   }),
 };
 

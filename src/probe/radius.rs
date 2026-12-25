@@ -1,6 +1,6 @@
 //! PAP over UDP for trusted networks with Message-Authenticator support.
 
-use super::{Deadline, Failure, ProbeCtx, ProbeResult, Verdict};
+use super::{connect_udp, Deadline, Failure, ProbeCtx, ProbeResult, Verdict};
 use crate::crypto::Secret;
 use crate::monitor::{FieldError, RadiusSpec};
 use md5::{Digest, Md5};
@@ -10,9 +10,7 @@ use radius_tokio::{
     message_authenticator::{self, Verification},
     PacketBuffer,
 };
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
-use tokio::net::UdpSocket;
 use zeroize::Zeroizing;
 
 const USER_NAME: u8 = 1;
@@ -71,7 +69,7 @@ async fn probe(spec: &RadiusSpec, deadline: Deadline) -> Result<u32, Failure> {
     let secret = secret_bytes(spec.shared_secret.as_ref(), MAX_SHARED_SECRET_LEN).ok_or(required)?;
 
     let addresses = deadline.resolve(&spec.host, spec.port).await?;
-    let socket = connect(&addresses, deadline).await?;
+    let socket = connect_udp(&addresses, deadline).await?;
     let mut random = [0; 17];
     aws_lc_rs::rand::fill(&mut random).map_err(|_| Failure::UnexpectedReply)?;
     let [identifier, request_authenticator @ ..] = random;
@@ -98,25 +96,6 @@ async fn probe(spec: &RadiusSpec, deadline: Deadline) -> Result<u32, Failure> {
             None => {}
         }
     }
-}
-
-async fn connect(addresses: &[SocketAddr], deadline: Deadline) -> Result<UdpSocket, Failure> {
-    // Try other resolved addresses only if the socket cannot be connected.
-    // Once connected, the kernel filters the peer and we send exactly once.
-    for &peer in addresses {
-        let local = if peer.is_ipv4() {
-            SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0)
-        } else {
-            SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), 0)
-        };
-        let Ok(socket) = deadline.run(UdpSocket::bind(local)).await? else {
-            continue;
-        };
-        if deadline.run(socket.connect(peer)).await?.is_ok() {
-            return Ok(socket);
-        }
-    }
-    Err(Failure::UnexpectedReply)
 }
 
 fn access_request(
