@@ -91,11 +91,11 @@ To pair the machine with another server, delete
 **Platform → Updates** checks the source, shows the version and its notes, then
 installs it once confirmed. The `status-page` service has no rights over the
 system: it leaves a request that `status-page-update.service` carries out as
-`root` with APT, from the Status Page source alone.
+`root` with APT, from the TWT Status source alone.
 
 - The database is first copied to
   `/var/lib/status-page/before-update.sqlite3` (replacing the previous copy).
-- Only the Status Page package is upgraded, and nothing is removed. If a
+- Only the TWT Status package is upgraded, and nothing is removed. If a
   version needs a new Debian package, the page reports the failure: run the
   command below instead.
 - Nothing is rolled back automatically. If it fails, read

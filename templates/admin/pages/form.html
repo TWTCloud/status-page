@@ -93,6 +93,7 @@
         </select>
       {% endcall %}
       <label class="check"><input form="page-fields" type="checkbox" name="powered_by" value="true"{% if editor.fields.powered_by.is_some() %} checked{% endif %}> <span>{{ shell.page.text("pages.powered_by") }}</span></label>
+      <label class="check"><input form="page-fields" type="checkbox" name="github_link" value="true"{% if editor.fields.github_link.is_some() %} checked{% endif %}> <span>{{ shell.page.text("pages.github_link") }}</span></label>
     </div>
     {% include "admin/pages/preview.html" %}
   {% endcall %}

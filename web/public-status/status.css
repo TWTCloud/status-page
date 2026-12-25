@@ -224,11 +224,15 @@ main:focus { outline: none; }
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.theme-toggle { inline-size: 38px; padding: 0; font-size: var(--text-body); }
+.theme-toggle, .github-link { inline-size: 38px; padding: 0; }
+.theme-toggle { font-size: var(--text-body); }
 .button-outline { border-color: var(--line-control); background: var(--surface); color: var(--accent); }
 .button-outline:hover { border-color: var(--accent); background: var(--surface-subtle); }
 .button-primary { background: var(--accent); color: var(--on-accent); }
 .button-primary:hover { background: var(--accent-hover); color: var(--on-accent); }
+/* Two classes, to keep the ink colour over the outline and link hover rules. */
+.button.github-link { color: var(--ink); }
+.github-link svg { inline-size: 16px; block-size: 16px; fill: currentColor; }
 .back {
   display: inline-flex;
   align-items: center;
