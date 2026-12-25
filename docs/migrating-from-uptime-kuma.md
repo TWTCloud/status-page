@@ -1,17 +1,66 @@
 # Migrating from Uptime Kuma
 
-Use the Kuma monitor editor or a legacy JSON export as a reference and build a
-status-page import file. Kuma 2 removed the legacy JSON backup feature. Keep the
-Kuma data directory to retain access to old check results, incidents, maintenance
-windows and status pages. The status-page import loads monitor and notification
-configuration into SQLite.
+Status Page reads the monitors and notification channels of an Uptime Kuma
+SQLite database (versions 1 and 2) with one command. Kuma 2 installations that
+use MariaDB have to be [converted by hand](#convert-by-hand).
 
-Start with [monitors.example.json](../examples/monitors.example.json). Put the
-converted entries in `monitors` and any webhook or Discord channels in
-`notifications`. The optional `organization` slug defaults to `default`. Keep
-the import file private and follow the [import steps](../README.md#import-export-and-backup).
-After import, restart the server to load the checks and confirm that the new
-monitors and notification routes work before switching over.
+Users, tags, check history, incidents, maintenance windows and status pages are
+not imported. Keep the Kuma data directory to retain access to them.
+
+## Import a Kuma database
+
+1. Stop Uptime Kuma, so that `kuma.db` holds its latest changes, and copy the
+   file from its data directory.
+2. Make the copy private: it contains passwords and tokens. The owner must be
+   the user that runs Status Page, 65532 in the Docker image.
+3. Stop Status Page, run `import-kuma`, then start it again.
+
+```bash
+chmod 0600 kuma.db
+sudo chown 65532:65532 kuma.db
+docker compose -f examples/compose.yaml stop status-page
+docker compose -f examples/compose.yaml run --rm --no-deps \
+  -v "$PWD/kuma.db:/etc/status-page/kuma.db:ro" \
+  status-page import-kuma /etc/status-page/kuma.db
+docker compose -f examples/compose.yaml start status-page
+```
+
+Add `--organization SLUG` to import into another organisation than `default`.
+The command prints the counts and two lists. It never prints an address, a
+password or a token.
+
+- `skipped`: what was left out, with the reason. One entry that cannot be
+  converted does not stop the others.
+- `review`: what was imported but behaves differently. Read it before you
+  switch over.
+
+What to expect:
+
+- Monitors or channels that share a name get a number, such as `Site (2)`. A
+  second run updates the rows with the same names, and overwrites changes made
+  to them in the meantime.
+- Push monitors keep their token with an `sp_` prefix. Their senders need the
+  new address and header, [described below](#push-senders).
+- Database monitors with a password are imported paused unless the connection
+  already uses TLS, because Status Page sends a password over verified TLS only.
+- JSONata expressions that only follow members, such as `data.items[0].state`,
+  become JSONPath. Others are skipped, see
+  [the conversion examples](#convert-jsonata-expressions-to-jsonpath).
+- MQTT, RabbitMQ, Kafka, gRPC, MongoDB, SQL Server and SIP monitors are skipped:
+  their settings have no direct equivalent. Create them again in the console.
+
+Then delete the copy of `kuma.db`.
+
+## Convert by hand
+
+Without a SQLite database, or to choose what to import, use the Kuma monitor
+editor or a legacy JSON export as a reference and build a status-page import
+file. Start with [monitors.example.json](../examples/monitors.example.json). Put
+the converted entries in `monitors` and the channels in `notifications`. The
+optional `organization` slug defaults to `default`. Keep the import file private
+and follow the [import steps](../README.md#import-export-and-backup). After
+import, restart the server to load the checks and confirm that the new monitors
+and notification routes work before switching over.
 
 ## Common fields
 
@@ -27,7 +76,7 @@ a `spec`. The other fields below go on the monitor itself.
 | `resendInterval` | `resend_interval` | Use 0 to 1,000 consecutive DOWN checks between reminders. Zero disables reminders. |
 | `upsideDown`, `expiryNotification` | `upside_down`, `expiry_notification` | Use booleans. Use expiry notifications for probes that [record certificate dates](operations/phase5-monitors.md#certificate-expiry). |
 | `parent` | `parent` | Replace the Kuma group ID with its converted group name. Omit for a top-level monitor. |
-| `notificationIDList` | `notifications` | Replace enabled channel IDs with channel names. At the top level, each channel supplies `name`, `type` (`webhook` or `discord`), `url` and optional `default`. |
+| `notificationIDList` | `notifications` | Replace enabled channel IDs with channel names. At the top level, each channel supplies `name`, `type`, optional `default` and `secrets`, an object with the fields of that type. For a channel made of one address, `url` is a short form of `secrets.url`. |
 
 Kuma monitor IDs, tags, maintenance windows and historical results have no
 import field. Retry rules use the final probe verdict, including keyword and
@@ -54,6 +103,8 @@ string when needed. Map `accepted_statuscodes` to `accepted_status_codes`
 `basic_auth.username` and `basic_auth.password`. A fixed bearer credential can
 go in the `Authorization` header. Keep any credentials, query strings and
 notification URLs in the private import file.
+
+### Push senders
 
 For push monitors, each sender posts JSON to
 `/api/v1/monitors/<monitor-id>/heartbeats` with its monitor's token in the
@@ -103,8 +154,6 @@ through the proxy.
 - Browser flows, dynamic HTTP auth, ICMP packet size and
   per-packet timeout settings, and domain registration expiry have no current
   mapping. TLS certificate expiry has its own `expiry_notification` setting.
-- The file importer supports webhook and Discord channels. Recreate other
-  notification routes outside the importer or forward events through a webhook.
 
 ## Convert JSONata expressions to JSONPath
 
