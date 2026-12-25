@@ -39,10 +39,10 @@ pub async fn check(spec: &SmtpSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeR
 }
 
 #[doc(hidden)]
-pub async fn check_with_ca(spec: &SmtpSpec, timeout: Duration, _ctx: &ProbeCtx, ca: Option<&str>) -> ProbeResult {
+pub async fn check_with_ca(spec: &SmtpSpec, timeout: Duration, ctx: &ProbeCtx, ca: Option<&str>) -> ProbeResult {
     let deadline = Deadline::new(timeout);
     // Rustls can log the target when its logging feature is enabled by another driver.
-    match dialogue(spec, deadline, ca)
+    match dialogue(spec, deadline, ctx, ca)
         .with_subscriber(tracing::Dispatch::none())
         .await
     {
@@ -76,9 +76,14 @@ fn target_host(host: &str) -> Option<Cow<'_, str>> {
     Some(host)
 }
 
-async fn dialogue(spec: &SmtpSpec, deadline: Deadline, ca: Option<&str>) -> Result<(u32, Option<TlsInfo>), Failure> {
+async fn dialogue(
+    spec: &SmtpSpec,
+    deadline: Deadline,
+    ctx: &ProbeCtx,
+    ca: Option<&str>,
+) -> Result<(u32, Option<TlsInfo>), Failure> {
     let host = target_host(&spec.host).ok_or(Failure::InvalidConfiguration)?;
-    let addresses = deadline.resolve(&host, spec.port).await?;
+    let addresses = ctx.resolve(deadline, &host, spec.port).await?;
     let socket = deadline
         .run(TcpStream::connect(addresses.as_slice()))
         .await?

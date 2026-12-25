@@ -119,9 +119,9 @@ mod enabled {
     const USM_NOT_IN_TIME_WINDOW: u8 = 2;
     const USM_UNKNOWN_ENGINE_ID: u8 = 4;
 
-    pub async fn check(spec: &SnmpSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+    pub async fn check(spec: &SnmpSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
         let deadline = Deadline::new(timeout);
-        match deadline.run(probe(spec, deadline)).await {
+        match deadline.run(probe(spec, deadline, ctx)).await {
             Ok(Ok(ping_ms)) => ProbeResult {
                 verdict: Verdict::Up,
                 msg: "ok".into(),
@@ -132,13 +132,13 @@ mod enabled {
         }
     }
 
-    async fn probe(spec: &SnmpSpec, deadline: Deadline) -> Result<u32, Failure> {
+    async fn probe(spec: &SnmpSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<u32, Failure> {
         if validate(spec).is_err() || spec.port == 0 {
             return Err(Failure::InvalidConfiguration);
         }
         let arcs = oid_arcs(&spec.oid).ok_or(Failure::InvalidConfiguration)?;
         let oid = Oid::from_relative(&arcs).map_err(|_| Failure::InvalidConfiguration)?;
-        let addresses = deadline.resolve(&spec.host, spec.port).await?;
+        let addresses = ctx.resolve(deadline, &spec.host, spec.port).await?;
         let address = addresses.first().ok_or(Failure::ResolutionFailed)?;
         let bind: SocketAddr = if address.is_ipv4() {
             (Ipv4Addr::UNSPECIFIED, 0).into()

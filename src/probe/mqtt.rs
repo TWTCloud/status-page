@@ -32,13 +32,13 @@ pub async fn check(_spec: &MqttSpec, _timeout: Duration, _ctx: &ProbeCtx) -> Pro
 }
 
 #[cfg(feature = "probe-mqtt")]
-pub async fn check(spec: &MqttSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &MqttSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     use super::{Deadline, Verdict};
     use tracing::instrument::WithSubscriber;
 
     let deadline = Deadline::new(timeout);
     match deadline
-        .run(enabled::probe(spec, deadline).with_subscriber(tracing::Dispatch::none()))
+        .run(enabled::probe(spec, deadline, ctx).with_subscriber(tracing::Dispatch::none()))
         .await
         .and_then(std::convert::identity)
     {
@@ -57,7 +57,7 @@ mod enabled {
     use super::{validate, Failure, MqttSpec, MAX_PAYLOAD_BYTES, MAX_TOPIC_BYTES};
     use crate::crypto::Secret;
     use crate::monitor::MqttSubscription;
-    use crate::probe::{tls, Deadline, TlsInfo};
+    use crate::probe::{tls, Deadline, ProbeCtx, TlsInfo};
     use rumqttc::{Connect, ConnectReturnCode, Error, Packet, QoS, Subscribe, SubscribeReasonCode};
     use rustls::pki_types::ServerName;
     use std::sync::Arc;
@@ -75,7 +75,11 @@ mod enabled {
     const MAX_PUBLICATIONS: usize = 16;
     const SUBSCRIBE_ID: u16 = 1;
 
-    pub(super) async fn probe(spec: &MqttSpec, deadline: Deadline) -> Result<(u32, Option<TlsInfo>), Failure> {
+    pub(super) async fn probe(
+        spec: &MqttSpec,
+        deadline: Deadline,
+        ctx: &ProbeCtx,
+    ) -> Result<(u32, Option<TlsInfo>), Failure> {
         validate(spec).map_err(|_| Failure::InvalidConfiguration)?;
         let username = spec.username.as_ref().map(Secret::expose);
         let password = spec.password.as_ref().map(Secret::expose);
@@ -107,7 +111,7 @@ mod enabled {
         // rumqttc's EventLoop owns name resolution and uses the dial string for
         // TLS identity. Its packet codec lets this probe dial the resolved IPs
         // under Deadline while passing the original name to rustls.
-        let addresses = deadline.resolve(&host, spec.port).await?;
+        let addresses = ctx.resolve(deadline, &host, spec.port).await?;
         let socket = TcpStream::connect(addresses.as_slice())
             .await
             .map_err(|error| Failure::from_io(&error))?;

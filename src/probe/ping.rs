@@ -1,4 +1,4 @@
-use super::{ProbeResult, Verdict};
+use super::{Failure, ProbeCtx, ProbeResult, Verdict};
 use crate::monitor::PingSpec;
 use pnet_packet::{icmp::IcmpTypes, icmpv6::Icmpv6Types};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -29,8 +29,8 @@ pub fn warn_if_icmp_not_permitted() {
 }
 
 /// Send ICMP echo requests within the probe deadline and average the replies.
-pub async fn ping(spec: &PingSpec, timeout: Duration) -> ProbeResult {
-    match echo(spec, timeout).await {
+pub async fn ping(spec: &PingSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
+    match echo(spec, timeout, ctx).await {
         Ok((replies, ping_ms)) => ProbeResult {
             verdict: Verdict::Up,
             msg: format!("{replies} of {} ICMP replies", spec.packet_count),
@@ -46,14 +46,15 @@ pub async fn ping(spec: &PingSpec, timeout: Duration) -> ProbeResult {
     }
 }
 
-async fn echo(spec: &PingSpec, timeout: Duration) -> Result<(u32, u32), &'static str> {
+async fn echo(spec: &PingSpec, timeout: Duration, ctx: &ProbeCtx) -> Result<(u32, u32), &'static str> {
     if spec.packet_count == 0 {
         return Err("no ICMP packets requested");
     }
     let deadline = Instant::now() + timeout;
-    let target = timeout_at(deadline, resolve(&spec.host))
+    let addresses = timeout_at(deadline, resolve(&spec.host))
         .await
         .map_err(|_| "timeout")??;
+    let target = ctx.allowed(addresses).map_err(Failure::message)?[0];
     let kind = if target.is_ipv4() { ICMP::V4 } else { ICMP::V6 };
     let client = datagram_client(kind)?;
     let identifier = PingIdentifier(NEXT_IDENTIFIER.fetch_add(1, Ordering::Relaxed));
@@ -94,18 +95,25 @@ async fn echo(spec: &PingSpec, timeout: Duration) -> Result<(u32, u32), &'static
     Ok((replies, ping_ms))
 }
 
-async fn resolve(host: &str) -> Result<SocketAddr, &'static str> {
+/// Never empty when it succeeds.
+async fn resolve(host: &str) -> Result<Vec<SocketAddr>, &'static str> {
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, 0));
+        return Ok(vec![SocketAddr::new(ip, 0)]);
     }
     match Host::parse(host).map_err(|_| "invalid host")? {
-        Host::Ipv4(ip) => Ok(SocketAddr::new(ip.into(), 0)),
-        Host::Ipv6(ip) => Ok(SocketAddr::new(ip.into(), 0)),
-        Host::Domain(name) => lookup_host((name.as_str(), 0))
-            .await
-            .map_err(|_| "host not found")?
-            .next()
-            .ok_or("host not found"),
+        Host::Ipv4(ip) => Ok(vec![SocketAddr::new(ip.into(), 0)]),
+        Host::Ipv6(ip) => Ok(vec![SocketAddr::new(ip.into(), 0)]),
+        Host::Domain(name) => {
+            let addresses: Vec<_> = lookup_host((name.as_str(), 0))
+                .await
+                .map_err(|_| "host not found")?
+                .collect();
+            if addresses.is_empty() {
+                Err("host not found")
+            } else {
+                Ok(addresses)
+            }
+        }
     }
 }
 
@@ -153,6 +161,7 @@ fn warn_not_permitted() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::Key;
     use std::net::{Ipv4Addr, Ipv6Addr};
     use surge_ping::Icmpv6Packet;
 
@@ -168,7 +177,8 @@ mod tests {
 
     async fn check_loopback(host: String) {
         let spec = PingSpec { host, packet_count: 3 };
-        let result = ping(&spec, Duration::from_secs(2)).await;
+        let ctx = ProbeCtx::new(Key::from_bytes(&[1; 32])).unwrap();
+        let result = ping(&spec, Duration::from_secs(2), &ctx).await;
         match result.verdict {
             Verdict::Up => {
                 assert!(result.ping_ms.is_some());

@@ -20,8 +20,9 @@ use crate::error::{Error, Result};
 use crate::http::admin::contract::MaintenanceLookup;
 use crate::http::admin::maintenance::ExecutionMaintenance;
 use crate::monitor::{Kind, Monitor};
-use crate::probe::{self, HttpCheck, ProbeCtx, ProbeResult, TlsInfo};
+use crate::probe::{self, Failure, HttpCheck, ProbeCtx, ProbeResult, TlsInfo};
 use crate::store::OrgScope;
+use crate::target_policy::{target_hosts, HOST_BUSY};
 use async_trait::async_trait;
 use group::{Groups, Observation};
 use placement::{AssignedSettings, LocalSink, Placement};
@@ -480,8 +481,10 @@ impl Task {
                     delay
                 }
                 Err(Error::NotFound) if self.preflight.is_some() => break,
-                Err(_) => {
-                    tracing::warn!("scheduled probe could not be prepared");
+                Err(error) => {
+                    if error != Error::Code(HOST_BUSY) {
+                        tracing::warn!("scheduled probe could not be prepared");
+                    }
                     Duration::from_secs(u64::from(self.monitor.timing.interval))
                 }
             };
@@ -543,6 +546,15 @@ async fn in_maintenance(lookup: Option<&dyn MaintenanceLookup>, monitor: &Monito
         .await
 }
 
+async fn paused(
+    monitor: &Monitor,
+    rules: &[ExecutionMaintenance],
+    maintenance: Option<&dyn MaintenanceLookup>,
+) -> Result<bool> {
+    let now = clock::now();
+    Ok(rules.iter().any(|rule| rule.active(now)) || in_maintenance(maintenance, monitor, now).await?)
+}
+
 async fn scheduled_check(
     monitor: &Monitor,
     ctx: &ProbeCtx,
@@ -551,9 +563,15 @@ async fn scheduled_check(
     maintenance: Option<&dyn MaintenanceLookup>,
     preflight: Option<&(Arc<dyn LocalProbeResults>, ScopedAssignment)>,
 ) -> Result<Option<ProbeResult>> {
+    if ctx.guard().is_some() {
+        if paused(monitor, rules, maintenance).await? {
+            return Ok(None);
+        }
+        // Before the permit, so that a busy host does not hold back the checks of the others.
+        ctx.wait_for_hosts(&monitor.kind).await;
+    }
     let _permit = checks.acquire().await.expect("the probe semaphore stays open");
-    let now = clock::now();
-    if rules.iter().any(|rule| rule.active(now)) || in_maintenance(maintenance, monitor, now).await? {
+    if paused(monitor, rules, maintenance).await? {
         return Ok(None);
     }
     if let Some((results, assignment)) = preflight {
@@ -573,14 +591,17 @@ pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResu
         transport,
     )
     .map_err(|_| Error::Code("assigned probe unavailable"))?;
+    if ctx.guard().is_some() && target_hosts(&monitor.kind).is_none() {
+        return Ok(Failure::TargetNotAllowed.result());
+    }
     let timeout = Duration::from_secs(u64::from(monitor.timing.timeout));
     let result = match &monitor.kind {
         Kind::Http(spec) => check_http(spec, HttpCheck::Status, timeout, ctx).await,
         Kind::Keyword(spec, keyword) => check_http(spec, HttpCheck::Keyword(keyword), timeout, ctx).await,
         Kind::JsonQuery(spec, query) => check_http(spec, HttpCheck::Json(query), timeout, ctx).await,
-        Kind::Dns(spec) => probe::dns::dns(spec, timeout).await,
-        Kind::Port(spec) => probe::port::port(spec, timeout).await,
-        Kind::Ping(spec) => probe::ping::ping(spec, timeout).await,
+        Kind::Dns(spec) => probe::dns::dns(spec, timeout, ctx).await,
+        Kind::Port(spec) => probe::port::port(spec, timeout, ctx).await,
+        Kind::Ping(spec) => probe::ping::ping(spec, timeout, ctx).await,
         Kind::Snmp(spec) => probe::snmp::check(spec, timeout, ctx).await,
         Kind::Mysql(spec) => probe::mysql::check(spec, timeout, ctx).await,
         Kind::Postgres(spec) => probe::postgres::check(spec, timeout, ctx).await,
@@ -601,6 +622,9 @@ pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResu
         Kind::Globalping(spec) => probe::globalping::check(spec, timeout, ctx).await,
         Kind::Push | Kind::Group => return Err(Error::Code("monitor has no active probe")),
     };
+    if result.msg == HOST_BUSY {
+        return Err(Error::Code(HOST_BUSY));
+    }
     if crate::collector_contract::phase5_configuration(monitor.kind.name(), transport) {
         result.phase5_safe().ok_or(Error::Code("assigned probe unavailable"))
     } else {

@@ -558,6 +558,8 @@ async fn run_test(
                 (true, _) => "ok",
                 (false, "timeout") => "timeout",
                 (false, "maintenance") => "maintenance",
+                (false, "target_not_allowed") => "target_not_allowed",
+                (false, "target_busy") => "target_busy",
                 _ => "failed",
             };
             TestProbe { code, ..result }

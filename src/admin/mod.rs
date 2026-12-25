@@ -11,6 +11,7 @@ use crate::error::{invalid, Error, Result};
 use crate::http::admin::ApiProblem;
 use crate::phase3::Phase3;
 use crate::store::{OrgScope, Store};
+use crate::target_policy::Targets;
 use aws_lc_rs::digest::{self, SHA256};
 use axum::http::{header, HeaderMap};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -170,6 +171,7 @@ pub struct AdminState {
     pub mail_queue: Arc<dyn MailQueue>,
     pub channel_delivery: Arc<dyn ChannelDelivery>,
     pub collectors: Arc<dyn CollectorAdministration>,
+    targets: Targets,
     updates: Option<crate::updates::UpdateService>,
     smtp_configured: bool,
     oidc_configured: bool,
@@ -196,6 +198,7 @@ impl AdminState {
             mail_queue: disabled.clone(),
             channel_delivery: disabled.clone(),
             collectors: disabled,
+            targets: Targets::default(),
             updates: None,
             smtp_configured: false,
             oidc_configured: false,

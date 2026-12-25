@@ -1,9 +1,12 @@
 use crate::collector_contract::{LocationKind, ProbeContextFactory, ScopedAssignment, Transport};
 use crate::crypto::Key;
 use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind};
+use crate::target_policy::{host_key, is_refused, target_hosts, Guard, Targets, HOST_BUSY};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::net::UdpSocket;
+use url::Url;
 
 pub mod dns;
 pub mod docker;
@@ -42,6 +45,9 @@ pub struct ProbeCtx {
     location: LocationKind,
     unverified_client: reqwest::Client,
     certificates: tls::CertificateProbe,
+    targets: Targets,
+    /// Where the last HTTP check was redirected, so that the next one waits for room there too.
+    redirects: Mutex<Vec<String>>,
 }
 
 impl ProbeCtx {
@@ -56,7 +62,85 @@ impl ProbeCtx {
             location: LocationKind::Local,
             unverified_client: restricted_client(unverified.clone())?,
             certificates: tls::CertificateProbe::new(verified, unverified),
+            targets: Targets::default(),
+            redirects: Mutex::default(),
         })
+    }
+
+    /// Follow the target policy of the process, now and after each change.
+    pub fn with_targets(mut self, targets: Targets) -> Self {
+        self.targets = targets;
+        self
+    }
+
+    /// The policy to apply. The owner of a private collector chooses what it reaches.
+    pub(crate) fn guard(&self) -> Option<Arc<Guard>> {
+        match self.location {
+            LocationKind::Private { .. } => None,
+            LocationKind::Local | LocationKind::Shared { .. } => self.targets.guard(),
+        }
+    }
+
+    /// Resolve a target and keep the addresses that the policy allows.
+    async fn resolve(&self, deadline: Deadline, host: &str, port: u16) -> Result<Vec<SocketAddr>, Failure> {
+        self.allowed(deadline.resolve(host, port).await?)
+    }
+
+    fn allowed(&self, addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, Failure> {
+        allowed(self.guard().as_deref(), addresses)
+    }
+
+    /// The client for one request to an address chosen in a monitor.
+    fn client_for(&self, url: &Url) -> Result<reqwest::Client, Failure> {
+        match self.guard() {
+            Some(guard) if !guard.allows_url(url) => Err(Failure::TargetNotAllowed),
+            Some(guard) => Ok(guard.client(false).clone()),
+            None => Ok(self.client.clone()),
+        }
+    }
+
+    /// Admit one request of an HTTP check. `hosts` are the ones this check already contacted. Its
+    /// caller took room on the first one and on the known redirects; another needs room at once.
+    fn admit(&self, guard: &Guard, url: &Url, hosts: &mut Vec<String>) -> Result<(), &'static str> {
+        if !guard.allows_url(url) {
+            return Err(Failure::TargetNotAllowed.message());
+        }
+        let host = host_key(url.host_str().unwrap_or_default());
+        if hosts.contains(&host) {
+            return Ok(());
+        }
+        let has_room = hosts.is_empty() || self.redirects().contains(&host) || self.targets.try_start(&host);
+        hosts.push(host);
+        if has_room {
+            Ok(())
+        } else {
+            Err(HOST_BUSY)
+        }
+    }
+
+    fn redirects(&self) -> MutexGuard<'_, Vec<String>> {
+        self.redirects.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait for room on each host of a scheduled check.
+    pub(crate) async fn wait_for_hosts(&self, kind: &Kind) {
+        if self.guard().is_none() {
+            return;
+        }
+        let mut hosts = target_hosts(kind).unwrap_or_default();
+        hosts.extend(self.redirects().iter().cloned());
+        for host in hosts {
+            self.targets.wait(&host).await;
+        }
+    }
+
+    /// Take room on each host of a check that does not wait.
+    pub(crate) fn claim_hosts(&self, kind: &Kind) -> bool {
+        self.guard().is_none()
+            || target_hosts(kind)
+                .into_iter()
+                .flatten()
+                .all(|host| self.targets.try_start(&host))
     }
 
     pub(crate) fn location(&self) -> &LocationKind {
@@ -72,6 +156,8 @@ impl ProbeCtx {
             location: self.location.clone(),
             unverified_client: self.unverified_client.clone(),
             certificates: self.certificates.for_monitor(),
+            targets: self.targets.clone(),
+            redirects: Mutex::default(),
         }
     }
 }
@@ -96,7 +182,7 @@ pub(crate) fn restricted_client(config: rustls::ClientConfig) -> Result<reqwest:
     restricted_builder(config).build().map_err(reqwest::Error::without_url)
 }
 
-fn restricted_builder(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
+pub(crate) fn restricted_builder(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_preconfigured(config)
         .redirect(reqwest::redirect::Policy::none())
@@ -117,6 +203,21 @@ fn socket_client(socket: &Path) -> Result<reqwest::Client, Failure> {
         .unix_socket(socket)
         .build()
         .map_err(|_| Failure::InvalidConfiguration)
+}
+
+fn allowed(guard: Option<&Guard>, addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, Failure> {
+    match guard {
+        Some(guard) => guard.keep(addresses),
+        None => Ok(addresses),
+    }
+}
+
+fn send_failure(error: reqwest::Error) -> Failure {
+    if is_refused(&error) {
+        Failure::TargetNotAllowed
+    } else {
+        Failure::ConnectionFailed
+    }
 }
 
 async fn limited_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, Failure> {
@@ -232,10 +333,11 @@ pub enum Failure {
     Unavailable,
     ContainerMissing,
     ContainerDown,
+    TargetNotAllowed,
 }
 
 impl Failure {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::ConnectionRefused,
         Self::ConnectionFailed,
         Self::ResolutionFailed,
@@ -248,6 +350,7 @@ impl Failure {
         Self::Unavailable,
         Self::ContainerMissing,
         Self::ContainerDown,
+        Self::TargetNotAllowed,
     ];
 
     pub const fn message(self) -> &'static str {
@@ -264,12 +367,14 @@ impl Failure {
             Self::Unavailable => "probe unavailable at this location",
             Self::ContainerMissing => "container not found",
             Self::ContainerDown => "container not running or unhealthy",
+            Self::TargetNotAllowed => "target not allowed",
         }
     }
 
     pub const fn test_code(self) -> &'static str {
         match self {
             Self::Timeout => "timeout",
+            Self::TargetNotAllowed => "target_not_allowed",
             _ => "failed",
         }
     }

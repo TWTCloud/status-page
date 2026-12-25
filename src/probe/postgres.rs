@@ -42,14 +42,14 @@ pub async fn check(_spec: &PostgresSpec, _timeout: Duration, _ctx: &ProbeCtx) ->
 }
 
 #[cfg(feature = "probe-postgres")]
-pub async fn check(spec: &PostgresSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &PostgresSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     use super::{Deadline, Verdict};
     use tracing::instrument::WithSubscriber;
 
     let deadline = Deadline::new(timeout);
     // The binary has no log-to-tracing bridge. Disable tracing for the entire dialogue,
     // including the driver task, since other dependency features may enable TLS diagnostics.
-    match enabled::probe(spec, deadline)
+    match enabled::probe(spec, deadline, ctx)
         .with_subscriber(tracing::Dispatch::none())
         .await
     {
@@ -68,7 +68,7 @@ mod enabled {
     use super::{validate, Failure, PostgresSpec, Scalar, SqlDialect};
     use crate::crypto::Secret;
     use crate::monitor::SqlStatement;
-    use crate::probe::{tls, Deadline, TlsInfo};
+    use crate::probe::{tls, Deadline, ProbeCtx, TlsInfo};
     use std::{error::Error as _, fmt, io, time::Duration};
     use tokio::io::{AsyncReadExt, Join, Take};
     use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -85,7 +85,11 @@ mod enabled {
     const MAX_REPLY_BYTES: u64 = 1024 * 1024;
     type BoundedSocket = Join<Take<OwnedReadHalf>, OwnedWriteHalf>;
 
-    pub(super) async fn probe(spec: &PostgresSpec, deadline: Deadline) -> Result<(u32, Option<TlsInfo>), Failure> {
+    pub(super) async fn probe(
+        spec: &PostgresSpec,
+        deadline: Deadline,
+        ctx: &ProbeCtx,
+    ) -> Result<(u32, Option<TlsInfo>), Failure> {
         validate(spec).map_err(|_| Failure::InvalidConfiguration)?;
         let read = spec
             .read
@@ -110,7 +114,7 @@ mod enabled {
         } else {
             None
         };
-        let addresses = deadline.resolve(host, spec.port).await?;
+        let addresses = ctx.resolve(deadline, host, spec.port).await?;
         let mut config = Config::new();
         config
             .host(host)

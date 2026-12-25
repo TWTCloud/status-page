@@ -24,6 +24,7 @@ pub mod public_snapshot;
 mod s3_auth;
 pub mod settings;
 pub mod store;
+pub mod target_policy;
 pub mod updates;
 
 pub mod update_docker;
