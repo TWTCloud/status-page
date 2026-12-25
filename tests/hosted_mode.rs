@@ -24,6 +24,7 @@ const NOW: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.test";
 const ORGANISATIONS: &str = "/api/v1/platform/organisations";
 const SIGN_UP: &str = "/api/v1/platform/sign-up";
+const TARGET_POLICY: &str = "/api/v1/platform/target-policy";
 const MONITORS: &str = "/api/v1/monitors";
 const PAGES: &str = "/api/v1/pages";
 const COLLECTORS: &str = "/api/v1/collectors";
@@ -171,7 +172,7 @@ impl Fixture {
             .read(|conn| {
                 let mut query = conn.prepare(
                     "SELECT resource, resource_id, action FROM platform_audit_event
-                     WHERE resource IN ('organisation', 'sign_up') ORDER BY id",
+                     WHERE resource IN ('organisation', 'sign_up', 'target_policy') ORDER BY id",
                 )?;
                 let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
                 Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -198,7 +199,7 @@ async fn only_a_platform_administrator_who_confirmed_their_identity_sets_limits(
     let f = Fixture::new().await;
     let path = format!("{ORGANISATIONS}/1/quota");
     let quota = json!({"max_monitors": 3, "min_interval_s": 300});
-    for read in [ORGANISATIONS, SIGN_UP, "/platform/organisations"] {
+    for read in [ORGANISATIONS, SIGN_UP, TARGET_POLICY, "/platform/organisations"] {
         assert_eq!(f.page(OWNER, read).await.0, StatusCode::FORBIDDEN, "{read}");
         assert_eq!(f.page(ADMIN, read).await.0, StatusCode::OK, "{read}");
     }
@@ -222,7 +223,10 @@ async fn only_a_platform_administrator_who_confirmed_their_identity_sets_limits(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         saved["quota"],
-        json!({"max_monitors": 3, "max_pages": null, "max_collectors": null, "min_interval_s": 300})
+        json!({
+            "max_monitors": 3, "max_pages": null, "max_collectors": null, "min_interval_s": 300,
+            "max_emails_per_day": null
+        })
     );
     assert_eq!(f.events().await, [("organisation".into(), 1, "quota_changed".into())]);
     assert_eq!(
@@ -270,7 +274,7 @@ async fn a_reached_limit_is_refused_by_the_api_and_explained_by_the_screens() {
         .await;
     assert_eq!(
         detail["usage"],
-        json!({"monitors": 1, "pages": 1, "collectors": 1, "fastest_interval_s": 300})
+        json!({"monitors": 1, "pages": 1, "collectors": 1, "fastest_interval_s": 300, "emails_today": 0})
     );
 
     let (_, new) = f.page(OWNER, "/app/o/default/monitors/new?kind=group").await;
@@ -354,7 +358,9 @@ async fn sign_up_is_closed_by_default_and_needs_a_mail_relay_to_open() {
     let f = Fixture::new().await;
     let (_, settings) = f.api(ADMIN, Method::GET, SIGN_UP, Value::Null).await;
     assert_eq!(settings["open"], false);
-    let quota = json!({"max_monitors": 5, "max_pages": 1, "max_collectors": 0, "min_interval_s": 300});
+    let quota = json!({
+        "max_monitors": 5, "max_pages": 1, "max_collectors": 0, "min_interval_s": 300, "max_emails_per_day": 20
+    });
     let (status, _) = f
         .api(ADMIN, Method::PUT, SIGN_UP, json!({"open": true, "quota": quota}))
         .await;
@@ -365,6 +371,77 @@ async fn sign_up_is_closed_by_default_and_needs_a_mail_relay_to_open() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved, json!({"open": false, "quota": quota}));
     assert_eq!(f.events().await, [("sign_up".into(), 1, "quota_changed".into())]);
+}
+
+#[tokio::test]
+async fn the_target_policy_is_off_until_an_administrator_turns_it_on() {
+    let f = Fixture::new().await;
+    let off = json!({"enabled": false, "denied_networks": []});
+    assert_eq!(
+        f.api(ADMIN, Method::GET, TARGET_POLICY, Value::Null).await,
+        (StatusCode::OK, off.clone())
+    );
+    let on = json!({"enabled": true, "denied_networks": ["198.51.100.7", "2001:db8::1/32"]});
+    for account in [OWNER, STALE] {
+        let (status, _) = f.api(account, Method::PUT, TARGET_POLICY, on.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, problem) = f
+        .api(
+            ADMIN,
+            Method::PUT,
+            TARGET_POLICY,
+            json!({"enabled": true, "denied_networks": ["example.com"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["errors"][0]["field"], "denied_networks");
+    assert!(f.events().await.is_empty());
+
+    let saved = json!({"enabled": true, "denied_networks": ["198.51.100.7/32", "2001:db8::/32"]});
+    for _ in 0..2 {
+        assert_eq!(
+            f.api(ADMIN, Method::PUT, TARGET_POLICY, on.clone()).await,
+            (StatusCode::OK, saved.clone())
+        );
+    }
+    assert_eq!(f.api(ADMIN, Method::GET, TARGET_POLICY, Value::Null).await.1, saved);
+    assert_eq!(f.api(ADMIN, Method::PUT, TARGET_POLICY, off).await.0, StatusCode::OK);
+    assert_eq!(
+        f.events().await,
+        [
+            ("target_policy".into(), 1, "enabled".into()),
+            ("target_policy".into(), 1, "disabled".into())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_sign_up_warning_lasts_until_the_target_policy_is_on() {
+    const PATH: &str = "/platform/target-policy";
+    let warning = "Before opening sign-up to the Internet";
+    let f = Fixture::new().await;
+    let (_, page) = f.page(ADMIN, "/platform/organisations").await;
+    assert!(page.contains(warning));
+
+    let typed = [("enabled", "on"), ("denied_networks", "198.51.100.7\nexample.com")];
+    let (status, refused) = f.form(ADMIN, PATH, &typed).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.contains("Enter at most 64 addresses or networks"));
+    assert!(refused.contains("198.51.100.7\nexample.com</textarea>"));
+    assert!(refused.contains("name=\"enabled\" checked"));
+    assert!(refused.contains(warning), "nothing was saved");
+
+    let typed = [
+        ("enabled", "on"),
+        ("denied_networks", "198.51.100.7\r\n203.0.113.0/24\r\n"),
+    ];
+    assert_eq!(f.form(OWNER, PATH, &typed).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(f.form(ADMIN, PATH, &typed).await.0, StatusCode::SEE_OTHER);
+    let (_, page) = f.page(ADMIN, "/platform/organisations").await;
+    assert!(page.contains("198.51.100.7/32\n203.0.113.0/24</textarea>"));
+    assert!(page.contains("name=\"enabled\" checked"));
+    assert!(!page.contains(warning));
 }
 
 #[tokio::test]
@@ -379,6 +456,7 @@ async fn the_screens_show_usage_and_keep_what_was_typed() {
         ("max_pages", ""),
         ("max_collectors", ""),
         ("min_interval_s", "5"),
+        ("max_emails_per_day", ""),
     ];
     let (status, refused) = f.form(ADMIN, &format!("{detail}/quota"), &typed).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -390,6 +468,7 @@ async fn the_screens_show_usage_and_keep_what_was_typed() {
         ("max_pages", ""),
         ("max_collectors", ""),
         ("min_interval_s", ""),
+        ("max_emails_per_day", ""),
     ];
     let (status, _) = f.form(ADMIN, &format!("{detail}/quota"), &saved).await;
     assert_eq!(status, StatusCode::SEE_OTHER);

@@ -11,6 +11,7 @@ pub(super) async fn prepare(fixture: &mut Fixture) {
         ("max_pages", "20"),
         ("max_collectors", ""),
         ("min_interval_s", ""),
+        ("max_emails_per_day", ""),
     ];
     let saved = fixture
         .form(&format!("{path}/quota"), &fixture.sessions["owner"], &limits)
