@@ -31,6 +31,8 @@ const messages = (): Record<string, string> => ({
   update_unsupported_configuration: t("Cette configuration Docker ne permet pas la mise à jour depuis l’interface.", "This Docker configuration does not support updates from the interface."),
   update_start_failed: t("Impossible de démarrer la mise à jour.", "Unable to start the update."),
   no_collector_to_update: t("Aucun collecteur à mettre à jour.", "No collector to update."),
+  sign_up_needs_mail: t("L’inscription envoie un code à chaque adresse. Réglez d’abord le relais dans Réglages du serveur → E-mails.", "Sign-up sends a code to each address. Set the relay first in Server settings → Email."),
+  sign_up_needs_local_sign_in: t("La connexion par mot de passe est désactivée. Les nouveaux comptes ne pourraient pas entrer.", "Password sign-in is turned off. New accounts could not get in."),
   collector_assigned: t("Des moniteurs utilisent encore ce collecteur.", "Monitors still use this collector."),
   location_probe_unavailable: t("Ce collecteur ne prend pas en charge le moniteur enregistré.", "This collector does not support the saved monitor."),
   channel_name_exists: t("Un canal porte déjà ce nom.", "A channel already has this name."),
@@ -48,6 +50,15 @@ const messages = (): Record<string, string> => ({
   invalid_time: t("La date ou l’heure est refusée.", "The date or time is refused."),
 });
 
+/** A limit of the organisation, which no field of a form stands for. */
+export const quotaRefusal = (code: string | undefined): string | undefined =>
+  ({
+    monitors_reached: t("Cette organisation a atteint sa limite de moniteurs.", "This organisation has reached its monitor limit."),
+    pages_reached: t("Cette organisation a atteint sa limite de pages de statut.", "This organisation has reached its status page limit."),
+    collectors_reached: t("Cette organisation a atteint sa limite de collecteurs privés.", "This organisation has reached its private collector limit."),
+    emails_reached: t("Cette organisation a envoyé tous les e-mails permis aujourd’hui. Réessayez demain.", "This organisation has sent every email allowed today. Try again tomorrow."),
+  })[code ?? ""];
+
 export function describe(error: unknown): string {
   if (!(error instanceof ApiError)) return t("Le serveur ne répond pas.", "The server does not answer.");
   const known = messages()[error.code];
@@ -55,6 +66,8 @@ export function describe(error: unknown): string {
   if (error.status === 429) return messages()["rate_limit_exceeded"] as string;
   if (error.status === 403) return messages()["forbidden"] as string;
   if (error.status === 404) return messages()["not_found"] as string;
+  const quota = quotaRefusal(error.fields.find(({ field }) => field === "quota")?.code);
+  if (quota) return quota;
   if (error.status === 422 && error.fields.length > 0) return t("Un champ est à corriger.", "A field needs correcting.");
   if (error.status >= 500) return t("Le serveur a rencontré une erreur.", "The server met an error.");
   return t("Demande refusée", "Request refused") + ` (${error.code}).`;
