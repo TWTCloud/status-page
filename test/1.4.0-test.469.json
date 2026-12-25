@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.469",
+  "revision": "638cf81c0d3c4d26165e4931cb31b799d9b6633b",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:dc42da72857bcd13fc75eb0d3253dd5f94f427a6f82fcc8bf8d1ee12c7f8cbb7",
+  "notes": "TWT Status : bouton GitHub, pied de page et nouveau nom affiché (#187)\n\n* Montrer le code source depuis la page de statut publique\n\nLa page publique prend le nom TWT Status : un bouton GitHub dans l'en-tête et\nle nom du logiciel dans le pied de page mènent à son dépôt. Chaque page peut\nmasquer le bouton ; la mention existante continue de masquer toute la ligne.\n\n* Afficher le nouveau nom TWT Status dans l'administration et la documentation\n\nSeul le nom affiché change. Le dépôt, les paquets, l'image, les binaires, les\nvariables et les chemins gardent status-page : ils seront renommés après la\nfusion des PR ouvertes et avant toute publication APT.\n\n* Consigner où en est TWT Status pour reprendre ailleurs\n\nLe renommage du dépôt et des paquets est différé : la liste doit rester dans le\ndépôt, avec ce qui ne peut pas être renommé sans transition.\n\n* Prouver que le bouton GitHub suit la page d'une instance à l'autre\n\nL'export écrit désormais github_link, ce que le test de transfert n'attendait\npas. Le test masque maintenant le bouton sur la page copiée, pour vérifier que\nle réglage voyage. Le README de l'API et de l'export l'oubliait."
+}
