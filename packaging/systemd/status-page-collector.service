@@ -1,0 +1,35 @@
+[Unit]
+Description=Status Page collector
+Documentation=https://github.com/TWTCloud/status-page
+Wants=network-online.target
+After=network-online.target
+# Written by status-page-collector-pair: nothing to run before that.
+ConditionPathExists=/var/lib/status-page-collector/collector.json
+
+[Service]
+User=status-page
+Group=status-page
+EnvironmentFile=-/etc/default/status-page-collector
+Environment=TMPDIR=%S/status-page-collector
+ExecStart=/usr/bin/status-page agent --data-dir /var/lib/status-page-collector --listen 127.0.0.1:8787
+StateDirectory=status-page-collector
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

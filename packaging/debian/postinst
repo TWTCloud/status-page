@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    systemd-sysusers status-page.conf
+    install -d -m 0755 /etc/status-page
+    case @PACKAGE@ in
+    status-page-collector)
+        # The pairing command writes here before the service has ever started.
+        install -d -m 0700 -o status-page -g status-page /var/lib/status-page-collector
+        ;;
+    esac
+
+    # As dh_installsystemd: a unit the administrator disabled or masked stays so.
+    unit=@PACKAGE@.service
+    deb-systemd-helper unmask "$unit" >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled "$unit"; then
+        deb-systemd-helper enable "$unit" >/dev/null || true
+    else
+        deb-systemd-helper update-state "$unit" >/dev/null || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null || true
+        if [ -n "$2" ]; then action=restart; else action=start; fi
+        deb-systemd-invoke "$action" "$unit" >/dev/null || true
+    fi
+fi

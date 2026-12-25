@@ -1,0 +1,33 @@
+[Unit]
+Description=Status Page server
+Documentation=https://github.com/TWTCloud/status-page
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=status-page
+Group=status-page
+EnvironmentFile=-/etc/default/status-page
+Environment=TMPDIR=%S/status-page
+ExecStart=/usr/bin/status-page server
+StateDirectory=status-page
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
