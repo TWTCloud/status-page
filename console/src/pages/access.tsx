@@ -92,7 +92,7 @@ const builtin = (key: string) => ["owner", "admin", "editor", "viewer"].includes
 /** The server names its own roles in English: the console says them in the reader's language. */
 const labelOf = (role: { key: string; name: string }) => (builtin(role.key) ? roleName(role.key) : role.name);
 
-const roleDescription = (key: string, custom?: string | null): string =>
+export const roleDescription = (key: string, custom?: string | null): string =>
   custom ??
   ({
     owner: t("Tout, y compris supprimer l’organisation et nommer d’autres propriétaires.", "Everything, including deleting the organisation and naming other owners."),
