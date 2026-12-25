@@ -5,7 +5,7 @@ use super::{random_secret, roles, CommandResult};
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::{credential_digest, Actor, ActorId, ApiProblem, Permission, Permissions};
-use crate::store::OrgScope;
+use crate::store::{quotas, OrgScope};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
@@ -359,6 +359,7 @@ fn queue_invitation(
     invite: &Invitation,
     code: &Secret,
 ) -> CommandResult<()> {
+    quotas::admit_email(tx, actor.scope(), invite.created_at)?;
     mail.enqueue(
         tx,
         AccountMail {

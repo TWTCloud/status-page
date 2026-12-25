@@ -93,6 +93,7 @@
   "access.error.permissions": "Select permissions from the list.",
   "access.error.predefined_role": "Built-in roles are fixed. You can duplicate them.",
   "access.error.push_token_exists": "Revoke the current Push token before creating another for this monitor.",
+  "access.error.quota": "Your organisation has sent every email allowed for today. Try again tomorrow.",
   "access.error.reauthentication_required": "Verify your identity before trying again.",
   "access.error.role_in_use": "Reassign the members, update or revoke the pending invitations and change the groups holding this role before deleting it.",
   "access.error.role_name_in_use": "A role already uses this name.",

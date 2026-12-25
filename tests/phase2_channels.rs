@@ -23,6 +23,7 @@ use status_page::http::admin::{
 use status_page::import::{export, import};
 use status_page::notify::Worker;
 use status_page::store::{OrgScope, Store, StoreSink};
+use status_page::target_policy::{TargetRules, Targets};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -627,6 +628,144 @@ async fn channel_pages_render_write_only_fields_and_require_csrf() {
     assert_eq!(row["default"], true);
 }
 
+#[tokio::test]
+async fn the_target_policy_applies_to_every_channel_whose_address_is_chosen_by_a_member() {
+    let http = HttpFixture::start([StatusCode::OK; 24]).await;
+    let smtp = SmtpFixture::start("250 delivered").await;
+    let fixture = Fixture::open().await;
+    let targets = Targets::default();
+    let mut worker = fixture
+        .worker()
+        .with_smtp(smtp.transport.clone())
+        .with_telegram_api(http.url("/telegram/"))
+        .unwrap()
+        .with_pushover_api(http.url("/pushover/"))
+        .with_targets(targets.clone());
+    let token = "fixture-credential";
+    let mut chosen_by_a_member = Vec::new();
+    for (kind, secrets) in [
+        ("webhook", json!({"url": http.url("/webhook")})),
+        ("discord", json!({"url": http.url("/discord")})),
+        ("slack", json!({"url": http.url("/slack")})),
+        ("teams", json!({"url": http.url("/teams")})),
+        ("google_chat", json!({"url": http.url("/chat")})),
+        ("mattermost", json!({"url": http.url("/mattermost")})),
+        ("ntfy", json!({"server": http.url("/ntfy"), "topic": TOPIC})),
+        ("gotify", json!({"server": http.url("/gotify"), "app_token": token})),
+        (
+            "matrix",
+            json!({"server": http.url("/matrix"), "access_token": token, "room_id": "!room:example.org"}),
+        ),
+    ] {
+        chosen_by_a_member.push((kind, fixture.create(kind, secrets).await));
+    }
+    let monitor = fixture.monitor("Alerting").await;
+    let mut by_name = http.url("/by-name");
+    by_name.set_host(Some("localhost")).unwrap();
+    let by_name = fixture
+        .create_named("By name", "webhook", json!({"url": by_name}))
+        .await;
+    let literal = fixture
+        .create_named("Literal", "email", json!({"recipient": "someone@[127.0.0.1]"}))
+        .await;
+    let mut chosen_by_the_operator = Vec::new();
+    for (kind, secrets) in [
+        ("telegram", json!({"bot_token": BOT, "chat_id": CHAT})),
+        ("pushover", json!({"app_token": token, "user_key": token})),
+        ("email", json!({"recipient": RECIPIENT})),
+    ] {
+        chosen_by_the_operator.push((kind, fixture.create(kind, secrets).await));
+    }
+
+    targets
+        .restrict(Some(TargetRules {
+            checks_per_minute: 12,
+            denied_networks: Vec::new(),
+        }))
+        .unwrap();
+    let refused = chosen_by_a_member
+        .iter()
+        .copied()
+        .chain([("webhook by name", by_name), ("email", literal)]);
+    let refused: Vec<_> = refused.collect();
+    for (_, id) in refused.iter().chain(&chosen_by_the_operator) {
+        fixture.assign(*id, monitor).await;
+    }
+    fixture.alert(monitor, NOW).await;
+    worker.run_once(NOW).await.unwrap();
+    for (kind, id) in &refused {
+        assert_eq!(
+            fixture.channel(*id).await["last_delivery_outcome"],
+            "target_refused",
+            "{kind}"
+        );
+    }
+    for (kind, id) in &chosen_by_the_operator {
+        assert_eq!(fixture.channel(*id).await["last_delivery_outcome"], "sent", "{kind}");
+    }
+    assert!(fixture.pending().await.is_empty(), "a refusal is final");
+    assert_eq!(http.requests.lock().unwrap().len(), 2);
+    let page = fixture.page(APP).await;
+    assert!(page.contains("Adresse non autorisée"));
+
+    // The same worker reaches them again as soon as the administrator turns the policy off.
+    targets.restrict(None).unwrap();
+    for id in [literal, chosen_by_the_operator[2].1] {
+        let (status, _) = fixture.patch(id, json!({"enabled": false})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    fixture.alert(monitor, NOW + 1).await;
+    worker.run_once(NOW + 1).await.unwrap();
+    for (kind, id) in &chosen_by_a_member {
+        assert_eq!(fixture.channel(*id).await["last_delivery_outcome"], "sent", "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn an_organisation_sends_no_more_emails_than_its_quota() {
+    let smtp = SmtpFixture::start("250 delivered").await;
+    let fixture = Fixture::open().await;
+    fixture
+        .store
+        .write(|tx| {
+            tx.execute(
+                r#"INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{"max_emails_per_day":1}')"#,
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let monitor = fixture.monitor("Alerting").await;
+    let mut ids = Vec::new();
+    for name in ["First", "Second"] {
+        let id = fixture
+            .create_named(name, "email", json!({"recipient": RECIPIENT}))
+            .await;
+        fixture.assign(id, monitor).await;
+        ids.push(id);
+    }
+    fixture.alert(monitor, NOW).await;
+    fixture
+        .worker()
+        .with_smtp(smtp.transport.clone())
+        .run_once(NOW)
+        .await
+        .unwrap();
+    let mut outcomes = Vec::new();
+    for id in ids {
+        let channel = fixture.channel(id).await;
+        outcomes.push(channel["last_delivery_outcome"].as_str().unwrap().to_owned());
+    }
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, ["mail_limit_reached", "sent"]);
+    assert!(
+        fixture.pending().await.is_empty(),
+        "an alert of today is no use tomorrow"
+    );
+    assert!(fixture.page(APP).await.contains("Limite d’e-mails atteinte"));
+}
+
 struct Fixture {
     _dir: TempDir,
     store: Store,
@@ -705,17 +844,56 @@ impl Fixture {
     }
 
     async fn create(&self, kind: &str, secrets: Value) -> i64 {
+        self.create_named(kind, kind, secrets).await
+    }
+
+    async fn create_named(&self, name: &str, kind: &str, secrets: Value) -> i64 {
         let (status, row) = self
             .json(
                 Method::POST,
                 API,
                 ADMIN,
                 None,
-                json!({"type": kind, "name": kind, "secrets": secrets}),
+                json!({"type": kind, "name": name, "secrets": secrets}),
             )
             .await;
         assert_eq!(status, StatusCode::CREATED, "{row}");
         row["id"].as_i64().unwrap()
+    }
+
+    async fn assign(&self, channel: i64, monitor: i64) {
+        let (status, _) = self.patch(channel, json!({"monitor_ids": [monitor]})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    /// A failure of the monitor, sent to every channel assigned to it.
+    async fn alert(&self, monitor_id: i64, time: i64) {
+        let beat = Beat {
+            uuid: uuid::Uuid::new_v4(),
+            org_id: DEFAULT.org_id,
+            monitor_id,
+            time,
+            status: Status::Down,
+            msg: "timeout".into(),
+            ping_ms: None,
+            important: true,
+            duration_s: 0,
+            retries: 0,
+        };
+        StoreSink::new(self.store.clone())
+            .record(beat, Some(Notify::Down))
+            .await
+            .unwrap();
+    }
+
+    async fn page(&self, path: &str) -> String {
+        let request = Request::get(path)
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={SESSION}"))
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, html) = self.send(request).await;
+        assert_eq!(status, StatusCode::OK);
+        html
     }
 
     async fn patch(&self, id: i64, changes: Value) -> (StatusCode, Value) {
