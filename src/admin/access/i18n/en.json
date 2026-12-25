@@ -94,7 +94,7 @@
   "access.error.predefined_role": "Built-in roles are fixed. You can duplicate them.",
   "access.error.push_token_exists": "Revoke the current Push token before creating another for this monitor.",
   "access.error.reauthentication_required": "Verify your identity before trying again.",
-  "access.error.role_in_use": "Reassign the members and update or revoke the pending invitations before deleting this role.",
+  "access.error.role_in_use": "Reassign the members, update or revoke the pending invitations and change the groups holding this role before deleting it.",
   "access.error.role_name_in_use": "A role already uses this name.",
   "access.error.slug": "Use lowercase letters, digits and hyphens, without a hyphen at the start or end.",
   "access.error.slug_in_use": "This URL identifier is already in use.",
@@ -227,5 +227,15 @@
   "access.tokens.revoke_help": "Scripts and monitors that use this token lose access at once. This cannot be undone.",
   "access.tokens.scope": "Scope",
   "access.tokens.suggestion": "Availability report",
-  "access.tokens.used": "Last used"
+  "access.tokens.used": "Last used",
+  "access.groups.title": "Groups",
+  "access.groups.help": "Groups managed by the platform with access to this organisation. Their members get this role on top of their own.",
+  "access.groups.name": "Group",
+  "access.groups.members": "Members",
+  "access.groups.empty_members": "No members",
+  "access.groups.withdraw": "Withdraw access",
+  "access.groups.withdraw_help": "Every member loses the role this group gives in this organisation.",
+  "access.groups.withdraw_confirm": "Withdraw the group",
+  "access.notice.group_withdrawn": "The group no longer has access.",
+  "access.audit.resource.user_group": "User group"
 }

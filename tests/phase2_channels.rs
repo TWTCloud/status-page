@@ -852,7 +852,7 @@ impl AccessLookup for FixtureAuth {
     fn membership(&self, account_id: i64, slug: &str, _: i64) -> AdapterFuture<'_, Option<Membership>> {
         let membership = (account_id == 1 && slug == "default").then(|| Membership {
             organisation: Self::organisation(false),
-            role: Role::Admin,
+            permissions: Role::Admin.permissions(),
         });
         Box::pin(async move { Ok(membership) })
     }
@@ -870,7 +870,7 @@ impl AccessLookup for FixtureAuth {
                     } else {
                         TokenScope::Admin
                     },
-                    issuer_role: Some(Role::Admin),
+                    issuer_permissions: Some(Role::Admin.permissions()),
                 }))
         })
     }

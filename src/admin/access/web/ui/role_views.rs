@@ -1,7 +1,7 @@
 use super::{scoped_read, Confirmation, Context, Empty, Notice, Parameters, Refusal, Section};
 use crate::http::admin::access::{organisations, roles, CommandResult};
 use crate::http::admin::contract::RoleKey;
-use crate::http::admin::{AdminState, ApiProblem, AppShell, BrowserForm, Locale, OrgRequest, Permission};
+use crate::http::admin::{AdminState, ApiProblem, AppShell, BrowserForm, Locale, OrgRequest, Permission, RoleUsage};
 use askama::Template;
 use axum::extract::State;
 use axum::response::Response;
@@ -88,6 +88,7 @@ struct RoleRow {
     description: Option<String>,
     members: i64,
     invitations: i64,
+    groups: i64,
     can_duplicate: bool,
     can_edit: bool,
 }
@@ -107,6 +108,7 @@ impl RoleRow {
             description,
             members: role.members,
             invitations: role.invitations,
+            groups: role.groups,
             can_duplicate: roles::can_duplicate(&context.actor, role.role),
             can_edit: !role.predefined && roles::can_delegate(&context.actor, role.role),
         }
@@ -430,6 +432,7 @@ struct DeleteForm<'a> {
     in_use: bool,
     members: i64,
     invitations: i64,
+    groups: i64,
     needs_reauth: bool,
     reauth: Option<&'a str>,
 }
@@ -447,9 +450,15 @@ async fn deleting(context: &Context, key: RoleKey, problem: Option<&ApiProblem>)
     if definition.predefined || !roles::can_delegate(&context.actor, definition.role) {
         return Err(ApiProblem::forbidden());
     }
-    let (members, invitations) = problem
-        .and_then(ApiProblem::role_usage)
-        .unwrap_or((definition.members, definition.invitations));
+    let RoleUsage {
+        members,
+        invitations,
+        groups,
+    } = problem.and_then(ApiProblem::role_usage).unwrap_or(RoleUsage {
+        members: definition.members,
+        invitations: definition.invitations,
+        groups: definition.groups,
+    });
     let action = format!("{}/roles/{key}/delete", context.root);
     let needs_reauth = context
         .actor
@@ -463,9 +472,10 @@ async fn deleting(context: &Context, key: RoleKey, problem: Option<&ApiProblem>)
             name: &definition.name,
             action,
             back: format!("{root}/roles"),
-            in_use: members > 0 || invitations > 0,
+            in_use: members > 0 || invitations > 0 || groups > 0,
             members,
             invitations,
+            groups,
             needs_reauth,
             reauth: reauth.as_deref(),
         }
