@@ -373,7 +373,10 @@ fn export_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Value> {
             document["url"] = json!({"set": true});
         } else {
             let credentials = Credentials::open(kind, *scope, key, &config)?;
-            let secrets = credentials.0.keys().map(|field| (field.code().to_owned(), json!({"set": true})));
+            let secrets = credentials
+                .0
+                .keys()
+                .map(|field| (field.code().to_owned(), json!({"set": true})));
             document["secrets"] = Value::Object(secrets.collect());
         }
         notifications.push(document);
