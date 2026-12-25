@@ -376,11 +376,12 @@ incidents (`/api/v1/incidents`) and their updates use the same token. An
 `"visibility":"unlisted"` page is reachable by its URL and asks search engines
 not to index it.
 
-A page also has four appearance fields, in the API and in its settings form:
+A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
-`cards`), `theme` (`auto`, `light` or `dark`) and `powered_by`. The first
-value of each list and `true` are the defaults. A `PUT` that omits a field
-sets it back to its default.
+`cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer
+mention) and `github_link` (the button to the source code). The first value of
+each list and `true` are the defaults. A `PUT` that omits a field sets it back
+to its default.
 
 The published page is served at `/p/{slug}/`, with its history at
 `/p/{slug}/history`. The browser loads a static shell and reads public JSON
@@ -543,7 +544,8 @@ in the target organisation. Every remote reference needs a mapping to a
 collector eligible for that probe. Local monitor entries omit `location`.
 
 A `pages` list carries the appearance of the status pages that differ from the
-defaults: `slug`, `bar_style`, `layout`, `theme` and `powered_by`. An import
+defaults: `slug`, `bar_style`, `layout`, `theme`, `powered_by` and
+`github_link`. An import
 applies it to the page with that slug in the organisation. If drafts share a
 slug, it takes the published page, then the oldest. It creates no page, and
 prints unknown slugs under `pages_skipped`. An omitted field takes its default
