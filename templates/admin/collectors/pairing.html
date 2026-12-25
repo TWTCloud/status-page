@@ -10,9 +10,16 @@
     <p>{{ shell.page.text("collectors.commands_help") }}</p>
     <p class="callout">{{ shell.page.text("collectors.one_view") }}</p>
     <template data-pairing-secret>
+      {% if let Some(package_command) = package_command %}
+      <div class="stack">
+        <p>{{ shell.page.text("collectors.pairing_package_help") }}</p>
+        <pre class="command-sample"><code id="pairing-package">{{ package_command }}</code></pre>
+        <div><button type="button" class="{% call ui::button_class("primary", true) %}{% endcall %}" data-copy-command data-collector-copy="pairing-package">{{ shell.page.text("collectors.copy_package") }}</button></div>
+      </div>
+      {% endif %}
       <div class="stack">
         <pre class="command-sample"><code id="pairing-docker">{{ command }}</code></pre>
-        <div><button type="button" class="{% call ui::button_class("primary", true) %}{% endcall %}" data-copy-command data-collector-copy="pairing-docker">{{ shell.page.text("collectors.copy_docker") }}</button></div>
+        <div><button type="button" class="{% if package_command.is_some() %}{% call ui::button_class("", true) %}{% endcall %}{% else %}{% call ui::button_class("primary", true) %}{% endcall %}{% endif %}"{% if package_command.is_none() %} data-copy-command{% endif %} data-collector-copy="pairing-docker">{{ shell.page.text("collectors.copy_docker") }}</button></div>
       </div>
       <details class="stack">
         <summary>{{ shell.page.text("collectors.pairing_updates") }}</summary>
