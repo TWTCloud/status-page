@@ -261,6 +261,8 @@ const actionName = (action: string): string =>
     "page.publish": t("Publication", "Publication"),
     "page.unpublish": t("Dépublication", "Unpublication"),
     "page.delete": t("Suppression", "Deletion"),
+    "page.domain.create": t("Ajout d’un domaine", "Domain added"),
+    "page.domain.delete": t("Retrait d’un domaine", "Domain removed"),
     "page.group.create": t("Création d’un groupe", "Group creation"),
     "page.group.update": t("Modification d’un groupe", "Group change"),
     "page.group.delete": t("Suppression d’un groupe", "Group deletion"),
