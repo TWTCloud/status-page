@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.396",
-  "revision": "cfc5e39473b29382689a29e1f793b5daa8256f73",
+  "version": "1.4.0-test.399",
+  "revision": "945b4ce2e79aa9957f2420922adb29b4d27904e2",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:2185c54c3abf97cf177d2b6b4ee23ff48a05ee1e07650701bebf8cbca37e26c2",
-  "notes": "Merge pull request #168 from TWTCloud/fix/canaux-melanges\n\nCanaux mélangés : ne plus ramener un collecteur en test vers une stable plus ancienne"
+  "digest": "sha256:2ca8270cfc38546b1b2e35807e7520fade270b69b0f7e4fd42b227fd12e1286c",
+  "notes": "Merge pull request #170 from TWTCloud/fix/clippy-rust-1-101\n\nRendre main verte avec le clippy de Rust 1.101"
 }
