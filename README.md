@@ -406,6 +406,13 @@ Frozen snapshot responses send `no-store` and are never cached. To keep a
 page readable while the server is down, configure the optional `snapshot`
 publisher described in [frozen public snapshots](src/public_snapshot/README.md).
 
+### Custom domains
+
+Organisations can serve their pages on their own host names, with a `CNAME` and
+a `TXT` record. Set `STATUS_PAGE_CUSTOM_DOMAINS_TARGET`, or `custom_domains` in
+the settings file, and let the reverse proxy obtain certificates on demand:
+[custom domains guide](docs/operations/custom-domains.md).
+
 ### Hosting the page on another origin
 
 The server can serve only the public data while static hosting serves the
