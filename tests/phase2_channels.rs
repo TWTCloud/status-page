@@ -152,6 +152,12 @@ async fn self_hosted_and_push_providers_map_payloads() {
     const NAME: &str = "Fixture *probe*";
     let http = HttpFixture::start([StatusCode::OK; 5]).await;
     let fixture = Fixture::open().await;
+    let alias = json!({"type": "matrix", "name": "Alias", "secrets": {
+        "server": "https://matrix.example.org", "access_token": "fixture-matrix", "room_id": "#room:example.org"
+    }});
+    let (status, problem) = fixture.json(Method::POST, API, ADMIN, None, alias).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["errors"][0]["field"], "room_id");
     let probe = fixture.monitor(NAME).await;
     let configs = [
         (
@@ -242,14 +248,6 @@ async fn self_hosted_and_push_providers_map_payloads() {
         .as_str()
         .unwrap()
         .contains("\\[Fixture \\*probe\\*\\] is down"));
-    drop(requests);
-
-    let alias = json!({"type": "matrix", "name": "Alias", "secrets": {
-        "server": "https://matrix.example.org", "access_token": "fixture-matrix", "room_id": "#room:example.org"
-    }});
-    let (status, problem) = fixture.json(Method::POST, API, ADMIN, None, alias).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(problem["errors"][0]["field"], "room_id");
 }
 
 #[tokio::test]
