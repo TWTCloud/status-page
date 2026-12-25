@@ -15,7 +15,7 @@ the server and collector before assigning Phase 5 monitors to a collector.
 
 | Probe | Enabled by |
 | --- | --- |
-| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, HTTP/SOCKS proxies | Every build |
+| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, game servers, HTTP/SOCKS proxies | Every build |
 | SNMP | `probe-snmp` |
 | MySQL/MariaDB | `probe-mysql` |
 | PostgreSQL | `probe-postgres` |
@@ -76,6 +76,14 @@ account that can edit monitors on this server can learn whether a container with
 a given name runs. Without the variable and without an address, the check
 reports `invalid probe configuration`. The variable is separate from the
 one-click updates setting.
+
+## Game servers
+
+A `game-server` monitor asks a server for its public status, without joining a
+game or needing an account. `minecraft` covers Java Edition over TCP. `source`
+covers the A2S query over UDP that Source, GoldSource and most games sold on
+Steam answer. Use the query port, which can differ from the game port. A server
+with its query disabled does not answer and reports `timeout`.
 
 ## Certificate expiry
 
