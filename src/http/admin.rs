@@ -41,7 +41,15 @@ pub struct ApiProblem {
     status: StatusCode,
     code: &'static str,
     fields: Vec<ProblemField>,
-    role_usage: Option<(i64, i64)>,
+    role_usage: Option<RoleUsage>,
+}
+
+/// What still holds a custom role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RoleUsage {
+    pub members: i64,
+    pub invitations: i64,
+    pub groups: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -93,12 +101,12 @@ impl ApiProblem {
         Self::new(StatusCode::CONFLICT, code)
     }
 
-    pub(crate) fn with_role_usage(mut self, members: i64, invitations: i64) -> Self {
-        self.role_usage = Some((members, invitations));
+    pub(crate) fn with_role_usage(mut self, usage: RoleUsage) -> Self {
+        self.role_usage = Some(usage);
         self
     }
 
-    pub(crate) fn role_usage(&self) -> Option<(i64, i64)> {
+    pub(crate) fn role_usage(&self) -> Option<RoleUsage> {
         self.role_usage
     }
 
@@ -147,6 +155,8 @@ impl IntoResponse for ApiProblem {
             members: Option<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             invitations: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            groups: Option<i64>,
         }
 
         let code = ProblemCode(self.code);
@@ -156,8 +166,9 @@ impl IntoResponse for ApiProblem {
             status: self.status.as_u16(),
             code: self.code,
             errors: self.fields,
-            members: self.role_usage.map(|(members, _)| members),
-            invitations: self.role_usage.map(|(_, invitations)| invitations),
+            members: self.role_usage.map(|usage| usage.members),
+            invitations: self.role_usage.map(|usage| usage.invitations),
+            groups: self.role_usage.map(|usage| usage.groups),
         };
         let mut response = (self.status, Json(body)).into_response();
         let headers = response.headers_mut();
@@ -374,6 +385,10 @@ impl Permissions {
         Self(self.0 & other.0)
     }
 
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
     pub const fn delegable(self) -> Self {
         self.without(Permission::Read)
             .without(Permission::GrantOwner)
@@ -409,7 +424,7 @@ impl Role {
 }
 
 impl TokenScope {
-    pub(crate) fn permissions(self, issuer_role: Option<Role>) -> Permissions {
+    pub(crate) fn permissions(self, issuer: Option<Permissions>) -> Permissions {
         let ceiling = match self {
             Self::Read => Role::Viewer.permissions(),
             Self::Write => Role::Editor.permissions(),
@@ -419,7 +434,7 @@ impl TokenScope {
                 .without(Permission::ManageRoles),
             Self::Pages | Self::Agent | Self::Push => Permissions::NONE,
         };
-        issuer_role.map_or(Permissions::NONE, |role| ceiling.intersect(role.permissions()))
+        issuer.map_or(Permissions::NONE, |issuer| ceiling.intersect(issuer))
     }
 }
 
@@ -484,7 +499,10 @@ mod permission_tests {
             (TokenScope::Admin, &[Read, ManageIncidents]),
             (TokenScope::Push, &[]),
         ] {
-            assert_eq!(scope.permissions(Some(role)).iter().collect::<Vec<_>>(), allowed);
+            assert_eq!(
+                scope.permissions(Some(role.permissions())).iter().collect::<Vec<_>>(),
+                allowed
+            );
         }
     }
 }
@@ -508,12 +526,12 @@ impl ActorId {
 enum Authority {
     Session {
         identity: SessionIdentity,
-        role: Role,
+        permissions: Permissions,
     },
     Token {
         id: i64,
         scope: TokenScope,
-        issuer_role: Option<Role>,
+        issuer_permissions: Option<Permissions>,
     },
 }
 
@@ -547,13 +565,6 @@ impl Actor {
         }
     }
 
-    pub fn role(&self) -> Option<Role> {
-        match self.authority {
-            Authority::Session { role, .. } => Some(role),
-            Authority::Token { .. } => None,
-        }
-    }
-
     pub(crate) fn session_digest(&self) -> Option<[u8; 32]> {
         self.session().map(|_| self.credential_digest)
     }
@@ -568,8 +579,12 @@ impl Actor {
 
     pub fn permissions(&self) -> Permissions {
         match self.authority {
-            Authority::Session { role, .. } => role.permissions(),
-            Authority::Token { scope, issuer_role, .. } => scope.permissions(issuer_role),
+            Authority::Session { permissions, .. } => permissions,
+            Authority::Token {
+                scope,
+                issuer_permissions,
+                ..
+            } => scope.permissions(issuer_permissions),
         }
     }
 
@@ -898,7 +913,7 @@ async fn session_actor(state: &AdminState, digest: [u8; 32], slug: &str) -> Resu
         organisation: membership.organisation,
         authority: Authority::Session {
             identity,
-            role: membership.role,
+            permissions: membership.permissions,
         },
         credential_digest: digest,
     })
@@ -909,7 +924,7 @@ async fn token_actor(state: &AdminState, digest: [u8; 32], slug: Option<&str>) -
         id,
         organisation,
         scope,
-        issuer_role,
+        issuer_permissions,
     } = state
         .access
         .bearer(digest, state.now())
@@ -918,12 +933,16 @@ async fn token_actor(state: &AdminState, digest: [u8; 32], slug: Option<&str>) -
     if slug.is_some_and(|slug| slug != organisation.slug) {
         return Err(ApiProblem::not_found());
     }
-    if issuer_role.is_none() || matches!(scope, TokenScope::Pages | TokenScope::Agent | TokenScope::Push) {
+    if issuer_permissions.is_none() || matches!(scope, TokenScope::Pages | TokenScope::Agent | TokenScope::Push) {
         return Err(ApiProblem::forbidden());
     }
     Ok(Actor {
         organisation,
-        authority: Authority::Token { id, scope, issuer_role },
+        authority: Authority::Token {
+            id,
+            scope,
+            issuer_permissions,
+        },
         credential_digest: digest,
     })
 }

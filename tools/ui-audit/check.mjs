@@ -144,7 +144,8 @@ async function appearance(page, fixture, width) {
 }
 
 async function organisationRoles(page, fixture, width) {
-  for (const id of ['roles', 'role-edit', 'role-duplicate', 'role-delete', 'role-delete-in-use', 'members', 'platform-users']) {
+  for (const id of ['roles', 'role-edit', 'role-duplicate', 'role-delete', 'role-delete-in-use', 'members', 'platform-users',
+    'platform-groups', 'platform-group']) {
     const { path } = fixture.screens.find(screen => screen.id === id);
     await page.visit(path, 200, 'main');
     await fits(page, width, id);

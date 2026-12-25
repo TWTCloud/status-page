@@ -11,6 +11,7 @@
       <th role="columnheader" scope="col">{{ shell.page.text("access.role") }}</th>
       <th role="columnheader" scope="col">{{ shell.page.text("nav.members") }}</th>
       <th role="columnheader" scope="col">{{ shell.page.text("access.roles.invitations") }}</th>
+      <th role="columnheader" scope="col">{{ shell.page.text("access.groups.title") }}</th>
       <th role="columnheader" scope="col">{{ shell.page.text("access.action") }}</th>
     </tr></thead>
     <tbody role="rowgroup">
@@ -22,6 +23,7 @@
         </td>
         <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("nav.members") }}</span>{{ row.members }}</td>
         <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.roles.invitations") }}</span>{{ row.invitations }}</td>
+        <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.groups.title") }}</span>{{ row.groups }}</td>
         <td role="cell">
           <span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
           {% if row.can_edit || row.can_duplicate %}

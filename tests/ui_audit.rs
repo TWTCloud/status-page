@@ -32,6 +32,8 @@ use uuid::Uuid;
 
 #[path = "ui_audit/appearance.rs"]
 mod appearance;
+#[path = "ui_audit/groups.rs"]
+mod groups;
 #[path = "ui_audit/roles.rs"]
 mod roles;
 #[path = "ui_audit/scenarios.rs"]
@@ -442,6 +444,7 @@ async fn serve_ui_audit() {
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
     roles::prepare(&mut fixture, &store, &password).await;
     users::prepare(&mut fixture, &store).await;
+    groups::prepare(&mut fixture, &store).await;
     updates::prepare(&mut fixture, &settings, &store, &key, &phase3, &platform).await;
     prepare_provider_sign_in(&mut fixture, settings, &key).await;
     setup::prepare_captures(&mut fixture, temp.path()).await;

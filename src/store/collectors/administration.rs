@@ -5,7 +5,7 @@ use crate::collector_contract::{
 };
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
-use crate::http::admin::access::{random_secret, read_optional_role, require_current};
+use crate::http::admin::access::{account_permissions, random_secret, require_current};
 use crate::http::admin::identity::session_in;
 use crate::http::admin::{
     append_audit, credential_digest, fingerprint, valid_timestamp, Actor, ApiProblem, AuditAction, AuditResource,
@@ -533,28 +533,34 @@ fn clear_pairing_code(tx: &Transaction<'_>, id: i64) -> Result<()> {
 
 fn pairing_binding(conn: &Connection, hash: [u8; 32], now: i64) -> Result<(i64, Option<i64>, i64)> {
     conn.query_row(
-        "SELECT l.id, l.org_id, c.issued_by, m.role, r.permissions
+        "SELECT l.id, l.org_id, c.issued_by
          FROM collector_pairing_code c
          JOIN location l ON l.id = c.collector_id AND l.kind = 'agent' AND l.suspended_at IS NULL
          JOIN account a ON a.id = c.issued_by AND a.disabled_at IS NULL
          LEFT JOIN organization o ON o.id = l.org_id AND o.suspended_at IS NULL
-         LEFT JOIN membership m ON m.org_id = o.id AND m.account_id = a.id
-         LEFT JOIN organization_role r ON r.org_id = m.org_id AND r.id = m.custom_role_id
          WHERE c.hash = ?1 AND c.key_hash IS NULL AND c.expires_at > ?2 AND (
-            (l.org_id IS NULL AND a.platform_admin = 1) OR m.account_id IS NOT NULL
+            (l.org_id IS NULL AND a.platform_admin = 1)
+            OR EXISTS (SELECT 1 FROM account_access x WHERE x.org_id = o.id AND x.account_id = a.id)
          )",
         params![hash.as_slice(), now],
         |row| {
-            let org = row.get::<_, Option<i64>>(1)?;
-            let authorised = org.is_none()
-                || read_optional_role(row, 3, 4)?.is_some_and(|role| role.allows(Permission::IssueTokens));
-            Ok((row.get(0)?, org, row.get(2)?, authorised))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
         },
     )
     .optional()?
-    .filter(|(_, _, _, authorised)| *authorised)
-    .map(|(id, org, issuer, _)| (id, org, issuer))
     .ok_or(Error::NotFound)
+    .and_then(|(id, org, issuer)| {
+        if let Some(org) = org {
+            account_permissions(conn, org, issuer)?
+                .filter(|held| held.contains(Permission::IssueTokens))
+                .ok_or(Error::NotFound)?;
+        }
+        Ok((id, org, issuer))
+    })
 }
 
 impl CollectorStore {

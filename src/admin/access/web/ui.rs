@@ -1,7 +1,7 @@
 mod role_views;
 
 use super::super::super::contract::{RoleKey, TokenScope};
-use super::super::{members, organisations, random_secret, roles, tokens, CommandResult};
+use super::super::{account_roles, groups, members, organisations, random_secret, roles, tokens, CommandResult};
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
 use crate::error::{invalid, Result};
@@ -34,6 +34,7 @@ pub(super) fn routes() -> Router<AdminState> {
         .route("/app/o/{slug}/members", get(members))
         .route("/app/o/{slug}/members/role", post(change_role))
         .route("/app/o/{slug}/members/{id}/remove", post(remove_member))
+        .route("/app/o/{slug}/groups/{id}/remove", post(withdraw_group))
         .route("/app/o/{slug}/invitations", post(invite))
         .route("/app/o/{slug}/invitations/{id}/role", post(revise_invitation))
         .route("/app/o/{slug}/invitations/{id}/resend", post(resend))
@@ -113,6 +114,7 @@ enum Notice {
     InvitationRevoked,
     Saved,
     TokenRevoked,
+    GroupWithdrawn,
 }
 
 impl Notice {
@@ -128,6 +130,7 @@ impl Notice {
             Self::InvitationRevoked => "invitation_revoked",
             Self::Saved => "saved",
             Self::TokenRevoked => "token_revoked",
+            Self::GroupWithdrawn => "group_withdrawn",
         }
     }
 }
@@ -312,12 +315,8 @@ struct Chooser<'a> {
 }
 
 impl Chooser<'_> {
-    fn role<'a>(&self, choice: &'a organisations::Choice) -> &'a str {
-        organisations::role_label(
-            self.shell.page.locale,
-            choice.membership.role,
-            choice.role_name.as_deref(),
-        )
+    fn role(&self, choice: &organisations::Choice) -> String {
+        organisations::role_labels(self.shell.page.locale, &choice.roles)
     }
 }
 
@@ -466,17 +465,17 @@ async fn home(State(state): State<AdminState>, request: OrgRequest) -> CommandRe
     if REGISTERED_FEATURES.contains(&"monitors") {
         return Ok(Redirect::to(&format!("{}/monitors", context.root)).into_response());
     }
-    let role = context.actor.role().ok_or_else(ApiProblem::unauthorized)?;
-    let now = state.now();
-    let role = scoped_read(&state, &context.actor, move |conn, scope| {
-        roles::get(conn, scope, role.key(), now)
+    let account = context.actor.session().ok_or_else(ApiProblem::unauthorized)?.account_id;
+    let held = scoped_read(&state, &context.actor, move |conn, scope| {
+        account_roles(conn, scope.org_id, account)
     })
     .await?;
+    let role = organisations::role_labels(context.locale(), &held);
     context.render(Section::Home, |shell, _| {
         Home {
             shell,
             name: &context.actor.organisation().name,
-            role: role_views::label(context.locale(), &role),
+            role: &role,
         }
         .render()
     })
@@ -499,6 +498,7 @@ struct Members<'a> {
     members: &'a [MemberRow],
     invites: &'a [InviteRow],
     options: &'a [(String, String)],
+    groups: &'a [GroupRow],
     next_members: Option<String>,
     next_invitations: Option<String>,
     identity: bool,
@@ -541,6 +541,12 @@ struct InviteRow {
     pending: bool,
     status: &'static str,
     editable: bool,
+}
+
+struct GroupRow {
+    group: groups::OrganisationGroup,
+    role: String,
+    removable: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -635,6 +641,15 @@ async fn members_page(
             invite,
         })
         .collect::<Vec<_>>();
+    let groups = scoped_read(state, &context.actor, groups::list)
+        .await?
+        .into_iter()
+        .map(|group| GroupRow {
+            role: organisations::role_label(context.locale(), group.role, group.role_name.as_deref()).to_owned(),
+            removable: roles::can_delegate(&context.actor, group.role),
+            group,
+        })
+        .collect::<Vec<_>>();
     // A refused form answers from its own address, which lists nothing.
     let link = |member, invitation| {
         format!(
@@ -665,6 +680,7 @@ async fn members_page(
             members: &members,
             invites: &invites,
             options: &options,
+            groups: &groups,
             next_members,
             next_invitations,
             identity: context.identity_routes(),
@@ -705,6 +721,17 @@ async fn remove_member(
 ) -> CommandResult<Response> {
     members_command(state, guard, Notice::MemberRemoved, None, move |tx, actor, now| {
         members::remove_member(tx, actor, id, now)
+    })
+    .await
+}
+
+async fn withdraw_group(
+    State(state): State<AdminState>,
+    Id(id): Id,
+    BrowserForm { guard, .. }: BrowserForm<OrgRequest, Empty>,
+) -> CommandResult<Response> {
+    members_command(state, guard, Notice::GroupWithdrawn, None, move |tx, actor, now| {
+        groups::withdraw(tx, actor, id, now)
     })
     .await
 }
@@ -1302,6 +1329,17 @@ async fn audit(
                         after_name,
                     } => AuditRowDetail {
                         name: None,
+                        before: before_name.unwrap_or_else(|| role_name(before)),
+                        after: after_name.unwrap_or_else(|| role_name(after)),
+                    },
+                    AuditDetail::GroupAccess {
+                        name,
+                        before,
+                        after,
+                        before_name,
+                        after_name,
+                    } => AuditRowDetail {
+                        name: Some(name),
                         before: before_name.unwrap_or_else(|| role_name(before)),
                         after: after_name.unwrap_or_else(|| role_name(after)),
                     },
