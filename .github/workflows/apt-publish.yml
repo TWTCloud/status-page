@@ -1,0 +1,171 @@
+name: Publish APT
+
+# By hand only: merging on main publishes nothing here. The packages carry the binary of an image
+# already published, and Stable serves the very files of Test: nothing is compiled.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: APT suite to change
+        required: true
+        type: choice
+        options: [test, stable]
+      test_version:
+        description: Published numbered Test build (for example 1.4.0-test.42)
+        required: true
+        type: string
+      first_publication:
+        description: Nothing is published at the repository address yet
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'TWTCloud/status-page' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: apt-repository
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      TEST_VERSION: ${{ inputs.test_version }}
+      FIRST_PUBLICATION: ${{ inputs.first_publication }}
+      REPOSITORY_URL: ${{ vars.APT_REPOSITORY_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the request and the configuration
+        id: target
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          source .github/scripts/image-channels.sh
+          valid_test_version "$TEST_VERSION" || fail "Name a published numbered Test version."
+          [[ "$CHANNEL" == test || "$FIRST_PUBLICATION" == false ]] || fail "A first publication goes to Test."
+          url="${REPOSITORY_URL%/}"
+          [[ "$url" =~ ^https://([a-z0-9-]+(\.[a-z0-9-]+)+)((/[A-Za-z0-9_-]+)*)$ ]] ||
+            fail "Set the APT_REPOSITORY_URL variable to the https address of the repository."
+          host="${BASH_REMATCH[1]}" path="${BASH_REMATCH[3]}"
+          [[ ! "$host" =~ (^|\.)example\.(com|org|net)$ ]] || fail "$host is an example, not an address."
+          [[ -n "$APT_SIGNING_KEY" && -n "$CLOUDFLARE_API_TOKEN" && -n "$CLOUDFLARE_ACCOUNT_ID" ]] ||
+            fail "The signing key and the Cloudflare account are not configured."
+          {
+            echo "url=$url"
+            echo "host=$host"
+            echo "path=$path"
+          } >> "$GITHUB_OUTPUT"
+      - name: Import the signing key and fetch what is published
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          URL: ${{ steps.target.outputs.url }}
+          REPOSITORY_PATH: ${{ steps.target.outputs.path }}
+        run: |
+          source .github/scripts/image-channels.sh
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          install -d -m 0700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<< "$APT_SIGNING_KEY"
+          key="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" && !found { print $10; found = 1 }')"
+          repository="$RUNNER_TEMP/site$REPOSITORY_PATH"
+          mkdir -p "$repository"
+          gpg --batch --export "$key" > "$repository/status-page.gpg"
+          if [[ "$FIRST_PUBLICATION" == true ]]; then
+            bash packaging/apt-repo.sh absent "$URL"
+          else
+            bash packaging/apt-repo.sh fetch "$repository" "$URL" "$repository/status-page.gpg"
+          fi
+          {
+            echo "GNUPGHOME=$GNUPGHOME"
+            echo "APT_SIGNING_KEY_ID=$key"
+            echo "REPOSITORY=$repository"
+          } >> "$GITHUB_ENV"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.channel == 'test'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package the published Test image
+        if: inputs.channel == 'test'
+        env:
+          IMAGE: ghcr.io/twtcloud/status-page
+          DEB_MAINTAINER: ${{ vars.APT_MAINTAINER }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          source .github/scripts/image-channels.sh
+          read_channels
+          record="$(read_channel_file "test/$TEST_VERSION.json")"
+          [[ -n "$record" ]] || fail "$TEST_VERSION was not published to Test."
+          digest="$(jq -er '.digest' <<< "$record")"
+          revision="$(jq -er '.revision' <<< "$record")"
+          valid_digest "$digest" && [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid Test record."
+          git merge-base --is-ancestor "$revision" "$GITHUB_SHA" || fail "The Test build is outside the history of main."
+          # The packaging that shipped with this build, so that the units fit the binary.
+          mkdir -p "$RUNNER_TEMP/source" "$RUNNER_TEMP/debs"
+          git archive "$revision" packaging examples LICENSE-MIT LICENSE-APACHE | tar -x -C "$RUNNER_TEMP/source"
+          [[ -f "$RUNNER_TEMP/source/packaging/build-deb.sh" ]] || fail "$TEST_VERSION predates the Debian packages."
+          # A second attempt must produce the same files.
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$revision")"
+          export SOURCE_DATE_EPOCH
+          for arch in amd64 arm64; do
+            docker pull --platform "linux/$arch" "$IMAGE@$digest"
+            [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' \
+              "$IMAGE@$digest")" == "$TEST_VERSION" ]] || fail "The image does not carry $TEST_VERSION."
+            container="$(docker create --platform "linux/$arch" "$IMAGE@$digest")"
+            docker cp "$container:/usr/local/bin/status-page" "$RUNNER_TEMP/status-page-$arch"
+            docker rm "$container" >/dev/null
+            bash "$RUNNER_TEMP/source/packaging/build-deb.sh" \
+              "$RUNNER_TEMP/status-page-$arch" "$TEST_VERSION" "$arch" "$RUNNER_TEMP/debs"
+          done
+          bash packaging/apt-repo.sh add "$REPOSITORY" test "$RUNNER_TEMP"/debs/*.deb
+      - name: Give Stable the files of Test
+        if: inputs.channel == 'stable'
+        env:
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          source .github/scripts/image-channels.sh
+          read_channels
+          # One Stable number means one build, whether it is installed by Docker or by APT.
+          [[ "$(read_channel_file stable.json | jq -r '.test_version // empty')" == "$TEST_VERSION" ]] ||
+            fail "Promote $TEST_VERSION to the Docker Stable channel first."
+          bash packaging/apt-repo.sh promote "$REPOSITORY" "$TEST_VERSION"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Publish to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          HOST: ${{ steps.target.outputs.host }}
+          URL: ${{ steps.target.outputs.url }}
+        run: |
+          source .github/scripts/image-channels.sh
+          [[ -z "$(find "$RUNNER_TEMP/site" -type f -size +25M)" ]] ||
+            fail "A file is larger than what Cloudflare serves."
+          npm ci --prefix packaging/cloudflare
+          packaging/cloudflare/node_modules/.bin/wrangler deploy --config packaging/cloudflare/wrangler.jsonc \
+            --assets "$RUNNER_TEMP/site" --domain "$HOST"
+          for ((attempt = 0; attempt < 30; attempt++)); do
+            if curl --fail --silent --max-time 30 "$URL/dists/$CHANNEL/InRelease" |
+              cmp --silent - "$REPOSITORY/dists/$CHANNEL/InRelease"; then
+              # shellcheck disable=SC2016 # Literal backquotes for Markdown.
+              printf '### APT %s\n\n`%s` from %s\n' "$CHANNEL" "$TEST_VERSION" "$URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          fail "$URL does not serve the new $CHANNEL index."

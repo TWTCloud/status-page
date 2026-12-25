@@ -131,3 +131,34 @@ the same instance. To erase everything, after a backup:
 sudo rm -rf /var/lib/status-page /var/lib/status-page-collector /etc/status-page
 sudo userdel status-page
 ```
+
+## Publish the repository (maintainer)
+
+Nothing publishes by itself: the **Publish APT** workflow is started by hand, on
+`main`. Before the first time, set in the GitHub repository:
+
+| Name | Kind | Content |
+| --- | --- | --- |
+| `APT_REPOSITORY_URL` | variable | public address of the repository, for example `https://packages.example.com/apt` |
+| `APT_MAINTAINER` | optional variable | `Maintainer` field of the packages, `Name <address>` |
+| `CLOUDFLARE_ACCOUNT_ID` | variable | account that holds the zone of the domain |
+| `CLOUDFLARE_API_TOKEN` | secret | may deploy a Worker and its domain |
+| `APT_SIGNING_KEY` | secret | dedicated OpenPGP private key, ASCII armored |
+| `APT_SIGNING_PASSPHRASE` | optional secret | passphrase of that key |
+
+The workflow creates no key and no secret. The repository is a Cloudflare Worker
+of static files (`status-page-packages`), attached to the domain of the address.
+
+Before the first publication, the address must already answer 404: attach its
+domain to the `status-page-packages` Worker with no repository in it (a home page
+is enough). A name missing from DNS, a network error or any other status stops the
+workflow, since nothing then proves that no repository is published.
+
+1. **Test**: run *Publish APT* with `channel: test` and the number of a published
+   Test version. Tick `first_publication` the first time.
+2. **Stable**: run *Promote Stable* (Docker images), then *Publish APT* with
+   `channel: stable` and the same number. Stable receives the very files of Test.
+
+Each publication starts from what is online, verified with the key, and keeps the
+last five versions of each channel. Changing the signing key means republishing
+the repository by hand and handing the key to the machines again.
