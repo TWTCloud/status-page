@@ -1,7 +1,7 @@
 # status-page
 
 status-page is a self-hosted monitoring service and status page, written in
-Rust and shipped as one container image.
+Rust and shipped as one container image and as Debian packages.
 
 - **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, WebSocket, push and
   group monitors, with certificate expiry checks. Check results and uptime
@@ -111,6 +111,14 @@ that version itself and restores its previous container if the new one stops.
 [English Docker update instructions](docs/operations/onboarding.en.md#docker-updates) ·
 [Mises à jour Docker en français](docs/operations/onboarding.fr.md#mises-à-jour-docker) ·
 [Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
+
+## Install on Debian 13
+
+The `status-page` and `status-page-collector` packages install the same program
+as systemd services, without Docker. Installing, pairing and uninstalling are
+described in [Install on Debian 13](docs/operations/debian.en.md)
+([en français](docs/operations/debian.fr.md)). No APT repository is published
+yet: CI builds the packages of every pull request.
 
 ## Settings and storage
 
