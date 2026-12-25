@@ -277,7 +277,7 @@ export function Members() {
                             }}
                           />
                         )}
-                        <Button size="sm" variant="secondary" disabled={busy} aria-label={t(`Renvoyer l’invitation à ${invitation.email}`, `Send the invitation to ${invitation.email} again`)} onClick={() => void write(() => post(`/api/v1/invitations/${invitation.id}/resend`), delivers ? t("Invitation renvoyée", "Invitation sent again") : t("Invitation renouvelée, en attente d’envoi", "Invitation renewed, waiting to be sent"))}>{t("Renvoyer", "Resend")}</Button>
+                        <Button size="sm" variant="secondary" disabled={busy} aria-label={t(`Renvoyer l’invitation à ${invitation.email}`, `Send the invitation to ${invitation.email} again`)} onClick={() => void write(() => post(`/api/v1/invitations/${invitation.id}/resend`, null), delivers ? t("Invitation renvoyée", "Invitation sent again") : t("Invitation renouvelée, en attente d’envoi", "Invitation renewed, waiting to be sent"))}>{t("Renvoyer", "Resend")}</Button>
                         <Button size="sm" variant="ghost" disabled={busy} aria-label={t(`Annuler l’invitation de ${invitation.email}`, `Cancel the invitation of ${invitation.email}`)} onClick={() => cancellation.ask(invitation)}>{t("Annuler", "Cancel")}</Button>
                       </Row>
                     );
