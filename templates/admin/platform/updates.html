@@ -44,7 +44,7 @@
         <dd>{% call ui::badge(self.check_tone(), shell.page.text(updates.check_state_key)) %}{% endcall %}</dd>
       </div>
     </dl>
-    <p class="small muted">{{ shell.page.text("updates.channel_switch_help") }}</p>
+    <p class="small muted">{{ shell.page.text(self.channel_help_key()) }}</p>
     {% if let Some(release) = updates.latest %}
     <div class="stack inline-rule">
       <h3>{{ shell.page.text("updates.notes") }}</h3>
@@ -90,7 +90,7 @@
           <input type="hidden" name="confirm" value="true">
           <input type="hidden" name="digest" value="{{ release.digest }}">
           <p><strong>{{ shell.page.text("updates.target") }} · <code>{{ release.version }}</code></strong></p>
-          <p class="small">{{ shell.page.text("updates.confirm_help") }}</p>
+          <p class="small">{{ shell.page.text(self.confirm_help_key()) }}</p>
           <div>{% call ui::button(shell.page.text("updates.confirm"), "danger") %}{% endcall %}</div>
         </form>
       </details>
@@ -101,7 +101,7 @@
         <p>{{ shell.page.text(self.disabled_reason()) }}</p>
         {% if let Some(action) = updates.docker_action_key %}
         <p>{{ shell.page.text(action) }}</p>
-        <p><a href="{{ self.docker_guide_url() }}" target="_blank" rel="noopener">{{ shell.page.text("updates.docker.guide") }}</a></p>
+        <p><a href="{{ self.guide_url() }}" target="_blank" rel="noopener">{{ shell.page.text(self.guide_key()) }}</a></p>
         {% endif %}
       </div>
     </div>
@@ -109,7 +109,7 @@
     {% if !updates.manual_command.is_empty() %}
     <div class="stack inline-rule">
       <h3>{{ shell.page.text("updates.manual") }}</h3>
-      <p class="small muted">{{ shell.page.text("updates.manual_help") }}</p>
+      <p class="small muted">{{ shell.page.text(self.manual_help_key()) }}</p>
       {% call command("server-update-command", updates.manual_command, shell.page.text("updates.server_command")) %}{% endcall %}
     </div>
     {% endif %}
@@ -140,7 +140,7 @@
     {% if updates.collectors.is_empty() %}
       {% call ui::empty_state(shell.page.text("updates.collectors_current")) %}{% endcall %}
     {% else %}
-    <p class="small muted">{{ shell.page.text("updates.collectors_help") }}</p>
+    <p class="small muted">{{ shell.page.text(self.collectors_help_key()) }}</p>
     {% if updates.update_all %}
     <form method="post" action="/app/platform/updates/collectors">
       {% call ui::csrf(shell.page) %}{% endcall %}

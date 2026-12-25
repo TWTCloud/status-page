@@ -3,5 +3,5 @@ set -e
 
 # An upgrade keeps the service running until the new version restarts it.
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-    deb-systemd-invoke stop @PACKAGE@.service >/dev/null || true
+    deb-systemd-invoke stop @PACKAGE@.service status-page-update.path >/dev/null || true
 fi

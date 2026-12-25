@@ -14,6 +14,10 @@ Environment=TMPDIR=%S/status-page-collector
 ExecStart=/usr/bin/status-page agent --data-dir /var/lib/status-page-collector --listen 127.0.0.1:8787
 StateDirectory=status-page-collector
 StateDirectoryMode=0700
+# Where the collector asks status-page-update.service for an update.
+RuntimeDirectory=status-page
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=5
 CapabilityBoundingSet=

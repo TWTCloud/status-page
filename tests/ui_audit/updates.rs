@@ -2,6 +2,7 @@ use super::{accounts, body, Fixture, Screen, NOW, OWNER};
 use axum::http::{header, StatusCode};
 use rusqlite::params;
 use serde_json::json;
+use status_page::apt;
 use status_page::crypto::Key;
 use status_page::http::admin::runtime::Runtime;
 use status_page::http::admin::Locale;
@@ -222,6 +223,86 @@ async fn renders_localized_docker_update_help() {
                 assert_eq!(description.matches("<p>").count(), 1, "{locale:?} {expected}");
                 assert!(!html.contains("docs/operations/onboarding."), "{locale:?} {expected}");
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_packaged_server_offers_apt_and_no_docker_command() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let store = Store::open(&data).await.unwrap();
+    let key = Key::from_bytes(&[13; 32]);
+    let password = uuid::Uuid::new_v4().to_string();
+    accounts(&store, &key, &password).await;
+    store
+        .write(|tx| {
+            tx.execute("UPDATE account SET locale = 'fr' WHERE email = ?1", [OWNER])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let origin = "http://status.example.test";
+    let settings = serde_json::from_value::<Settings>(json!({
+        "listen": "127.0.0.1:0", "public_url": origin, "data_dir": data,
+        "secret_key_file": temp.path().join("key"), "auth": {},
+    }))
+    .unwrap();
+    let runtime = || Runtime::new_with_clock(store.clone(), key.clone(), &settings, None, Arc::new(|| NOW));
+    let mut fixture = Fixture {
+        app: runtime().await.unwrap().router(),
+        origin: origin.into(),
+        sessions: Default::default(),
+        screens: Vec::new(),
+        prepared: axum::Router::new(),
+    };
+    fixture.sign_in("owner", OWNER, &password).await;
+
+    let paths = apt::Paths {
+        source: temp.path().join("status-page.sources"),
+        keyring: "/etc/apt/keyrings/status-page.gpg".into(),
+        request: temp.path().join("update-request.json"),
+        reports: temp.path().join("reports"),
+    };
+    let CheckState::Checked { at, mut release } = checked() else {
+        unreachable!();
+    };
+    release.digest = "1.3.0~test.42".into();
+
+    for source in [true, false] {
+        if source {
+            std::fs::write(
+                &paths.source,
+                "Types: deb\nURIs: https://packages.example.com/apt\nSuites: test\nComponents: main\n\
+                 Signed-By: /etc/apt/keyrings/status-page.gpg\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&paths.source, std::fs::Permissions::from_mode(0o644)).unwrap();
+        } else {
+            std::fs::remove_file(&paths.source).unwrap();
+        }
+        let check = CheckState::Checked {
+            at,
+            release: release.clone(),
+        };
+        let updates = UpdateService::new(store.clone(), data.clone())
+            .with_apt(paths.clone())
+            .with_fixture(check, DockerAvailability::default(), None);
+        fixture.app = runtime().await.unwrap().with_updates(updates).router();
+        let response = fixture.get(PATH, Some(&fixture.sessions["owner"])).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = String::from_utf8(body(response).await.to_vec()).unwrap();
+        assert!(html.contains("apt-get install --only-upgrade status-page"));
+        assert!(!html.contains("Docker"), "a package installation was told about Docker");
+        if source {
+            assert!(html.contains(r#"<input type="hidden" name="digest" value="1.3.0~test.42">"#));
+            assert!(html.contains("APT met à jour le paquet"));
+        } else {
+            assert!(!html.contains(r#"<details class="update-confirm">"#));
+            assert!(html.contains("demande la source APT de Status Page"));
+            assert!(html.contains("docs/operations/debian.fr.md#mises-%C3%A0-jour"));
         }
     }
 }

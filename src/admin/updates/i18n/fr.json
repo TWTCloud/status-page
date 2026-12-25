@@ -90,5 +90,20 @@
   "updates.collector.none": "Aucun collecteur à mettre à jour.",
   "updates.feedback.saved": "Les paramètres de mise à jour ont été enregistrés.",
   "updates.feedback.start_failed": "Impossible de démarrer la mise à jour.",
-  "updates.feedback.release_changed": "La version disponible a changé. Vérifiez-la avant de confirmer à nouveau la mise à jour."
+  "updates.feedback.release_changed": "La version disponible a changé. Vérifiez-la avant de confirmer à nouveau la mise à jour.",
+  "updates.check.source": "La source APT de Status Page est absente ou refusée.",
+  "updates.check.held": "Le paquet est bloqué (apt-mark hold).",
+  "updates.apt.channel_help": "Le canal est la ligne Suites, test ou stable, de /etc/apt/sources.list.d/status-page.sources. Redémarrez le service après l’avoir changée.",
+  "updates.apt.collectors_help": "Les collecteurs installés depuis les paquets, ou avec l’accès aux mises à jour, se mettent à jour d’ici. Pour un collecteur en paquet qui ne le peut pas, exécutez sudo apt-get update && sudo apt-get install --only-upgrade status-page-collector sur sa machine ; les commandes ci-dessous visent les collecteurs Docker.",
+  "updates.apt.confirm_help": "Le serveur sauvegarde sa base SQLite, puis APT met à jour le paquet et redémarre le service. Aucun retour arrière n’est automatique : si la mise à jour échoue, cette page le dit et la sauvegarde est conservée.",
+  "updates.apt.manual_help": "Exécutez cette commande sur le serveur.",
+  "updates.apt.guide": "Mises à jour APT",
+  "updates.apt.no_source": "La mise à jour depuis cette page demande la source APT de Status Page.",
+  "updates.apt.no_source.action": "Ajoutez-la sur le serveur, redémarrez le service, puis vérifiez à nouveau.",
+  "updates.apt.operation.installing": "Installation du paquet…",
+  "updates.apt.operation.failed": "La mise à jour a échoué. Lisez journalctl -u status-page-update sur le serveur.",
+  "updates.apt.failure.refresh": "Cause : APT n’a pas pu lire la source.",
+  "updates.apt.failure.install": "Cause : APT n’a pas pu installer le paquet.",
+  "updates.apt.failure.health": "Cause : la nouvelle version n’a pas réussi le contrôle de santé en 60 secondes.",
+  "updates.apt.failure.interrupted": "Cause : le service de mise à jour a été arrêté avant la fin."
 }

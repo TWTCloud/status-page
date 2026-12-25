@@ -26,7 +26,8 @@ for package in status-page status-page-collector; do
     "$root/usr/lib/systemd/system" "$root/usr/lib/sysusers.d" "$root/usr/share/doc/$package"
   install -m 0755 "$binary" "$root/usr/bin/status-page"
   printf '%s\n' "$package" > "$root/usr/lib/status-page/apt-package"
-  install -m 0644 "$packaging/systemd/$package.service" "$root/usr/lib/systemd/system/"
+  install -m 0644 "$packaging/systemd/$package.service" "$packaging/systemd/status-page-update.service" \
+    "$packaging/systemd/status-page-update.path" "$root/usr/lib/systemd/system/"
   install -m 0644 "$packaging/systemd/sysusers.conf" "$root/usr/lib/sysusers.d/status-page.conf"
   cat "$packaging/../LICENSE-MIT" "$packaging/../LICENSE-APACHE" > "$root/usr/share/doc/$package/copyright"
   if [[ "$package" == status-page ]]; then

@@ -14,6 +14,33 @@ Une machine porte l’un ou l’autre : installer un paquet retire l’autre san
 toucher à ses données. Les deux services tournent sous le compte
 `status-page`, créé à l’installation.
 
+## Source APT
+
+La source APT apporte les mises à jour, depuis l’interface comme depuis la
+machine. **Aucun dépôt n’est encore publié et son adresse reste à choisir :**
+`packages.example.com` est un exemple.
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/status-page.gpg https://packages.example.com/apt/status-page.gpg
+sudo tee /etc/apt/sources.list.d/status-page.sources <<'EOF'
+Types: deb
+URIs: https://packages.example.com/apt
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/status-page.gpg
+EOF
+sudo apt update
+sudo apt install status-page   # ou status-page-collector
+```
+
+`Suites` est le canal de l’installation : `stable` ou `test`. Il n’y a ni
+réglage ni variable. Le fichier doit garder cette forme (une seule source,
+`https`, cette clé, écrite par `root` seul), sinon l’interface la refuse.
+
+Sans dépôt, un paquet se télécharge et s’installe directement, comme
+ci-dessous.
+
 ## Serveur
 
 ```bash
@@ -60,6 +87,42 @@ fichier doit être lisible par le compte `status-page`.
 
 Pour appairer la machine avec un autre serveur, supprimez
 `/var/lib/status-page-collector/collector.json` puis relancez la commande.
+
+## Mises à jour
+
+**Plateforme → Mises à jour** vérifie la source, affiche la version et ses notes,
+puis l’installe après confirmation. Le service `status-page` n’a aucun droit
+sur le système : il dépose une demande, que `status-page-update.service`
+exécute en `root` avec APT, sur la seule source Status Page.
+
+- La base est d’abord copiée dans
+  `/var/lib/status-page/before-update.sqlite3` (la copie précédente est
+  remplacée).
+- Seul le paquet Status Page est mis à jour, sans retrait de paquet. Si une
+  version demande un nouveau paquet Debian, l’interface signale l’échec :
+  lancez alors la commande ci-dessous.
+- Il n’y a pas de retour arrière automatique. En cas d’échec, lisez
+  `sudo journalctl -u status-page-update -u status-page`.
+- Un paquet bloqué par `apt-mark hold` n’est pas mis à jour.
+
+Depuis la machine :
+
+```bash
+sudo apt update && sudo apt install --only-upgrade status-page
+```
+
+Un collecteur installé par paquet, avec la source APT, applique aussi la mise à
+jour que son serveur demande depuis la même page. Pour refuser toute mise à jour
+depuis l’interface sur une machine :
+`sudo systemctl mask --now status-page-update.path`.
+
+Pour changer de canal, modifiez `Suites` puis redémarrez le service. APT ne
+revient jamais à une version antérieure : une installation Test passée sur
+Stable attend que Stable la dépasse.
+
+Restaurer la base d’avant la mise à jour ne suffit pas à revenir en arrière :
+il faut aussi réinstaller l’ancien paquet (`sudo apt install
+status-page=ancienne-version`), service arrêté.
 
 ## Désinstaller
 

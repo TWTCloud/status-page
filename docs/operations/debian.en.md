@@ -14,6 +14,32 @@ A machine holds one or the other: installing one removes the other and leaves
 its data alone. Both services run as the `status-page` account, created at
 installation.
 
+## APT source
+
+The APT source brings the updates, from the web interface and from the machine.
+**No repository is published yet and its address is still to be chosen:**
+`packages.example.com` is an example.
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/status-page.gpg https://packages.example.com/apt/status-page.gpg
+sudo tee /etc/apt/sources.list.d/status-page.sources <<'EOF'
+Types: deb
+URIs: https://packages.example.com/apt
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/status-page.gpg
+EOF
+sudo apt update
+sudo apt install status-page   # or status-page-collector
+```
+
+`Suites` is the channel of the installation: `stable` or `test`. There is no
+setting or variable for it. The file must keep this shape (one source, `https`,
+this key, writable by `root` alone), or the web interface refuses it.
+
+Without a repository, download a package and install it directly, as below.
+
 ## Server
 
 ```bash
@@ -59,6 +85,41 @@ With a private certificate authority, add
 
 To pair the machine with another server, delete
 `/var/lib/status-page-collector/collector.json` and run the command again.
+
+## Updates
+
+**Platform → Updates** checks the source, shows the version and its notes, then
+installs it once confirmed. The `status-page` service has no rights over the
+system: it leaves a request that `status-page-update.service` carries out as
+`root` with APT, from the Status Page source alone.
+
+- The database is first copied to
+  `/var/lib/status-page/before-update.sqlite3` (replacing the previous copy).
+- Only the Status Page package is upgraded, and nothing is removed. If a
+  version needs a new Debian package, the page reports the failure: run the
+  command below instead.
+- Nothing is rolled back automatically. If it fails, read
+  `sudo journalctl -u status-page-update -u status-page`.
+- A package held with `apt-mark hold` is not updated.
+
+From the machine:
+
+```bash
+sudo apt update && sudo apt install --only-upgrade status-page
+```
+
+A collector installed from a package, with the APT source, also applies the
+update its server asks for from the same page. To refuse every update from the
+web interface on a machine:
+`sudo systemctl mask --now status-page-update.path`.
+
+To change channel, edit `Suites` and restart the service. APT never goes back to
+an earlier version: a Test installation moved to Stable waits until Stable is
+ahead of it.
+
+Restoring the pre-update database is not enough to go back: the previous package
+has to be installed again too (`sudo apt install
+status-page=previous-version`), with the service stopped.
 
 ## Uninstall
 
