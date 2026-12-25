@@ -43,8 +43,9 @@ What to expect:
   new address and header, [described below](#push-senders).
 - Database monitors with a password are imported paused unless the connection
   already uses TLS, because Status Page sends a password over verified TLS only.
-- Docker monitors that used the local socket stay down until the operator
-  [declares it](operations/phase5-monitors.md#docker-containers).
+- Docker monitors that used the local socket, and Tailscale monitors, stay down
+  until the operator declares the [Docker](operations/phase5-monitors.md#docker-containers)
+  or [Tailscale](operations/phase5-monitors.md#tailscale) socket.
 - JSONata expressions that only follow members, such as `data.items[0].state`,
   become JSONPath. Others are skipped, see
   [the conversion examples](#convert-jsonata-expressions-to-jsonpath).
@@ -97,6 +98,7 @@ JSONPath outcomes. Test these transitions if Kuma used status-code-only retries.
 | Push | `push` | Use a top-level `token` with a fresh, random value prefixed with `sp_`. Update the sender as described below. |
 | Docker Container | `docker` | Map `docker_container` to `spec.container`. For a TCP Docker host, set `spec.url` to its `http://` or `https://` address. Otherwise [declare the socket](operations/phase5-monitors.md#docker-containers). |
 | GameDig, Steam | `game-server` | Set `spec.protocol` to `minecraft` (Java Edition) or `source` (A2S, most games sold on Steam), and `spec.host` and `spec.port` to the query address. The query port can differ from the game port. |
+| Tailscale Ping | `tailscale-ping` | Map `hostname` to `spec.host`, as a Tailscale address or a full MagicDNS name. The operator [declares the socket](operations/phase5-monitors.md#tailscale). |
 | Group | `group` | Set each child's `parent` to the group name. Groups may nest up to five levels. |
 
 For `http`, `keyword` and `json-query`, copy `url` and `method`, convert `headers`
@@ -152,7 +154,7 @@ through the proxy.
 
 ## Probes and options outside the current import
 
-- GameDig games that use another protocol, Tailscale Ping, Globalping and real-browser
+- GameDig games that use another protocol, Globalping and real-browser
   checks require another checker. Keep them in Kuma if you still need those
   checks during migration.
 - Browser flows, dynamic HTTP auth, ICMP packet size and

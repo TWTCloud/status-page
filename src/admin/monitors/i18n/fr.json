@@ -265,6 +265,7 @@
   "monitors.type.smtp": "SMTP",
   "monitors.type.snmp": "SNMP",
   "monitors.type.sqlserver": "SQL Server",
+  "monitors.type.tailscale-ping": "Ping Tailscale",
   "monitors.type.websocket-upgrade": "Connexion WebSocket",
   "monitors.uptime": "Disponibilité",
   "monitors.view_buckets": "Voir le détail par intervalle",

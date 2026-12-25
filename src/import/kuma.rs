@@ -473,6 +473,13 @@ fn convert(row: &Row, related: &Related) -> Conversions<Converted> {
         ),
         kind @ ("mysql" | "postgres" | "redis") => database(row, kind)?,
         "docker" => docker(row, related),
+        "tailscale-ping" => {
+            let mut converted = Converted::new("tailscale-ping", json!({"host": host()}));
+            converted.remarks.push(
+                "declare the tailscaled socket in STATUS_PAGE_TAILSCALE_SOCKET, and prefer an address to a short name",
+            );
+            converted
+        }
         kind @ ("steam" | "gamedig") => {
             let game = row.text("game").unwrap_or_default();
             let protocol = match (kind, game.as_str()) {

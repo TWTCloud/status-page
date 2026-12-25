@@ -53,6 +53,7 @@ const specs: Record<TypeId, Json | undefined> = {
   "sip-options": { uri: "sip:reception@example.com", host: "192.0.2.8", port: 5060, transport: "udp", statuses: [200, 486] },
   docker: { container: "web-1", url: "http://docker-proxy:2375" },
   "game-server": { host: "192.0.2.12", port: 27015, protocol: "source" },
+  "tailscale-ping": { host: "100.100.10.20" },
 };
 
 /** As parsed from a response: no object is found twice, unlike in the constants above. */
@@ -227,6 +228,7 @@ const filled: Record<TypeId, Record<string, string>> = {
   "sip-options": { sip_uri: "sip:reception@example.com", host: "192.0.2.8" },
   docker: { container: "web-1" },
   "game-server": { host: "192.0.2.12" },
+  "tailscale-ping": { host: "100.100.10.20" },
 };
 
 test("every type can be created from its essential fields", () => {

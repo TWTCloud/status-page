@@ -54,6 +54,8 @@ pub(crate) enum WireKind<S> {
     Docker(DockerSpec),
     #[serde(rename = "game-server")]
     GameServer(GameServerSpec),
+    #[serde(rename = "tailscale-ping")]
+    TailscalePing(TailscalePingSpec),
 }
 
 impl From<Kind> for WireKind<Secret> {
@@ -83,6 +85,7 @@ impl From<Kind> for WireKind<Secret> {
             Kind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
             Kind::Docker(spec) => Self::Docker(spec),
             Kind::GameServer(spec) => Self::GameServer(spec),
+            Kind::TailscalePing(spec) => Self::TailscalePing(spec),
         }
     }
 }
@@ -114,6 +117,7 @@ impl From<WireKind<Secret>> for Kind {
             WireKind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
             WireKind::Docker(spec) => Self::Docker(spec),
             WireKind::GameServer(spec) => Self::GameServer(spec),
+            WireKind::TailscalePing(spec) => Self::TailscalePing(spec),
         }
     }
 }
@@ -166,6 +170,7 @@ impl<S> WireKind<S> {
             Self::WebSocketUpgrade(spec) => WireKind::WebSocketUpgrade(spec.map_secrets(&mut map_phase5)?),
             Self::Docker(spec) => WireKind::Docker(spec),
             Self::GameServer(spec) => WireKind::GameServer(spec),
+            Self::TailscalePing(spec) => WireKind::TailscalePing(spec),
         })
     }
 }
