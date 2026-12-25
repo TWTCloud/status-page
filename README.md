@@ -6,8 +6,8 @@ Rust and shipped as one container image and as Debian packages.
 - **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, WebSocket, push and
   group monitors, with certificate expiry checks. Check results and uptime
   statistics are stored in SQLite.
-- **Notifications:** webhook, Discord, ntfy, Telegram, Slack, Microsoft Teams
-  and email.
+- **Notifications:** webhook, Discord, ntfy, Telegram, Slack, Microsoft Teams,
+  Gotify, Pushover, Matrix, Google Chat, Mattermost and email.
 - **Administration:** accounts with two-factor authentication, organisations,
   roles, API tokens, maintenance windows and an audit log, in English and
   French, with a versioned HTTP API described by OpenAPI.
@@ -198,6 +198,15 @@ file-based deployments, set `smtp` with `host`, `from`, and, for an authenticate
 relay, `username` and `password_file`. The default is required STARTTLS on
 port 587. Use `tls: "implicit"` for implicit TLS on port 465. Set `telegram_api`
 to the instance's Bot API base URL. Settings files default to `mode: "self-hosted"`.
+
+### New console (preview)
+
+A React console is being built beside the administration. Start the server with
+`STATUS_PAGE_CONSOLE=1` and open `/console/`. It uses the same accounts and
+sessions, and links to the current screens for what it does not do yet. On a
+collector, `/console/` shows what `/collector` shows. Without the variable
+nothing changes. Its [plan](docs/plans/2026-12-24-admin-console.md) lists what
+each area covers.
 
 ### Monitor addresses and check results
 
@@ -538,8 +547,9 @@ docker compose -f examples/compose.yaml restart status-page
 If you added a settings mount to `docker run`, pass it to the import container
 too. Imports apply atomically. Monitors and notification channels with matching
 names in the same organisation are updated. The command prints record counts.
-See the [Uptime Kuma migration guide](docs/migrating-from-uptime-kuma.md) for
-field mappings and JSONPath examples.
+`import-kuma` reads the database of an Uptime Kuma installation instead of this
+JSON file. See the [migration guide](docs/migrating-from-uptime-kuma.md) for the
+steps, field mappings and JSONPath examples.
 
 Export writes monitor and notification configuration as JSON. Secret values
 appear as `{"set":true}` markers. Remote monitors export a document-local
@@ -640,7 +650,11 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 (cd web && node --test)
+(cd console && npm ci && npm run typecheck && npm test && npm run build)
 ```
+
+The console is embedded when `console/dist` exists at compile time: build it
+before `cargo build` to serve it.
 
 The container build uses static musl and a distroless runtime. The image workflow
 tests the running container on native amd64 and arm64 runners. See the

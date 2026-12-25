@@ -1,9 +1,10 @@
 //! Browser publication of announcements attached to scheduled maintenance.
 
+mod api;
 mod compose;
 mod view;
 
-pub use super::status_admin::openapi;
+pub use api::openapi;
 use super::status_admin::{paths, resource_problem, StatusActor, StatusForm};
 use super::AdminState;
 use crate::error::Error;
@@ -31,6 +32,7 @@ type Post = StatusForm<Vec<(String, String)>>;
 
 pub fn routes() -> Router<AdminState> {
     Router::new()
+        .merge(api::routes())
         .route(paths::MAINTENANCE_ANNOUNCEMENTS, get(edit))
         .route(HISTORY, get(history))
         .route(DETAIL, get(edit))

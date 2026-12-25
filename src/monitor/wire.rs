@@ -50,6 +50,14 @@ pub(crate) enum WireKind<S> {
     SipOptions(SipOptionsSpec),
     #[serde(rename = "websocket-upgrade")]
     WebSocketUpgrade(WebSocketUpgradeSpec<S>),
+    #[serde(rename = "docker")]
+    Docker(DockerSpec),
+    #[serde(rename = "game-server")]
+    GameServer(GameServerSpec),
+    #[serde(rename = "tailscale-ping")]
+    TailscalePing(TailscalePingSpec),
+    #[serde(rename = "globalping")]
+    Globalping(GlobalpingSpec<S>),
 }
 
 impl From<Kind> for WireKind<Secret> {
@@ -77,6 +85,10 @@ impl From<Kind> for WireKind<Secret> {
             Kind::Radius(spec) => Self::Radius(spec),
             Kind::SipOptions(spec) => Self::SipOptions(spec),
             Kind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
+            Kind::Docker(spec) => Self::Docker(spec),
+            Kind::GameServer(spec) => Self::GameServer(spec),
+            Kind::TailscalePing(spec) => Self::TailscalePing(spec),
+            Kind::Globalping(spec) => Self::Globalping(spec),
         }
     }
 }
@@ -106,6 +118,10 @@ impl From<WireKind<Secret>> for Kind {
             WireKind::Radius(spec) => Self::Radius(spec),
             WireKind::SipOptions(spec) => Self::SipOptions(spec),
             WireKind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
+            WireKind::Docker(spec) => Self::Docker(spec),
+            WireKind::GameServer(spec) => Self::GameServer(spec),
+            WireKind::TailscalePing(spec) => Self::TailscalePing(spec),
+            WireKind::Globalping(spec) => Self::Globalping(spec),
         }
     }
 }
@@ -156,6 +172,10 @@ impl<S> WireKind<S> {
             Self::Radius(spec) => WireKind::Radius(spec.map_secrets(&mut map_phase5)?),
             Self::SipOptions(spec) => WireKind::SipOptions(spec),
             Self::WebSocketUpgrade(spec) => WireKind::WebSocketUpgrade(spec.map_secrets(&mut map_phase5)?),
+            Self::Docker(spec) => WireKind::Docker(spec),
+            Self::GameServer(spec) => WireKind::GameServer(spec),
+            Self::TailscalePing(spec) => WireKind::TailscalePing(spec),
+            Self::Globalping(spec) => WireKind::Globalping(spec.map_secrets(&mut map_phase5)?),
         })
     }
 }
@@ -242,6 +262,7 @@ impl Kind {
             Self::KafkaProducer(spec) => spec.secret(field),
             Self::Radius(spec) => spec.secret(field),
             Self::WebSocketUpgrade(spec) => spec.secret(field),
+            Self::Globalping(spec) => spec.secret(field),
             _ => None,
         }
     }
@@ -301,6 +322,8 @@ impl<S> WireKind<S> {
             }
             (Self::Radius(next), Kind::Radius(prior)) => next.host == prior.host && next.port == prior.port,
             (Self::WebSocketUpgrade(next), Kind::WebSocketUpgrade(prior)) => next.url.origin() == prior.url.origin(),
+            // The token only ever goes to Globalping, whatever the target.
+            (Self::Globalping(_), Kind::Globalping(_)) => true,
             _ => false,
         }
     }

@@ -357,9 +357,14 @@ fn form_view(locale: Locale, channel: Option<repo::Channel>, monitors: Vec<repo:
     };
     let groups = vec![
         group("email", "channels.destination.email", &[Field::Recipient]),
-        group("slack teams webhook discord", "channels.destination.url", &[Field::Url]),
+        group("slack teams webhook discord google_chat mattermost", "channels.destination.url", &[Field::Url]),
         group("telegram", "channels.destination.telegram", &[Field::BotToken, Field::ChatId]),
-        group("ntfy", "channels.destination.ntfy", &[Field::Server, Field::Topic, Field::Token]),
+        // A field appears once in the form: without the script, every group is submitted.
+        group("ntfy gotify matrix", "channels.destination.server", &[Field::Server]),
+        group("ntfy", "channels.destination.ntfy", &[Field::Topic, Field::Token]),
+        group("gotify pushover", "channels.destination.application", &[Field::AppToken]),
+        group("pushover", "channels.destination.pushover", &[Field::UserKey]),
+        group("matrix", "channels.destination.matrix", &[Field::AccessToken, Field::RoomId]),
     ];
     let selected = channel.as_ref().and_then(|row| row.monitor_ids.as_ref()).map_or(&[][..], Vec::as_slice);
     let monitors = monitors.into_iter().map(|monitor| MonitorOption {

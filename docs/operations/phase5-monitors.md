@@ -15,7 +15,7 @@ the server and collector before assigning Phase 5 monitors to a collector.
 
 | Probe | Enabled by |
 | --- | --- |
-| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, HTTP/SOCKS proxies | Every build |
+| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, game servers, Tailscale, Globalping, HTTP/SOCKS proxies | Every build |
 | SNMP | `probe-snmp` |
 | MySQL/MariaDB | `probe-mysql` |
 | PostgreSQL | `probe-postgres` |
@@ -44,6 +44,93 @@ through the bundled database, independently of the host's zoneinfo tree and
 Review changes to the form catalogue and the UTC start times of scheduled
 maintenance before rolling out the rebuilt binary.
 Administration accepts civil dates from 0001-01-01 through 9999-12-31 in UTC.
+
+## Docker containers
+
+A `docker` monitor reads the state of one container. It is UP while the
+container runs and is neither paused, restarting nor `unhealthy`. A health
+check that is still starting counts as UP.
+
+The preferred setup is a proxy that only allows reading containers, on a
+network shared with Status Page. Give its address in the monitor, for example
+`http://docker-proxy:2375`. The probe only sends `GET /containers/NAME/json`.
+
+Status Page can also read a local socket. Access to the Docker socket amounts to
+root access on the host, so a monitor cannot name one: the operator declares it
+on the server, or on the collector that runs the check. Mount it, give the
+container the group that owns it, and set the variable.
+
+```yaml
+services:
+  status-page:
+    environment:
+      STATUS_PAGE_DOCKER_SOCKET: /var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    group_add:
+      - "999" # stat -c %g /var/run/docker.sock
+```
+
+Mounting it read-only does not limit what the API accepts. Once declared, every
+account that can edit monitors on this server can learn whether a container with
+a given name runs. Without the variable and without an address, the check
+reports `invalid probe configuration`. The variable is separate from the
+one-click updates setting.
+
+## Game servers
+
+A `game-server` monitor asks a server for its public status, without joining a
+game or needing an account. `minecraft` covers Java Edition over TCP. `source`
+covers the A2S query over UDP that Source, GoldSource and most games sold on
+Steam answer. Use the query port, which can differ from the game port. A server
+with its query disabled does not answer and reports `timeout`.
+
+## Tailscale
+
+A `tailscale-ping` monitor asks the `tailscaled` of the server, or of the
+collector that runs the check, to reach another machine of the same tailnet. It
+is the equivalent of `tailscale ping`: UP means that the machine answers through
+Tailscale, not that its services work. The `tailscale` command is not needed.
+
+The operator declares the socket on that server or collector, and mounts it in
+the container:
+
+```yaml
+services:
+  status-page:
+    environment:
+      STATUS_PAGE_TAILSCALE_SOCKET: /var/run/tailscale/tailscaled.sock
+    volumes:
+      - /var/run/tailscale:/var/run/tailscale:ro
+```
+
+Mount the directory, because `tailscaled` creates a new socket when it restarts.
+Only addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48` are accepted. A name
+must resolve to one of them from Status Page: give the address, or the full
+MagicDNS name if the container uses the DNS of the host. Without the variable,
+the check reports `invalid probe configuration`.
+
+## Globalping
+
+A `globalping` monitor asks one probe of the public
+[Globalping](https://globalping.io) network to check a public address from
+another place. `ping` is UP when a packet comes back, `http` when a GET answers
+with a status from 200 to 399 without following redirects, and `dns` when the A
+query returns an answer. The location is a country, a city, a continent or a
+network, in English.
+
+The target leaves the server: Globalping receives it and keeps the result. A URL
+with a query is refused, because a query can hold a key.
+
+Without a token, Globalping grants 250 measurements per hour to the IP address of
+the server, about four monitors checked every minute. A token raises this quota
+and is needed for a URL with a path. It is encrypted like the other monitor
+secrets.
+
+An exhausted quota, an unavailable service, a location without a probe or a
+measurement that takes longer than the timeout records no beat: none says
+anything about the target. Keep a timeout of at least 20 seconds. If a new
+monitor stays without a result, check its location and the quota first.
 
 ## Certificate expiry
 

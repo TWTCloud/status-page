@@ -1,8 +1,11 @@
+pub mod kuma;
+
 use crate::crypto::{Key, Secret};
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::files;
 use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
+use crate::notify::channel;
 use crate::store::pages::{shown, BarStyle, PageLayout, Theme};
 use crate::store::{configuration, OrgScope, Store};
 use serde::{Deserialize, Serialize};
@@ -104,26 +107,13 @@ fn default_organization() -> String {
 pub(crate) struct NotificationInput {
     pub name: String,
     #[serde(rename = "type")]
-    pub kind: NotificationKind,
-    pub url: SecretInput,
+    pub kind: channel::Kind,
+    /// Short form of `secrets.url`.
+    pub url: Option<SecretInput>,
+    #[serde(default)]
+    pub secrets: BTreeMap<channel::Field, SecretInput>,
     #[serde(default, rename = "default")]
     pub is_default: bool,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum NotificationKind {
-    Webhook,
-    Discord,
-}
-
-impl NotificationKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Webhook => "webhook",
-            Self::Discord => "discord",
-        }
-    }
 }
 
 #[derive(Deserialize)]

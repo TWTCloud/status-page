@@ -97,16 +97,17 @@ roles; email subscriptions for page visitors (RSS and Atom are in).
 - **Stack (builder may refine):** tokio, axum, reqwest + rustls (aws-lc-rs),
   rusqlite (bundled) with numbered embedded migrations, askama templates,
   htmx and small vanilla JavaScript modules, uPlot for charts, assets
-  embedded in the binary; no JavaScript build chain.
+  embedded in the binary. The React administration console (section 14) is built by
+  Node in CI and in the image build, then embedded too.
 - **Dependency policy.** The goal is a light, fast, maintainable tool, not
   Rust for its own sake:
   - accepted: Rust crates, and C libraries compiled into the binary (SQLite
     through rusqlite, a C client such as librdkafka when it is the reference
     one), provided they are maintained and keep the static musl build;
-  - in the browser only: HTML, CSS, htmx, uPlot and small JavaScript modules
-    of our own, embedded in the binary;
+  - in the browser only: HTML, CSS, htmx, uPlot, small JavaScript modules of our
+    own and the React console in `console/`, all embedded in the binary;
   - refused: any language runtime in the image (PHP, Node.js, Python, JVM),
-    a second process in the container, a JavaScript build chain;
+    a second process in the container;
   - a monitor type whose dependency noticeably grows the binary sits behind
     a Cargo feature; whether the published image enables it is decided on
     measured size in phase 5.
@@ -245,9 +246,10 @@ hosted from the plan), deleted in batches.
 | `mqtt`, `rabbitmq`, `kafka-producer` | MQTT, RabbitMQ, Kafka Producer | 5 | |
 | `radius`, `sip-options`, `websocket-upgrade` | RADIUS, SIP Options, WebSocket Upgrade | 5 | |
 | — | HTTP and SOCKS proxies per monitor | 5 | Kuma's "Proxies" setting |
-| `gamedig`, `steam` | GameDig, Steam | 7 | |
-| `docker` | Docker Container | 7 | needs the Docker socket |
-| `tailscale-ping`, `globalping` | Tailscale Ping, Globalping | 7 | depend on an external tool or service |
+| `game-server` | GameDig, Steam | 7 | Minecraft Java and Source (A2S) queries, other protocols on demand |
+| `docker` | Docker Container | 7 | a read-only proxy, or a socket declared by the operator |
+| `tailscale-ping` | Tailscale Ping | 7 | through the `tailscaled` socket declared by the operator, without the `tailscale` command |
+| `globalping` | Globalping | 7 | ping, HTTP and DNS from one public probe; depends on an external service |
 | — | Real browser | not planned | needs Chromium, too heavy |
 
 Every type is a variant of one `Kind` enum with its own module; adding one
@@ -480,8 +482,11 @@ These were not decided by William; each can be changed before the plans:
 - SQLite only; a PostgreSQL backend decided later on measurements.
 - Custom domains: CNAME plus a `TXT` ownership record, Cloudflare for SaaS
   as the hosted provider, in phase 6.
-- Server-rendered interface (askama, htmx, small JS modules) rather than a
-  single-page application with a JavaScript build chain.
+- Server-rendered interface (askama, htmx, small JS modules). Changed on
+  2026-12-24: a React console, approved as a mockup, is added under `/console/`
+  beside it, opt-in until it covers every function
+  ([plan](../plans/2026-12-24-admin-console.md)). The public status page and
+  the image's lack of a JavaScript runtime do not change.
 
 ## 15. Left to the builder
 

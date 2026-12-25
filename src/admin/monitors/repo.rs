@@ -10,7 +10,8 @@ use crate::http::admin::access::require_current;
 use crate::http::admin::collectors::repo::{placement, placements, Placement};
 use crate::http::admin::identity::session_in;
 use crate::http::admin::monitors::model::{
-    clone_configuration, configuration, normalize_tags, CloneInput, Filters, Health, MonitorInput, Period, Point,
+    clone_configuration, configuration, normalize_tags, target, CloneInput, Filters, Health, MonitorInput, Period,
+    Point,
 };
 use crate::http::admin::{
     append_audit, Actor, ApiProblem, AuditAction, AuditResource, MutationResponse, PageSize, Permission,
@@ -415,13 +416,16 @@ pub(crate) struct Card {
     pub id: i64,
     pub name: String,
     pub kind: String,
-    #[serde(skip)]
+    /// The remote collector's name, or the region of a shared one. Absent for the built-in one.
+    #[serde(rename = "collector")]
     pub remote_collector: Option<String>,
     pub status: Health,
     pub parent: Option<i64>,
     pub tags: Vec<String>,
     pub uptime_24h: Option<f64>,
     pub recent: Vec<Health>,
+    /// When the state last changed.
+    pub changed_at: Option<i64>,
 }
 
 pub(crate) struct Listing {
@@ -476,9 +480,10 @@ pub(crate) async fn listing(
             for (id, name, kind, parent, status, remote_collector) in rows.into_iter().take(size.get() as usize) {
                 let status = Health::parse(&status).ok_or(Error::Code("invalid monitor state"))?;
                 let recent = beats(&db, scope, id, None, 12, false)?.into_iter().rev().map(|beat| beat.status).collect();
+                let changed_at = beats(&db, scope, id, None, 1, true)?.first().map(|beat| beat.time);
                 items.push(Card {
                     id, name, kind, status, parent, remote_collector, tags: tags(&db, scope, id)?, recent,
-                    uptime_24h: summary(&db, scope, id, Period::Day, now, None)?.uptime,
+                    uptime_24h: summary(&db, scope, id, Period::Day, now, None)?.uptime, changed_at,
                 });
             }
 
@@ -500,6 +505,18 @@ pub(crate) async fn listing(
                 .query_map([scope.org_id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             let next = if has_more { items.last().map(|item| item.id) } else { None };
             Ok(Listing { items, total, matching, counts, tags, next })
+        })
+        .await
+}
+
+/// The watched address of each monitor. Decrypts the configurations, so only the API asks for it.
+pub(crate) async fn targets(store: &Store, scope: OrgScope, key: &Key, ids: Vec<i64>) -> Result<BTreeMap<i64, String>> {
+    let key = key.clone();
+    store
+        .read(move |conn| {
+            ids.into_iter()
+                .map(|id| Ok((id, target(monitors::get_in(&scope, conn, &key, id)?.kind)?)))
+                .collect()
         })
         .await
 }

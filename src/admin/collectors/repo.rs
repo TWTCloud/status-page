@@ -25,6 +25,15 @@ impl Placement {
         }
     }
 
+    /// The name of a remote collector, or the region of a shared one.
+    pub fn remote_name(&self) -> Option<&str> {
+        match &self.location.kind {
+            LocationKind::Local => None,
+            LocationKind::Shared { region } => Some(region),
+            LocationKind::Private { .. } => Some(&self.name),
+        }
+    }
+
     pub fn is_local(&self) -> bool {
         matches!(self.location.kind, LocationKind::Local)
     }

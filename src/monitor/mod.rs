@@ -77,6 +77,10 @@ pub enum Kind {
     Radius(RadiusSpec),
     SipOptions(SipOptionsSpec),
     WebSocketUpgrade(WebSocketUpgradeSpec),
+    Docker(DockerSpec),
+    GameServer(GameServerSpec),
+    TailscalePing(TailscalePingSpec),
+    Globalping(GlobalpingSpec),
 }
 
 impl Kind {
@@ -114,6 +118,10 @@ impl Kind {
             Self::Radius(_) => "radius",
             Self::SipOptions(_) => "sip-options",
             Self::WebSocketUpgrade(_) => "websocket-upgrade",
+            Self::Docker(_) => "docker",
+            Self::GameServer(_) => "game-server",
+            Self::TailscalePing(_) => "tailscale-ping",
+            Self::Globalping(_) => "globalping",
         }
     }
 }

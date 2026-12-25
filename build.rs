@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const FEATURES: &[&str] = &[
     "identity",
@@ -60,6 +60,37 @@ fn main() {
     modules.push_str(&catalogues);
     modules.push_str("];\n");
     writeln!(modules, "pub const REGISTERED_FEATURES: &[&str] = &{registered:?};").unwrap();
-    let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("admin_features.rs");
-    std::fs::write(output, modules).expect("write administration feature registrations");
+    let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    write_if_changed(&output.join("admin_features.rs"), &modules);
+    write_if_changed(
+        &output.join("console_files.rs"),
+        &console_files(&root.join("console/dist")),
+    );
+}
+
+/// An unchanged file keeps its date, so that running again does not rebuild the crate.
+fn write_if_changed(path: &Path, content: &str) {
+    if std::fs::read_to_string(path).ok().as_deref() != Some(content) {
+        std::fs::write(path, content).expect("write a generated source file");
+    }
+}
+
+/// The built console, or nothing when it has not been built: the server then answers 404 there.
+fn console_files(dist: &Path) -> String {
+    println!("cargo:rerun-if-changed={}", dist.display());
+    let mut names = Vec::new();
+    if dist.join("index.html").is_file() {
+        names.push("index.html".to_owned());
+        for entry in std::fs::read_dir(dist.join("assets")).expect("read the console assets") {
+            let name = entry.expect("read a console asset").file_name();
+            names.push(format!("assets/{}", name.to_str().expect("an asset name in UTF-8")));
+        }
+    }
+    names.sort();
+    let mut code = String::from("pub const FILES: &[(&str, &[u8])] = &[\n");
+    for name in names {
+        writeln!(code, "({name:?}, include_bytes!({:?})),", dist.join(&name)).unwrap();
+    }
+    code.push_str("];\n");
+    code
 }

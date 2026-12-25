@@ -29,11 +29,13 @@ pub(super) const RESEND: &str = "/api/v1/invitations/{id}/resend";
 pub(super) const TOKENS: &str = "/api/v1/tokens";
 pub(super) const TOKEN: &str = "/api/v1/tokens/{id}";
 pub(super) const AUDIT: &str = "/api/v1/audit";
+pub(super) const ME: &str = "/api/v1/me";
 pub(super) const GROUPS: &str = "/api/v1/groups";
 pub(super) const GROUP: &str = "/api/v1/groups/{id}";
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
+        .route(ME, get(me))
         .route(ORGANISATIONS, axum::routing::post(create_organisation))
         .route(
             ORGANISATION,
@@ -114,6 +116,61 @@ fn input<T>(body: Option<T>) -> CommandResult<T> {
 fn reply(status: StatusCode, value: impl Serialize) -> CommandResult<MutationResponse> {
     let body = serde_json::to_value(value).map_err(|_| ApiProblem::internal())?;
     Ok(MutationResponse::json(status, body))
+}
+
+/// What a browser client needs to draw its menu. The server checks every right again on each call.
+#[derive(Serialize)]
+struct Me {
+    platform_admin: bool,
+    can_create_organisations: bool,
+    /// What the platform asks for before a sensitive action.
+    confirmation: &'static str,
+    organisations: Vec<MyOrganisation>,
+}
+
+#[derive(Serialize)]
+struct MyOrganisation {
+    slug: String,
+    name: String,
+    /// The direct role and those held through user groups. `permissions` is their union.
+    roles: Vec<MyRole>,
+    permissions: Vec<&'static str>,
+    /// The organisation last opened in this session.
+    preferred: bool,
+}
+
+#[derive(Serialize)]
+struct MyRole {
+    role: RoleKey,
+    role_name: Option<String>,
+}
+
+async fn me(State(state): State<AdminState>, session: SessionRequest) -> CommandResult<Json<Me>> {
+    let can_create_organisations = organisations::can_create(&state, &session).await?;
+    let organisations = organisations::choices(&state.store, &session)
+        .await?
+        .into_iter()
+        .map(|choice| MyOrganisation {
+            permissions: choice.membership.permissions.iter().map(Permission::as_str).collect(),
+            roles: choice
+                .roles
+                .into_iter()
+                .map(|(role, role_name)| MyRole {
+                    role: role.key(),
+                    role_name,
+                })
+                .collect(),
+            slug: choice.membership.organisation.slug,
+            name: choice.membership.organisation.name,
+            preferred: choice.preferred,
+        })
+        .collect();
+    Ok(Json(Me {
+        platform_admin: session.identity.platform_admin,
+        can_create_organisations,
+        confirmation: session.identity.confirmation.key(),
+        organisations,
+    }))
 }
 
 async fn create_organisation(

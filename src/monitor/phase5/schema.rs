@@ -21,7 +21,7 @@ pub(crate) fn proxy(secret: &Value) -> Value {
     )
 }
 
-pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 14] {
+pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 18] {
     let string = json!({"type":"string"});
     let boolean = json!({"type":"boolean"});
     let port = json!({"type":"integer", "minimum":1, "maximum":65535});
@@ -109,5 +109,14 @@ pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 14] {
         ("websocket-upgrade", object(json!({"url":{"type":"string", "format":"uri", "pattern":"^wss?://"},
             "query":credentials, "authorization":credentials, "subprotocol":nullable(string.clone())
         }), &["url"])),
+        ("docker", object(json!({"container":{"type":"string", "pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$"},
+            "url":nullable(json!({"type":"string", "format":"uri", "pattern":"^https?://"}))
+        }), &["container"])),
+        ("game-server", host_port(json!({"protocol":{"enum":["minecraft", "source"]}})
+            .as_object().unwrap().clone(), vec!["protocol"], None)),
+        ("tailscale-ping", object(json!({"host":string}), &["host"])),
+        ("globalping", object(json!({"measurement":{"enum":["ping", "http", "dns"]},
+            "target":string, "location":string, "token":credentials
+        }), &["measurement", "target", "location"])),
     ]
 }

@@ -17,15 +17,25 @@ pub(crate) enum Kind {
     Teams,
     Telegram,
     Ntfy,
+    Gotify,
+    Pushover,
+    Matrix,
+    GoogleChat,
+    Mattermost,
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Email,
         Self::Slack,
         Self::Teams,
         Self::Telegram,
         Self::Ntfy,
+        Self::Gotify,
+        Self::Pushover,
+        Self::Matrix,
+        Self::GoogleChat,
+        Self::Mattermost,
         Self::Webhook,
         Self::Discord,
     ];
@@ -39,6 +49,11 @@ impl Kind {
             Self::Teams => "teams",
             Self::Telegram => "telegram",
             Self::Ntfy => "ntfy",
+            Self::Gotify => "gotify",
+            Self::Pushover => "pushover",
+            Self::Matrix => "matrix",
+            Self::GoogleChat => "google_chat",
+            Self::Mattermost => "mattermost",
         }
     }
 
@@ -52,10 +67,13 @@ impl Kind {
     pub(crate) const fn fields(self) -> &'static [Field] {
         use Field::*;
         match self {
-            Self::Webhook | Self::Discord | Self::Slack | Self::Teams => &[Url],
+            Self::Webhook | Self::Discord | Self::Slack | Self::Teams | Self::GoogleChat | Self::Mattermost => &[Url],
             Self::Email => &[Recipient],
             Self::Telegram => &[BotToken, ChatId],
             Self::Ntfy => &[Server, Topic, Token],
+            Self::Gotify => &[Server, AppToken],
+            Self::Pushover => &[AppToken, UserKey],
+            Self::Matrix => &[Server, AccessToken, RoomId],
         }
     }
 
@@ -75,10 +93,14 @@ pub(crate) enum Field {
     Server,
     Topic,
     Token,
+    AppToken,
+    UserKey,
+    AccessToken,
+    RoomId,
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Url,
         Self::Recipient,
         Self::BotToken,
@@ -86,6 +108,10 @@ impl Field {
         Self::Server,
         Self::Topic,
         Self::Token,
+        Self::AppToken,
+        Self::UserKey,
+        Self::AccessToken,
+        Self::RoomId,
     ];
 
     pub(crate) const fn code(self) -> &'static str {
@@ -97,6 +123,10 @@ impl Field {
             Self::Server => "server",
             Self::Topic => "topic",
             Self::Token => "token",
+            Self::AppToken => "app_token",
+            Self::UserKey => "user_key",
+            Self::AccessToken => "access_token",
+            Self::RoomId => "room_id",
         }
     }
 
@@ -121,7 +151,13 @@ impl Field {
                 |name| identifier(name, 64),
             ),
             Self::Topic => identifier(value, 64),
-            Self::Token => value.bytes().all(|byte| byte.is_ascii_graphic()),
+            Self::Token | Self::AppToken | Self::UserKey | Self::AccessToken => {
+                value.bytes().all(|byte| byte.is_ascii_graphic())
+            }
+            // An alias (`#room:server`) is not accepted by the send endpoint.
+            Self::RoomId => {
+                value.len() > 1 && value.starts_with('!') && value.bytes().all(|byte| byte.is_ascii_graphic())
+            }
         }
     }
 }

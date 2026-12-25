@@ -81,6 +81,12 @@ pub(super) fn fields(kind: MonitorType) -> Vec<Field> {
             field!("transport", ["transport"], "select", "udp", "udp", "tcp", "tls"), field!("statuses", ["statuses"], "json", "[200]")],
         WebSocketUpgrade => vec![field!("websocket_url", ["url"], "url"), field!("query", "secret"),
             field!("authorization", "secret"), field!("subprotocol", "text")],
+        Docker => vec![field!("container", "text"), field!("docker_url", ["url"], "url")],
+        GameServer => vec![HOST, port("25565"),
+            field!("game_protocol", ["protocol"], "select", "minecraft", "minecraft", "source")],
+        TailscalePing => vec![HOST],
+        Globalping => vec![field!("measurement", ["measurement"], "select", "http", "http", "ping", "dns"), field!("target", "text"),
+            field!("probe_location", ["location"], "text", "world"), field!("token", "secret")],
         _ => Vec::new(),
     }
 }
@@ -175,6 +181,7 @@ pub(super) fn input(kind: MonitorType, form: &Form, previous: Option<&Kind>) -> 
 
 fn required(kind: MonitorType, field: &str) -> bool {
     matches!(field, "host" | "tls_mode" | "oid" | "condition" | "smtp_tls" | "service" | "grpc_method" |
-        "keyword" | "schema_format" | "sip_uri" | "transport" | "websocket_url" | "bootstrap" | "virtual_host" | "topic")
+        "keyword" | "schema_format" | "sip_uri" | "transport" | "websocket_url" | "bootstrap" | "virtual_host" | "topic" | "container" |
+        "target" | "probe_location")
         && !(kind == MonitorType::Mqtt && field == "topic")
 }

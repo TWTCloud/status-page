@@ -394,6 +394,54 @@ impl WebSocketUpgradeSpec {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerSpec {
+    pub container: String,
+    /// HTTP(S) address of the Engine API. Without it, the socket the operator declared is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<Url>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameProtocol {
+    /// Java Edition status, over TCP.
+    Minecraft,
+    /// A2S_INFO, over UDP: Source, GoldSource and most games sold on Steam.
+    Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameServerSpec {
+    pub host: String,
+    pub port: u16,
+    pub protocol: GameProtocol,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TailscalePingSpec {
+    pub host: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlobalpingMeasurement {
+    Ping,
+    Http,
+    Dns,
+}
+
+spec!(GlobalpingSpec {
+    measurement: GlobalpingMeasurement,
+    /// URL for `http`, public host name or address otherwise.
+    target: String,
+    /// Country, city, network or cloud region, in the words of Globalping.
+    location: String,
+} secrets { token });
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyScheme {
@@ -664,6 +712,49 @@ pub(super) fn validate(kind: &Kind, check: &mut impl FnMut(bool, &'static str)) 
                     .as_ref()
                     .is_none_or(|v| v.len() <= 255 && http::HeaderName::try_from(v).is_ok()),
                 "subprotocol",
+            );
+        }
+        Kind::GameServer(s) => endpoint!(s),
+        Kind::Globalping(s) => {
+            check(
+                match s.measurement {
+                    // Globalping publishes what it measures, and a query can hold a key.
+                    GlobalpingMeasurement::Http => {
+                        s.target.len() <= 2048
+                            && Url::parse(&s.target)
+                                .is_ok_and(|url| super::valid_web_url(&url) && url.query().is_none())
+                    }
+                    GlobalpingMeasurement::Ping | GlobalpingMeasurement::Dns => valid_host(&s.target),
+                },
+                "target",
+            );
+            check(
+                nonempty(&s.location, 255) && !s.location.trim().is_empty(),
+                "probe_location",
+            );
+            check(header(&s.token), "token");
+        }
+        Kind::TailscalePing(s) => check(
+            valid_host(&s.host)
+                && s.host
+                    .parse()
+                    .map_or(true, crate::probe::tailscale_ping::is_tailscale_address),
+            "host",
+        ),
+        Kind::Docker(s) => {
+            check(
+                nonempty(&s.container, 255)
+                    && s.container.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && s.container
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')),
+                "container",
+            );
+            check(
+                s.url
+                    .as_ref()
+                    .is_none_or(|url| super::valid_web_url(url) && url.query().is_none()),
+                "docker_url",
             );
         }
         _ => {}

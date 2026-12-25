@@ -1,8 +1,14 @@
 use crate::collector_contract::{LocationKind, ProbeContextFactory, ScopedAssignment, Transport};
 use crate::crypto::Key;
 use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use tokio::net::UdpSocket;
 
 pub mod dns;
+pub mod docker;
+pub mod game_server;
+pub mod globalping;
 pub mod grpc_keyword;
 pub mod http;
 pub mod kafka_producer;
@@ -20,6 +26,7 @@ pub mod sip_options;
 pub mod smtp;
 pub mod snmp;
 pub mod sqlserver;
+pub mod tailscale_ping;
 pub mod tls;
 pub mod websocket_upgrade;
 
@@ -86,14 +93,41 @@ impl ProbeContextFactory for ProbeCtx {
 }
 
 pub(crate) fn restricted_client(config: rustls::ClientConfig) -> Result<reqwest::Client, reqwest::Error> {
+    restricted_builder(config).build().map_err(reqwest::Error::without_url)
+}
+
+fn restricted_builder(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_preconfigured(config)
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .no_proxy()
         .retry(reqwest::retry::never())
+}
+
+/// A local socket can give control of the host, so only the operator names it, never a monitor.
+fn operator_socket(variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+fn socket_client(socket: &Path) -> Result<reqwest::Client, Failure> {
+    restricted_builder(tls::client_config(false))
+        .unix_socket(socket)
         .build()
-        .map_err(reqwest::Error::without_url)
+        .map_err(|_| Failure::InvalidConfiguration)
+}
+
+async fn limited_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::ConnectionFailed)? {
+        if body.len() + chunk.len() > limit {
+            return Err(Failure::UnexpectedReply);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// The additional content check to run after an accepted HTTP status.
@@ -127,7 +161,7 @@ pub struct TlsInfo {
 }
 
 /// Canonical wire names and the executable status of this build's phase 5 probes.
-pub(crate) fn phase5_probes() -> [(&'static str, bool); 14] {
+pub(crate) fn phase5_probes() -> [(&'static str, bool); 18] {
     [
         ("snmp", cfg!(feature = "probe-snmp") && snmp::available()),
         ("mysql", cfg!(feature = "probe-mysql") && mysql::available()),
@@ -149,6 +183,10 @@ pub(crate) fn phase5_probes() -> [(&'static str, bool); 14] {
         ("radius", radius::available()),
         ("sip-options", sip_options::available()),
         ("websocket-upgrade", websocket_upgrade::available()),
+        ("docker", docker::available()),
+        ("game-server", game_server::available()),
+        ("tailscale-ping", tailscale_ping::available()),
+        ("globalping", globalping::available()),
     ]
 }
 
@@ -171,6 +209,10 @@ pub(crate) fn validate_details(kind: &Kind) -> Result<(), Vec<FieldError>> {
         Kind::Radius(spec) => radius::validate(spec),
         Kind::SipOptions(spec) => sip_options::validate(spec),
         Kind::WebSocketUpgrade(spec) => websocket_upgrade::validate(spec),
+        Kind::Docker(spec) => docker::validate(spec),
+        Kind::GameServer(spec) => game_server::validate(spec),
+        Kind::TailscalePing(spec) => tailscale_ping::validate(spec),
+        Kind::Globalping(spec) => globalping::validate(spec),
         _ => Ok(()),
     }
 }
@@ -188,10 +230,12 @@ pub enum Failure {
     Timeout,
     InvalidConfiguration,
     Unavailable,
+    ContainerMissing,
+    ContainerDown,
 }
 
 impl Failure {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::ConnectionRefused,
         Self::ConnectionFailed,
         Self::ResolutionFailed,
@@ -202,6 +246,8 @@ impl Failure {
         Self::Timeout,
         Self::InvalidConfiguration,
         Self::Unavailable,
+        Self::ContainerMissing,
+        Self::ContainerDown,
     ];
 
     pub const fn message(self) -> &'static str {
@@ -216,6 +262,8 @@ impl Failure {
             Self::Timeout => "timeout",
             Self::InvalidConfiguration => "invalid probe configuration",
             Self::Unavailable => "probe unavailable at this location",
+            Self::ContainerMissing => "container not found",
+            Self::ContainerDown => "container not running or unhealthy",
         }
     }
 
@@ -259,6 +307,25 @@ impl ProbeResult {
         }
         Some(self)
     }
+}
+
+async fn connect_udp(addresses: &[SocketAddr], deadline: Deadline) -> Result<UdpSocket, Failure> {
+    // Try other resolved addresses only if the socket cannot be connected.
+    // Once connected, the kernel filters the peer.
+    for &peer in addresses {
+        let local = if peer.is_ipv4() {
+            SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0)
+        } else {
+            SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), 0)
+        };
+        let Ok(socket) = deadline.run(UdpSocket::bind(local)).await? else {
+            continue;
+        };
+        if deadline.run(socket.connect(peer)).await?.is_ok() {
+            return Ok(socket);
+        }
+    }
+    Err(Failure::UnexpectedReply)
 }
 
 /// One monotonic budget for an attempt, including cleanup.
@@ -313,9 +380,9 @@ impl Deadline {
     pub async fn resolve_with<A>(
         self,
         lookup: impl std::future::Future<Output = std::io::Result<A>>,
-    ) -> Result<Vec<std::net::SocketAddr>, Failure>
+    ) -> Result<Vec<SocketAddr>, Failure>
     where
-        A: IntoIterator<Item = std::net::SocketAddr>,
+        A: IntoIterator<Item = SocketAddr>,
     {
         let addresses: Vec<_> = self
             .run(lookup)
@@ -335,9 +402,9 @@ impl Deadline {
     }
 
     /// Resolve a target without extending the attempt budget. A literal IP needs no lookup.
-    pub async fn resolve(self, host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, Failure> {
+    pub async fn resolve(self, host: &str, port: u16) -> Result<Vec<SocketAddr>, Failure> {
         use hickory_resolver::TokioResolver;
-        use std::{io, net::SocketAddr};
+        use std::io;
         use tracing::instrument::WithSubscriber;
 
         self.resolve_with(

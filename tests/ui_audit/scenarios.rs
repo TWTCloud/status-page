@@ -44,6 +44,10 @@ const MONITOR_VARIANTS: &[&str] = &[
     "radius",
     "sip-options",
     "websocket-upgrade",
+    "docker",
+    "game-server",
+    "tailscale-ping",
+    "globalping",
 ];
 
 async fn monitor(store: &Store, key: &Key, name: &str, description: &str, kind: Kind, active: bool) -> i64 {
