@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.417",
-  "revision": "21cce124a0ccfd2870899d720a9bfd8f62d048f3",
+  "version": "1.4.0-test.419",
+  "revision": "7141b0d61e921df0c47b90cae8b9cf4e5112e7b7",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:b1839ab1f7fa9e83be28baa306d521ee0560ed6c264ea63e6dcbe2bf32547b48",
-  "notes": "Groupes d'utilisateurs : un rôle par organisation, en plus des droits directs (#174)\n\n* Ajoute les groupes d'utilisateurs, avec un rôle par organisation\n\nAttribuer les droits compte par compte ne suit pas une équipe qui travaille sur\nplusieurs organisations. Un groupe lui donne en une fois un rôle dans chacune,\nen plus des rôles directs.\n\nL'accès effectif est l'union des deux ; sessions, jetons et collecteurs la\nsuivent. Un groupe ne donne jamais plus que ce que la personne qui le modifie\npourrait attribuer elle-même, ni le rôle Propriétaire.\n\n* Relève la limite de lecture du document OpenAPI dans les essais\n\nLes routes des groupes le font dépasser 256 Kio : ces essais lisaient la\nréponse avec ce plafond et échouaient avant toute vérification.\n\n* Lit la liste des pages pour vérifier l'accès effectif dans les essais\n\nLa liste des incidents exige un page_id : elle répondait 400 à un compte\nautorisé, ce qui ne disait rien de ses droits."
+  "digest": "sha256:174686e0163ebb69ce493fa249b0efff40389a3d1ce79e9e11acf1ef131adbc3",
+  "notes": "Distribuer le serveur et le collecteur en paquets Debian 13 (#173)\n\nL'image Docker était la seule distribution. Les paquets reprennent son binaire\nsans le recompiler, tournent sous un compte non privilégié et ne suppriment\njamais les données. Rien n'est publié : la CI les construit et les essaie.\n\nLe collecteur gagne « pair » et « agent » sans adresse, pour que son service\nreprenne un appairage fait à la main, et « --listen » pour rester en boucle\nlocale sur un hôte."
 }

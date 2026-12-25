@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.419",
+  "revision": "7141b0d61e921df0c47b90cae8b9cf4e5112e7b7",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:174686e0163ebb69ce493fa249b0efff40389a3d1ce79e9e11acf1ef131adbc3",
+  "notes": "Distribuer le serveur et le collecteur en paquets Debian 13 (#173)\n\nL'image Docker était la seule distribution. Les paquets reprennent son binaire\nsans le recompiler, tournent sous un compte non privilégié et ne suppriment\njamais les données. Rien n'est publié : la CI les construit et les essaie.\n\nLe collecteur gagne « pair » et « agent » sans adresse, pour que son service\nreprenne un appairage fait à la main, et « --listen » pour rester en boucle\nlocale sur un hôte."
+}
