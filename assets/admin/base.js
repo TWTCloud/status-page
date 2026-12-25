@@ -48,4 +48,51 @@
       if (detail.successful) problem.textContent = '';
     });
   }
+
+  // Words to type in a confirmation (ui::copy_word): a click copies them and returns focus to the input.
+  // The console is often served over HTTP on a LAN, where navigator.clipboard does not exist.
+  const copyWithSelection = (word, host) => {
+    const buffer = document.createElement('textarea');
+    buffer.value = word;
+    buffer.readOnly = true;
+    buffer.className = 'copy-word-buffer';
+    // Next to the button, so that a modal dialog does not take the focus back.
+    host.append(buffer);
+    buffer.focus({ preventScroll: true });
+    buffer.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { /* Refused by the browser. */ }
+    buffer.remove();
+    return copied;
+  };
+
+  const statusTimers = new WeakMap();
+  let pressed = { x: 0, y: 0 };
+  document.addEventListener('pointerdown', event => { pressed = { x: event.clientX, y: event.clientY }; }, true);
+  document.addEventListener('click', async event => {
+    const button = event.target.closest?.('[data-copy-word]');
+    if (!button) return;
+    // A mouse drag or a double click selects the word: leave the focus where it is.
+    const dragged = Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4;
+    if (event.detail > 1 || (event.detail === 1 && dragged)) return;
+
+    const word = button.dataset.copyWord;
+    const status = button.parentElement.querySelector('[role="status"]');
+    let copied = false;
+    if (navigator.clipboard) {
+      try { await navigator.clipboard.writeText(word); copied = true; } catch { /* Fall back below. */ }
+    }
+    if (!copied) copied = copyWithSelection(word, button.parentElement);
+
+    clearTimeout(statusTimers.get(status));
+    if (!copied) {
+      status.textContent = '';
+      button.focus({ preventScroll: true });
+      getSelection().selectAllChildren(button);
+      return;
+    }
+    status.textContent = button.dataset.copied;
+    statusTimers.set(status, setTimeout(() => { status.textContent = ''; }, 2000));
+    button.closest('label')?.control?.focus({ preventScroll: true });
+  });
 })();
