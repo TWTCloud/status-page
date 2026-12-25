@@ -21,7 +21,8 @@ use tower::ServiceExt;
 const NOW: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.test";
 const GROUPS: &str = "/api/v1/platform/groups";
-const INCIDENTS: &str = "/api/v1/incidents";
+/// A list any member may read, with no parameter.
+const PAGES: &str = "/api/v1/pages";
 
 /// Platform administrators. Account 4 confirmed its identity more than five minutes ago.
 const ADMINS: [i64; 4] = [1, 2, 4, 6];
@@ -149,7 +150,7 @@ impl Fixture {
         self.app
             .clone()
             .oneshot(
-                Request::get(INCIDENTS)
+                Request::get(PAGES)
                     .header(header::AUTHORIZATION, format!("Bearer {token}"))
                     .header(ORGANISATION_HEADER, "default")
                     .body(Body::empty())
@@ -259,11 +260,11 @@ async fn group_roles_add_to_direct_roles_with_one_role_per_organisation() {
     assert_eq!(f.permissions(5, "default").await, Some(Role::Viewer.permissions()));
     // Gaining access signs the account out, like any change of role.
     assert_eq!(
-        f.status(5, Method::GET, INCIDENTS, Value::Null).await,
+        f.status(5, Method::GET, PAGES, Value::Null).await,
         StatusCode::UNAUTHORIZED
     );
     f.sign_in_again(5).await;
-    assert_eq!(f.status(5, Method::GET, INCIDENTS, Value::Null).await, StatusCode::OK);
+    assert_eq!(f.status(5, Method::GET, PAGES, Value::Null).await, StatusCode::OK);
     let (status, chooser) = f.page(5, "/app/organisations").await;
     assert_eq!(status, StatusCode::OK);
     assert!(chooser.contains(r#"name="slug" value="default""#), "{chooser}");
@@ -364,7 +365,7 @@ async fn losing_the_last_role_revokes_sessions_and_tokens() {
     assert_eq!(f.permissions(5, "default").await, None);
     assert_eq!(f.bearer(token).await, StatusCode::UNAUTHORIZED);
     assert_eq!(
-        f.status(5, Method::GET, INCIDENTS, Value::Null).await,
+        f.status(5, Method::GET, PAGES, Value::Null).await,
         StatusCode::UNAUTHORIZED
     );
     // Coming back does not revive what was revoked.
