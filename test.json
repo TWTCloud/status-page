@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.415",
-  "revision": "8e3d8d23048ef72a572da757838acc3a14989049",
+  "version": "1.4.0-test.417",
+  "revision": "21cce124a0ccfd2870899d720a9bfd8f62d048f3",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:0b3ff4d526506f1190b9cc846842286ec0ae8f8fa67e89c42df10efb557d20b4",
-  "notes": "Essai Kafka : ne plus tirer un identifiant de cluster lu comme une option (#171)\n\nL'identifiant est un UUID en base64 URL : une fois sur 64 il commence par « - »,\nkafka-storage le prend pour une option, le formatage échoue et la fixture ne\ndémarre pas (main, 25/12, après la fusion de #170)."
+  "digest": "sha256:b1839ab1f7fa9e83be28baa306d521ee0560ed6c264ea63e6dcbe2bf32547b48",
+  "notes": "Groupes d'utilisateurs : un rôle par organisation, en plus des droits directs (#174)\n\n* Ajoute les groupes d'utilisateurs, avec un rôle par organisation\n\nAttribuer les droits compte par compte ne suit pas une équipe qui travaille sur\nplusieurs organisations. Un groupe lui donne en une fois un rôle dans chacune,\nen plus des rôles directs.\n\nL'accès effectif est l'union des deux ; sessions, jetons et collecteurs la\nsuivent. Un groupe ne donne jamais plus que ce que la personne qui le modifie\npourrait attribuer elle-même, ni le rôle Propriétaire.\n\n* Relève la limite de lecture du document OpenAPI dans les essais\n\nLes routes des groupes le font dépasser 256 Kio : ces essais lisaient la\nréponse avec ce plafond et échouaient avant toute vérification.\n\n* Lit la liste des pages pour vérifier l'accès effectif dans les essais\n\nLa liste des incidents exige un page_id : elle répondait 400 à un compte\nautorisé, ce qui ne disait rien de ses droits."
 }
