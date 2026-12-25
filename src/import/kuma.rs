@@ -85,11 +85,7 @@ impl Row {
         let mut statement = conn
             .prepare(&format!("SELECT * FROM {table} ORDER BY id"))
             .or_code(UNREADABLE)?;
-        let columns = statement
-            .column_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+        let columns = statement.column_names().map(str::to_owned).collect::<Vec<_>>();
         let rows = statement
             .query_map([], |row| {
                 columns
