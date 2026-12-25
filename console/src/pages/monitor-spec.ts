@@ -7,7 +7,7 @@
  */
 import { quotaRefusal } from "../errors.ts";
 import { t } from "../i18n.ts";
-import { commonFields, HTTP_TYPES, isTypeId, LOCAL_TYPES, monitorType, SHARED_TYPES, specFields, type Field, type TypeId } from "./monitor-types.ts";
+import { commonFields, HTTP_TYPES, isTypeId, LOCAL_TYPES, monitorType, specFields, type Field, type TypeId } from "./monitor-types.ts";
 
 export type Json = Record<string, unknown>;
 
@@ -19,8 +19,6 @@ export interface Draft {
   /** The copy being edited: `source`, adapted when the type changes. */
   base: Json;
   type: TypeId;
-  /** The built-in location. */
-  local: number;
   /** What was typed, by field key. Untouched fields are not here. */
   texts: Record<string, string>;
   /** Saved secrets to erase. */
@@ -76,8 +74,8 @@ const fieldOf = (type: TypeId, key: string): Field | undefined => allFields(type
 
 /* --------------------------------------------------------------------- Drafts */
 
-const draftOf = (source: Json, type: TypeId, local: number, creating: boolean): Draft => ({
-  creating, source, base: structuredClone(source), type, local, texts: {}, cleared: [], removedHeaders: [],
+const draftOf = (source: Json, type: TypeId, creating: boolean): Draft => ({
+  creating, source, base: structuredClone(source), type, texts: {}, cleared: [], removedHeaders: [],
 });
 
 function newKind(type: TypeId): Json {
@@ -98,17 +96,17 @@ function newKind(type: TypeId): Json {
 
 export function newDraft(type: TypeId, { local, location, notifications }: { local: number; location?: number | undefined; notifications: number[] }): Draft {
   const source: Json = {
-    name: "", description: null, active: true, location_id: LOCAL_TYPES.includes(type) ? local : (location ?? local), kind: newKind(type),
+    name: "", description: null, active: true, location_id: location ?? local, kind: newKind(type),
     interval: 60, retry_interval: 60, max_retries: 0, timeout: 48, resend_interval: 0, parent: null, upside_down: false,
     expiry_notification: monitorType(type).certificate === true, notifications, tags: [], children: [],
   };
-  return draftOf(source, type, local, true);
+  return draftOf(source, type, true);
 }
 
 /** `null` for a type this console does not know: saving it would lose its settings. */
-export function editDraft(server: Json, local: number): Draft | null {
+export function editDraft(server: Json): Draft | null {
   const type = typeOf(server);
-  return type ? draftOf(inputOf(server), type, local, false) : null;
+  return type ? draftOf(inputOf(server), type, false) : null;
 }
 
 function forgetSecrets(node: Json): void {
@@ -127,16 +125,16 @@ export function copyOf(server: Json): Json {
   return { ...copy, name: `${String(copy["name"] ?? "")} · ${t("Copie", "Copy")}`, active: false, children: [] };
 }
 
-export function copyDraft(server: Json, local: number): Draft | null {
+export function copyDraft(server: Json): Draft | null {
   const type = typeOf(server);
-  return type ? draftOf(copyOf(server), type, local, true) : null;
+  return type ? draftOf(copyOf(server), type, true) : null;
 }
 
 export const hasSecrets = (server: Json): boolean => holdsSecret(valueAt(server, ["kind", "spec"]));
 
 /** The server validates a copy before saving it: without these secrets it refuses to make one. */
 export function needsSecrets(server: Json): boolean {
-  const draft = copyDraft(server, 0);
+  const draft = copyDraft(server);
   if (!draft) return false;
   const errors = validate(draft);
   return specFields(draft.type).some((field) => field.codec === "secret" && errors[field.key] !== undefined);
@@ -265,16 +263,12 @@ export function changeType(draft: Draft, type: TypeId): Draft {
     }
     base["kind"] = kind;
     if (!monitorType(type).certificate) base["expiry_notification"] = false;
-    if (LOCAL_TYPES.includes(type)) base["location_id"] = draft.local;
   }
   const carried = HTTP_TYPES.includes(type) && HTTP_TYPES.includes(draft.type);
   const common = new Set(commonFields().map((field) => field.key));
   const own = new Set(specFields(type).map((field) => field.key));
   // What the new type cannot have must not survive as typed text.
-  const refused = [
-    ...(LOCAL_TYPES.includes(type) ? ["location_id"] : []),
-    ...(monitorType(type).certificate ? [] : ["expiry_notification"]),
-  ];
+  const refused = monitorType(type).certificate ? [] : ["expiry_notification"];
   const kept = (key: string) => (common.has(key) && !refused.includes(key)) || (carried && own.has(key));
   return {
     ...draft,
@@ -597,17 +591,16 @@ export function validate(draft: Draft): Record<string, string> {
 
 /* ------------------------------------------------------------------ Locations */
 
-export const usesProxy = (draft: Draft): boolean => fieldOf(draft.type, "proxy_scheme") !== undefined && text(draft, "proxy_scheme") !== "";
+const usesProxy = (draft: Draft): boolean => fieldOf(draft.type, "proxy_scheme") !== undefined && text(draft, "proxy_scheme") !== "";
 
-/**
- * The two rules of `collector_contract::eligibility` that need no knowledge of the collector's build.
- * The server checks the rest when it saves.
- */
-export function locationBlock(type: TypeId, proxy: boolean, kind: string): string | null {
-  if (LOCAL_TYPES.includes(type)) return kind === "local" ? null : "location_local_only";
-  if (kind === "shared" && (proxy || !SHARED_TYPES.includes(type))) return "location_policy";
-  return null;
+/** Why a location cannot run a monitor, by type, as `GET /api/v1/collectors` says it. A type it can run is left out. */
+export interface Unavailable {
+  direct: Partial<Record<TypeId, string>>;
+  proxy: Partial<Record<TypeId, string>>;
 }
+
+export const locationBlock = (draft: Draft, unavailable: Unavailable): string | null =>
+  unavailable[usesProxy(draft) ? "proxy" : "direct"][draft.type] ?? null;
 
 export function locationReason(code: string): string {
   switch (code) {
