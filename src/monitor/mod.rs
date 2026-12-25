@@ -80,6 +80,7 @@ pub enum Kind {
     Docker(DockerSpec),
     GameServer(GameServerSpec),
     TailscalePing(TailscalePingSpec),
+    Globalping(GlobalpingSpec),
 }
 
 impl Kind {
@@ -120,6 +121,7 @@ impl Kind {
             Self::Docker(_) => "docker",
             Self::GameServer(_) => "game-server",
             Self::TailscalePing(_) => "tailscale-ping",
+            Self::Globalping(_) => "globalping",
         }
     }
 }

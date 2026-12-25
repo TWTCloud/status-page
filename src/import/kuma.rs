@@ -477,6 +477,7 @@ fn convert(row: &Row, related: &Related) -> Conversions<Converted> {
         ),
         kind @ ("mysql" | "postgres" | "redis") => database(row, kind)?,
         "docker" => docker(row, related),
+        "globalping" => globalping(row)?,
         "tailscale-ping" => {
             let mut converted = Converted::new("tailscale-ping", json!({"host": host()}));
             converted.remarks.push(
@@ -685,6 +686,33 @@ fn snmp(row: &Row) -> Conversions<Converted> {
         spec["security"] = json!("noAuthNoPriv");
     }
     Ok(Converted::new("snmp", spec))
+}
+
+fn globalping(row: &Row) -> Conversions<Converted> {
+    let measurement = row.text("subtype").unwrap_or_default();
+    let target = match measurement.as_str() {
+        "http" => {
+            let mut url = row
+                .text("url")
+                .and_then(|url| Url::parse(url.trim()).ok())
+                .ok_or("invalid address")?;
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        }
+        "dns" if row.text("dns_resolve_type").is_some_and(|kind| kind != "A") => {
+            return Err("only the A record can be checked through Globalping");
+        }
+        _ => row.text("hostname").unwrap_or_default(),
+    };
+    let mut converted = Converted::new(
+        "globalping",
+        json!({"measurement": measurement, "target": target, "location": row.text("location")}),
+    );
+    converted
+        .remarks
+        .push("only the target and the location were kept; add the Globalping token to the monitor if you use one");
+    Ok(converted)
 }
 
 fn docker(row: &Row, related: &Related) -> Converted {

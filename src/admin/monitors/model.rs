@@ -53,10 +53,12 @@ pub(crate) enum MonitorType {
     GameServer,
     #[serde(rename = "tailscale-ping")]
     TailscalePing,
+    #[serde(rename = "globalping")]
+    Globalping,
 }
 
 impl MonitorType {
-    pub(crate) const ALL: [Self; 25] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::Http,
         Self::Keyword,
         Self::JsonQuery,
@@ -82,6 +84,7 @@ impl MonitorType {
         Self::Docker,
         Self::GameServer,
         Self::TailscalePing,
+        Self::Globalping,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -111,6 +114,7 @@ impl MonitorType {
             Self::Docker => "docker",
             Self::GameServer => "game-server",
             Self::TailscalePing => "tailscale-ping",
+            Self::Globalping => "globalping",
         }
     }
 
@@ -365,6 +369,7 @@ pub(crate) fn clone_configuration(mut source: Monitor) -> Monitor {
         Kind::KafkaProducer(spec) => { spec.username = None; spec.password = None; }
         Kind::Radius(spec) => { spec.username = None; spec.password = None; spec.shared_secret = None; }
         Kind::WebSocketUpgrade(spec) => { spec.authorization = None; spec.query = None; }
+        Kind::Globalping(spec) => spec.token = None,
         _ => {}
     }
     source.id = 0;
@@ -412,6 +417,7 @@ pub(crate) fn target(kind: Kind) -> Result<String> {
         .or_else(|| text(&spec["http"]["url"]))
         .or_else(|| text(&spec["uri"]))
         .or_else(|| text(&spec["container"]))
+        .or_else(|| text(&spec["target"]))
         .or_else(|| host_port(spec))
         .or_else(|| host_port(&spec["address"]))
         .or_else(|| host_port(&spec["bootstrap"][0]))
