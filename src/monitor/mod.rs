@@ -79,6 +79,7 @@ pub enum Kind {
     WebSocketUpgrade(WebSocketUpgradeSpec),
     Docker(DockerSpec),
     GameServer(GameServerSpec),
+    TailscalePing(TailscalePingSpec),
 }
 
 impl Kind {
@@ -118,6 +119,7 @@ impl Kind {
             Self::WebSocketUpgrade(_) => "websocket-upgrade",
             Self::Docker(_) => "docker",
             Self::GameServer(_) => "game-server",
+            Self::TailscalePing(_) => "tailscale-ping",
         }
     }
 }

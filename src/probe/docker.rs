@@ -1,14 +1,13 @@
 //! State of one container, read from the Docker Engine API.
 
-use super::{restricted_builder, tls, Deadline, Failure, ProbeCtx, ProbeResult, Verdict};
+use super::{limited_body, operator_socket, socket_client, Deadline, Failure, ProbeCtx, ProbeResult, Verdict};
 use crate::monitor::{DockerSpec, FieldError};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::StatusCode;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use url::Url;
 
-/// The socket gives control of the host, so only the operator can name it, never a monitor.
 pub const SOCKET_ENV: &str = "STATUS_PAGE_DOCKER_SOCKET";
 const BODY_LIMIT: usize = 1024 * 1024;
 
@@ -44,8 +43,7 @@ pub fn validate(_spec: &DockerSpec) -> Result<(), Vec<FieldError>> {
 }
 
 pub async fn check(spec: &DockerSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
-    let socket = std::env::var_os(SOCKET_ENV).filter(|path| !path.is_empty());
-    check_with_socket(spec, timeout, ctx, socket.map(PathBuf::from).as_deref()).await
+    check_with_socket(spec, timeout, ctx, operator_socket(SOCKET_ENV).as_deref()).await
 }
 
 #[doc(hidden)]
@@ -87,7 +85,8 @@ async fn probe(spec: &DockerSpec, ctx: &ProbeCtx, socket: Option<&Path>) -> Resu
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Failure::AuthenticationFailed),
         _ => return Err(Failure::UnexpectedReply),
     }
-    let container: Container = serde_json::from_slice(&body(response).await?).map_err(|_| Failure::UnexpectedReply)?;
+    let container: Container =
+        serde_json::from_slice(&limited_body(response, BODY_LIMIT).await?).map_err(|_| Failure::UnexpectedReply)?;
     let state = container.state;
     // A container that is still starting has not failed yet.
     let unhealthy = state.health.is_some_and(|health| health.status == "unhealthy");
@@ -96,22 +95,4 @@ async fn probe(spec: &DockerSpec, ctx: &ProbeCtx, socket: Option<&Path>) -> Resu
     } else {
         Err(Failure::ContainerDown)
     }
-}
-
-fn socket_client(socket: &Path) -> Result<Client, Failure> {
-    restricted_builder(tls::client_config(false))
-        .unix_socket(socket)
-        .build()
-        .map_err(|_| Failure::InvalidConfiguration)
-}
-
-async fn body(mut response: Response) -> Result<Vec<u8>, Failure> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::ConnectionFailed)? {
-        if body.len() + chunk.len() > BODY_LIMIT {
-            return Err(Failure::UnexpectedReply);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
 }

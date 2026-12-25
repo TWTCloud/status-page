@@ -15,7 +15,7 @@ the server and collector before assigning Phase 5 monitors to a collector.
 
 | Probe | Enabled by |
 | --- | --- |
-| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, game servers, HTTP/SOCKS proxies | Every build |
+| SMTP, RADIUS, SIP OPTIONS, WebSocket upgrade, Docker, game servers, Tailscale, HTTP/SOCKS proxies | Every build |
 | SNMP | `probe-snmp` |
 | MySQL/MariaDB | `probe-mysql` |
 | PostgreSQL | `probe-postgres` |
@@ -84,6 +84,31 @@ game or needing an account. `minecraft` covers Java Edition over TCP. `source`
 covers the A2S query over UDP that Source, GoldSource and most games sold on
 Steam answer. Use the query port, which can differ from the game port. A server
 with its query disabled does not answer and reports `timeout`.
+
+## Tailscale
+
+A `tailscale-ping` monitor asks the `tailscaled` of the server, or of the
+collector that runs the check, to reach another machine of the same tailnet. It
+is the equivalent of `tailscale ping`: UP means that the machine answers through
+Tailscale, not that its services work. The `tailscale` command is not needed.
+
+The operator declares the socket on that server or collector, and mounts it in
+the container:
+
+```yaml
+services:
+  status-page:
+    environment:
+      STATUS_PAGE_TAILSCALE_SOCKET: /var/run/tailscale/tailscaled.sock
+    volumes:
+      - /var/run/tailscale:/var/run/tailscale:ro
+```
+
+Mount the directory, because `tailscaled` creates a new socket when it restarts.
+Only addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48` are accepted. A name
+must resolve to one of them from Status Page: give the address, or the full
+MagicDNS name if the container uses the DNS of the host. Without the variable,
+the check reports `invalid probe configuration`.
 
 ## Certificate expiry
 

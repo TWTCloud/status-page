@@ -248,7 +248,8 @@ hosted from the plan), deleted in batches.
 | — | HTTP and SOCKS proxies per monitor | 5 | Kuma's "Proxies" setting |
 | `game-server` | GameDig, Steam | 7 | Minecraft Java and Source (A2S) queries, other protocols on demand |
 | `docker` | Docker Container | 7 | a read-only proxy, or a socket declared by the operator |
-| `tailscale-ping`, `globalping` | Tailscale Ping, Globalping | 7 | depend on an external tool or service |
+| `tailscale-ping` | Tailscale Ping | 7 | through the `tailscaled` socket declared by the operator, without the `tailscale` command |
+| `globalping` | Globalping | 7 | depends on an external service |
 | — | Real browser | not planned | needs Chromium, too heavy |
 
 Every type is a variant of one `Kind` enum with its own module; adding one

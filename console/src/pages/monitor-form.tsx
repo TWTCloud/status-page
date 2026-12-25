@@ -1,7 +1,7 @@
 /** The monitor form: choosing a type, then adding, editing or duplicating a monitor. */
 import { Button, Checkbox, Input, InputArea, LinkButton, Select, Switch, cn } from "@cloudflare/kumo";
 import {
-  BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CaretRightIcon, CubeIcon, DatabaseIcon, EnvelopeSimpleIcon, FolderIcon, GameControllerIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, PhoneIcon,
+  BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CaretRightIcon, CubeIcon, DatabaseIcon, EnvelopeSimpleIcon, FolderIcon, GameControllerIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, NetworkIcon, PhoneIcon,
   PlugIcon, PlugsConnectedIcon, QueueIcon, TextAaIcon, TreeStructureIcon, WaveformIcon, type Icon,
 } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
@@ -55,7 +55,7 @@ const ICONS: Record<TypeId, Icon> = {
   http: BrowserIcon, keyword: TextAaIcon, "json-query": BracketsCurlyIcon, dns: GlobeSimpleIcon, port: PlugIcon, ping: WaveformIcon,
   "websocket-upgrade": PlugsConnectedIcon, push: BroadcastIcon, group: FolderIcon, postgres: DatabaseIcon, mysql: DatabaseIcon, sqlserver: DatabaseIcon,
   mongodb: DatabaseIcon, redis: DatabaseIcon, smtp: EnvelopeSimpleIcon, "grpc-keyword": TreeStructureIcon, mqtt: QueueIcon, rabbitmq: QueueIcon,
-  "kafka-producer": QueueIcon, snmp: HardDrivesIcon, radius: KeyIcon, "sip-options": PhoneIcon, docker: CubeIcon, "game-server": GameControllerIcon,
+  "kafka-producer": QueueIcon, snmp: HardDrivesIcon, radius: KeyIcon, "sip-options": PhoneIcon, docker: CubeIcon, "game-server": GameControllerIcon, "tailscale-ping": NetworkIcon,
 };
 
 const NOTHING: Refusal = { fields: {}, other: [] };
