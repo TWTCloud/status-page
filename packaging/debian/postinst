@@ -4,6 +4,7 @@ set -e
 if [ "$1" = configure ]; then
     systemd-sysusers status-page.conf
     install -d -m 0755 /etc/status-page
+    # shellcheck disable=SC2194 # @PACKAGE@ is replaced when the package is built.
     case @PACKAGE@ in
     status-page-collector)
         # The pairing command writes here before the service has ever started.
@@ -11,17 +12,22 @@ if [ "$1" = configure ]; then
         ;;
     esac
 
+    units="@PACKAGE@.service status-page-update.path"
     # As dh_installsystemd: a unit the administrator disabled or masked stays so.
-    unit=@PACKAGE@.service
-    deb-systemd-helper unmask "$unit" >/dev/null || true
-    if deb-systemd-helper --quiet was-enabled "$unit"; then
-        deb-systemd-helper enable "$unit" >/dev/null || true
-    else
-        deb-systemd-helper update-state "$unit" >/dev/null || true
-    fi
+    for unit in $units; do
+        deb-systemd-helper unmask "$unit" >/dev/null || true
+        if deb-systemd-helper --quiet was-enabled "$unit"; then
+            deb-systemd-helper enable "$unit" >/dev/null || true
+        else
+            deb-systemd-helper update-state "$unit" >/dev/null || true
+        fi
+    done
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload >/dev/null || true
         if [ -n "$2" ]; then action=restart; else action=start; fi
-        deb-systemd-invoke "$action" "$unit" >/dev/null || true
+        # status-page-update.service is never restarted: it may be what runs this upgrade.
+        for unit in $units; do
+            deb-systemd-invoke "$action" "$unit" >/dev/null || true
+        done
     fi
 fi

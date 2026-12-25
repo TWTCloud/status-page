@@ -3,6 +3,7 @@ mod collector;
 mod local_tls;
 mod server;
 
+use status_page::apt;
 use status_page::backup::{self, RestoreSource, S3Storage};
 use status_page::clock;
 use status_page::crypto::Key;
@@ -62,6 +63,10 @@ enum Args {
     Pair {
         server_url: String,
         data_dir: PathBuf,
+    },
+    /// What `status-page-update.service` runs, as root; not for a person to type.
+    AptUpdateHelper {
+        recover: bool,
     },
     Server {
         command: Command,
@@ -156,6 +161,14 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         }
         "agent" => return parse_agent(args),
         "pair" => return parse_pair(args),
+        "apt-update-helper" => {
+            let recover = match args.next() {
+                None => false,
+                Some(flag) if flag.to_str() == Some("--recover") && args.next().is_none() => true,
+                Some(_) => return None,
+            };
+            return Some(Args::AptUpdateHelper { recover });
+        }
         "export-shell" => return parse_export_shell(args),
         "server" => Command::Server,
         "snapshot-gateway" => Command::SnapshotGateway,
@@ -262,6 +275,19 @@ async fn run(args: Args) -> Result<()> {
             match (server_url, token_file) {
                 (Some(server_url), Some(token_file)) => agent::run(&server_url, &token_file, &data_dir, shutdown).await,
                 (server_url, _) => collector::agent_command(&data_dir, server_url.as_deref(), listen, shutdown).await,
+            }
+        }
+        Args::AptUpdateHelper { recover } => {
+            init_tracing("info");
+            let updater = apt::Updater {
+                paths: apt::Paths::default(),
+                package: apt::installed_package().ok_or(Error::Code("not installed from a Debian package"))?,
+                machine: apt::Host,
+            };
+            if recover {
+                updater.recover()
+            } else {
+                updater.serve()
             }
         }
         Args::Pair { server_url, data_dir } => {

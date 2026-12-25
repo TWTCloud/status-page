@@ -27,13 +27,36 @@ def setup():
     visitor.sign_in("/app/sign-in?lang=fr")
 
 
-def signed_in(version):
+def signed_in_browser():
     visitor = browser()
     visitor.request("/setup", status=404)
     visitor.sign_in("/app/sign-in")
-    page = visitor.request("/app/platform/updates")[1]
+    return visitor
+
+
+def signed_in(version):
+    page = signed_in_browser().request("/app/platform/updates")[1]
     assert f"<code>{version}</code>".encode() in page, "Updates shows an unexpected installed version"
 
 
+def update(package_version):
+    """Check, then confirm the offered version, as the two buttons of Updates do."""
+    visitor = signed_in_browser()
+    forms = onboarding["Forms"](visitor.request("/app/platform/updates")[1]).forms
+    check = "/app/platform/updates/check"
+    visitor.request(check, status=303, data={"csrf_token": forms[check]["csrf_token"]})
+    page = visitor.request("/app/platform/updates?checked=1")[1]
+    apply = "/app/platform/updates/apply"
+    forms = onboarding["Forms"](page).forms
+    assert apply in forms, "Updates does not offer the new package"
+    assert forms[apply]["digest"] == package_version, forms[apply]["digest"]
+    visitor.request(apply, status=303, data=forms[apply])
+
+
+def updated():
+    page = signed_in_browser().request("/app/platform/updates")[1]
+    assert "La mise à jour est terminée.".encode() in page, "Updates does not report the success"
+
+
 if __name__ == "__main__":
-    {"setup": setup, "signed-in": signed_in}[sys.argv[1]](*sys.argv[2:])
+    {"setup": setup, "signed-in": signed_in, "update": update, "updated": updated}[sys.argv[1]](*sys.argv[2:])

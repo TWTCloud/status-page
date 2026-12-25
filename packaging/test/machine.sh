@@ -48,6 +48,50 @@ apt-get install -y "$server_deb"
 wait_healthy
 python3 /source/packaging/test/browser.py signed-in "$VERSION"
 
+step "Updating from the web interface"
+# A repository and a signing key that only exist on this disposable machine.
+next="${VERSION%.*}.$((${VERSION##*.} + 1))"
+next_debian=${next/-test./\~test.}
+export GNUPGHOME=/root/fixture-gnupg
+install -d -m 0700 "$GNUPGHOME"
+gpg --batch --quiet --passphrase '' --quick-generate-key 'Package test <packages@example.invalid>' ed25519 sign 1d
+key="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+install -d -m 0755 /etc/apt/keyrings
+gpg --export "$key" > /etc/apt/keyrings/status-page.gpg
+bash /source/packaging/build-deb.sh /usr/bin/status-page "$next" "$arch" /tmp/next
+APT_SIGNING_KEY_ID="$key" bash /source/packaging/apt-repo.sh add /srv/apt test \
+  "/tmp/next/status-page_${next_debian}_$arch.deb"
+cat > /etc/apt/sources.list.d/status-page.sources <<'SOURCE'
+Types: deb
+URIs: file:/srv/apt
+Suites: test
+Components: main
+Signed-By: /etc/apt/keyrings/status-page.gpg
+SOURCE
+# The channel is read when the service starts.
+systemctl restart status-page.service
+wait_healthy
+python3 /source/packaging/test/browser.py update "$next_debian"
+for ((attempt = 0; attempt < 120; attempt++)); do
+  report="$(cat /var/lib/status-page-update/install.json 2>/dev/null || true)"
+  [[ "$report" != *'"stage":"failed"'* ]] || fail "the update failed: $report"
+  [[ "$report" == *'"stage":"succeeded"'* ]] && break
+  sleep 1
+done
+[[ "$report" == *'"stage":"succeeded"'* ]] || fail "the update did not finish: $report"
+[[ "$(dpkg-query -W -f='${Version}' status-page)" == "$next_debian" ]] || fail "the package was not updated"
+[[ -s /var/lib/status-page/before-update.sqlite3 ]] || fail "no backup was taken before the update"
+wait_healthy
+python3 /source/packaging/test/browser.py updated
+
+step "Promotion serves Stable the same package"
+APT_SIGNING_KEY_ID="$key" bash /source/packaging/apt-repo.sh promote /srv/apt "$next"
+cmp /srv/apt/pool/{test,stable}/"$arch/status-page_${next_debian}_$arch.deb" || fail "promotion changed the package"
+sed -i 's/^Suites: test$/Suites: stable/' /etc/apt/sources.list.d/status-page.sources
+systemctl restart status-page.service
+wait_healthy
+python3 /source/packaging/test/browser.py signed-in "${VERSION%-test.*}"
+
 step "The collector package replaces the server package and waits for its pairing"
 apt-get install -y "$collector_deb"
 [[ "$(dpkg-query -W -f='${db:Status-Status}' status-page 2>/dev/null)" != installed ]] ||

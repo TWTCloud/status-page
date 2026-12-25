@@ -12,6 +12,10 @@ Environment=TMPDIR=%S/status-page
 ExecStart=/usr/bin/status-page server
 StateDirectory=status-page
 StateDirectoryMode=0700
+# Where the server asks status-page-update.service for a check or an update.
+RuntimeDirectory=status-page
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=5
 CapabilityBoundingSet=

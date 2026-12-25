@@ -7,6 +7,10 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
 fi
 if [ "$1" = purge ]; then
     deb-systemd-helper purge @PACKAGE@.service >/dev/null || true
+    # The other package ships the same watcher: leave it enabled if it took this one's place.
+    if [ ! -e /usr/lib/systemd/system/status-page-update.path ]; then
+        deb-systemd-helper purge status-page-update.path >/dev/null || true
+    fi
     for directory in /var/lib/@PACKAGE@ /etc/status-page; do
         if [ -e "$directory" ]; then
             echo "Kept $directory. Delete it by hand once you no longer need its data."
