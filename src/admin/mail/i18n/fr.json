@@ -4,6 +4,8 @@
   "mail.ignore": "Si vous n’attendiez pas ce message, vous pouvez l’ignorer.",
   "mail.verify_email.subject": "Vérifiez votre adresse e-mail",
   "mail.verify_email.instruction": "Ouvrez la page de vérification et saisissez le code ci-dessous pour vérifier votre adresse e-mail.",
+  "mail.sign_up.subject": "Votre code d’inscription",
+  "mail.sign_up.instruction": "Ouvrez la page d’inscription et saisissez le code ci-dessous pour créer votre compte. Il est valable une heure.",
   "mail.reset_password.subject": "Réinitialisez votre mot de passe",
   "mail.reset_password.instruction": "Ouvrez la page de réinitialisation et saisissez le code ci-dessous pour choisir un nouveau mot de passe.",
   "mail.email_sign_in.subject": "Code de connexion",

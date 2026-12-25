@@ -12,12 +12,13 @@ use axum::response::{Html, IntoResponse};
 
 #[derive(Clone, Copy)]
 pub(super) enum AuthPage {
-    SignIn,
+    SignIn { sign_up: bool },
     SecondFactor,
     Recover,
     EmailSignIn,
     Invite,
     InviteExisting,
+    SignUp,
     ResetDone,
     /// Moves on to an identity provider after a form.
     Continue,
@@ -28,15 +29,16 @@ pub(super) enum AuthPage {
 impl AuthPage {
     fn is_recover(self) -> bool { matches!(self, Self::Recover) }
     fn is_existing_invite(self) -> bool { matches!(self, Self::InviteExisting) }
-    fn is_sign_in(self) -> bool { matches!(self, Self::SignIn) }
+    fn is_sign_in(self) -> bool { matches!(self, Self::SignIn { .. }) }
 
     fn title(self) -> &'static str {
         match self {
-            Self::SignIn => "identity.sign_in",
+            Self::SignIn { .. } => "identity.sign_in",
             Self::SecondFactor => "identity.two_factor",
             Self::Recover => "identity.forgot_password",
             Self::EmailSignIn => "identity.email_sign_in",
             Self::Invite | Self::InviteExisting => "identity.invitation",
+            Self::SignUp => "identity.sign_up",
             Self::ResetDone => "identity.password_reset",
             Self::Continue => "identity.continue_title",
             Self::Refused => "identity.sign_in",
@@ -45,11 +47,12 @@ impl AuthPage {
 
     fn detail(self) -> &'static str {
         match self {
-            Self::SignIn => "identity.sign_in_description",
+            Self::SignIn { .. } => "identity.sign_in_description",
             Self::SecondFactor => "identity.second_factor_description",
             Self::Recover => "identity.recover_description",
             Self::EmailSignIn => "identity.email_sign_in_description",
             Self::Invite | Self::InviteExisting => "identity.invite_description",
+            Self::SignUp => "identity.sign_up_description",
             Self::ResetDone => "identity.password_reset_description",
             Self::Continue => "identity.continue_description",
             Self::Refused => "identity.refused_description",
@@ -62,6 +65,8 @@ pub(super) enum Notice {
     None,
     Failure,
     CodeRequested,
+    SignUpRequested,
+    SignUpInvalid,
     PreferencesSaved,
     ProviderUnknown,
     ExternalExpired,
@@ -85,6 +90,8 @@ impl Notice {
             Self::None => None,
             Self::Failure => Some("identity.invalid_credentials"),
             Self::CodeRequested => Some("identity.code_requested"),
+            Self::SignUpRequested => Some("identity.sign_up_requested"),
+            Self::SignUpInvalid => Some("identity.sign_up_invalid"),
             Self::PreferencesSaved => Some("identity.preferences_saved"),
             Self::ProviderUnknown => Some("identity.provider_unknown"),
             Self::ExternalExpired => Some("identity.external_expired"),
@@ -104,7 +111,10 @@ impl Notice {
     }
 
     fn error(self) -> bool {
-        !matches!(self, Self::None | Self::CodeRequested | Self::PreferencesSaved | Self::LinkAlready)
+        !matches!(
+            self,
+            Self::None | Self::CodeRequested | Self::SignUpRequested | Self::PreferencesSaved | Self::LinkAlready
+        )
     }
 }
 
