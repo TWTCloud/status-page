@@ -299,6 +299,7 @@
               draft.value(name), placeholder, self.invalid(name), self.focus(name), invalid_message) %}{% endcall %}
           {% endfor %}
         </div>
+        {% if let Some(seconds) = min_interval %}<p class="small muted">{{ shell.page.text("monitors.min_interval") }} {{ seconds }} s.</p>{% endif %}
         {% call ui::checkbox("upside_down", self.field_name("upside_down"), draft.checked("upside_down")) %}{% endcall %}
       {% endcall %}
       <fieldset class="panel pad stack">

@@ -214,6 +214,14 @@ with an unknown creation date show **Available measurements** until their
 recorded checks establish a full period. The interval view lists
 intervals with recorded checks, newest first, up to 50 per page.
 
+### Several organisations on one instance
+
+A platform administrator can limit the monitors, pages, private collectors and
+shortest interval of an organisation, suspend it, and open sign-up. By default
+there is no limit and sign-up is closed. Read
+[quotas, suspension and open sign-up](docs/operations/hosted-mode.md) first:
+sign-up must not be opened to the Internet yet.
+
 ### Sign-in through an identity provider
 
 People can also sign in through an OpenID Connect provider, GitHub, a trusted

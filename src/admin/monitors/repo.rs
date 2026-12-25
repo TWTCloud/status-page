@@ -16,6 +16,7 @@ use crate::http::admin::{
     append_audit, Actor, ApiProblem, AuditAction, AuditResource, MutationResponse, PageSize, Permission,
 };
 use crate::monitor::{Kind, Monitor};
+use crate::store::quotas::Quota;
 use axum::http::StatusCode;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, Transaction};
 use serde::Serialize;
@@ -374,6 +375,7 @@ pub(crate) struct FormOptions {
     pub placements: Vec<Placement>,
     pub monitors: Vec<Choice>,
     pub channels: Vec<Choice>,
+    pub min_interval: Option<u32>,
 }
 
 pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormOptions> {
@@ -401,6 +403,7 @@ pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormO
                 channels: channels
                     .query_map([scope.org_id], read)?
                     .collect::<rusqlite::Result<_>>()?,
+                min_interval: Quota::load(&db, scope)?.min_interval_s,
             };
             Ok(options)
         })

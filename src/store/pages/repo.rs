@@ -5,7 +5,7 @@ use super::{
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
-use crate::store::{monitors, OrgScope, Store};
+use crate::store::{monitors, quotas, OrgScope, Store};
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row, Transaction};
 use serde::de::{value, DeserializeOwned};
 use std::collections::HashSet;
@@ -661,6 +661,9 @@ pub(crate) fn list_in(scope: &OrgScope, conn: &Connection, order: &str) -> Resul
 
 fn save_page(scope: &OrgScope, tx: &Transaction<'_>, id: Option<i64>, fields: &PageFields) -> Result<i64> {
     validate_page_fields(fields)?;
+    if id.is_none() {
+        quotas::check_new_page(tx, *scope)?;
+    }
     let visibility = match fields.visibility {
         Visibility::Public => "public",
         Visibility::Unlisted => "unlisted",

@@ -56,6 +56,7 @@
   "collectors.error.create": "Vérifiez le nom du collecteur et, le cas échéant, la région.",
   "collectors.error.reauthenticate": "Confirmez votre identité, puis revenez sur cette page pour continuer.",
   "collectors.error.assigned": "Déplacez les moniteurs rattachés avant de supprimer ce collecteur.",
+  "collectors.error.quota": "Cette organisation a atteint sa limite de collecteurs privés.",
   "collectors.error.already_issued": "Cette demande a déjà été utilisée. Ouvrez la fiche du collecteur pour générer un nouveau code.",
   "collectors.events": "Événements récents des collecteurs",
   "collectors.event.offline": "Collecteur hors ligne",
