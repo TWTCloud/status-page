@@ -247,11 +247,12 @@ mod tests {
             self.send(request, body).await
         }
 
+        /// The answer as shown, without the token of the browser.
         async fn ask(&self, email: &str) -> String {
             let cookie = self.browser("/app/sign-up").await;
             let response = self.post(&cookie, "/app/sign-up", &[("email", email)]).await;
             assert_eq!(response.status(), StatusCode::ACCEPTED);
-            text(response).await
+            text(response).await.replace(csrf_token(&cookie).expose(), "")
         }
 
         async fn confirm(&self, email: &str, code: &str, organisation: &str) -> StatusCode {
@@ -335,8 +336,7 @@ mod tests {
             tx.execute("DELETE FROM login_throttle", [])?;
             Ok(())
         }).await.unwrap();
-        let without_token = |page: String| page.split("name=\"csrf_token\"").next().unwrap().to_owned();
-        assert_eq!(without_token(f.ask(EMAIL).await), without_token(answer));
+        assert_eq!(f.ask(EMAIL).await, answer);
         assert_eq!(f.sent().len(), 1);
 
         let cookie = f.browser("/app/sign-in").await;
