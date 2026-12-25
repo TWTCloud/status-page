@@ -7,7 +7,7 @@ import { useCombined, useResource } from "../data.ts";
 import { accountTimeZone, count, dateTime } from "../format.ts";
 import { t } from "../i18n.ts";
 import { go, href } from "../route.ts";
-import { organisationRoleNames, rememberOrganisation, roleName, useCan, useSession } from "../session.ts";
+import { rememberOrganisation, roleName, roleNames, useCan, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
 import { Card, ConfirmDialog, DetailList, EmptyState, Expandable, fieldError, Header, NoAccess, Page, Read } from "../ui.tsx";
 import { onField, permissionName, refusedFields } from "./access.tsx";
@@ -199,7 +199,8 @@ function SettingsForm({ settings, channels }: { settings: OrganisationSettings; 
 
 type AuditDetail =
   | { kind: "role_changed"; name: string; before: string[]; after: string[] }
-  | { kind: "role_assigned"; before: string | null; after: string | null; before_name?: string | null; after_name?: string | null };
+  | { kind: "role_assigned"; before: string | null; after: string | null; before_name?: string | null; after_name?: string | null }
+  | { kind: "group_access"; name: string; before: string | null; after: string | null; before_name?: string | null; after_name?: string | null };
 
 interface AuditEntry {
   id: number;
@@ -230,6 +231,7 @@ const resourceName = (resource: string): string =>
     incident: "Incident",
     collector: t("Collecteur", "Collector"),
     identity: t("Fournisseur d’identité", "Identity provider"),
+    user_group: t("Groupe d’utilisateurs", "User group"),
   })[resource] ?? resource;
 
 const actionName = (action: string): string =>
@@ -337,11 +339,11 @@ function AuditLine({ entry, author }: { entry: AuditEntry; author: string }) {
   const rights = (list: string[]) => list.map(permissionName).join(" ; ");
   const role = (key: string | null, name?: string | null) => (key === null && !name ? t("Aucun", "None") : roleName(key ?? "", name));
   const change = detail?.kind === "role_changed" ? { before: rights(detail.before), after: rights(detail.after) }
-    : detail?.kind === "role_assigned" ? { before: role(detail.before, detail.before_name), after: role(detail.after, detail.after_name) }
+    : detail?.kind === "role_assigned" || detail?.kind === "group_access" ? { before: role(detail.before, detail.before_name), after: role(detail.after, detail.after_name) }
       : null;
   // Dotted codes name their own family, which is what the line is about.
   const resource = resourceName(entry.action.includes(".") ? (entry.action.split(".")[0] ?? entry.resource) : entry.resource);
-  const object = detail?.kind === "role_changed" ? `${resource} « ${detail.name} »`
+  const object = detail?.kind === "role_changed" || detail?.kind === "group_access" ? `${resource} « ${detail.name} »`
     : entry.provider ? `${resource} « ${entry.provider} »`
       : entry.resource_id !== null ? `${resource} nº ${entry.resource_id}` : resource;
   return (
@@ -386,7 +388,7 @@ export function Organisations() {
               <li key={item.slug} className="flex flex-wrap items-center justify-between gap-3 border-t border-kumo-hairline px-4 py-3.5 first:border-t-0">
                 <div className="min-w-0">
                   <div className="text-base font-medium break-words">{item.name}</div>
-                  <div className="mt-0.5 text-sm text-kumo-subtle">{organisationRoleNames(item)}</div>
+                  <div className="mt-0.5 text-sm text-kumo-subtle">{roleNames(item)}</div>
                 </div>
                 {item.slug === organisation?.slug
                   ? <Badge variant="outline">{t("Ouverte", "Open")}</Badge>

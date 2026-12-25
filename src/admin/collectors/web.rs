@@ -687,12 +687,13 @@ pub(in super::super) fn collector_container_name(id: i64) -> String {
     format!("status-page-collector-{id}")
 }
 
-/// What the collector machine runs. The installation commands hold the one-time code.
+/// What the collector machine runs. Every command but the last holds the one-time code.
 pub(super) struct PairingCommands {
     pub(super) command: Secret,
     /// The same command, with what lets the collector replace its container.
     pub(super) updates_command: Secret,
-    package_command: Option<Secret>,
+    /// On a server installed from a package, how to install the collector from one too.
+    pub(super) package_command: Option<Secret>,
     pub(super) port_command: String,
 }
 
@@ -725,14 +726,6 @@ pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingC
         ]);
         Secret::new(lines.join(" \\\n"))
     };
-    let package_command = crate::apt::installed_package().map(|_| {
-        Secret::new(format!(
-            "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
-             sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
-            shell_arg(code.expose()),
-            shell_arg(origin)
-        ))
-    });
     PairingCommands {
         command: run(&[]),
         updates_command: run(&[
@@ -740,7 +733,14 @@ pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingC
             "--group-add \"$(stat -Lc '%g' /var/run/docker.sock)\"",
             "-e STATUS_PAGE_DOCKER_UPDATES=1",
         ]),
-        package_command,
+        package_command: crate::apt::installed_package().map(|_| {
+            Secret::new(format!(
+                "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
+                 sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
+                shell_arg(code.expose()),
+                shell_arg(origin)
+            ))
+        }),
         port_command: format!("docker port {name} 8788/tcp"),
     }
 }
