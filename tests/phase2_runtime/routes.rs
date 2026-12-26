@@ -53,12 +53,9 @@ const ACCOUNT: &[(&str, &[&str])] = &[
     ("/account/totp/confirm", &["post"]),
     ("/account/totp/disable", &["post"]),
     ("/auth/sign-in/oidc/{provider}", &["post"]),
-    ("/auth/sign-in/proxy", &["post"]),
     ("/auth/invitations/accept/oidc/{provider}", &["post"]),
-    ("/auth/invitations/accept/proxy", &["post"]),
     ("/account/identities", &["get"]),
     ("/account/identities/oidc/{provider}", &["post"]),
-    ("/account/identities/proxy", &["post"]),
     ("/account/identities/unlink", &["post"]),
     ("/account/reauthenticate/oidc/{provider}", &["post"]),
 ];

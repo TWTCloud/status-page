@@ -7,7 +7,7 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -15,7 +15,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use identity_fixture::*;
 use one_auth::AuthSettings;
 use serde_json::{json, Value};
-use status_page::http::admin::{PRE_SESSION_COOKIE, SESSION_COOKIE};
+use status_page::http::admin::{CSRF_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -600,4 +600,48 @@ async fn proxy_identity_needs_a_trusted_peer_and_a_single_header() {
     let (status, browser) = proxy_sign_in(&f, PROXY_PEER, &["jane"]).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(browser.has(SESSION_COOKIE));
+}
+
+/// The console's JSON, with the CSRF token of the cookie `cookie`, from the proxy.
+async fn console_from_proxy(f: &Fixture, browser: &mut Browser, path: &str, cookie: &str, body: Value) -> Response {
+    let request = request("POST", path, PROXY_PEER)
+        .header("remote-user", "jane")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(CSRF_HEADER, browser.csrf(cookie));
+    f.send(browser, request, Body::from(body.to_string())).await
+}
+
+#[tokio::test]
+async fn the_proxy_header_is_read_only_under_app_where_the_console_sends_json() {
+    let (f, _provider) = fixture(true).await;
+    let mut browser = f.password_session().await;
+    let body = || json!({"password": PASSWORD});
+    for path in [
+        "/api/v1/auth/sign-in/proxy",
+        "/api/v1/auth/invitations/accept/proxy",
+        "/api/v1/account/identities/proxy",
+    ] {
+        let response = console_from_proxy(&f, &mut browser, path, SESSION_COOKIE, body()).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+
+    let path = "/app/account/identities/proxy";
+    let response = console_from_proxy(&f, &mut browser, path, SESSION_COOKIE, body()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, r#"{"result":"linked"}"#);
+
+    let mut jane = Browser::default();
+    f.pre_session(&mut jane).await;
+    let path = "/app/sign-in/proxy";
+    let forged = request("POST", path, PROXY_PEER)
+        .header("remote-user", "jane")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json");
+    let response = f.send(&mut jane, forged, Body::from("{}")).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN, "JSON needs the CSRF header");
+    let response = console_from_proxy(&f, &mut jane, path, PRE_SESSION_COOKIE, json!({})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, r#"{"next":"authenticated"}"#);
+    assert!(jane.has(SESSION_COOKIE));
 }

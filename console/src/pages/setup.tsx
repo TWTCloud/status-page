@@ -107,10 +107,8 @@ export function Setup({ done }: { done: () => void }) {
     setFailure(undefined);
     try {
       const answer = await request<SetupState | undefined>("POST", PATH, submission, { csrf });
-      if (answer?.configured && answer.destination === "/collector") {
-        window.location.assign("/collector");
-        return;
-      }
+      // The server is now a collector: the console shows its status.
+      if (answer?.configured && answer.destination === "/collector") return done();
       setLatest(answer ?? (await get<SetupState>(PATH)));
     } catch (error) {
       setFailure(error);
@@ -123,9 +121,8 @@ export function Setup({ done }: { done: () => void }) {
 
   const leave = (destination: string) => {
     const target = new URL(destination, window.location.href);
-    if (destination === "/collector") window.location.assign(destination);
     // The address kept for the server may not be the one in use: sign in there.
-    else if (target.origin !== window.location.origin) window.location.assign(new URL("/console/", target));
+    if (target.origin !== window.location.origin) window.location.assign(new URL("/console/", target));
     else done();
   };
 
