@@ -89,7 +89,7 @@ import shutil
 import sys
 
 repo, context = map(Path, sys.argv[1:])
-inputs = ("src/", "templates/admin/", "assets/admin/", "web/public-status/", "web/fonts/")
+inputs = ("src/", "templates/admin/", "assets/admin/", "web/public-status/", "web/fonts/", "console/")
 for entry in filter(None, sys.stdin.buffer.read().decode().split("\0")):
     if entry.startswith(inputs) or entry in {
         ".dockerignore", "Dockerfile", "Cargo.toml", "Cargo.lock", "build.rs", "LICENSE-APACHE", "LICENSE-MIT",

@@ -127,11 +127,14 @@ small, .small { font-size: var(--text-caption); }
 .shell {
   --sidebar-width: 216px;
   display: grid;
-  grid-template: auto 1fr / var(--sidebar-width) minmax(0, 1fr);
+  grid-template: auto 1fr auto / var(--sidebar-width) minmax(0, 1fr);
   min-block-size: 100dvh;
 }
+.signature { padding: var(--space-inline) var(--space-stack); color: var(--muted); font-size: var(--text-label); text-align: center; }
+.signature a { color: inherit; }
+.shell > .signature { grid-area: 3 / 2; border-block-start: 1px solid var(--line); padding-inline: var(--space-panel); text-align: start; }
 .rail {
-  grid-area: 1 / 1 / span 2;
+  grid-area: 1 / 1 / span 3;
   border-inline-end: 1px solid var(--line);
   background: var(--surface);
 }
