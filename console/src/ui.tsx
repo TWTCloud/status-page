@@ -1,7 +1,8 @@
 /** The console's shared pieces, after the design mockup. */
 import { Badge, Button, Collapsible, Empty, Input, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
 import { CaretRightIcon, CheckIcon, CloudSlashIcon, CopyIcon, EyeIcon, EyeSlashIcon, LockSimpleIcon, QuestionIcon } from "@phosphor-icons/react";
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { copyExact } from "./copy.ts";
 import type { Resource } from "./data.ts";
 import { describe } from "./errors.ts";
 import { percent } from "./format.ts";
@@ -98,40 +99,49 @@ export function Help({ children, topic }: { children: ReactNode; topic: string }
 
 /* -------------------------------------------------------------------- Copying */
 
-function useCopy(text: string) {
+// "Copied" only when the copy went through; otherwise the value on screen is left selected.
+function useCopy(text: string, shown: RefObject<HTMLElement | null>) {
   const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2500);
+  const timer = useRef<number>(undefined);
+  const copy = async (event: MouseEvent<HTMLElement>) => {
+    const button = event.currentTarget;
+    const done = await copyExact(text, button);
+    window.clearTimeout(timer.current);
+    setCopied(done);
+    button.focus({ preventScroll: true });
+    if (done) timer.current = window.setTimeout(() => setCopied(false), 2500);
+    else if (shown.current) getSelection()?.selectAllChildren(shown.current);
   };
-  return [copied, copy] as const;
+  return [copied, (event: MouseEvent<HTMLElement>) => void copy(event)] as const;
 }
 
 /** A value to copy: shown whole, its button always visible. */
 export function CopyValue({ value }: { value: string }) {
-  const [copied, copy] = useCopy(value);
+  const shown = useRef<HTMLSpanElement>(null);
+  const [copied, copy] = useCopy(value, shown);
   return (
     <span className="inline-flex max-w-full items-center gap-1">
-      <span className="donnee min-w-0 break-all">{value}</span>
+      <span ref={shown} className="donnee min-w-0 break-all">{value}</span>
       <Button size="xs" variant="ghost" shape="square" icon={copied ? CheckIcon : CopyIcon} aria-label={copied ? t("Copié", "Copied") : t(`Copier ${value}`, `Copy ${value}`)} onClick={copy} />
     </span>
   );
 }
 
-export function CopyButton({ text, label, primary }: { text: string; label: string; primary?: boolean | undefined }) {
-  const [copied, copy] = useCopy(text);
+/** `shown` is where `text` is written on screen. */
+export function CopyButton({ text, label, primary, shown }: { text: string; label: string; primary?: boolean | undefined; shown: RefObject<HTMLElement | null> }) {
+  const [copied, copy] = useCopy(text, shown);
   return <Button size="sm" variant={primary ? "primary" : "secondary"} icon={copied ? CheckIcon : CopyIcon} onClick={copy}>{copied ? t("Copié", "Copied") : label}</Button>;
 }
 
 /** A command to paste into a terminal. */
 export function CommandBlock({ text, label, primary }: { text: string; label?: string; primary?: boolean }) {
   const name = label ?? t("Copier la commande", "Copy the command");
+  const shown = useRef<HTMLPreElement>(null);
   return (
     <div className="overflow-hidden rounded-lg bg-kumo-canvas ring ring-kumo-line">
-      <pre tabIndex={0} aria-label={t("Commande", "Command")} className="m-0 p-4 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12.5px] leading-[1.65] text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none focus-visible:ring-inset">{text}</pre>
+      <pre ref={shown} tabIndex={0} aria-label={t("Commande", "Command")} className="m-0 p-4 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12.5px] leading-[1.65] text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none focus-visible:ring-inset">{text}</pre>
       <div className="flex justify-end border-t border-kumo-hairline bg-kumo-base px-3 py-2.5">
-        <CopyButton text={text} label={name} primary={primary} />
+        <CopyButton text={text} label={name} primary={primary} shown={shown} />
       </div>
     </div>
   );
@@ -328,34 +338,6 @@ export function ConfirmDialog({ open, close, title, text, action, danger, disabl
   );
 }
 
-// Over HTTP on a LAN `navigator.clipboard` does not exist: the selection copy still works.
-async function copyExact(text: string, host: HTMLElement): Promise<boolean> {
-  if (navigator.clipboard) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Permission refused: fall back below.
-    }
-  }
-  const buffer = document.createElement("textarea");
-  buffer.value = text;
-  buffer.readOnly = true;
-  buffer.className = "fixed top-0 left-0 size-px opacity-0";
-  // Inside the dialog, so that its focus trap does not take the focus back.
-  host.append(buffer);
-  buffer.focus({ preventScroll: true });
-  buffer.select();
-  let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    // Refused by the browser.
-  }
-  buffer.remove();
-  return copied;
-}
-
 /**
  * Every confirmation that asks for a word or a name uses this field: the expected value is a pill
  * that copies it and returns focus to the input. The input is never filled in.
@@ -371,7 +353,7 @@ export function ConfirmInput({ word, value, onChange }: { word: string; value: s
     const dragged = Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 4;
     if (event.detail > 1 || (event.detail === 1 && dragged)) return;
     const button = event.currentTarget;
-    const done = await copyExact(word, button.parentElement ?? button);
+    const done = await copyExact(word, button);
     window.clearTimeout(timer.current);
     setCopied(done);
     if (!done) {
