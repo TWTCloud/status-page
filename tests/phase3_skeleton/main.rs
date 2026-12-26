@@ -474,6 +474,7 @@ const LOOK: &str = "return (() => {
         canvas: getComputedStyle(document.body).backgroundColor,
         choice: !document.querySelector('#theme-toggle').hidden,
         mention: !document.querySelector('#powered-by').hidden,
+        source: !document.querySelector('#github-link').hidden,
     };
 })();";
 
@@ -500,7 +501,7 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
             .await;
         browser.visit(&files.url("/")).await;
         browser.until("document.querySelector('.day-bar')").await;
-        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": true, "mention": true});
+        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": true, "mention": true, "source": true});
         assert_eq!(browser.eval(LOOK).await, default);
         let navigation = browser.eval("return performance.timeOrigin;").await;
 
@@ -513,12 +514,12 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
         };
         for (settings, expected) in [
             (
-                json!({"theme": "dark", "bar_style": "rounded", "layout": "cards", "powered_by": false}),
-                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "canvas": "rgb(22, 22, 22)", "choice": false, "mention": false}),
+                json!({"theme": "dark", "bar_style": "rounded", "layout": "cards", "powered_by": false, "github_link": false}),
+                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "canvas": "rgb(22, 22, 22)", "choice": false, "mention": false, "source": false}),
             ),
             (
                 json!({"theme": "light", "bar_style": "markers", "layout": "list"}),
-                json!({"bars": "markers", "layout": "list", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": false, "mention": true}),
+                json!({"bars": "markers", "layout": "list", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": false, "mention": true, "source": true}),
             ),
             // A newer server: a setting and values that these page files do not know.
             (
@@ -1289,7 +1290,7 @@ async fn binary_serves_the_rendered_status_page() {
                 "document.title.includes('Example Services') && document.querySelectorAll('.day-bar').length === {bars}"
             )).await;
             browser.until("document.fonts.check('16px \"Hanken Grotesk\"') && document.fonts.size > 0").await;
-            assert_eq!(browser.eval("return document.querySelector('#powered-by').innerText;").await, "Powered by Status Page · TWT Cloud");
+            assert_eq!(browser.eval("return document.querySelector('#powered-by').innerText;").await, "Powered by TWT Status · TWT Cloud");
             assert_eq!(browser.eval("return document.documentElement.scrollWidth <= innerWidth;").await, true);
             let capture = browser.cdp("Page.captureScreenshot", json!({"format":"png","fromSurface":true})).await;
             let bytes = STANDARD.decode(capture["data"].as_str().unwrap()).unwrap();

@@ -63,7 +63,7 @@
   "collectors.event.replay": "Résultats différés reçus",
   "collectors.copy_code": "Copier le code",
   "collectors.pairing_manual": "Adresse et code pour l’assistant",
-  "collectors.pairing_package_help": "Sur une machine Debian 13 qui a la source APT de Status Page :",
+  "collectors.pairing_package_help": "Sur une machine Debian 13 qui a la source APT de TWT Status :",
   "collectors.copy_package": "Copier la commande Debian",
   "collectors.pairing_updates": "Autoriser les mises à jour depuis le serveur",
   "collectors.pairing_updates_help": "Exécutez plutôt cette commande. Elle donne au collecteur l’accès à Docker sur sa machine, pour que Plateforme → Mises à jour puisse remplacer son conteneur. Qui prend le contrôle de ce collecteur contrôle alors toute la machine.",

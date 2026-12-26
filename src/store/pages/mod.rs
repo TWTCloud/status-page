@@ -153,6 +153,8 @@ pub struct PageFields {
     pub theme: Theme,
     #[serde(default = "shown")]
     pub powered_by: bool,
+    #[serde(default = "shown")]
+    pub github_link: bool,
 }
 
 pub(crate) fn shown() -> bool {

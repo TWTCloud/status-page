@@ -1,5 +1,5 @@
 {
-  "setup.step.code.title": "Set up Status Page",
+  "setup.step.code.title": "Set up TWT Status",
   "setup.step.code.detail": "Enter the setup code from the container logs.",
   "setup.step.account.title": "Administrator",
   "setup.step.account.detail": "Use this account to sign in and manage the platform.",

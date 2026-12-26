@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Maintain a signed APT repository with a "test" and a "stable" suite.
-# Usage: apt-repo.sh add DIRECTORY SUITE PACKAGE.deb...
+# Usage: apt-repo.sh absent URL
+#        apt-repo.sh fetch DIRECTORY URL KEYRING
+#        apt-repo.sh add DIRECTORY SUITE PACKAGE.deb...
 #        apt-repo.sh promote DIRECTORY TEST_VERSION
+# "absent" succeeds only when the address answers 404: no repository is published there yet.
+# "fetch" copies the published packages, verified, so that a publication only adds to them.
 # Promotion gives Stable the very files Test serves. The signing key is APT_SIGNING_KEY_ID,
 # already in GNUPGHOME, with APT_SIGNING_PASSPHRASE when it has one. No key is created here.
 set -euo pipefail
@@ -78,15 +82,66 @@ add() {
   (cd "$repository"; index test; index stable)
 }
 
-[[ $# -ge 3 ]] || { sed -n '2,6p' "$0" >&2; exit 2; }
-: "${APT_SIGNING_KEY_ID:?The identifier of the signing key}"
+# A failed read proves nothing: taken for an absence, it would rebuild the repository from nothing.
+absent() {
+  local index code
+  index="${1%/}/dists/test/InRelease"
+  # No --location: a redirect is not an absence either.
+  code="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$index")" ||
+    fail "Could not read $index: nothing proves that no repository is published there."
+  [[ "$code" != 200 ]] || fail "A repository is already published at ${1%/}."
+  [[ "$code" == 404 ]] ||
+    fail "$index answered HTTP $code: only a 404 proves that no repository is published there."
+}
+
+download() {
+  curl --fail --silent --show-error --location --proto '=https,file' --proto-redir '=https' \
+    --retry 3 --max-time 300 --output "$2" "$1"
+}
+
+fetch() {
+  local url=${1%/} keyring=$2 suite arch name sum file work
+  work="$(mktemp -d)"
+  for suite in test stable; do
+    download "$url/dists/$suite/InRelease" "$work/InRelease"
+    rm -f "$work/Release"
+    gpgv --quiet --keyring "$keyring" --output "$work/Release" "$work/InRelease"
+    grep -qx "Suite: $suite" "$work/Release" || fail "$url serves another suite as $suite."
+    for arch in "${architectures[@]}"; do
+      name="main/binary-$arch/Packages"
+      sum="$(awk -v name="$name" '/^[A-Za-z0-9]+:/ { listed = ($0 == "SHA256:") } listed && $3 == name { print $1 }' \
+        "$work/Release")"
+      download "$url/dists/$suite/$name" "$work/Packages"
+      sha256sum --check --quiet <<<"$sum  $work/Packages" || fail "$suite/$name does not match its signed index."
+      while read -r sum file; do
+        [[ "$file" =~ ^pool/$suite/$arch/status-page(-collector)?_[0-9]+\.[0-9]+\.[0-9]+~test\.[0-9]+_$arch\.deb$ ]] ||
+          fail "Unexpected file in $suite: $file"
+        mkdir -p "$repository/pool/$suite/$arch"
+        download "$url/$file" "$repository/$file"
+        sha256sum --check --quiet <<<"$sum  $repository/$file" || fail "$file does not match its signed index."
+      done < <(awk '$1 == "Filename:" { file = $2 } $1 == "SHA256:" { sum = $2 } /^$/ { print sum, file }' \
+        "$work/Packages")
+    done
+  done
+  rm -rf "$work"
+}
+
+# No directory to prepare: it only reads the address.
+if [[ "${1:-}" == absent && $# -eq 2 ]]; then
+  absent "$2"
+  exit
+fi
+[[ $# -ge 3 ]] || { sed -n '2,10p' "$0" >&2; exit 2; }
 command=$1
 mkdir -p "$2"
 repository="$(cd -- "$2" && pwd)"
 shift 2
 umask 022
 
+[[ "$command" == fetch ]] || : "${APT_SIGNING_KEY_ID:?The identifier of the signing key}"
+
 case "$command" in
+  fetch) fetch "$@" ;;
   add) add "$@" ;;
   promote)
     version=${1/-test./\~test.}
