@@ -10,7 +10,7 @@ import { go } from "./route.ts";
 import { useSession } from "./session.ts";
 import { Kbd, monitorStatus, type MonitorStatus } from "./ui.tsx";
 
-interface Result { id: string; title: string; note?: string; words: string; to: string; classic?: string; icon: Icon }
+interface Result { id: string; title: string; note?: string; words: string; to: string; icon: Icon }
 interface Section { id: string; title: string; items: Result[] }
 
 const simplify = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replaceAll("’", "'");
@@ -63,7 +63,7 @@ export function QuickSearch({ open, setOpen }: { open: boolean; setOpen: (open: 
     { id: "monitors", title: t("Moniteurs", "Monitors"), items: (found.data?.monitors ?? []).map((m) => ({ id: `m-${m.id}`, title: m.name, note: monitorStatus(m.status).label, words: `${m.target} ${m.tags.join(" ")}`, to: `/monitors/${m.id}`, icon: PulseIcon })) },
     { id: "pages", title: t("Pages de statut", "Status pages"), items: (found.data?.pages ?? []).map((p) => ({ id: `p-${p.id}`, title: p.title, words: p.slug, to: `/pages/${p.id}`, icon: BroadcastIcon })) },
     { id: "collectors", title: t("Collecteurs", "Collectors"), items: (found.data?.collectors ?? []).map((c) => ({ id: `c-${c.id}`, title: c.name, words: "", to: `/collectors/${c.id}`, icon: HardDrivesIcon })) },
-    { id: "menu", title: t("Aller à", "Go to"), items: visibleMenu(rights, me.platform_admin).flatMap((group) => group.entries.map((entry) => ({ id: `n-${entry.id}`, title: entry.title, ...(group.title ? { note: group.title } : {}), words: entry.words ?? "", to: entry.path, ...(entry.classic ? { classic: entry.classic } : {}), icon: entry.icon }))) },
+    { id: "menu", title: t("Aller à", "Go to"), items: visibleMenu(rights, me.platform_admin).flatMap((group) => group.entries.map((entry) => ({ id: `n-${entry.id}`, title: entry.title, ...(group.title ? { note: group.title } : {}), words: entry.words ?? "", to: entry.path, icon: entry.icon }))) },
   ];
   const needle = simplify(text.trim());
   const sections = needle
@@ -73,8 +73,7 @@ export function QuickSearch({ open, setOpen }: { open: boolean; setOpen: (open: 
   const close = () => { setOpen(false); setText(""); };
   const choose = (result: Result) => {
     close();
-    if (result.classic) window.location.assign(result.classic);
-    else go(result.to);
+    go(result.to);
   };
 
   return (

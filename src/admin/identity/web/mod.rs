@@ -6,7 +6,8 @@ use super::challenges::{EmailSubject, InvitationAccount, InvitationInput};
 use super::factors::{Factor, SecurityAction, SecurityUpdate};
 use super::repository::Account;
 use super::{
-    rate, Decision, Denied, Digest, Identity, PreAuthentication, SessionGrant, SignIn, CODE_LIFETIME, PRE_SESSION_LIFETIME,
+    local_allowed, password, rate, Decision, Denied, Digest, Identity, PreAuthentication, SessionGrant, SignIn,
+    CODE_LIFETIME, PRE_SESSION_LIFETIME,
 };
 use crate::crypto::Secret;
 use crate::http::admin::contract::{IdentityLookup, MailKind};
@@ -22,11 +23,11 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, MethodRouter};
 use axum::{Extension, Json, Router};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use ui::{AccountPanel, AccountScreen, AuthPage, Notice};
+use ui::{AccountPanel, AccountScreen, AuthPage, Notice, Sources};
 
 pub use spec::openapi;
 
@@ -59,10 +60,35 @@ const REAUTH: Paths = Paths { web: "/app/account/reauthenticate", api: "/api/v1/
 const TOTP_START: Paths = Paths { web: "/app/account/totp/start", api: "/api/v1/account/totp/start" };
 const TOTP_CONFIRM: Paths = Paths { web: "/app/account/totp/confirm", api: "/api/v1/account/totp/confirm" };
 const TOTP_DISABLE: Paths = Paths { web: "/app/account/totp/disable", api: "/api/v1/account/totp/disable" };
+const PROXY_SIGN_IN: Paths = Paths { web: "/app/sign-in/proxy", api: "/api/v1/auth/sign-in/proxy" };
+const PROXY_INVITE: Paths = Paths {
+    web: "/app/invitations/accept/proxy",
+    api: "/api/v1/auth/invitations/accept/proxy",
+};
+const PROXY_LINK: Paths = Paths { web: "/app/account/identities/proxy", api: "/api/v1/account/identities/proxy" };
+const UNLINK: Paths = Paths { web: "/app/account/identities/unlink", api: "/api/v1/account/identities/unlink" };
+const OIDC_SIGN_IN: Paths = Paths {
+    web: "/app/sign-in/oidc/{provider}",
+    api: "/api/v1/auth/sign-in/oidc/{provider}",
+};
+const OIDC_INVITE: Paths = Paths {
+    web: "/app/invitations/accept/oidc/{provider}",
+    api: "/api/v1/auth/invitations/accept/oidc/{provider}",
+};
+const OIDC_LINK: Paths = Paths {
+    web: "/app/account/identities/oidc/{provider}",
+    api: "/api/v1/account/identities/oidc/{provider}",
+};
+const OIDC_REAUTH: Paths = Paths {
+    web: "/app/account/reauthenticate/oidc/{provider}",
+    api: "/api/v1/account/reauthenticate/oidc/{provider}",
+};
+const IDENTITIES_API: &str = "/api/v1/account/identities";
 
 pub fn routes() -> Router<AdminState> {
     let router = Router::new()
         .route(PRE_SESSION_API, get(pre_session_api))
+        .route(IDENTITIES_API, get(account_identities))
         .route(SIGN_IN.web, get(sign_in_page))
         .route(SECOND_FACTOR.web, get(second_factor_page))
         .route(RECOVER.web, get(recover_page))
@@ -389,7 +415,13 @@ async fn open_pre_session(ctx: Context, state: &AdminState, page: AuthPage) -> R
         },
     };
     let mut response = if ctx.api {
-        Json(json!({"csrf_token": csrf.expose()})).into_response()
+        // What the sign-in page shows anyone, for the console to draw its own.
+        let providers = &ctx.identity.providers;
+        Json(json!({
+            "csrf_token": csrf.expose(), "providers": providers.entries(),
+            "proxy": providers.proxy_enabled(), "local": providers.local_enabled(),
+        }))
+        .into_response()
     } else {
         ui::auth(&ctx.identity.providers, page, ctx.locale, Some(&csrf), Notice::None, StatusCode::OK)?
     };
@@ -599,6 +631,26 @@ async fn account(ctx: Context, State(state): State<AdminState>, guard: SessionRe
         let screen = AccountScreen::load(&ctx.identity, &state, account, guard.credential_digest()).await?;
         screen.render(&ctx.identity.providers, &csrf, AccountPanel::Settings(Notice::None), StatusCode::OK)
     }
+}
+
+#[derive(Serialize)]
+struct Identities<'a> {
+    #[serde(flatten)]
+    sources: Sources<'a>,
+    /// Whether a password signs this account in, or would once set.
+    password_sign_in: bool,
+}
+
+/// The linked identities of the account page, for the console.
+async fn account_identities(ctx: Context, State(state): State<AdminState>, _guard: SessionRequest) -> Reply {
+    let account = load_account(&ctx, &state).await?;
+    let linked = ctx.identity.linked_identities(account.id).await?;
+    let providers = &ctx.identity.providers;
+    Ok(Json(Identities {
+        sources: Sources::new(providers, &linked, password::usable(&account.password)),
+        password_sign_in: local_allowed(providers.local_enabled(), &account),
+    })
+    .into_response())
 }
 
 async fn preferences(

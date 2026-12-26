@@ -1,7 +1,7 @@
 /** The frame of every screen: menu, top bar, footer. */
 import { Breadcrumbs, Button, DropdownMenu, Sidebar, useSidebar } from "@cloudflare/kumo";
 import {
-  ArrowSquareOutIcon, BookOpenIcon, BuildingsIcon, CaretUpDownIcon, KeyboardIcon, LifebuoyIcon, ListIcon, MagnifyingGlassIcon, MonitorIcon, MoonIcon, PlusIcon, RocketLaunchIcon, SignOutIcon, SunIcon, UserCircleIcon, UserIcon,
+  BookOpenIcon, BuildingsIcon, CaretUpDownIcon, KeyboardIcon, LifebuoyIcon, ListIcon, MagnifyingGlassIcon, MonitorIcon, MoonIcon, PlusIcon, RocketLaunchIcon, SignOutIcon, SunIcon, UserCircleIcon, UserIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { post } from "./api.ts";
@@ -11,7 +11,7 @@ import { menu, visibleMenu } from "./menu.ts";
 import { FirstSteps, Shortcuts } from "./help.tsx";
 import { go, href, useRoute } from "./route.ts";
 import { QuickSearch } from "./search.tsx";
-import { organisationRoleNames, useSession } from "./session.ts";
+import { roleNames, useSession } from "./session.ts";
 import { chooseTheme, useTheme, type Theme } from "./theme.ts";
 import { announceError } from "./toast.ts";
 import { Brand, Signature } from "./ui.tsx";
@@ -44,7 +44,7 @@ function OrganisationChoice() {
           <DropdownMenu.Label>{t("Vos organisations", "Your organisations")}</DropdownMenu.Label>
           {me.organisations.map((o) => (
             <DropdownMenu.Item key={o.slug} selected={o.slug === organisation?.slug} onClick={() => { choose(o.slug); go("/"); }}>
-              <span className="flex flex-col"><span>{o.name}</span><span className="text-xs text-kumo-subtle">{organisationRoleNames(o)}</span></span>
+              <span className="flex flex-col"><span>{o.name}</span><span className="text-xs text-kumo-subtle">{roleNames(o)}</span></span>
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Group>
@@ -109,9 +109,8 @@ function SideMenu({ search }: { search: () => void }) {
             {group.title && <Sidebar.GroupLabel>{group.title}</Sidebar.GroupLabel>}
             <Sidebar.Menu>
               {group.entries.map((entry) => (
-                <Sidebar.MenuButton key={entry.id} icon={entry.icon} tooltip={entry.title} href={entry.classic ?? href(entry.path)} active={entry.path === "/" ? path === "/" : path === entry.path || path.startsWith(`${entry.path}/`)}>
+                <Sidebar.MenuButton key={entry.id} icon={entry.icon} tooltip={entry.title} href={href(entry.path)} active={entry.path === "/" ? path === "/" : path === entry.path || path.startsWith(`${entry.path}/`)}>
                   <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-                  {entry.classic && <ArrowSquareOutIcon size={13} className="shrink-0 text-kumo-subtle" aria-label={t("Ancienne administration", "Previous administration")} />}
                 </Sidebar.MenuButton>
               ))}
             </Sidebar.Menu>
@@ -184,7 +183,7 @@ export async function signOut() {
 function AccountMenu() {
   const { me, account, organisation } = useSession();
   const theme = useTheme();
-  const role = organisation ? organisationRoleNames(organisation) : "";
+  const role = organisation ? roleNames(organisation) : "";
   const platform = me.platform_admin ? t("administrateur de la plateforme", "platform administrator") : "";
   return (
     <DropdownMenu>
@@ -250,7 +249,7 @@ function Footer() {
       <a className={link} href={DOCUMENTATION} target="_blank" rel="noopener noreferrer">Documentation</a>
       <a className={link} href="/app">{t("Ancienne administration", "Previous administration")}</a>
       <span aria-hidden="true" className="h-3.5 w-px bg-kumo-line" />
-      <span className="text-sm text-kumo-subtle"><Signature to={me.platform_admin ? "/platform/updates" : undefined} /></span>
+      <span className="text-sm text-kumo-subtle"><Signature to={me.platform_admin ? href("/platform/updates") : undefined} /></span>
     </footer>
   );
 }

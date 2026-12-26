@@ -12,6 +12,7 @@ use one_auth::settings::ProviderKind;
 use one_auth::{AuthSettings, HttpRequest, HttpResponse};
 use reqwest::redirect::Policy;
 use rusqlite::Transaction;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
@@ -38,6 +39,7 @@ pub struct Providers {
     pending: Mutex<HashMap<Digest, Pending>>,
 }
 
+#[derive(Serialize)]
 pub(super) struct Provider {
     pub name: String,
     pub label: String,
@@ -52,6 +54,13 @@ pub(super) enum Purpose {
     Reauthenticate { session: Digest, return_to: Option<String> },
 }
 
+/// A round trip as this browser started it.
+pub(super) struct Started {
+    pub purpose: Purpose,
+    /// Started from the console, which the callback then goes back to.
+    pub console: bool,
+}
+
 /// An invitation carried through the round trip: the invited address and the code's digest.
 pub(super) struct Invitation {
     pub email: String,
@@ -60,7 +69,7 @@ pub(super) struct Invitation {
 
 struct Pending {
     login: PendingLogin,
-    purpose: Purpose,
+    started: Started,
     created: Instant,
 }
 
@@ -154,7 +163,7 @@ impl Providers {
         provider: &str,
         callback: &str,
         reauthenticate: Option<String>,
-        purpose: Purpose,
+        started: Started,
     ) -> std::result::Result<(String, Secret), RoundTrip> {
         let (Some(client), Some(_)) = (&self.client, self.entry(provider)) else {
             return Err(RoundTrip::Unknown);
@@ -174,7 +183,7 @@ impl Providers {
             super::secret_digest(&token),
             Pending {
                 login: begin.pending,
-                purpose,
+                started,
                 created: Instant::now(),
             },
         );
@@ -183,13 +192,13 @@ impl Providers {
 
     /// Finishes the round trip this browser started. The pending login is found through the
     /// browser's cookie, never through `state`, and used once whatever the outcome. A failure
-    /// still gives the purpose when there was a pending login, to answer where it started.
+    /// still gives what was started when there was a pending login, to answer where it came from.
     pub(super) async fn finish(
         &self,
         provider: &str,
         cookie: Option<&Secret>,
         query: &str,
-    ) -> std::result::Result<(Login, Purpose), (RoundTrip, Option<Purpose>)> {
+    ) -> std::result::Result<(Login, Started), (RoundTrip, Option<Started>)> {
         let Some(client) = &self.client else {
             return Err((RoundTrip::Unknown, None));
         };
@@ -199,8 +208,8 @@ impl Providers {
         };
         let http = |request| fetch(client.clone(), request);
         match self.oidc.finish(&http, provider, pending.login, query).await {
-            Ok(login) => Ok((login, pending.purpose)),
-            Err(error) => Err((refused(provider, "finish", &error), Some(pending.purpose))),
+            Ok(login) => Ok((login, pending.started)),
+            Err(error) => Err((refused(provider, "finish", &error), Some(pending.started))),
         }
     }
 

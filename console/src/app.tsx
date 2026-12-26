@@ -6,6 +6,7 @@ import { describe } from "./errors.ts";
 import { locale, t } from "./i18n.ts";
 import { IdentityDialog } from "./identity.tsx";
 import { NewRole, RoleDetail, Members, Roles, Tokens } from "./pages/access.tsx";
+import { AccountPage } from "./pages/account.tsx";
 import { CollectorDetail, Collectors, NewCollector } from "./pages/collectors.tsx";
 import { Home } from "./pages/home.tsx";
 import { IncidentDetail, Incidents, NewIncident, TemplateForm, Templates } from "./pages/incidents.tsx";
@@ -13,10 +14,13 @@ import { MaintenanceForm, Maintenances } from "./pages/maintenances.tsx";
 import { MonitorForm } from "./pages/monitor-form.tsx";
 import { MonitorDetail, Monitors } from "./pages/monitors.tsx";
 import { ChannelForm, Notifications } from "./pages/notifications.tsx";
-import { AccountPage, AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
+import { AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
+import { ServerSettings } from "./pages/platform-settings.tsx";
 import { PlatformUsers } from "./pages/platform.tsx";
+import { Setup } from "./pages/setup.tsx";
 import { SignIn } from "./pages/sign-in.tsx";
 import { NewStatusPage, StatusPageDetail, StatusPages } from "./pages/status-pages.tsx";
+import { Updates } from "./pages/updates.tsx";
 import { useRoute } from "./route.ts";
 import { loadSession, pickOrganisation, rememberOrganisation, SessionContext, type Account, type Me, type Session } from "./session.ts";
 import { Shell } from "./shell.tsx";
@@ -28,6 +32,8 @@ type State =
   | { step: "loading" }
   | { step: "signed-out" }
   | { step: "failed"; error: unknown }
+  // A server not configured yet answers nothing but its setup.
+  | { step: "setup" }
   | { step: "ready"; me: Me; account: Account; slug: string | null };
 
 function Screen() {
@@ -60,11 +66,14 @@ function Screen() {
   if (a === "audit") return <AuditLog />;
   if (a === "settings") return <Settings />;
   if (a === "organisations") return b ? <NewOrganisation /> : <Organisations />;
-  if (a === "account") return <AccountPage />;
+  // An invitation is accepted on the account screen once signed in.
+  if (a === "account" || a === "invitation") return <AccountPage />;
+  if (a === "sign-in" || a === "recover" || a === "email-sign-in") return <Home />;
   if (a === "platform") {
     if (b === "users") return <PlatformUsers />;
     if (b === "collectors") return !c ? <Collectors shared /> : c === "new" ? <NewCollector shared /> : <CollectorDetail key={c} id={Number(c)} shared />;
-    if (b === "settings" || b === "updates") return <NotFound title={t("Cet écran reste dans l’ancienne administration", "This screen is still in the previous administration")} />;
+    if (b === "settings") return <ServerSettings />;
+    if (b === "updates") return <Updates />;
   }
   return <NotFound key={d} />;
 }
@@ -81,6 +90,7 @@ export function App() {
       setOrganisation(slug);
       setState((old) => ({ step: "ready", me, account, slug: old.step === "ready" && me.organisations.some((o) => o.slug === old.slug) ? old.slug : slug }));
     } catch (error) {
+      if (error instanceof ApiError && error.code === "setup_required") return setState({ step: "setup" });
       setState(error instanceof ApiError && error.status === 401 ? { step: "signed-out" } : { step: "failed", error });
     }
   };
@@ -94,6 +104,7 @@ export function App() {
 
   if (state.step === "loading") return <Page><Loading /></Page>;
   if (state.step === "signed-out") return <SignIn done={() => { setState({ step: "loading" }); setTurn((value) => value + 1); }} />;
+  if (state.step === "setup") return <Setup done={() => { setState({ step: "loading" }); setTurn((value) => value + 1); }} />;
   if (state.step === "failed")
     return (
       <Page narrow>

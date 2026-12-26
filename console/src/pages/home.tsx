@@ -1,14 +1,16 @@
 /** The home screen: whether all is well, then what needs someone. */
 import { Badge, Button, LinkButton, cn } from "@cloudflare/kumo";
-import { BroadcastIcon, BuildingsIcon, CalendarBlankIcon, HardDrivesIcon, PlusIcon, PulseIcon, WarningDiamondIcon, WarningOctagonIcon, type Icon } from "@phosphor-icons/react";
-import { ApiError, get, type Paginated } from "../api.ts";
+import { BroadcastIcon, BuildingsIcon, CalendarBlankIcon, CheckCircleIcon, CircleDashedIcon, HardDrivesIcon, PlusIcon, PulseIcon, WarningDiamondIcon, WarningOctagonIcon, type Icon } from "@phosphor-icons/react";
+import { useState } from "react";
+import { ApiError, get, post, type Paginated } from "../api.ts";
 import { useCombined, useList, useResource, type Resource } from "../data.ts";
 import { describe } from "../errors.ts";
 import { ago, dateTime } from "../format.ts";
 import { t } from "../i18n.ts";
 import { href } from "../route.ts";
 import { useCan, useSession } from "../session.ts";
-import { Card, CheckBars, ClassicLink, EmptyState, Header, IconFrame, MonitorBadge, Page, Read, StatusBadge, type Tone } from "../ui.tsx";
+import { announce, useAction } from "../toast.ts";
+import { Card, CheckBars, EmptyState, Header, IconFrame, MonitorBadge, Page, Read, Row, StatusBadge, type Tone } from "../ui.tsx";
 import { ratio } from "./chart.tsx";
 import { byState, monitorType, stateSince, type MonitorItem } from "./monitors.tsx";
 
@@ -77,6 +79,9 @@ export function Home() {
 function Overview({ slug }: { slug: string }) {
   const { me } = useSession();
   const manageMonitors = useCan("manage_monitors");
+  const firstRun = useResource<{ items: FirstStep[] }>(manageMonitors && me.platform_admin ? "/api/v1/getting-started" : null, REFRESH);
+  const [hidden, setHidden] = useState(false);
+  const [hiding, run] = useAction();
   const declare = useCan("manage_incidents");
   const monitors = useList<MonitorItem>("/api/v1/monitors", REFRESH);
   const collectors = useResource<{ locations: Location[] }>("/api/v1/collectors", REFRESH);
@@ -95,6 +100,14 @@ function Overview({ slug }: { slug: string }) {
   const pending = inState("pending");
   const paused = inState("paused").length;
   const active = plain.length - paused;
+  const firstSteps = hidden ? [] : (firstRun.data?.items ?? []);
+
+  const hideFirstSteps = () =>
+    void run(async () => {
+      await post("/api/v1/getting-started/dismiss");
+      setHidden(true);
+      announce(t("Premiers pas masqués", "Getting started hidden"), t("Ces réglages restent accessibles par le menu.", "These settings stay available from the menu."));
+    });
 
   const headline = (): string => {
     if (!monitors.data) return t("Accueil", "Home");
@@ -133,8 +146,10 @@ function Overview({ slug }: { slug: string }) {
         {() => (
           <div className="flex flex-col gap-6">
             <Attention down={down} collectors={collectors} pages={pages} incidents={incidents} maintenances={maintenances} />
+            {firstSteps.length > 0 && <GettingStarted steps={firstSteps} hide={hideFirstSteps} busy={hiding} />}
             {plain.length === 0 ? (
-              <EmptyState
+              // The first steps already say where to start.
+              firstSteps.length > 0 ? null : <EmptyState
                 icon={<PulseIcon size={40} className="text-kumo-subtle" />}
                 title={t("Aucun moniteur", "No monitors")}
                 text={manageMonitors
@@ -142,7 +157,6 @@ function Overview({ slug }: { slug: string }) {
                   : t("Personne n’a encore ajouté de moniteur dans cette organisation.", "Nobody has added a monitor in this organisation yet.")}
               >
                 {manageMonitors && <LinkButton href={href("/monitors/new")} variant="primary">{t("Ajouter un moniteur", "Add a monitor")}</LinkButton>}
-                {manageMonitors && me.platform_admin && <ClassicLink path={`/app/o/${slug}/monitors`}>{t("Premiers pas (ancienne administration)", "Getting started (previous administration)")}</ClassicLink>}
               </EmptyState>
             ) : (
               <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -157,6 +171,56 @@ function Overview({ slug }: { slug: string }) {
         )}
       </Read>
     </Page>
+  );
+}
+
+/* ------------------------------------------------------------------- First steps */
+
+/** Which steps apply and which are done is the server's answer. */
+interface FirstStep {
+  key: string;
+  done: boolean;
+}
+
+const stepTexts = (): { key: string; title: string; text: string; to: string }[] => [
+  { key: "monitor", title: t("Créer un premier moniteur", "Create a first monitor"), text: t("Un site, une machine ou un service à vérifier.", "A website, a machine or a service to check."), to: href("/monitors/new") },
+  { key: "smtp", title: t("Configurer l’envoi d’e-mails", "Set up email"), text: t("Pour les alertes, les invitations et les mots de passe oubliés.", "For alerts, invitations and forgotten passwords."), to: href("/platform/settings/email") },
+  { key: "page", title: t("Publier une page de statut", "Publish a status page"), text: t("Ce que vos utilisateurs consultent pendant une panne.", "What your users read during an outage."), to: href("/pages") },
+  { key: "collector", title: t("Installer un collecteur sur une autre machine", "Install a collector on another machine"), text: t("Pour surveiller un réseau privé ou un autre site.", "To watch a private network or another site."), to: href("/collectors/new") },
+  { key: "telegram", title: t("Ajouter Telegram", "Add Telegram"), text: t("Pour recevoir les alertes sur téléphone.", "To get alerts on your phone."), to: href("/notifications/new") },
+  { key: "oidc", title: t("Connecter un fournisseur OpenID Connect", "Connect an OpenID Connect provider"), text: t("Pour se connecter avec le compte de l’entreprise.", "To sign in with the company account."), to: href("/platform/settings/sign-in") },
+];
+
+/** Shown to whoever set the server up, until all is done or they hide it. */
+function GettingStarted({ steps, hide, busy }: { steps: FirstStep[]; hide: () => void; busy: boolean }) {
+  const rows = stepTexts().flatMap((row) => {
+    const step = steps.find((candidate) => candidate.key === row.key);
+    return step ? [{ ...row, done: step.done }] : [];
+  });
+  const done = rows.filter((row) => row.done).length;
+  const next = rows.find((row) => !row.done)?.key;
+  return (
+    <Card
+      title={t("Premiers pas", "Getting started")}
+      text={done === 0 ? t("Commencez par le premier. Les autres peuvent attendre.", "Start with the first. The others can wait.") : t(`${done} sur ${rows.length} terminé(s). Le reste est facultatif.`, `${done} of ${rows.length} done. The rest is optional.`)}
+      control={<Button size="sm" variant="ghost" loading={busy} onClick={hide}>{t("Masquer", "Hide")}</Button>}
+      bodyClassName="p-0"
+    >
+      {rows.map((row) => (
+        <Row
+          key={row.key}
+          icon={row.done ? <CheckCircleIcon size={20} weight="fill" className="shrink-0 text-kumo-success" /> : <CircleDashedIcon size={20} className="shrink-0 text-kumo-subtle" />}
+          title={row.title}
+          text={row.text}
+        >
+          {row.done ? (
+            <span className="text-sm text-kumo-subtle">{t("Terminé", "Done")}</span>
+          ) : (
+            <LinkButton href={row.to} size="sm" variant={row.key === next ? "primary" : "secondary"} aria-label={t(`Commencer : ${row.title}`, `Start: ${row.title}`)}>{t("Commencer", "Start")}</LinkButton>
+          )}
+        </Row>
+      ))}
+    </Card>
   );
 }
 

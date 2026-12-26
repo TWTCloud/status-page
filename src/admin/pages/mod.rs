@@ -4,11 +4,10 @@ mod branding;
 mod form;
 mod view;
 
-pub use super::status_admin::openapi;
 use super::status_admin::{paths, resource_problem, StatusActor, StatusForm};
 use super::{AdminState, ApiProblem};
 use crate::error::Error;
-use crate::http::admin::{embedded_asset, Permission};
+use crate::http::admin::{embedded_asset, OpenApiOperation, Permission};
 use crate::store::pages::{Page, PageRepo};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
@@ -20,6 +19,10 @@ use std::collections::BTreeMap;
 
 use form::Fields;
 use view::{Editor, Notice, Screen};
+
+pub fn openapi() -> Vec<OpenApiOperation> {
+    branding::openapi()
+}
 
 pub fn routes() -> Router<AdminState> {
     let router = Router::new()

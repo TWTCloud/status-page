@@ -3,6 +3,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::{Extension, Router};
+use serde_json::{json, Value};
 use status_page::crypto::{Key, Secret};
 use status_page::http::admin::identity::Identity;
 use status_page::http::admin::runtime::Runtime;
@@ -34,6 +35,7 @@ const PAIRING_CODE: &str = "example-pairing-code";
 const REJECTED_PAIRING_CODE: &str = "example-refused-code";
 const ORGANISATION: &str = "Example organisation";
 const SECURE_LISTENERS: [(&str, bool); 2] = [(LAN, false), (PUBLIC, true)];
+const SETUP_API: &str = "/api/v1/setup";
 
 #[derive(Clone, Copy)]
 enum SetupPath {
@@ -96,6 +98,15 @@ impl Fixture {
     }
 
     async fn at(origin: &'static str, via_proxy: bool) -> Self {
+        Self::build(origin, via_proxy, false).await
+    }
+
+    /// A server started with `STATUS_PAGE_CONSOLE`.
+    async fn console() -> Self {
+        Self::build(LAN, false, true).await
+    }
+
+    async fn build(origin: &'static str, via_proxy: bool, console: bool) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let data = directory.path().join("data");
         let store = Store::open(&data).await.unwrap();
@@ -114,6 +125,7 @@ impl Fixture {
         let clock = now.clone();
         let wizard = Wizard::with_clock(control, store.clone(), &data, move || clock.load(Ordering::SeqCst))
             .unwrap()
+            .with_console(console)
             .with_collector_setup(|address, code, _locale| {
                 Box::pin(async move {
                     if address != PUBLIC && address != COLLECTOR_SERVER {
@@ -1244,5 +1256,148 @@ async fn collector_role_only_asks_for_server_and_pairing_code() {
         get(&fixture.app, LAN, "/setup", Some(&browser.cookie)).await,
         "/collector",
     );
+    fixture.assert_not_configured().await;
+}
+
+async fn json_body(response: Response, expected: StatusCode) -> Value {
+    serde_json::from_str(&assert_status(response, expected).await).unwrap()
+}
+
+async fn assert_problem(response: Response, status: StatusCode, code: &str) {
+    assert_eq!(json_body(response, status).await["code"], code);
+}
+
+/// A browser opening the console's setup screen.
+async fn console_open(fixture: &Fixture) -> (Browser, Value) {
+    let response = get(&fixture.app, fixture.origin, SETUP_API, None).await;
+    let cookie = cookie(&response, SETUP_COOKIE);
+    let state = json_body(response, StatusCode::OK).await;
+    let csrf = state["csrf_token"].as_str().unwrap().to_owned();
+    let html = String::new();
+    (Browser { cookie, csrf, html }, state)
+}
+
+async fn console_state(fixture: &Fixture, browser: &Browser) -> Value {
+    let response = get(&fixture.app, fixture.origin, SETUP_API, Some(&browser.cookie)).await;
+    json_body(response, StatusCode::OK).await
+}
+
+async fn console_post(fixture: &Fixture, browser: &Browser, origin: &str, step: Value) -> Response {
+    let request = request(Method::POST, fixture.origin, SETUP_API)
+        .header(header::ORIGIN, origin)
+        .header(header::COOKIE, &browser.cookie)
+        .header("x-csrf-token", &browser.csrf)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(step.to_string()))
+        .unwrap();
+    fixture.app.clone().oneshot(request).await.unwrap()
+}
+
+async fn console_advance(fixture: &Fixture, browser: &Browser, step: Value, next: &str) {
+    let response = console_post(fixture, browser, fixture.origin, step).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(console_state(fixture, browser).await["step"], next);
+}
+
+#[tokio::test]
+async fn the_console_is_offered_setup_only_when_enabled() {
+    let classic = Fixture::new().await;
+    let response = get(&classic.app, LAN, SETUP_API, None).await;
+    assert_problem(response, StatusCode::SERVICE_UNAVAILABLE, "setup_required").await;
+    redirect(get(&classic.app, LAN, "/console/", None).await, "/setup");
+
+    let fixture = Fixture::console().await;
+    let page = get(&fixture.app, LAN, "/console/", None).await;
+    assert_ne!(page.status(), StatusCode::SEE_OTHER);
+    let other = get(&fixture.app, LAN, "/api/v1/account", None).await;
+    assert_problem(other, StatusCode::SERVICE_UNAVAILABLE, "setup_required").await;
+    redirect(get(&fixture.app, LAN, "/", None).await, "/setup");
+    fixture.open().await;
+
+    // Over plain HTTP, neither the console nor its route is served.
+    let response = get(&fixture.plain, LAN, "/console/", None).await;
+    assert_https_refusal(&assert_status(response, StatusCode::FORBIDDEN).await, "192.0.2.10");
+    let response = get(&fixture.plain, LAN, SETUP_API, None).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "setup_https_required").await;
+}
+
+#[tokio::test]
+async fn console_setup_takes_the_code_and_completes_only_once() {
+    let fixture = Fixture::console().await;
+    let (browser, state) = console_open(&fixture).await;
+    assert_eq!(state["step"], "code");
+
+    let code = fixture.code();
+    let unlock = json!({"step": "code", "code": code.expose(), "lang": "fr"});
+    let early = console_post(&fixture, &browser, LAN, json!({"step": "role", "role": "server"})).await;
+    assert_problem(early, StatusCode::FORBIDDEN, "setup_forbidden").await;
+    let guess = json!({"step": "code", "code": "example-wrong-code"});
+    let wrong = console_post(&fixture, &browser, LAN, guess).await;
+    assert_problem(wrong, StatusCode::FORBIDDEN, "setup_code_invalid").await;
+    let elsewhere = console_post(&fixture, &browser, PUBLIC, unlock.clone()).await;
+    assert_problem(elsewhere, StatusCode::FORBIDDEN, "setup_forbidden").await;
+    let forged = Browser {
+        cookie: browser.cookie.clone(),
+        csrf: "example-forged-token".into(),
+        html: String::new(),
+    };
+    let forged = console_post(&fixture, &forged, LAN, unlock.clone()).await;
+    assert_problem(forged, StatusCode::FORBIDDEN, "setup_forbidden").await;
+    assert_eq!(console_state(&fixture, &browser).await["step"], "code");
+    fixture.assert_not_configured().await;
+
+    console_advance(&fixture, &browser, unlock.clone(), "role").await;
+    console_advance(&fixture, &browser, json!({"step": "role", "role": "server"}), "account").await;
+    let short = json!({"step": "account", "email": EMAIL, "password": "short", "time_zone": "Europe/Paris"});
+    let short = console_post(&fixture, &browser, LAN, short).await;
+    let short = json_body(short, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(short["errors"][0]["field"], "password");
+    let account = json!({"step": "account", "email": EMAIL, "password": PASSWORD, "time_zone": "Europe/Paris"});
+    console_advance(&fixture, &browser, account, "organisation").await;
+    let organisation = json!({"step": "organisation", "organisation": ORGANISATION});
+    console_advance(&fixture, &browser, organisation, "review").await;
+    let state = console_state(&fixture, &browser).await;
+    assert_eq!(state["review"]["email"], EMAIL);
+    assert_eq!(state["review"]["public_url"], LAN);
+    assert!(!state.to_string().contains(PASSWORD));
+    fixture.assert_not_configured().await;
+
+    let response = console_post(&fixture, &browser, LAN, json!({"step": "review"})).await;
+    assert_eq!(cookie(&response, SETUP_COOKIE), "__Host-sp_setup=");
+    let completed = json_body(response, StatusCode::OK).await;
+    assert_eq!(completed["destination"], format!("{LAN}/app/sign-in?lang=fr"));
+    let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
+    assert_administration(&fixture, &settings).await;
+
+    let configured = json!({"configured": true, "destination": "/app/sign-in"});
+    let response = get(&fixture.app, LAN, SETUP_API, None).await;
+    assert_eq!(json_body(response, StatusCode::OK).await, configured);
+    let response = console_post(&fixture, &browser, LAN, unlock).await;
+    assert_eq!(json_body(response, StatusCode::OK).await, configured);
+}
+
+#[tokio::test]
+async fn console_setup_shows_nothing_entered_to_another_browser() {
+    let fixture = Fixture::console().await;
+    let (first, _) = console_open(&fixture).await;
+    let code = fixture.code();
+    let unlock = json!({"step": "code", "code": code.expose(), "lang": "fr"});
+    console_advance(&fixture, &first, unlock.clone(), "role").await;
+    console_advance(&fixture, &first, json!({"step": "role", "role": "server"}), "account").await;
+    let account = json!({"step": "account", "email": EMAIL, "password": PASSWORD, "time_zone": "Europe/Paris"});
+    console_advance(&fixture, &first, account, "organisation").await;
+
+    let (second, state) = console_open(&fixture).await;
+    assert_eq!(state["resume"], true);
+    assert_eq!(state["step"], "code");
+    for entered in ["values", "review", "has_password", "furthest_step"] {
+        assert!(state.get(entered).is_none(), "{entered} shown to another browser");
+    }
+    let organisation = json!({"step": "organisation", "organisation": ORGANISATION});
+    let response = console_post(&fixture, &second, LAN, organisation).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "setup_other_browser").await;
+
+    console_advance(&fixture, &second, unlock, "organisation").await;
+    assert_eq!(console_state(&fixture, &first).await["resume"], true);
     fixture.assert_not_configured().await;
 }
