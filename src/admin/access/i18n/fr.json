@@ -21,6 +21,8 @@
   "access.audit.action.page.component.update": "Modification d’un composant",
   "access.audit.action.page.create": "Création",
   "access.audit.action.page.delete": "Suppression",
+  "access.audit.action.page.domain.create": "Ajout d’un domaine",
+  "access.audit.action.page.domain.delete": "Retrait d’un domaine",
   "access.audit.action.page.group.create": "Création d’un groupe",
   "access.audit.action.page.group.delete": "Suppression d’un groupe",
   "access.audit.action.page.group.reorder": "Réorganisation des groupes",

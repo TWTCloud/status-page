@@ -16,6 +16,7 @@ import { useAction } from "../toast.ts";
 import {
   Card, ConfirmDialog, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, RouteTabs, StatusBadge, fieldError, type Tone,
 } from "../ui.tsx";
+import { PageDomains } from "./page-domains.tsx";
 
 type Visibility = "public" | "unlisted";
 type BarStyle = "solid" | "rounded" | "markers";
@@ -411,7 +412,10 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
       {tab === "appearance" ? (
         canManage ? <Appearance key={page.id} page={page} reload={reload} /> : <AppearanceDetails page={page} />
       ) : tab === "settings" ? (
-        canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />
+        <div className="flex flex-col gap-6">
+          {canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />}
+          <PageDomains pageId={page.id} published={published} />
+        </div>
       ) : (
         <Read resource={content} what={t("les composants", "the components")} rows={4}>
           {(data) => <Components page={page} data={data} reload={content.reload} />}

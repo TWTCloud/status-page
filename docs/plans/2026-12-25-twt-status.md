@@ -18,7 +18,8 @@ validated on 2026-12-25, with the GitHub button as an icon only.
 1. Read the CI results and the visual comparison, then try the pull request
    ("À essayer" in its description). Nothing was built or tested locally.
 2. Before merging, keep the new line of `MIGRATION_STEPS` after every migration
-   already merged. Pull requests #177 to #183 use `0023` and `0024`.
+   already merged. Pull requests #177 and #180 use `0023` and `0024`, #178 uses
+   `0026`.
 3. React console (#169 and the branches on top of it): add the `github_link`
    switch next to `powered_by`. It already keeps the value when it saves.
 
