@@ -408,6 +408,7 @@ impl View<'_> {
             layout: fields.layout,
             theme: fields.theme,
             powered_by: fields.powered_by,
+            github_link: fields.github_link,
         }
     }
 
