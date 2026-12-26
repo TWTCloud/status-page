@@ -2,6 +2,7 @@
 import { Badge, Button, Collapsible, Empty, Input, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
 import { CaretRightIcon, CheckIcon, CloudSlashIcon, CopyIcon, EyeIcon, EyeSlashIcon, LockSimpleIcon, QuestionIcon } from "@phosphor-icons/react";
 import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { copyExact } from "./copy.ts";
 import type { Resource } from "./data.ts";
 import { describe } from "./errors.ts";
 import { percent } from "./format.ts";
@@ -104,7 +105,7 @@ function useCopy(text: string, shown: RefObject<HTMLElement | null>) {
   const timer = useRef<number>(undefined);
   const copy = async (event: MouseEvent<HTMLElement>) => {
     const button = event.currentTarget;
-    const done = await copyExact(text, button.parentElement ?? button);
+    const done = await copyExact(text, button);
     window.clearTimeout(timer.current);
     setCopied(done);
     button.focus({ preventScroll: true });
@@ -337,34 +338,6 @@ export function ConfirmDialog({ open, close, title, text, action, danger, disabl
   );
 }
 
-// Over HTTP on a LAN `navigator.clipboard` does not exist: the selection copy still works.
-async function copyExact(text: string, host: HTMLElement): Promise<boolean> {
-  if (navigator.clipboard) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Permission refused: fall back below.
-    }
-  }
-  const buffer = document.createElement("textarea");
-  buffer.value = text;
-  buffer.readOnly = true;
-  buffer.className = "fixed top-0 left-0 size-px opacity-0";
-  // Inside the dialog, so that its focus trap does not take the focus back.
-  host.append(buffer);
-  buffer.focus({ preventScroll: true });
-  buffer.select();
-  let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    // Refused by the browser.
-  }
-  buffer.remove();
-  return copied;
-}
-
 /**
  * Every confirmation that asks for a word or a name uses this field: the expected value is a pill
  * that copies it and returns focus to the input. The input is never filled in.
@@ -380,7 +353,7 @@ export function ConfirmInput({ word, value, onChange }: { word: string; value: s
     const dragged = Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 4;
     if (event.detail > 1 || (event.detail === 1 && dragged)) return;
     const button = event.currentTarget;
-    const done = await copyExact(word, button.parentElement ?? button);
+    const done = await copyExact(word, button);
     window.clearTimeout(timer.current);
     setCopied(done);
     if (!done) {
