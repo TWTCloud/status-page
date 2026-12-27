@@ -236,7 +236,7 @@ async fn self_hosted_and_push_providers_map_payloads() {
     let matrix = sent("/_matrix");
     assert_eq!(matrix.method, Method::PUT);
     assert!(matrix.target.starts_with(&format!(
-        "/_matrix/client/v3/rooms/{ROOM}/send/m.room.message/twt-status-{NOW}-"
+        "/_matrix/client/v3/rooms/{ROOM}/send/m.room.message/status-page-{NOW}-"
     )));
     assert_eq!(matrix.headers[header::AUTHORIZATION], "Bearer fixture-matrix");
     assert_eq!(matrix.body, json!({"msgtype": "m.text", "body": text}));
