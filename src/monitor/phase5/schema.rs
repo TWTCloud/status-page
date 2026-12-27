@@ -21,7 +21,7 @@ pub(crate) fn proxy(secret: &Value) -> Value {
     )
 }
 
-pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 16] {
+pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 17] {
     let string = json!({"type":"string"});
     let boolean = json!({"type":"boolean"});
     let port = json!({"type":"integer", "minimum":1, "maximum":65535});
@@ -114,5 +114,6 @@ pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 16] {
         }), &["container"])),
         ("game-server", host_port(json!({"protocol":{"enum":["minecraft", "source"]}})
             .as_object().unwrap().clone(), vec!["protocol"], None)),
+        ("tailscale-ping", object(json!({"host":string}), &["host"])),
     ]
 }

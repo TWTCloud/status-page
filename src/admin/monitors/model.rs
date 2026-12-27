@@ -51,10 +51,12 @@ pub(crate) enum MonitorType {
     Docker,
     #[serde(rename = "game-server")]
     GameServer,
+    #[serde(rename = "tailscale-ping")]
+    TailscalePing,
 }
 
 impl MonitorType {
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 25] = [
         Self::Http,
         Self::Keyword,
         Self::JsonQuery,
@@ -79,6 +81,7 @@ impl MonitorType {
         Self::WebSocketUpgrade,
         Self::Docker,
         Self::GameServer,
+        Self::TailscalePing,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -107,6 +110,7 @@ impl MonitorType {
             Self::WebSocketUpgrade => "websocket-upgrade",
             Self::Docker => "docker",
             Self::GameServer => "game-server",
+            Self::TailscalePing => "tailscale-ping",
         }
     }
 

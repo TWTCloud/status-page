@@ -2,6 +2,7 @@ use crate::collector_contract::{LocationKind, ProbeContextFactory, ScopedAssignm
 use crate::crypto::Key;
 use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use tokio::net::UdpSocket;
 
 pub mod dns;
@@ -24,6 +25,7 @@ pub mod sip_options;
 pub mod smtp;
 pub mod snmp;
 pub mod sqlserver;
+pub mod tailscale_ping;
 pub mod tls;
 pub mod websocket_upgrade;
 
@@ -102,6 +104,31 @@ fn restricted_builder(config: rustls::ClientConfig) -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
 }
 
+/// A local socket can give control of the host, so only the operator names it, never a monitor.
+fn operator_socket(variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+fn socket_client(socket: &Path) -> Result<reqwest::Client, Failure> {
+    restricted_builder(tls::client_config(false))
+        .unix_socket(socket)
+        .build()
+        .map_err(|_| Failure::InvalidConfiguration)
+}
+
+async fn limited_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::ConnectionFailed)? {
+        if body.len() + chunk.len() > limit {
+            return Err(Failure::UnexpectedReply);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// The additional content check to run after an accepted HTTP status.
 pub enum HttpCheck<'a> {
     Status,
@@ -133,7 +160,7 @@ pub struct TlsInfo {
 }
 
 /// Canonical wire names and the executable status of this build's phase 5 probes.
-pub(crate) fn phase5_probes() -> [(&'static str, bool); 16] {
+pub(crate) fn phase5_probes() -> [(&'static str, bool); 17] {
     [
         ("snmp", cfg!(feature = "probe-snmp") && snmp::available()),
         ("mysql", cfg!(feature = "probe-mysql") && mysql::available()),
@@ -157,6 +184,7 @@ pub(crate) fn phase5_probes() -> [(&'static str, bool); 16] {
         ("websocket-upgrade", websocket_upgrade::available()),
         ("docker", docker::available()),
         ("game-server", game_server::available()),
+        ("tailscale-ping", tailscale_ping::available()),
     ]
 }
 
@@ -181,6 +209,7 @@ pub(crate) fn validate_details(kind: &Kind) -> Result<(), Vec<FieldError>> {
         Kind::WebSocketUpgrade(spec) => websocket_upgrade::validate(spec),
         Kind::Docker(spec) => docker::validate(spec),
         Kind::GameServer(spec) => game_server::validate(spec),
+        Kind::TailscalePing(spec) => tailscale_ping::validate(spec),
         _ => Ok(()),
     }
 }

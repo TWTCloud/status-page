@@ -420,6 +420,12 @@ pub struct GameServerSpec {
     pub protocol: GameProtocol,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TailscalePingSpec {
+    pub host: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyScheme {
@@ -693,6 +699,13 @@ pub(super) fn validate(kind: &Kind, check: &mut impl FnMut(bool, &'static str)) 
             );
         }
         Kind::GameServer(s) => endpoint!(s),
+        Kind::TailscalePing(s) => check(
+            valid_host(&s.host)
+                && s.host
+                    .parse()
+                    .map_or(true, crate::probe::tailscale_ping::is_tailscale_address),
+            "host",
+        ),
         Kind::Docker(s) => {
             check(
                 nonempty(&s.container, 255)

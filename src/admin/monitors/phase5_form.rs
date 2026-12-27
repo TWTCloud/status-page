@@ -84,6 +84,7 @@ pub(super) fn fields(kind: MonitorType) -> Vec<Field> {
         Docker => vec![field!("container", "text"), field!("docker_url", ["url"], "url")],
         GameServer => vec![HOST, port("25565"),
             field!("game_protocol", ["protocol"], "select", "minecraft", "minecraft", "source")],
+        TailscalePing => vec![HOST],
         _ => Vec::new(),
     }
 }

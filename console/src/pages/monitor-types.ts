@@ -4,7 +4,7 @@ import { t } from "../i18n.ts";
 export const TYPE_IDS = [
   "http", "keyword", "json-query", "dns", "port", "ping", "websocket-upgrade", "push", "group",
   "postgres", "mysql", "sqlserver", "mongodb", "redis", "smtp", "grpc-keyword", "mqtt", "rabbitmq",
-  "kafka-producer", "snmp", "radius", "sip-options", "docker", "game-server",
+  "kafka-producer", "snmp", "radius", "sip-options", "docker", "game-server", "tailscale-ping",
 ] as const;
 
 export type TypeId = (typeof TYPE_IDS)[number];
@@ -527,6 +527,18 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
       field("game_protocol", spec("protocol"), "select", t("Protocole", "Protocol"), { initial: "minecraft", options: [["minecraft", "Minecraft Java"], ["source", "Source (Steam)"]] }),
       host("192.0.2.12"),
       field("port", spec("port"), "integer", "Port", { initial: 25565, required: true, min: 1, max: 65535, help: t("Port d’interrogation. 25565 pour Minecraft, souvent 27015 pour Source.", "Query port. 25565 for Minecraft, often 27015 for Source.") }),
+    ],
+    advanced: [],
+  }),
+  "tailscale-ping": () => ({
+    name: t("Machine Tailscale", "Tailscale machine"),
+    text: t("Une machine de votre réseau Tailscale répond.", "A machine of your Tailscale network answers."),
+    note: t(
+      "Le serveur ou le collecteur choisi doit être dans ce réseau Tailscale, et déclarer le socket de tailscaled dans STATUS_PAGE_TAILSCALE_SOCKET.",
+      "The chosen server or collector must be in this Tailscale network, and declare the tailscaled socket in STATUS_PAGE_TAILSCALE_SOCKET.",
+    ),
+    essentials: [
+      field("host", spec("host"), "host", t("Machine", "Machine"), { required: true, code: true, example: "100.100.10.20", help: t("Son adresse Tailscale, ou son nom MagicDNS complet.", "Its Tailscale address, or its full MagicDNS name.") }),
     ],
     advanced: [],
   }),

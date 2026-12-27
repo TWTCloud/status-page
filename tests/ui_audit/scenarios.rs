@@ -46,6 +46,7 @@ const MONITOR_VARIANTS: &[&str] = &[
     "websocket-upgrade",
     "docker",
     "game-server",
+    "tailscale-ping",
 ];
 
 async fn monitor(store: &Store, key: &Key, name: &str, description: &str, kind: Kind, active: bool) -> i64 {
