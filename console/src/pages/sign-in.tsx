@@ -115,6 +115,8 @@ export function SignIn({ done }: { done: () => void }) {
   const [factor, setFactor] = useState(false);
   const [language, setLanguage] = useState<Locale>(locale);
   const notice = params.get("notice");
+  // The link of an email leads straight to its code.
+  const received = params.get("step") === "code";
 
   const enter = () => {
     // The sign-in screens are no part of the console: their address is left behind.
@@ -126,8 +128,8 @@ export function SignIn({ done }: { done: () => void }) {
   let card: ReactNode;
   if (factor) card = <SecondFactor enter={enter} />;
   else if (options.data) {
-    if (screen === "recover") card = <ByCode key="recover" reset email={email} setEmail={setEmail} signedIn={signedIn} />;
-    else if (screen === "email-sign-in") card = <ByCode key="email" email={email} setEmail={setEmail} signedIn={signedIn} />;
+    if (screen === "recover") card = <ByCode key="recover" reset received={received} email={email} setEmail={setEmail} signedIn={signedIn} />;
+    else if (screen === "email-sign-in") card = <ByCode key="email" received={received} email={email} setEmail={setEmail} signedIn={signedIn} />;
     else if (screen === "invitation") card = <Invitation options={options.data} email={email} setEmail={setEmail} enter={enter} />;
     else card = <Password options={options.data} email={email} setEmail={setEmail} signedIn={signedIn} />;
   } else if (options.error) {
@@ -294,8 +296,8 @@ function SecondFactor({ enter }: { enter: () => void }) {
 }
 
 /** A code sent by email, to get in once or to choose a new password. */
-function ByCode({ reset, email, setEmail, signedIn }: Typed & { reset?: boolean; signedIn: (answer: Answer) => void }) {
-  const [step, setStep] = useState<"ask" | "sent" | "typed">("ask");
+function ByCode({ reset, received, email, setEmail, signedIn }: Typed & { reset?: boolean; received: boolean; signedIn: (answer: Answer) => void }) {
+  const [step, setStep] = useState<"ask" | "sent" | "typed">(received ? "typed" : "ask");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);

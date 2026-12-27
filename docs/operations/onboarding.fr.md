@@ -28,16 +28,19 @@ docker compose -f examples/compose.yaml logs twt-status
 ## Ouvrir l’assistant
 
 Sur une instance neuve, la page d’accueil et les autres pages ouvertes en
-HTTPS redirigent vers `/setup`. Une fois le serveur configuré, la page
-d’accueil redirige vers `/app`.
+HTTPS mènent à l’assistant, dans la console à l’adresse `/console/`. Une fois le
+serveur configuré, la page d’accueil mène à la console. Avec
+`TWT_STATUS_CONSOLE=0`, l’assistant est à l’adresse `/setup` et la page d’accueil
+mène à `/app`. `/setup` fonctionne aussi sans JavaScript, quel que soit le
+réglage.
 
 1. Avec `docker run`, lisez `docker logs twt-status`. Dans les journaux,
    repérez la ligne « Code de démarrage : » et gardez ce code privé.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
-2. Ouvrez `https://192.0.2.10:8787/setup` en utilisant l’adresse IP ou le nom
+2. Ouvrez `https://192.0.2.10:8787/` en utilisant l’adresse IP ou le nom
    DNS de l’hôte Docker et le port HTTPS publié. Sur l’hôte Docker, vous pouvez
-   aussi ouvrir [https://127.0.0.1:8787/setup](https://127.0.0.1:8787/setup).
+   aussi ouvrir [https://127.0.0.1:8787/](https://127.0.0.1:8787/).
    En HTTPS direct, vérifiez le certificat auto-signé comme indiqué ci-dessous.
    Derrière un proxy ou un tunnel, ouvrez son adresse HTTPS publique.
 3. Saisissez le code, choisissez la langue, puis sélectionnez **Serveur**.
@@ -52,7 +55,7 @@ d’accueil redirige vers `/app`.
 
 ### Reprendre dans un autre navigateur
 
-Ouvrez `/setup` en HTTPS et saisissez le même code de configuration, lu dans
+Ouvrez le serveur en HTTPS et saisissez le même code de configuration, lu dans
 les journaux. Vous retrouvez l’étape atteinte et le brouillon. Le navigateur
 précédent affiche à son tour l’écran de reprise et peut ressaisir le même
 code pour reprendre la main. Cette procédure s’applique aux parcours Serveur
@@ -121,7 +124,7 @@ Pour Cloudflare Tunnel, ajoutez une route **Published application** avec le
 nom d’hôte `status.example.test` et l’URL de service `http://127.0.0.1:8786`.
 Laissez **HTTP Host Header** vide pour conserver le nom public. Cloudflare
 renseigne `X-Forwarded-Proto` d’après la connexion du navigateur. Dans les deux
-exemples, ouvrez `https://status.example.test/setup`.
+exemples, ouvrez `https://status.example.test/`.
 [Routes d’application](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Paramètres d’origine](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader) · [En-têtes HTTP Cloudflare](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
 
 Pour définir les proxys de confiance dès le lancement, ajoutez

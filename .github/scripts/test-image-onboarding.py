@@ -33,6 +33,7 @@ PASSWORD = "example-1234"
 ORGANISATION = "Example operations"
 CONNECTION_FORM = "/platform/settings/connection"
 GETTING_STARTED = "/app/o/default/monitors"
+CONSOLE = "/console/"
 PROXY_RANGE = "192.0.2.0/24"
 
 
@@ -261,7 +262,8 @@ def main(container):
     tls.load_verify_locations(cadata=certificate)
 
     first = Browser(localhost, HTTPSHandler(context=tls), "fr-FR,fr;q=0.9")
-    assert first.request("/", status=303)[0]["Location"] == "/setup"
+    assert first.request("/", status=303)[0]["Location"] == CONSOLE
+    assert b'<div id="root">' in first.request(CONSOLE)[1]
     first.step("code", lang="fr", code=code)
     first.step("role", role="server")
     first.server_details(email="discarded@example.test", organisation="Discarded organisation")
@@ -291,7 +293,7 @@ def main(container):
     docker("restart", "--time", "10", container)
     wait_healthy(container)
     browser = Browser(origin, ForwardedHTTPSHandler(published_address(container, 8787)), "fr-FR,fr;q=0.9")
-    assert browser.request("/operations/overview", status=303)[0]["Location"] == "/setup"
+    assert browser.request("/operations/overview", status=303)[0]["Location"] == CONSOLE
     assert json.loads(browser.request("/api/v1/account", status=503)[1])["code"] == "setup_required"
     assert json.loads(browser.request("/healthz")[1])["database"] == "ok"
     codes = startup_fields(container).get("setup_code", [])
@@ -309,10 +311,9 @@ def main(container):
     proxy_network = ip_network(detected)
     assert proxy_network.prefixlen == proxy_network.max_prefixlen
     done = browser.step("review", status=200, trusted_proxies=detected)
-    sign_in = f"{origin}/app/sign-in?lang=fr"
-    assert sign_in in done.links
-    assert browser.request("/", status=303)[0]["Location"] == "/app"
-    browser.sign_in(sign_in)
+    assert f"{origin}{CONSOLE}?lang=fr" in done.links
+    assert browser.request("/", status=303)[0]["Location"] == CONSOLE
+    browser.sign_in("/app/sign-in")
     browser.getting_started()
     settings = browser.connection_settings()
     assert settings["trusted_proxies"].strip() == detected
@@ -345,6 +346,7 @@ def check_environment(container, configured_proxies):
     backend = published_address(container, 8787)
     browser = Browser("https://status.example.test", ForwardedHTTPSHandler(backend), "fr-FR,fr;q=0.9")
     code = startup_fields(container)["setup_code"][0]["code"]
+    assert browser.request("/", status=303)[0]["Location"] == "/setup"
     browser.step("code", lang="fr", code=code)
     browser.step("role", role="server")
     browser.server_details()
@@ -354,13 +356,15 @@ def check_environment(container, configured_proxies):
     assert networks.encode() in review
     assert "trusted_proxies" not in Forms(review).forms["/setup"]
     browser.step("review", status=200)
+    assert browser.request("/", status=303)[0]["Location"] == "/app"
+    browser.request(CONSOLE, status=404)
     browser.sign_in("/app/sign-in")
 
     settings = Forms(browser.request("/platform/settings")[1])
     assert "TWT_STATUS_TRUSTED_PROXIES" in settings.id_text["platform-trusted-proxies-source"]
     assert "platform-trusted-proxies" in settings.disabled
     assert settings.forms[CONNECTION_FORM]["trusted_proxies"].strip() == networks
-    print("The image applied TWT_STATUS_TRUSTED_PROXIES during setup and reported its source in Platform settings.")
+    print("The image applied TWT_STATUS_TRUSTED_PROXIES during setup and reported its source in Platform settings. Without the console, the previous administration answers at the home page.")
 
 
 if __name__ == "__main__":

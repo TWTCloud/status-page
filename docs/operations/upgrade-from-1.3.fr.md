@@ -70,6 +70,13 @@ TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:stable \
 N’ajoutez pas `--volumes` à `down` : cette option supprime les données. Si vous
 gardez votre propre fichier, changez seulement l’image.
 
+## La nouvelle console
+
+La page d’accueil et les liens des e-mails de compte ouvrent maintenant la
+console, à l’adresse `/console/`, avec les mêmes comptes. L’ancienne
+administration reste à l’adresse `/app`. Pour la garder en page d’accueil, lancez
+le serveur avec `TWT_STATUS_CONSOLE=0`.
+
 ## Collecteurs
 
 Les collecteurs 1.3.0 continuent de fonctionner avec le nouveau serveur.

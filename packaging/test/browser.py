@@ -19,6 +19,9 @@ def browser():
 
 def setup():
     visitor = browser()
+    console = onboarding["CONSOLE"]
+    assert visitor.request("/", status=303)[0]["Location"] == console
+    assert b'<div id="root">' in visitor.request(console)[1]
     visitor.step("code", lang="fr", code=(DATA / "setup.code").read_text().strip())
     visitor.step("role", role="server")
     visitor.server_details()

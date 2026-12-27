@@ -51,7 +51,7 @@ Le service démarre aussitôt et écoute sur toutes les interfaces : HTTP sur le
 port 8787, HTTPS sur le port 8788. Filtrez ces ports selon votre réseau.
 
 Lisez le code de démarrage et l’empreinte du certificat, puis ouvrez
-`https://adresse-du-serveur:8788/setup` et suivez
+`https://adresse-du-serveur:8788/` et suivez
 [l’assistant](onboarding.fr.md#ouvrir-lassistant).
 
 ```bash
@@ -161,6 +161,11 @@ arrête le workflow, car rien ne prouve alors qu’aucun dépôt n’est publié
    version Test publiée. La première fois, cochez `first_publication`.
 2. **Stable** : lancez *Promote Stable* (images Docker), puis *Publish APT* avec
    `channel: stable` et le même numéro. Stable reçoit les fichiers mêmes de Test.
+
+La 1.3.0 cherche ses mises à jour sous l’ancien nom du dépôt GitHub, auquel GitHub
+répond encore. Ne créez jamais un autre dépôt nommé `status-page` dans
+l’organisation : il reprendrait ce nom, et ces serveurs ne verraient plus aucune
+mise à jour.
 
 Chaque publication repart de ce qui est en ligne, vérifié avec la clé, et garde
 les cinq dernières versions de chaque canal. Changer de clé de signature demande

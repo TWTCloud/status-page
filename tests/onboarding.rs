@@ -101,7 +101,7 @@ impl Fixture {
         Self::build(origin, via_proxy, false).await
     }
 
-    /// A server started with `TWT_STATUS_CONSOLE`.
+    /// A server that has the console.
     async fn console() -> Self {
         Self::build(LAN, false, true).await
     }
@@ -1300,7 +1300,7 @@ async fn console_advance(fixture: &Fixture, browser: &Browser, step: Value, next
 }
 
 #[tokio::test]
-async fn the_console_is_offered_setup_only_when_enabled() {
+async fn the_first_start_leads_to_the_console_unless_turned_off() {
     let classic = Fixture::new().await;
     let response = get(&classic.app, LAN, SETUP_API, None).await;
     assert_problem(response, StatusCode::SERVICE_UNAVAILABLE, "setup_required").await;
@@ -1311,7 +1311,7 @@ async fn the_console_is_offered_setup_only_when_enabled() {
     assert_ne!(page.status(), StatusCode::SEE_OTHER);
     let other = get(&fixture.app, LAN, "/api/v1/account", None).await;
     assert_problem(other, StatusCode::SERVICE_UNAVAILABLE, "setup_required").await;
-    redirect(get(&fixture.app, LAN, "/", None).await, "/setup");
+    redirect(get(&fixture.app, LAN, "/", None).await, "/console/");
     fixture.open().await;
 
     // Over plain HTTP, neither the console nor its route is served.
@@ -1365,11 +1365,11 @@ async fn console_setup_takes_the_code_and_completes_only_once() {
     let response = console_post(&fixture, &browser, LAN, json!({"step": "review"})).await;
     assert_eq!(cookie(&response, SETUP_COOKIE), "__Host-sp_setup=");
     let completed = json_body(response, StatusCode::OK).await;
-    assert_eq!(completed["destination"], format!("{LAN}/app/sign-in?lang=fr"));
+    assert_eq!(completed["destination"], format!("{LAN}/console/?lang=fr"));
     let settings = PlatformSettings::load(&fixture.store, &fixture.key).await.unwrap();
     assert_administration(&fixture, &settings).await;
 
-    let configured = json!({"configured": true, "destination": "/app/sign-in"});
+    let configured = json!({"configured": true, "destination": "/console/"});
     let response = get(&fixture.app, LAN, SETUP_API, None).await;
     assert_eq!(json_body(response, StatusCode::OK).await, configured);
     let response = console_post(&fixture, &browser, LAN, unlock).await;

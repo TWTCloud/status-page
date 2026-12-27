@@ -309,6 +309,30 @@ async fn email_links_contain_no_codes() {
 }
 
 #[tokio::test]
+async fn email_links_open_the_console_when_it_is_there() {
+    let fixture = Fixture::open().await;
+    let relay = Relay::start(Mode::StartTls, ["250 accepted"; 4]).await;
+    let worker = fixture.worker(relay.settings().validate().unwrap()).with_console(true);
+    for (kind, screen) in [
+        (MailKind::Invitation, "/invitation"),
+        (MailKind::ResetPassword, "/recover?step=code"),
+        (MailKind::EmailSignIn, "/email-sign-in?step=code"),
+        (MailKind::VerifyEmail, "/account"),
+    ] {
+        fixture.enqueue(kind, Locale::En).await;
+        assert!(worker.run_once().await.unwrap());
+        let messages = relay.capture.messages.lock().unwrap();
+        let (_, encoded) = messages.last().unwrap().split_once("\r\n\r\n").unwrap();
+        let body = String::from_utf8(STANDARD.decode(encoded.lines().collect::<String>()).unwrap()).unwrap();
+        let links = body.split_whitespace().filter(|part| part.starts_with("https://"));
+        assert_eq!(
+            links.collect::<Vec<_>>(),
+            [format!("https://example.org/console/#{screen}")]
+        );
+    }
+}
+
+#[tokio::test]
 async fn smtp_platform_invitation_activates_an_account_without_a_membership() {
     const ADMIN: &str = "admin@example.test";
     const INVITEE: &str = RECIPIENT;

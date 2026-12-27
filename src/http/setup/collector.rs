@@ -143,11 +143,12 @@ pub fn collector_status_routes(
 }
 
 fn routes(status: Status, with_console: bool, files: &'static [(&'static str, &'static [u8])]) -> Router {
-    let mut https_only = Router::new()
-        .route("/", get(show_status))
-        .route("/collector", get(show_status));
-    if with_console {
+    let mut https_only = Router::new().route("/collector", get(show_status));
+    if !with_console {
+        https_only = https_only.route("/", get(show_status));
+    } else {
         https_only = https_only
+            .route("/", get(|| async { Redirect::to(console::HOME) }))
             .route(REPORT_PATH, get(console_report))
             .merge(console::routes(true, files));
     }
@@ -268,6 +269,8 @@ mod tests {
 
         let app = app.layer(Extension(SetupTls));
         assert_eq!(get(&app, "/console/").await.unwrap().status(), StatusCode::OK);
+        assert_eq!(get(&app, "/").await.unwrap().headers()[header::LOCATION], "/console/");
+        assert_eq!(get(&app, "/collector").await.unwrap().status(), StatusCode::OK);
         let response = get(&app, REPORT_PATH).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -288,5 +291,6 @@ mod tests {
         for path in [REPORT_PATH, "/console/"] {
             assert_eq!(get(&app, path).await.unwrap().status(), StatusCode::NOT_FOUND, "{path}");
         }
+        assert_eq!(get(&app, "/").await.unwrap().status(), StatusCode::OK);
     }
 }

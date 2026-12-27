@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 
 pub mod admin;
 pub mod agents;
-mod console;
+pub(crate) mod console;
 mod custom_domains;
 mod manage_domains;
 pub mod manage_incidents;
@@ -76,15 +76,23 @@ pub(crate) fn router_with_collectors(
     let store = state.store.clone();
     let instance = phase3_router(state, admin, phase3, agents::openapi())
         .merge(agent_routes)
-        .layer(middleware::from_fn(server_home));
+        .layer(middleware::from_fn_with_state(home(console::enabled()), server_home));
     Ok(custom_domains::sort_by_host(instance, store, phase3))
 }
 
-async fn server_home(request: Request, next: Next) -> Response {
+const fn home(with_console: bool) -> &'static str {
+    if with_console {
+        console::HOME
+    } else {
+        "/app"
+    }
+}
+
+async fn server_home(State(home): State<&'static str>, request: Request, next: Next) -> Response {
     let root = request.uri().path() == "/" && matches!(*request.method(), Method::GET | Method::HEAD);
     let response = next.run(request).await;
     if root && response.status() == StatusCode::NOT_FOUND {
-        return Redirect::to("/app").into_response();
+        return Redirect::to(home).into_response();
     }
     response
 }

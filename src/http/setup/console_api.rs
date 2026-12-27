@@ -1,5 +1,5 @@
 //! Setup for the React console: the session, draft and submissions of `/setup`, in JSON.
-//! Served only with `TWT_STATUS_CONSOLE`, under the same checks as the page.
+//! Not served with `TWT_STATUS_CONSOLE=0`, and under the same checks as the page.
 
 use super::forms::SetupForm;
 use super::session::{Browser, BrowserAccess, SessionError};

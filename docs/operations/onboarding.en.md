@@ -27,15 +27,18 @@ docker compose -f examples/compose.yaml logs twt-status
 ## Open the assistant
 
 On a fresh instance, opening the HTTPS homepage or another page takes you
-to `/setup`. After server setup, the homepage takes you to `/app`.
+to the assistant, in the console at `/console/`. After server setup, the
+homepage takes you to the console. With `TWT_STATUS_CONSOLE=0`, the assistant is
+at `/setup` and the homepage takes you to `/app`. `/setup` also works without
+JavaScript, whatever the setting.
 
 1. For `docker run`, read `docker logs twt-status`. In either set of logs,
    find the line starting with `Code de démarrage :` (setup code, also the
    `setup_code` event) and keep it private. The
    `setup_certificate` event holds the certificate fingerprint in `sha256`.
-2. Open `https://192.0.2.10:8787/setup`, substituting the Docker host's IP
+2. Open `https://192.0.2.10:8787/`, substituting the Docker host's IP
    address or DNS name and the published HTTPS port. On the Docker host
-   you can also open [https://127.0.0.1:8787/setup](https://127.0.0.1:8787/setup).
+   you can also open [https://127.0.0.1:8787/](https://127.0.0.1:8787/).
    For direct HTTPS, verify the self-signed certificate as described below.
    Behind a proxy or tunnel, open its public HTTPS address.
 3. Enter the code and choose a language. Choose **Server**, then enter the
@@ -49,7 +52,7 @@ to `/setup`. After server setup, the homepage takes you to `/app`.
 
 ### Resume in another browser
 
-Open `/setup` over HTTPS and enter the same setup code from the logs. The
+Open the server over HTTPS and enter the same setup code from the logs. The
 assistant opens at the current step with your draft. The previous browser
 shows the same resume screen and can enter the code again to take over.
 This works for both Server and Collector setup.
@@ -115,7 +118,7 @@ For Cloudflare Tunnel, add a **Published application** route with hostname
 `status.example.test` and **Service URL** `http://127.0.0.1:8786`. Leave the
 HTTP Host Header override unset to keep the public hostname. Cloudflare sets
 `X-Forwarded-Proto` from the browser's connection. With either example, open
-`https://status.example.test/setup`.
+`https://status.example.test/`.
 [Published application routes](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader) · [Cloudflare HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
 
 To set trusted proxies at launch, add

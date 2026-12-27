@@ -169,7 +169,7 @@ impl Wizard {
         })))
     }
 
-    /// Offer setup to the React console too. `TWT_STATUS_CONSOLE` decides it by default.
+    /// Lead the first start to the React console. `TWT_STATUS_CONSOLE` decides it by default.
     #[doc(hidden)]
     pub fn with_console(mut self, console: bool) -> Self {
         Arc::get_mut(&mut self.0)
@@ -238,6 +238,8 @@ impl Wizard {
     fn destination(&self) -> &'static str {
         if self.0.collector_ready.load(Ordering::Acquire) {
             "/collector"
+        } else if self.0.console {
+            super::console::HOME
         } else {
             "/app/sign-in"
         }
@@ -264,6 +266,7 @@ async fn guide(State(wizard): State<Wizard>, request: Request, next: Next) -> Re
         ApiProblem::new(StatusCode::SERVICE_UNAVAILABLE, "setup_required").into_response()
     } else {
         match setup_request(&request) {
+            Ok(_) if wizard.0.console => Redirect::to(super::console::HOME).into_response(),
             Ok(_) => Redirect::to("/setup").into_response(),
             Err(error) => error.render(Locale::from_accept_language(request.headers())),
         }
@@ -562,7 +565,7 @@ async fn finish(wizard: &Wizard, draft: &mut Draft, browser: Browser, locale: Lo
             .public_url
             .as_ref()
             .ok_or_else(|| invalid("public_url"))?
-            .join("/app/sign-in")
+            .join(wizard.destination())
             .map_err(|_| invalid("public_url"))?;
         sign_in
             .query_pairs_mut()
