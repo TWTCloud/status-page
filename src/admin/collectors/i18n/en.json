@@ -56,6 +56,7 @@
   "collectors.error.create": "Check the collector name and, if applicable, the region.",
   "collectors.error.reauthenticate": "Confirm your identity, then return to this page to continue.",
   "collectors.error.assigned": "Move the assigned monitors before deleting this collector.",
+  "collectors.error.quota": "This organisation has reached its private collector limit.",
   "collectors.error.already_issued": "This request has already been used. Open the collector details to generate a new code.",
   "collectors.events": "Recent collector events",
   "collectors.event.offline": "Collector offline",

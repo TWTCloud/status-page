@@ -16,7 +16,7 @@ pub use lookup::Access;
 pub(crate) use lookup::{account_permissions, read_role, require_current};
 pub use members::accept_invitation;
 pub(super) use members::INVITATION_LIFETIME;
-pub(crate) use organisations::{prepare_initial_organisation, rename_initial_organisation};
+pub(crate) use organisations::{create_for_sign_up, prepare_initial_organisation, rename_initial_organisation};
 pub(super) use organisations::{role_label, workspace_navigation};
 pub use web::{openapi, routes};
 pub(crate) use web::{openapi_responses, openapi_schemas};

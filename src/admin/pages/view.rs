@@ -363,6 +363,7 @@ impl EditorTemplate<'_> {
             ("theme", _) => "pages.error.theme",
             ("footer_links", _) => "pages.error.links",
             ("component.name" | "group.name", _) => "pages.error.layout",
+            (crate::store::quotas::FIELD, _) => "pages.error.quota",
             _ => "status_admin.error.validation_failed",
         };
         self.shell.page.text(key)

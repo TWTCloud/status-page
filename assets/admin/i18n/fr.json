@@ -321,6 +321,7 @@
   "pages.error.locale": "Choisissez la langue de la page.",
   "pages.error.slug": "Utilisez des minuscules, des chiffres et des tirets. Commencez et terminez par une lettre ou un chiffre.",
   "pages.error.slug_taken": "Une page publiée utilise déjà cette adresse. Choisissez une autre adresse.",
+  "pages.error.quota": "Cette organisation a atteint sa limite de pages de statut.",
   "pages.error.summary": "Impossible d’enregistrer ou de publier la page",
   "pages.error.theme": "Choisissez le thème.",
   "pages.error.title": "Saisissez un titre pour la page.",
