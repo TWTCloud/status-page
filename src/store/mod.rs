@@ -50,8 +50,9 @@ const STATUS_PAGES: &str = pages::SCHEMA;
 const INCIDENTS: &str = incidents::SCHEMA;
 const PHASE5_REBUILD: M<'_> = M::up(include_str!("migrations/0011_phase5_monitors.sql")).foreign_key_check();
 const NOTIFICATION_REBUILD: M<'_> = M::up(include_str!("migrations/0023_notification_kinds.sql")).foreign_key_check();
+const MONITOR_REBUILD: M<'_> = M::up(include_str!("migrations/0024_monitor_kinds.sql")).foreign_key_check();
 /// Steps that drop a table others refer to. They run with foreign keys off, then checked.
-const REBUILDS: &[M<'_>] = &[PHASE5_REBUILD, NOTIFICATION_REBUILD];
+const REBUILDS: &[M<'_>] = &[PHASE5_REBUILD, NOTIFICATION_REBUILD, MONITOR_REBUILD];
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
     M::up(CERT_NOTICE),
@@ -79,6 +80,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0026_page_domains.sql")),
     // Numbered before the two above, which reached the main branch first.
     NOTIFICATION_REBUILD,
+    MONITOR_REBUILD,
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

@@ -47,10 +47,12 @@ pub(crate) enum MonitorType {
     SipOptions,
     #[serde(rename = "websocket-upgrade")]
     WebSocketUpgrade,
+    #[serde(rename = "docker")]
+    Docker,
 }
 
 impl MonitorType {
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 23] = [
         Self::Http,
         Self::Keyword,
         Self::JsonQuery,
@@ -73,6 +75,7 @@ impl MonitorType {
         Self::Radius,
         Self::SipOptions,
         Self::WebSocketUpgrade,
+        Self::Docker,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -99,6 +102,7 @@ impl MonitorType {
             Self::Radius => "radius",
             Self::SipOptions => "sip-options",
             Self::WebSocketUpgrade => "websocket-upgrade",
+            Self::Docker => "docker",
         }
     }
 
@@ -396,7 +400,8 @@ pub(crate) fn target(kind: Kind) -> Result<String> {
             _ => host.to_owned(),
         })
     };
-    Ok(text(&spec["url"])
+    Ok(text(&spec["container"])
+        .or_else(|| text(&spec["url"]))
         .or_else(|| text(&spec["http"]["url"]))
         .or_else(|| text(&spec["uri"]))
         .or_else(|| host_port(spec))

@@ -39,6 +39,7 @@ fn compiled_offer_matches_executable_probes() {
         ("radius", probe::radius::available()),
         ("sip-options", probe::sip_options::available()),
         ("websocket-upgrade", probe::websocket_upgrade::available()),
+        ("docker", probe::docker::available()),
     ];
     for (name, available) in expected {
         assert_eq!(caps.supports_kind(name), available, "{name}");

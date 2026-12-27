@@ -51,6 +51,7 @@ const specs: Record<TypeId, Json | undefined> = {
   },
   radius: { host: "192.0.2.5", port: 1812, ...credentials, shared_secret: set },
   "sip-options": { uri: "sip:reception@example.com", host: "192.0.2.8", port: 5060, transport: "udp", statuses: [200, 486] },
+  docker: { container: "web-1", url: "http://docker-proxy:2375" },
 };
 
 /** As parsed from a response: no object is found twice, unlike in the constants above. */
@@ -223,6 +224,7 @@ const filled: Record<TypeId, Record<string, string>> = {
   snmp: { host: "192.0.2.2", oid: "1.3.6.1.2.1.1.3.0", condition: "\"router\"", community: "public" },
   radius: { host: "192.0.2.5", username: "probe", password: "example-only", shared_secret: "example-only" },
   "sip-options": { sip_uri: "sip:reception@example.com", host: "192.0.2.8" },
+  docker: { container: "web-1" },
 };
 
 test("every type can be created from its essential fields", () => {

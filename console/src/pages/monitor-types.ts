@@ -1,10 +1,10 @@
-/** The 22 monitor types, and the exact path of each of their settings in the API's JSON (`src/monitor/`). */
+/** The monitor types, and the exact path of each of their settings in the API's JSON (`src/monitor/`). */
 import { t } from "../i18n.ts";
 
 export const TYPE_IDS = [
   "http", "keyword", "json-query", "dns", "port", "ping", "websocket-upgrade", "push", "group",
   "postgres", "mysql", "sqlserver", "mongodb", "redis", "smtp", "grpc-keyword", "mqtt", "rabbitmq",
-  "kafka-producer", "snmp", "radius", "sip-options",
+  "kafka-producer", "snmp", "radius", "sip-options", "docker",
 ] as const;
 
 export type TypeId = (typeof TYPE_IDS)[number];
@@ -504,6 +504,21 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
       field("transport", spec("transport"), "select", "Transport", { initial: "udp", options: [["udp", "UDP"], ["tcp", "TCP"], ["tls", "TLS"]] }),
     ],
     advanced: [{ id: "reply", title: t("Réponse", "Reply"), fields: [field("statuses", spec("statuses"), "statuses", t("Codes acceptés (JSON)", "Accepted codes (JSON)"), { initial: [200], code: true, example: "[200]" })] }],
+  }),
+  docker: () => ({
+    name: t("Conteneur Docker", "Docker container"),
+    text: t("Le conteneur tourne et n’est pas en mauvaise santé.", "The container runs and is not unhealthy."),
+    common: true,
+    note: t(
+      "Sans adresse, Status Page lit le socket Docker déclaré dans STATUS_PAGE_DOCKER_SOCKET sur le serveur ou le collecteur choisi.",
+      "Without an address, Status Page reads the Docker socket declared in STATUS_PAGE_DOCKER_SOCKET on the chosen server or collector.",
+    ),
+    essentials: [field("container", spec("container"), "text", t("Nom ou identifiant du conteneur", "Container name or ID"), { required: true, code: true, example: "web-1" })],
+    advanced: [{
+      id: "docker",
+      title: t("Accès à Docker", "Access to Docker"),
+      fields: [field("docker_url", spec("url"), "url", t("Adresse de l’API Docker", "Docker API address"), { code: true, wide: true, example: "http://docker-proxy:2375", help: t("De préférence un relais limité à la lecture.", "Preferably a relay restricted to reads.") })],
+    }],
   }),
 };
 

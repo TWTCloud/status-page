@@ -81,6 +81,7 @@ pub(super) fn fields(kind: MonitorType) -> Vec<Field> {
             field!("transport", ["transport"], "select", "udp", "udp", "tcp", "tls"), field!("statuses", ["statuses"], "json", "[200]")],
         WebSocketUpgrade => vec![field!("websocket_url", ["url"], "url"), field!("query", "secret"),
             field!("authorization", "secret"), field!("subprotocol", "text")],
+        Docker => vec![field!("container", "text"), field!("docker_url", ["url"], "url")],
         _ => Vec::new(),
     }
 }
@@ -175,6 +176,6 @@ pub(super) fn input(kind: MonitorType, form: &Form, previous: Option<&Kind>) -> 
 
 fn required(kind: MonitorType, field: &str) -> bool {
     matches!(field, "host" | "tls_mode" | "oid" | "condition" | "smtp_tls" | "service" | "grpc_method" |
-        "keyword" | "schema_format" | "sip_uri" | "transport" | "websocket_url" | "bootstrap" | "virtual_host" | "topic")
+        "keyword" | "schema_format" | "sip_uri" | "transport" | "websocket_url" | "bootstrap" | "virtual_host" | "topic" | "container")
         && !(kind == MonitorType::Mqtt && field == "topic")
 }

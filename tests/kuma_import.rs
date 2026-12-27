@@ -29,8 +29,10 @@ const SCHEMA: &str = r#"
         expiry_notification BOOLEAN DEFAULT 1, database_connection_string TEXT, database_query TEXT,
         resend_interval INTEGER DEFAULT 0, parent INTEGER, invert_keyword BOOLEAN DEFAULT 0, json_path TEXT,
         json_path_operator TEXT, expected_value TEXT, timeout DOUBLE DEFAULT 0, description TEXT,
-        radius_password TEXT, snmp_oid TEXT, snmp_version TEXT, conditions TEXT DEFAULT '[]'
+        radius_password TEXT, snmp_oid TEXT, snmp_version TEXT, conditions TEXT DEFAULT '[]',
+        docker_host INTEGER, docker_container TEXT
     );
+    CREATE TABLE docker_host (id INTEGER PRIMARY KEY, docker_daemon TEXT, docker_type TEXT, name TEXT);
     CREATE TABLE notification (
         id INTEGER PRIMARY KEY, name TEXT, config TEXT, active BOOLEAN DEFAULT 1, is_default BOOLEAN DEFAULT 0
     );
@@ -75,6 +77,9 @@ const ROWS: &str = r#"
     INSERT INTO monitor (id, name, type, database_connection_string, database_query) VALUES
         (14, 'Shop', 'postgres', 'postgres://user:fixture-password@db.example.org:5433/shop', 'SELECT count(*) FROM orders'),
         (15, 'Cache', 'redis', 'redis://cache.example.org:6379', NULL);
+    INSERT INTO docker_host VALUES (1, '/var/run/docker.sock', 'socket', 'Local'), (2, 'tcp://docker.example.org:2375', 'tcp', 'Remote');
+    INSERT INTO monitor (id, name, type, docker_host, docker_container) VALUES
+        (17, 'Container', 'docker', 1, 'web-1'), (18, 'Remote container', 'docker', 2, 'web-2');
     INSERT INTO monitor (id, name, type) VALUES (16, 'Browser', 'real-browser');
 "#;
 
@@ -127,7 +132,7 @@ fn named<'a>(rows: &'a Value, name: &str) -> &'a Value {
 async fn a_kuma_database_becomes_monitors_and_channels() {
     let fixture = Fixture::new().await;
     let report = fixture.import(&fixture.database).await.unwrap();
-    assert_eq!(report["monitors_created"], 13, "{report}");
+    assert_eq!(report["monitors_created"], 15, "{report}");
     assert_eq!(report["notifications_created"], 3, "{report}");
     let document = fixture.export().await;
     let monitors = &document["monitors"];
@@ -166,6 +171,14 @@ async fn a_kuma_database_becomes_monitors_and_channels() {
         named(monitors, "Switch")["kind"]["spec"]["condition"],
         json!({"operator": "gt", "value": 10})
     );
+    assert_eq!(
+        named(monitors, "Container")["kind"]["spec"],
+        json!({"container": "web-1"})
+    );
+    assert_eq!(
+        named(monitors, "Remote container")["kind"]["spec"],
+        json!({"container": "web-2", "url": "http://docker.example.org:2375/"})
+    );
     let shop = named(monitors, "Shop");
     assert_eq!(shop["active"], false);
     assert_eq!(shop["kind"]["spec"]["port"], 5433);
@@ -197,7 +210,7 @@ async fn a_second_run_updates_the_same_rows_and_an_export_can_be_imported_again(
     let report = fixture.import(&fixture.database).await.unwrap();
     assert_eq!(
         (&report["monitors_created"], &report["monitors_updated"]),
-        (&json!(0), &json!(13))
+        (&json!(0), &json!(15))
     );
     assert_eq!(fixture.export().await, before);
 

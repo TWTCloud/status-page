@@ -595,6 +595,7 @@ pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResu
         Kind::Radius(spec) => probe::radius::check(spec, timeout, ctx).await,
         Kind::SipOptions(spec) => probe::sip_options::check(spec, timeout, ctx).await,
         Kind::WebSocketUpgrade(spec) => probe::websocket_upgrade::check(spec, timeout, ctx).await,
+        Kind::Docker(spec) => probe::docker::check(spec, timeout, ctx).await,
         Kind::Push | Kind::Group => return Err(Error::Code("monitor has no active probe")),
     };
     if crate::collector_contract::phase5_configuration(monitor.kind.name(), transport) {
