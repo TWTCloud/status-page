@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.570",
+  "revision": "517c66fff16d04d5ed01f189998fae525abb9bda",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:aed833128e92a8a16407d7385483a442bd7a63d0ad181a2aeb9c257fdf7100a6",
+  "notes": "Refuser la méthode TRACE dans un moniteur (#207)\n\nSa réponse répète la requête et ne dit rien de l'état d'un service."
+}
