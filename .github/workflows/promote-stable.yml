@@ -16,7 +16,7 @@ permissions: {}
 
 jobs:
   candidate:
-    if: github.repository == 'TWTCloud/status-page' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
+    if: github.repository == 'TWTCloud/twt-status' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -53,7 +53,7 @@ jobs:
 
   promote:
     needs: probes
-    if: github.repository == 'TWTCloud/status-page' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
+    if: github.repository == 'TWTCloud/twt-status' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -90,6 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAMES: ${{ steps.registries.outputs.names }}
           OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
+          FORMER_IMAGE: ${{ steps.registries.outputs.former }}
           TEST_VERSION: ${{ inputs.test_version }}
           RELEASE_NOTES: ${{ inputs.notes }}
         run: bash .github/scripts/promote-image.sh

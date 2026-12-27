@@ -109,7 +109,7 @@ jobs:
             cargo +stable clippy "${args[@]}" --all-targets -- -D warnings
             cargo +stable test "${args[@]}"
             # Each set of features links every test again: keep only the dependencies.
-            cargo +stable clean --locked -p status-page
+            cargo +stable clean --locked -p twt-status
             echo '::endgroup::'
           done
 
@@ -133,7 +133,7 @@ jobs:
           CC_x86_64_unknown_linux_musl: musl-gcc
         run: |
           cargo +1.95.0 build --locked --all-features --target x86_64-unknown-linux-musl
-          binary=target/x86_64-unknown-linux-musl/debug/status-page
+          binary=target/x86_64-unknown-linux-musl/debug/twt-status
           file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
           "$binary" check-settings --settings examples/settings.example.json
 
@@ -166,7 +166,7 @@ jobs:
         run: |
           target=x86_64-unknown-linux-musl
           export CARGO_TARGET_DIR="$RUNNER_TEMP/phase5-size"
-          binary="$CARGO_TARGET_DIR/$target/release/status-page"
+          binary="$CARGO_TARGET_DIR/$target/release/twt-status"
           mkdir "$RUNNER_TEMP/sizes"
           for build in $BUILDS; do
             echo "::group::$build"

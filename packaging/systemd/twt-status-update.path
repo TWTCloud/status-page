@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for a TWT Status update request
+
+[Path]
+PathExists=/run/twt-status/update-request.json
+
+[Install]
+WantedBy=multi-user.target

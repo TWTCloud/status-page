@@ -15,8 +15,8 @@ use tokio::sync::{watch, Semaphore};
 use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
 
-const RECORD_PREFIX: &str = "_status-page.";
-const TOKEN_PREFIX: &str = "status-page-verification=";
+const RECORD_PREFIX: &str = "_twt-status.";
+const TOKEN_PREFIX: &str = "twt-status-verification=";
 /// A name of 253 characters at most, once the `TXT` prefix is added.
 const MAX_HOSTNAME: usize = 253 - RECORD_PREFIX.len();
 const TICK: Duration = Duration::from_secs(60);
@@ -284,7 +284,7 @@ mod tests {
             "status.example.com..",
             "-status.example.com",
             "status-.example.com",
-            "_status-page.example.com",
+            "_twt-status.example.com",
             "status example.com",
             "status.example.com\r\nx: y",
             &long,

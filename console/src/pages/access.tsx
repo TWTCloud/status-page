@@ -699,7 +699,7 @@ export function Tokens() {
           {(all) => {
             const live = all.filter((token) => token.revoked_at === null);
             return live.length === 0 ? (
-              <EmptyState icon={<KeyIcon size={40} className="text-kumo-subtle" />} title={t("Aucun jeton", "No token")} text={t("Créez-en un quand un script ou un moniteur Push doit parler à Status Page.", "Create one when a script or a Push monitor needs to talk to Status Page.")}>
+              <EmptyState icon={<KeyIcon size={40} className="text-kumo-subtle" />} title={t("Aucun jeton", "No token")} text={t("Créez-en un quand un script ou un moniteur Push doit parler à TWT Status.", "Create one when a script or a Push monitor needs to talk to TWT Status.")}>
                 {issue && <Button variant="primary" onClick={() => setCreating(true)}>{create}</Button>}
               </EmptyState>
             ) : (

@@ -45,6 +45,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+      - name: Keep the former name to the files that read it for an upgrade
+        run: |
+          ! git grep -nIE 'STATUS_PAGE_|Status Page|status_page::|/(lib|etc|bin)/status-page|[Tt][Ww][Tt][Cc]loud/status-page' -- . \
+            ':!.github' ':!docs' ':!tools' ':!src/store/migrations' ':!Dockerfile' \
+            ':!src/former_name.rs' ':!src/settings.rs' ':!src/update_docker.rs'
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -89,7 +94,7 @@ jobs:
         run: cargo build --release --locked --target x86_64-unknown-linux-musl
       - name: Check the binary is static and runs
         run: |
-          binary=target/x86_64-unknown-linux-musl/release/status-page
+          binary=target/x86_64-unknown-linux-musl/release/twt-status
           file "$binary"
           file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
           "$binary" check-settings --settings examples/settings.example.json

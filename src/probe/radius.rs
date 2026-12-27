@@ -126,6 +126,7 @@ fn access_request(
     packet.add_attribute(USER_PASSWORD, ciphertext).map_err(codec_failure)?;
     // RFC 2865 §4.1 requires a NAS identifier or address.
     packet
+        // The name used up to 1.3.0: the policies of a RADIUS server may filter on it.
         .add_attribute(NAS_IDENTIFIER, b"status-page")
         .map_err(codec_failure)?;
     packet

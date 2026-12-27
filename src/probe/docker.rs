@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 use url::Url;
 
-pub const SOCKET_ENV: &str = "STATUS_PAGE_DOCKER_SOCKET";
+pub const SOCKET_ENV: &str = "TWT_STATUS_DOCKER_SOCKET";
 const BODY_LIMIT: usize = 1024 * 1024;
 
 #[derive(Deserialize)]

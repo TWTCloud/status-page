@@ -1200,7 +1200,7 @@ async fn binary_serves_the_rendered_status_page() {
         use std::os::unix::fs::OpenOptionsExt;
         use std::process::{Child, Command};
         use std::time::{Duration, Instant};
-        use status_page::{clock, store::Store};
+        use twt_status::{clock, store::Store};
 
         struct Binary(Child);
         impl Drop for Binary {
@@ -1262,9 +1262,9 @@ async fn binary_serves_the_rendered_status_page() {
             "listen": address, "data_dir": data, "public_url": "https://status.example.com",
             "public_origin": origin, "secret_key_file": key,
         }).to_string()).unwrap();
-        let mut process = Binary(Command::new(env!("CARGO_BIN_EXE_status-page"))
+        let mut process = Binary(Command::new(env!("CARGO_BIN_EXE_twt-status"))
             .args(["server", "--settings"]).arg(&settings).spawn().unwrap());
-        let tls = status_page::probe::tls::verified_client_config(None).unwrap();
+        let tls = twt_status::probe::tls::verified_client_config(None).unwrap();
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .no_proxy()
@@ -1273,8 +1273,8 @@ async fn binary_serves_the_rendered_status_page() {
         let deadline = Instant::now() + Duration::from_secs(10);
         let health = format!("{origin}/healthz");
         while !client.get(&health).send().await.is_ok_and(|response| response.status().is_success()) {
-            assert!(process.0.try_wait().unwrap().is_none(), "status-page exited at startup");
-            assert!(Instant::now() < deadline, "status-page did not start");
+            assert!(process.0.try_wait().unwrap().is_none(), "twt-status exited at startup");
+            assert!(Instant::now() < deadline, "twt-status did not start");
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
 

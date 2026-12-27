@@ -1,7 +1,7 @@
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{Scalar, SnmpAuth, SnmpCondition, SnmpPrivacy, SnmpSecurity, SnmpSpec, SnmpVersion};
-use status_page::probe::{snmp, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::time::Duration;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{Scalar, SnmpAuth, SnmpCondition, SnmpPrivacy, SnmpSecurity, SnmpSpec, SnmpVersion};
+use twt_status::probe::{snmp, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(2);
 const OID: &str = "1.3.6.1.2.1.1.1.0";

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Pair this collector with its server, then start it.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: sudo TWT_STATUS_AGENT_PAIRING_CODE=CODE twt-status-collector-pair SERVER_URL" >&2
+    exit 2
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this command with sudo." >&2
+    exit 1
+fi
+if [ -z "${TWT_STATUS_AGENT_PAIRING_CODE:-}" ]; then
+    printf 'Pairing code: ' >&2
+    IFS= read -r TWT_STATUS_AGENT_PAIRING_CODE
+fi
+export TWT_STATUS_AGENT_PAIRING_CODE
+
+systemctl stop twt-status-collector.service
+# A collector that was already paired starts again even if this attempt fails.
+trap 'systemctl start twt-status-collector.service' EXIT
+runuser -u twt-status -- /usr/bin/twt-status pair \
+    --server-url "$1" --data-dir /var/lib/twt-status-collector
+systemctl enable --quiet twt-status-collector.service

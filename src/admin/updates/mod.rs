@@ -432,9 +432,9 @@ async fn container_installation(updates: &UpdateService, release: Option<&Releas
     let (docker, progress) = updates.docker_status().await;
     let container_name = docker
         .container_name
-        .or_else(|| std::env::var("STATUS_PAGE_CONTAINER_NAME").ok())
+        .or_else(|| crate::former_name::var("TWT_STATUS_CONTAINER_NAME").ok())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "status-page".to_owned());
+        .unwrap_or_else(|| "twt-status".to_owned());
     let manual_command = server_command(
         &container_name,
         updates.channel(),
@@ -563,12 +563,12 @@ fn server_command(
         Some(UNSUPPORTED_CONTAINER) => String::new(),
         Some("swarm") => {
             let service = swarm_service.map_or_else(
-                || "\"${STATUS_PAGE_SWARM_SERVICE:?Set the Swarm service name}\"".into(),
+                || "\"${TWT_STATUS_SWARM_SERVICE:?Set the Swarm service name}\"".into(),
                 shell_arg,
             );
             format!("docker service update --image {target} {service}")
         }
-        Some("kubernetes") => format!("kubectl set image \"${{STATUS_PAGE_KUBE_WORKLOAD:?Set the Kubernetes workload}}\" {name}={target}"),
+        Some("kubernetes") => format!("kubectl set image \"${{TWT_STATUS_KUBE_WORKLOAD:?Set the Kubernetes workload}}\" {name}={target}"),
         Some("not_docker") => format!("podman pull {target} &&\npodman stop {name} &&\npodman rename {name} {name}-before-update &&\npodman container clone --run {name}-before-update {name} {target}"),
         _ => docker_command(&name, &target, &shell_arg(&data_dir.to_string_lossy()), release.is_some()),
     }
@@ -582,7 +582,7 @@ fn collector_command(id: i64, channel: Channel) -> String {
     } else {
         format!("{OFFICIAL_IMAGE}:{}", channel.tag())
     };
-    docker_command(&container, &shell_arg(&image), "/var/lib/status-page", false)
+    docker_command(&container, &shell_arg(&image), crate::former_name::DATA_DIR, false)
 }
 
 fn docker_command(name: &str, target: &str, data_dir: &str, pinned: bool) -> String {
@@ -590,7 +590,7 @@ fn docker_command(name: &str, target: &str, data_dir: &str, pinned: bool) -> Str
         (String::new(), target)
     } else {
         (
-            format!("docker pull {target} &&\nref=$(docker image inspect --format '{{{{range .RepoDigests}}}}{{{{println .}}}}{{{{end}}}}' {target} |\n  sed -n '/^ghcr\\.io\\/twtcloud\\/status-page@sha256:/{{p;q;}}') &&\ntest -n \"$ref\" &&\n"),
+            format!("docker pull {target} &&\nref=$(docker image inspect --format '{{{{range .RepoDigests}}}}{{{{println .}}}}{{{{end}}}}' {target} |\n  sed -n '/^ghcr\\.io\\/twtcloud\\/twt-status@sha256:/{{p;q;}}') &&\ntest -n \"$ref\" &&\n"),
             "\"$ref\"",
         )
     };

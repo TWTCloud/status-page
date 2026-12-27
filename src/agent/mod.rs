@@ -9,25 +9,25 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use client::{Client, ConfigReply};
 use rustls::pki_types::{pem::PemObject, CertificateDer};
 use spool::Spool;
-use status_page::clock;
-use status_page::collector_contract::{
-    BeatEnvelope, Capabilities, HeartbeatDelivery, Location, LocationKind, ProtocolError, ProtocolOffer,
-    ProtocolVersion, LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT, SELF_UPDATE_OPTION,
-    TARGET_POLICY_OPTION,
-};
-use status_page::collector_update::CollectorUpdate;
-use status_page::crypto::Key;
-use status_page::engine::{AgentQueue, AgentQueueSink, Registry};
-use status_page::error::{Error, Result};
-use status_page::probe::ProbeCtx;
-use status_page::store::OrgScope;
-use status_page::target_policy::Targets;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
 use tokio::time::{sleep, sleep_until, Instant};
+use twt_status::clock;
+use twt_status::collector_contract::{
+    BeatEnvelope, Capabilities, HeartbeatDelivery, Location, LocationKind, ProtocolError, ProtocolOffer,
+    ProtocolVersion, LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT, SELF_UPDATE_OPTION,
+    TARGET_POLICY_OPTION,
+};
+use twt_status::collector_update::CollectorUpdate;
+use twt_status::crypto::Key;
+use twt_status::engine::{AgentQueue, AgentQueueSink, Registry};
+use twt_status::error::{Error, Result};
+use twt_status::probe::ProbeCtx;
+use twt_status::store::OrgScope;
+use twt_status::target_policy::Targets;
 use zeroize::Zeroizing;
 
 const PROBE_CONCURRENCY: usize = 32;
@@ -63,7 +63,7 @@ pub(super) fn client_tls() -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    if let Some(path) = std::env::var_os("STATUS_PAGE_AGENT_CA_FILE") {
+    if let Some(path) = twt_status::former_name::var_os("TWT_STATUS_AGENT_CA_FILE") {
         let invalid_ca = Error::Code("cannot load agent CA certificates");
         let certs = CertificateDer::pem_file_iter(path).map_err(|_| invalid_ca.clone())?;
         let mut added = false;

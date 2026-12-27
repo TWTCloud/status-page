@@ -18,7 +18,7 @@ impl Drop for Server {
 }
 
 async fn screenshot(browser: &webdriver::Browser, name: &str) {
-    let Some(directory) = std::env::var_os("STATUS_PAGE_SCREENSHOTS") else {
+    let Some(directory) = std::env::var_os("TWT_STATUS_SCREENSHOTS") else {
         return;
     };
     let directory = Path::new(&directory);
@@ -53,7 +53,7 @@ async fn browser_acceptance_en_fr() {
     .unwrap();
     let mut password_file = tempfile::NamedTempFile::new_in(&dir).unwrap();
     writeln!(password_file, "{PASSWORD}").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_status-page"))
+    let output = Command::new(env!("CARGO_BIN_EXE_twt-status"))
         .args(["create-admin", "--email", EMAIL, "--password-file"])
         .arg(password_file.path())
         .arg("--settings")
@@ -75,7 +75,7 @@ async fn browser_acceptance_en_fr() {
         ]})
     )
     .unwrap();
-    assert!(Command::new(env!("CARGO_BIN_EXE_status-page"))
+    assert!(Command::new(env!("CARGO_BIN_EXE_twt-status"))
         .arg("import")
         .arg(import_file.path())
         .arg("--settings")
@@ -85,7 +85,7 @@ async fn browser_acceptance_en_fr() {
         .unwrap()
         .success());
     let _server = Server(
-        Command::new(env!("CARGO_BIN_EXE_status-page"))
+        Command::new(env!("CARGO_BIN_EXE_twt-status"))
             .arg("server")
             .arg("--settings")
             .arg(&settings)
@@ -93,7 +93,7 @@ async fn browser_acceptance_en_fr() {
             .spawn()
             .unwrap(),
     );
-    let tls = status_page::probe::tls::verified_client_config(None).unwrap();
+    let tls = twt_status::probe::tls::verified_client_config(None).unwrap();
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .no_proxy()

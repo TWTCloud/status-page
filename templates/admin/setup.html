@@ -59,7 +59,7 @@
       <p><code>{{ host }}</code></p>
     {% else if shell.csrf_token.is_some() %}
       {% if step == "code" %}
-        <p class="setup-fields">{{ shell.text("setup.code.logs") }} <code>docker logs status-page</code></p>
+        <p class="setup-fields">{{ shell.text("setup.code.logs") }} <code>docker logs twt-status</code></p>
       {% endif %}
       {% if step == "role" %}
         <form class="setup-roles" method="post" action="/setup">

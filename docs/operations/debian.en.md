@@ -7,11 +7,11 @@ Docker image:
 
 | Package | Role | Service | Data |
 | --- | --- | --- | --- |
-| `status-page` | server | `status-page.service` | `/var/lib/status-page` |
-| `status-page-collector` | collector of a remote server | `status-page-collector.service` | `/var/lib/status-page-collector` |
+| `twt-status` | server | `twt-status.service` | `/var/lib/twt-status` |
+| `twt-status-collector` | collector of a remote server | `twt-status-collector.service` | `/var/lib/twt-status-collector` |
 
 A machine holds one or the other: installing one removes the other and leaves
-its data alone. Both services run as the `status-page` account, created at
+its data alone. Both services run as the `twt-status` account, created at
 installation.
 
 ## APT source
@@ -22,16 +22,16 @@ The APT source brings the updates, from the web interface and from the machine.
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
-sudo curl -fsSLo /etc/apt/keyrings/status-page.gpg https://packages.example.com/apt/status-page.gpg
-sudo tee /etc/apt/sources.list.d/status-page.sources <<'EOF'
+sudo curl -fsSLo /etc/apt/keyrings/twt-status.gpg https://packages.example.com/apt/twt-status.gpg
+sudo tee /etc/apt/sources.list.d/twt-status.sources <<'EOF'
 Types: deb
 URIs: https://packages.example.com/apt
 Suites: stable
 Components: main
-Signed-By: /etc/apt/keyrings/status-page.gpg
+Signed-By: /etc/apt/keyrings/twt-status.gpg
 EOF
 sudo apt update
-sudo apt install status-page   # or status-page-collector
+sudo apt install twt-status   # or twt-status-collector
 ```
 
 `Suites` is the channel of the installation: `stable` or `test`. There is no
@@ -43,7 +43,7 @@ Without a repository, download a package and install it directly, as below.
 ## Server
 
 ```bash
-sudo apt install ./status-page_1.4.0~test.42_amd64.deb
+sudo apt install ./twt-status_1.4.0~test.42_amd64.deb
 ```
 
 The service starts right away and listens on every interface: HTTP on port
@@ -54,15 +54,15 @@ Read the setup code and the certificate fingerprint, then open
 [the setup](onboarding.en.md#open-the-assistant).
 
 ```bash
-sudo cat /var/lib/status-page/setup.code
-sudo journalctl -u status-page | grep setup_certificate
+sudo cat /var/lib/twt-status/setup.code
+sudo journalctl -u twt-status | grep setup_certificate
 ```
 
-An optional `/etc/status-page/settings.json` pins the settings (example:
-`/usr/share/doc/status-page/settings.example.json`). As with the Docker image,
+An optional `/etc/twt-status/settings.json` pins the settings (example:
+`/usr/share/doc/twt-status/settings.example.json`). As with the Docker image,
 it disables the setup and port 8788. Variables such as `AUTH_*` or
-`STATUS_PAGE_TRUSTED_PROXIES` go in `/etc/default/status-page`. Then restart
-with `sudo systemctl restart status-page`.
+`TWT_STATUS_TRUSTED_PROXIES` go in `/etc/default/twt-status`. Then restart
+with `sudo systemctl restart twt-status`.
 
 ## Collector
 
@@ -70,48 +70,48 @@ Create the collector on the server and open its pairing page, then on the
 collector machine:
 
 ```bash
-sudo apt install ./status-page-collector_1.4.0~test.42_amd64.deb
-sudo STATUS_PAGE_AGENT_PAIRING_CODE='displayed-code' \
-  status-page-collector-pair 'https://status.example.com'
+sudo apt install ./twt-status-collector_1.4.0~test.42_amd64.deb
+sudo TWT_STATUS_AGENT_PAIRING_CODE='displayed-code' \
+  twt-status-collector-pair 'https://status.example.com'
 ```
 
 Without the variable, the command asks for the code. The service starts only
 once paired. Its local page listens on the machine itself only.
 
 With a private certificate authority, add
-`STATUS_PAGE_AGENT_CA_FILE=/etc/status-page/ca.pem` to
-`/etc/default/status-page-collector` and in front of the pairing command. The
-`status-page` account must be able to read the file.
+`TWT_STATUS_AGENT_CA_FILE=/etc/twt-status/ca.pem` to
+`/etc/default/twt-status-collector` and in front of the pairing command. The
+`twt-status` account must be able to read the file.
 
 To pair the machine with another server, delete
-`/var/lib/status-page-collector/collector.json` and run the command again.
+`/var/lib/twt-status-collector/collector.json` and run the command again.
 
 ## Updates
 
 **Platform → Updates** checks the source, shows the version and its notes, then
-installs it once confirmed. The `status-page` service has no rights over the
-system: it leaves a request that `status-page-update.service` carries out as
+installs it once confirmed. The `twt-status` service has no rights over the
+system: it leaves a request that `twt-status-update.service` carries out as
 `root` with APT, from the TWT Status source alone.
 
 - The database is first copied to
-  `/var/lib/status-page/before-update.sqlite3` (replacing the previous copy).
+  `/var/lib/twt-status/before-update.sqlite3` (replacing the previous copy).
 - Only the TWT Status package is upgraded, and nothing is removed. If a
   version needs a new Debian package, the page reports the failure: run the
   command below instead.
 - Nothing is rolled back automatically. If it fails, read
-  `sudo journalctl -u status-page-update -u status-page`.
+  `sudo journalctl -u twt-status-update -u twt-status`.
 - A package held with `apt-mark hold` is not updated.
 
 From the machine:
 
 ```bash
-sudo apt update && sudo apt install --only-upgrade status-page
+sudo apt update && sudo apt install --only-upgrade twt-status
 ```
 
 A collector installed from a package, with the APT source, also applies the
 update its server asks for from the same page. To refuse every update from the
 web interface on a machine:
-`sudo systemctl mask --now status-page-update.path`.
+`sudo systemctl mask --now twt-status-update.path`.
 
 To change channel, edit `Suites` and restart the service. APT never goes back to
 an earlier version: a Test installation moved to Stable waits until Stable is
@@ -119,17 +119,17 @@ ahead of it.
 
 Restoring the pre-update database is not enough to go back: the previous package
 has to be installed again too (`sudo apt install
-status-page=previous-version`), with the service stopped.
+twt-status=previous-version`), with the service stopped.
 
 ## Uninstall
 
 `sudo apt remove` and `sudo apt purge` stop the service and keep the data, the
-settings and the `status-page` account. Installing the package again resumes
+settings and the `twt-status` account. Installing the package again resumes
 the same instance. To erase everything, after a backup:
 
 ```bash
-sudo rm -rf /var/lib/status-page /var/lib/status-page-collector /etc/status-page
-sudo userdel status-page
+sudo rm -rf /var/lib/twt-status /var/lib/twt-status-collector /etc/twt-status
+sudo userdel twt-status
 ```
 
 ## Publish the repository (maintainer)
@@ -147,10 +147,10 @@ Nothing publishes by itself: the **Publish APT** workflow is started by hand, on
 | `APT_SIGNING_PASSPHRASE` | optional secret | passphrase of that key |
 
 The workflow creates no key and no secret. The repository is a Cloudflare Worker
-of static files (`status-page-packages`), attached to the domain of the address.
+of static files (`twt-status-packages`), attached to the domain of the address.
 
 Before the first publication, the address must already answer 404: attach its
-domain to the `status-page-packages` Worker with no repository in it (a home page
+domain to the `twt-status-packages` Worker with no repository in it (a home page
 is enough). A name missing from DNS, a network error or any other status stops the
 workflow, since nothing then proves that no repository is published.
 

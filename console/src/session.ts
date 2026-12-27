@@ -44,7 +44,7 @@ export interface Session {
   reload: () => Promise<void>;
 }
 
-const STORED = "status-page-console-organisation";
+const STORED = "twt-status-console-organisation";
 
 export async function loadSession(): Promise<{ me: Me; account: Account }> {
   const account = await get<Account>("/api/v1/account");

@@ -3,9 +3,6 @@ use rcgen::{
 };
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::ServerConfig;
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::WebSocketUpgradeSpec;
-use status_page::probe::{tls, websocket_upgrade, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +11,9 @@ use tokio::net::TcpListener;
 use tokio::time::{timeout, Instant};
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::WebSocketUpgradeSpec;
+use twt_status::probe::{tls, websocket_upgrade, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 

@@ -137,7 +137,7 @@ async fn reply<T: DeserializeOwned>(
     mut request: RequestBuilder,
     expected: StatusCode,
 ) -> Result<T, Failure> {
-    request = request.header(header::USER_AGENT, "status-page");
+    request = request.header(header::USER_AGENT, "twt-status");
     if let Some(token) = &spec.token {
         request = request.bearer_auth(token.expose());
     }

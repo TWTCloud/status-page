@@ -1,5 +1,5 @@
 //! The Debian packages. The server and the collector run unprivileged: they write what they want
-//! done, and `status-page-update.service` does it with APT, from the source the administrator
+//! done, and `twt-status-update.service` does it with APT, from the source the administrator
 //! configured. Only that service writes the reports.
 
 use crate::error::{Context, Error, Result};
@@ -17,10 +17,10 @@ use std::time::Duration;
 use tempfile::{NamedTempFile, TempDir};
 use tokio::time::{sleep, Instant};
 
-const MARKER: &str = "/usr/lib/status-page/apt-package";
-const BINARY: &str = "/usr/bin/status-page";
-pub const SERVER_PACKAGE: &str = "status-page";
-pub const COLLECTOR_PACKAGE: &str = "status-page-collector";
+const MARKER: &str = "/usr/lib/twt-status/apt-package";
+const BINARY: &str = "/usr/bin/twt-status";
+pub const SERVER_PACKAGE: &str = "twt-status";
+pub const COLLECTOR_PACKAGE: &str = "twt-status-collector";
 const MAX_BYTES: u64 = 4096;
 /// `apt-get update` of one small repository.
 const CHECK_WAIT: Duration = Duration::from_secs(60);
@@ -54,7 +54,7 @@ pub struct Paths {
     /// The APT source, which carries the repository address and the channel.
     pub source: PathBuf,
     pub keyring: PathBuf,
-    /// Written by the unprivileged program, watched by `status-page-update.path`.
+    /// Written by the unprivileged program, watched by `twt-status-update.path`.
     pub request: PathBuf,
     /// Written by the update service only.
     pub reports: PathBuf,
@@ -63,10 +63,10 @@ pub struct Paths {
 impl Default for Paths {
     fn default() -> Self {
         Self {
-            source: "/etc/apt/sources.list.d/status-page.sources".into(),
-            keyring: "/etc/apt/keyrings/status-page.gpg".into(),
-            request: "/run/status-page/update-request.json".into(),
-            reports: "/var/lib/status-page-update".into(),
+            source: "/etc/apt/sources.list.d/twt-status.sources".into(),
+            keyring: "/etc/apt/keyrings/twt-status.gpg".into(),
+            request: "/run/twt-status/update-request.json".into(),
+            reports: "/var/lib/twt-status-update".into(),
         }
     }
 }
@@ -318,7 +318,7 @@ impl Machine for Host {
     }
 }
 
-/// The privileged side, run by `status-page-update.service`.
+/// The privileged side, run by `twt-status-update.service`.
 pub struct Updater<M> {
     pub paths: Paths,
     pub package: &'static str,
@@ -473,7 +473,7 @@ impl<M: Machine> Updater<M> {
             tracing::warn!(%error, "cannot prepare the APT source");
             Problem::Refresh
         })?;
-        let list = work.path().join("status-page.sources");
+        let list = work.path().join("twt-status.sources");
         let lists = work.path().join("lists");
         let options: Vec<String> = [
             format!("Dir::Etc::sourcelist={}", list.display()),
@@ -537,7 +537,7 @@ impl<M: Machine> Updater<M> {
         fs::create_dir(work.path().join("lists"))?;
         fs::set_permissions(work.path().join("lists"), readable)?;
         fs::write(
-            work.path().join("status-page.sources"),
+            work.path().join("twt-status.sources"),
             source.deb822(&self.paths.keyring),
         )?;
         Ok(work)
@@ -593,11 +593,11 @@ pub(crate) mod tests {
                 }
                 "dpkg-query" => Some(self.installed.lock().unwrap().clone()),
                 "apt-mark" => Some(if self.held {
-                    "status-page\n".into()
+                    "twt-status\n".into()
                 } else {
                     String::new()
                 }),
-                "apt-cache" => Some(format!("status-page:\n  Candidate: {}\n", self.candidate)),
+                "apt-cache" => Some(format!("twt-status:\n  Candidate: {}\n", self.candidate)),
                 "dpkg" => {
                     let name = |version: &str| release_version(version, Channel::Test);
                     updates::newer_version(&name(arguments[1])?, &name(arguments[3])?).then(String::new)
@@ -613,14 +613,14 @@ pub(crate) mod tests {
     /// Files of an APT installation in a directory of their own, with a Test source.
     pub(crate) fn paths(root: &Path, suite: &str) -> Paths {
         let paths = Paths {
-            source: root.join("status-page.sources"),
-            keyring: root.join("status-page.gpg"),
+            source: root.join("twt-status.sources"),
+            keyring: root.join("twt-status.gpg"),
             request: root.join("update-request.json"),
             reports: root.join("reports"),
         };
         fs::create_dir_all(&paths.reports).unwrap();
         let source = format!(
-            "# Status Page\nTypes: deb\nURIs: https://packages.example.com/apt\nSuites: {suite}\n\
+            "# TWT Status\nTypes: deb\nURIs: https://packages.example.com/apt\nSuites: {suite}\n\
              Components: main\nSigned-By: {}\n",
             paths.keyring.display()
         );
@@ -657,16 +657,13 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_packaged_program_is_an_apt_installation() {
-        assert_eq!(package_of(Path::new(BINARY), "status-page\n"), Some(SERVER_PACKAGE));
+        assert_eq!(package_of(Path::new(BINARY), "twt-status\n"), Some(SERVER_PACKAGE));
         assert_eq!(
-            package_of(Path::new(BINARY), "status-page-collector\n"),
+            package_of(Path::new(BINARY), "twt-status-collector\n"),
             Some(COLLECTOR_PACKAGE)
         );
         assert_eq!(package_of(Path::new(BINARY), "another\n"), None);
-        assert_eq!(
-            package_of(Path::new("/usr/local/bin/status-page"), "status-page\n"),
-            None
-        );
+        assert_eq!(package_of(Path::new("/usr/local/bin/twt-status"), "twt-status\n"), None);
     }
 
     #[test]
@@ -685,16 +682,16 @@ pub(crate) mod tests {
 
     #[test]
     fn only_a_signed_source_of_a_known_suite_is_accepted() {
-        let keyring = Path::new("/etc/apt/keyrings/status-page.gpg");
+        let keyring = Path::new("/etc/apt/keyrings/twt-status.gpg");
         let source = "Types: deb\nURIs: https://packages.example.com/apt\nSuites: stable\nComponents: main\n\
-                      Architectures: amd64\nSigned-By: /etc/apt/keyrings/status-page.gpg\n";
+                      Architectures: amd64\nSigned-By: /etc/apt/keyrings/twt-status.gpg\n";
         let parsed = parse_source(source, keyring).unwrap();
         assert!(parsed.channel == Channel::Stable);
         assert_eq!(parsed.deb822(keyring), source);
         for refused in [
             source.replace("stable", "unstable"),
             source.replace("https:", "http:"),
-            source.replace("keyrings/status-page", "keyrings/other"),
+            source.replace("keyrings/twt-status", "keyrings/other"),
             source.replace("Types: deb", "Types: deb deb-src"),
             source.replace("/apt\n", "/apt https://other.example.com\n"),
             format!("{source}Trusted: yes\n"),
@@ -746,7 +743,7 @@ pub(crate) mod tests {
         assert_eq!((report.stage, report.problem), (Stage::Succeeded, None));
         let commands = updater.machine.commands.lock().unwrap();
         let installation = commands.iter().find(|command| command.contains(" install ")).unwrap();
-        assert!(installation.ends_with("--only-upgrade --assume-yes install status-page=1.4.0~test.2"));
+        assert!(installation.ends_with("--only-upgrade --assume-yes install twt-status=1.4.0~test.2"));
         assert!(installation.contains("Dir::Etc::sourceparts=-"));
     }
 

@@ -1,25 +1,25 @@
 use async_trait::async_trait;
-use status_page::collector_contract::fakes::{Agent, Ingestion};
-use status_page::collector_contract::fixtures::{self, NOW};
-use status_page::collector_contract::{
-    AgentConfiguration, AgentGrant, AgentPrincipal, AssignmentGeneration, BeatEnvelope, Capabilities, CollectorContact,
-    ConfigRead, ConfigRevision, ExecutionProbe, ExecutionSnapshot, HeartbeatIngestion, KindName, LiveObservation,
-    Location, LocationKind, MaintenanceRule, MaintenanceSchedule, ReceiveClock, ScopedAssignment, Transport,
-    UnavailableReason,
-};
-use status_page::crypto::{Key, Secret};
-use status_page::engine::{
-    AgentQueue, Beat, Checkpoint, LocalAssignment, LocalProbeResults, Notify, Registry, RemoteChild, Sink, Status,
-};
-use status_page::error::{Error, Result};
-use status_page::monitor::{HttpSpec, Kind, Monitor, PortSpec};
-use status_page::probe::{ProbeCtx, TlsInfo};
-use status_page::store::OrgScope;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Semaphore};
+use twt_status::collector_contract::fakes::{Agent, Ingestion};
+use twt_status::collector_contract::fixtures::{self, NOW};
+use twt_status::collector_contract::{
+    AgentConfiguration, AgentGrant, AgentPrincipal, AssignmentGeneration, BeatEnvelope, Capabilities, CollectorContact,
+    ConfigRead, ConfigRevision, ExecutionProbe, ExecutionSnapshot, HeartbeatIngestion, KindName, LiveObservation,
+    Location, LocationKind, MaintenanceRule, MaintenanceSchedule, ReceiveClock, ScopedAssignment, Transport,
+    UnavailableReason,
+};
+use twt_status::crypto::{Key, Secret};
+use twt_status::engine::{
+    AgentQueue, Beat, Checkpoint, LocalAssignment, LocalProbeResults, Notify, Registry, RemoteChild, Sink, Status,
+};
+use twt_status::error::{Error, Result};
+use twt_status::monitor::{HttpSpec, Kind, Monitor, PortSpec};
+use twt_status::probe::{ProbeCtx, TlsInfo};
+use twt_status::store::OrgScope;
 
 const SCOPE: OrgScope = OrgScope { org_id: 1 };
 const LOCAL: i64 = 1;
@@ -418,18 +418,16 @@ async fn public_group_uses_child_freshness() {
 async fn late_beats_update_only_history() {
     let history = Mutex::new(Vec::new());
     let current = Mutex::new(Some(observation(NOW, Status::Up)));
-    let ingestion = Ingestion(
-        |_: &AgentGrant, batch: status_page::collector_contract::ReceivedBatch| {
-            let (received_at, batch) = batch.into_parts();
-            for envelope in &batch.beats {
-                history.lock().unwrap().push(envelope.status);
-                if envelope.generation == generation(2) && envelope.is_live_at(received_at) {
-                    *current.lock().unwrap() = Some(observation(envelope.observed_at, envelope.status));
-                }
+    let ingestion = Ingestion(|_: &AgentGrant, batch: twt_status::collector_contract::ReceivedBatch| {
+        let (received_at, batch) = batch.into_parts();
+        for envelope in &batch.beats {
+            history.lock().unwrap().push(envelope.status);
+            if envelope.generation == generation(2) && envelope.is_live_at(received_at) {
+                *current.lock().unwrap() = Some(observation(envelope.observed_at, envelope.status));
             }
-            Ok(serde_json::from_value(fixtures::ack()).unwrap())
-        },
-    );
+        }
+        Ok(serde_json::from_value(fixtures::ack()).unwrap())
+    });
     let grant = AgentGrant::new(AgentPrincipal::private(REMOTE, SCOPE), [1; 32]);
     let mut batch = fixtures::batch();
     batch["beats"][0]["generation"] = 2.into();

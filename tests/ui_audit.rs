@@ -10,17 +10,6 @@ use axum::Router;
 use rusqlite::params;
 use serde::Serialize;
 use serde_json::{json, Value};
-use status_page::crypto::{Key, Secret};
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{
-    credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
-};
-use status_page::phase3::Phase3;
-use status_page::platform_control::PlatformControl;
-use status_page::public_snapshot::Clock;
-use status_page::settings::{Settings, SettingsSource};
-use status_page::store::Store;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -28,6 +17,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
+use twt_status::crypto::{Key, Secret};
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{
+    credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
+};
+use twt_status::phase3::Phase3;
+use twt_status::platform_control::PlatformControl;
+use twt_status::public_snapshot::Clock;
+use twt_status::settings::{Settings, SettingsSource};
+use twt_status::store::Store;
 use uuid::Uuid;
 
 #[path = "ui_audit/appearance.rs"]
@@ -252,7 +252,7 @@ async fn prepare_provider_sign_in(fixture: &mut Fixture, mut settings: Settings,
     let providers = [("workspace", "Example Workspace"), ("identity", "Example Identity")].map(|(name, label)| {
         json!({
             "name": name, "issuer": format!("{}/_ui-audit/issuer/{name}", fixture.origin),
-            "client_id": "fixture-status-page", "client_secret": "fixture-client-secret", "label": label,
+            "client_id": "fixture-twt-status", "client_secret": "fixture-client-secret", "label": label,
         })
     });
     settings.auth = Some(

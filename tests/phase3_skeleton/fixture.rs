@@ -148,7 +148,7 @@ impl Fixture {
     async fn index(&self) -> Response {
         match &self.data_origin {
             Some(api) => {
-                let html = status_page::page_files::index_html(api, self.root_page).unwrap();
+                let html = twt_status::page_files::index_html(api, self.root_page).unwrap();
                 ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
             }
             None => asset("index.html").await,

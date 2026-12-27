@@ -143,7 +143,7 @@ export function SignIn({ done }: { done: () => void }) {
       <header className="relative z-1 flex h-[58px] shrink-0 items-center justify-between px-4 md:px-7">
         <span className="flex items-center gap-2.5 text-kumo-default">
           <Brand size={24} />
-          <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">Status Page</span>
+          <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">TWT Status</span>
         </span>
         <Language value={language} onChange={(next) => { setLocale(next); setLanguage(next); }} />
       </header>
@@ -279,7 +279,7 @@ function SecondFactor({ enter }: { enter: () => void }) {
       title={recovery ? t("Code de secours", "Recovery code") : t("Code de votre téléphone", "Code from your phone")}
       text={recovery
         ? t("Un des codes gardés quand vous avez activé la vérification en deux étapes. Il ne servira qu’une fois.", "One of the codes you saved when you turned two-step verification on. It works once.")
-        : t("Ouvrez votre application d’authentification et recopiez le code de Status Page.", "Open your authenticator application and copy the Status Page code.")}
+        : t("Ouvrez votre application d’authentification et recopiez le code de TWT Status.", "Open your authenticator application and copy the TWT Status code.")}
       failure={failure}
     >
       <form noValidate className="flex flex-col gap-5" onSubmit={send}>

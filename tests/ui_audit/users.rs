@@ -1,7 +1,7 @@
 use super::{Fixture, Screen, ADMINISTRATOR, NOW};
 use axum::http::{header, StatusCode};
 use rusqlite::params;
-use status_page::store::Store;
+use twt_status::store::Store;
 
 const USERS: &str = "/platform/users";
 const ORGANISATIONS: &str = "/app/organisations";

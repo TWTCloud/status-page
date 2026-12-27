@@ -24,7 +24,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 
 
 LOOPBACK = "127.0.0.1"
-DATA = "/var/lib/status-page"
+DATA = "/var/lib/twt-status"
 ORIGIN = "https://fixture.example.com"
 MONITORS = "/api/v1/monitors"
 COLLECTORS = "/api/v1/collectors"
@@ -234,8 +234,8 @@ class Server:
         settings.write_text(json.dumps({"listen": f"{LOOPBACK}:{self.port}", "data_dir": DATA,
                                        "secret_key_file": f"{DATA}/instance.key", "public_url": ORIGIN}))
         settings.chmod(0o444)
-        container(stack, image, name, ["server", "--settings", "/etc/status-page/qualification.json"],
-                  ["--mount", f"type=bind,source={settings},target=/etc/status-page/qualification.json,readonly"])
+        container(stack, image, name, ["server", "--settings", "/etc/twt-status/qualification.json"],
+                  ["--mount", f"type=bind,source={settings},target=/etc/twt-status/qualification.json,readonly"])
         until(lambda: self.request("/healthz", public=True, retry=True), label="server health")
         mount = docker("volume", "inspect", "--format", "{{.Mountpoint}}", name)
         self.db = Path(mount) / "status-page.sqlite3"
@@ -321,7 +321,7 @@ def agent(stack, image, work, server, name, tls, cert):
                                   "--token-file", "/run/fixture-token", "--data-dir", DATA],
               ["--mount", f"type=bind,source={token},target=/run/fixture-token,readonly",
                "--mount", f"type=bind,source={cert},target=/run/fixture-ca,readonly",
-               "--env", "STATUS_PAGE_AGENT_CA_FILE=/run/fixture-ca"])
+               "--env", "TWT_STATUS_AGENT_CA_FILE=/run/fixture-ca"])
     until(lambda: server.query("SELECT capabilities_json FROM collector_contact WHERE collector_id = ?", (collection,)),
           label="agent offer")
     return collection
@@ -492,6 +492,7 @@ def main():
             "-CAcreateserial", "-days", "1", "-extfile", str(extensions), "-out", str(leaf))
         ca.chmod(0o444)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(leaf, key)
         cases = peers(fixtures, external)
         measurements = {}

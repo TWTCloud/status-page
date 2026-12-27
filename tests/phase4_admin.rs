@@ -5,19 +5,19 @@ use axum::Router;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::collector_contract::{
-    AgentAuthorization, AGENT_PAIR_PATH, KINDS_HEADER, MONITORS_PATH, PROTOCOL_HEADER, VERSION_HEADER,
-};
-use status_page::crypto::Key;
-use status_page::http::admin::access::Access;
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::{self, credential_digest, csrf_token, AdminState, SESSION_COOKIE};
-use status_page::http::agents;
-use status_page::store::{collectors::CollectorStore, Store};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
+use twt_status::collector_contract::{
+    AgentAuthorization, AGENT_PAIR_PATH, KINDS_HEADER, MONITORS_PATH, PROTOCOL_HEADER, VERSION_HEADER,
+};
+use twt_status::crypto::Key;
+use twt_status::http::admin::access::Access;
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::{self, credential_digest, csrf_token, AdminState, SESSION_COOKIE};
+use twt_status::http::agents;
+use twt_status::store::{collectors::CollectorStore, Store};
 
 const NOW: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.org";
@@ -412,7 +412,7 @@ async fn collector_pairing_supersedes_unused_codes_and_exchanges_once() {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let html = body(response).await;
-    assert!(html.contains("STATUS_PAGE_AGENT_PAIRING_CODE="));
+    assert!(html.contains("TWT_STATUS_AGENT_PAIRING_CODE="));
     assert!(html.contains("docker run"));
     assert!(html.contains(ORIGIN));
     let command = |id: &str| {
@@ -427,9 +427,9 @@ async fn collector_pairing_supersedes_unused_codes_and_exchanges_once() {
     for option in [
         "source=/var/run/docker.sock",
         "--group-add",
-        "STATUS_PAGE_DOCKER_UPDATES=1",
+        "TWT_STATUS_DOCKER_UPDATES=1",
         "--read-only --cap-drop ALL",
-        "STATUS_PAGE_AGENT_PAIRING_CODE=",
+        "TWT_STATUS_AGENT_PAIRING_CODE=",
     ] {
         assert!(updating.contains(option), "{option}");
     }
@@ -604,7 +604,7 @@ async fn platform_pairing_replays_only_the_outcome() {
 
 #[tokio::test]
 async fn monitor_placement_checks_live_capabilities_and_keeps_remote_tests_out_of_runtime() {
-    use status_page::collector_contract::{AgentConfiguration, ConfigRevision, ProtocolOffer};
+    use twt_status::collector_contract::{AgentConfiguration, ConfigRevision, ProtocolOffer};
 
     let f = Fixture::new().await;
     let grant = f

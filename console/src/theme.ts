@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 export type Theme = "system" | "light" | "dark";
 
-const KEY = "status-page-console-theme";
+const KEY = "twt-status-console-theme";
 const listeners = new Set<() => void>();
 
 function read(): Theme {

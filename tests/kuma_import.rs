@@ -1,12 +1,12 @@
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::error::Error;
-use status_page::import::{export, kuma};
-use status_page::store::Store;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use twt_status::crypto::Key;
+use twt_status::error::Error;
+use twt_status::import::{export, kuma};
+use twt_status::store::Store;
 
 const PRIVATE: [&str; 7] = [
     "fixture-password",
@@ -115,7 +115,7 @@ impl Fixture {
         }
     }
 
-    async fn import(&self, path: &Path) -> status_page::error::Result<Value> {
+    async fn import(&self, path: &Path) -> twt_status::error::Result<Value> {
         kuma::import(&self.store, &self.key, path, "default".into())
             .await
             .map(|report| serde_json::to_value(report).unwrap())
@@ -235,7 +235,7 @@ async fn a_second_run_updates_the_same_rows_and_an_export_can_be_imported_again(
     let file = fixture.database.with_file_name("export.json");
     std::fs::write(&file, before.to_string()).unwrap();
     std::fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
-    status_page::import::import(&fixture.store, &fixture.key, &file)
+    twt_status::import::import(&fixture.store, &fixture.key, &file)
         .await
         .unwrap();
     assert_eq!(fixture.export().await, before);

@@ -1,9 +1,9 @@
-use status_page::collector_contract::*;
-use status_page::crypto::Secret;
-use status_page::engine::{Beat, Status};
-use status_page::monitor::{HttpSpec, Kind, Timing};
-use status_page::probe::TlsInfo;
-use status_page::store::OrgScope;
+use twt_status::collector_contract::*;
+use twt_status::crypto::Secret;
+use twt_status::engine::{Beat, Status};
+use twt_status::monitor::{HttpSpec, Kind, Timing};
+use twt_status::probe::TlsInfo;
+use twt_status::store::OrgScope;
 use uuid::Uuid;
 
 const FIRST: OrgScope = OrgScope { org_id: 1 };
@@ -426,7 +426,7 @@ fn freshness_uses_contact_and_the_current_generation() {
 #[test]
 fn agent_headers_use_one_bearer_and_allow_no_query() {
     use http::{header, Request};
-    use status_page::http::admin::agent_bearer_digest;
+    use twt_status::http::admin::agent_bearer_digest;
     let mut request = Request::get(MONITORS_PATH).body(()).unwrap();
     assert_eq!(
         agent_bearer_digest(&request.clone().into_parts().0)
@@ -440,7 +440,7 @@ fn agent_headers_use_one_bearer_and_allow_no_query() {
         .insert(header::AUTHORIZATION, format!("Bearer {credential}").parse().unwrap());
     assert_eq!(
         agent_bearer_digest(&request.clone().into_parts().0).unwrap(),
-        status_page::http::admin::credential_digest(&credential)
+        twt_status::http::admin::credential_digest(&credential)
     );
     *request.uri_mut() = format!("{MONITORS_PATH}?anything=1").parse().unwrap();
     assert_eq!(agent_bearer_digest(&request.into_parts().0).unwrap_err().status(), 400);
@@ -474,12 +474,12 @@ async fn collector_routes_stay_unmounted_and_admin_adapter_is_unavailable_by_def
     use axum::routing::get;
     use axum::Router;
     use http::{header, Request};
-    use status_page::http::admin::contract::{AdapterFuture, IdentityLookup, SessionIdentity};
-    use status_page::http::admin::{credential_digest, AdminState, Locale, SessionRequest, SESSION_COOKIE};
-    use status_page::http::{router_with_admin, AppState};
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
     use tower::ServiceExt;
+    use twt_status::http::admin::contract::{AdapterFuture, IdentityLookup, SessionIdentity};
+    use twt_status::http::admin::{credential_digest, AdminState, Locale, SessionRequest, SESSION_COOKIE};
+    use twt_status::http::{router_with_admin, AppState};
 
     struct SessionFixture([u8; 32]);
     impl IdentityLookup for SessionFixture {
@@ -503,7 +503,7 @@ async fn collector_routes_stay_unmounted_and_admin_adapter_is_unavailable_by_def
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let store = status_page::store::Store::open(dir.path()).await.unwrap();
+    let store = twt_status::store::Store::open(dir.path()).await.unwrap();
     let mut admin = AdminState::new(store.clone()).with_clock(|| fixtures::NOW);
     let cookie = Uuid::new_v4().simple().to_string();
     admin.identity = Arc::new(SessionFixture(credential_digest(&cookie)));

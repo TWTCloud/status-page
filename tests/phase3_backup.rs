@@ -5,13 +5,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use http::{Method, StatusCode};
 use rusqlite::Connection;
-use status_page::backup::{lock_database, restore, BackupJob, BackupSettings, RestoreSource, S3Storage};
-use status_page::crypto::{Key, Secret};
-use status_page::http::admin::mail::SmtpTls;
-use status_page::platform_settings::{
-    complete_setup_in, setup_available, PlatformOidc, PlatformSettings, PlatformSmtp,
-};
-use status_page::{import, store::Store};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
@@ -22,6 +15,11 @@ use tempfile::{NamedTempFile, TempDir};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use twt_status::backup::{lock_database, restore, BackupJob, BackupSettings, RestoreSource, S3Storage};
+use twt_status::crypto::{Key, Secret};
+use twt_status::http::admin::mail::SmtpTls;
+use twt_status::platform_settings::{complete_setup_in, setup_available, PlatformOidc, PlatformSettings, PlatformSmtp};
+use twt_status::{import, store::Store};
 use url::Url;
 
 const BUCKET: &str = "example-private-backups";
@@ -690,7 +688,7 @@ async fn platform_secrets_and_completed_setup_survive_backup_and_restore() {
         oidc: Some(PlatformOidc {
             name: "example".into(),
             issuer: "https://auth.example.com".parse().unwrap(),
-            client_id: "status-page".into(),
+            client_id: "twt-status".into(),
             label: None,
             client_secret: Secret::new("example-client-secret"),
         }),
@@ -708,7 +706,7 @@ async fn platform_secrets_and_completed_setup_survive_backup_and_restore() {
     assert!(store.has_encrypted_configuration().await.unwrap());
     assert!(!setup_available(&store).await.unwrap());
     let failure = settings.save(&store, &key).await.unwrap_err();
-    assert!(matches!(failure, status_page::error::Error::Validation(fields) if fields[0].code == "stale"));
+    assert!(matches!(failure, twt_status::error::Error::Validation(fields) if fields[0].code == "stale"));
 
     let copy = tmp.path().join("platform.sqlite3");
     store.backup(&copy).await.unwrap();

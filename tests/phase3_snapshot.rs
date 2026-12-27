@@ -9,9 +9,6 @@ use public_snapshot::{
     SnapshotStorage, TrustedHost, MAX_AGE_SECONDS,
 };
 use serde_json::{json, Value};
-use status_page::error::{Error, Result};
-use status_page::store::OrgScope;
-use status_page::{clock, public_snapshot};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -19,6 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
 use tower::ServiceExt;
+use twt_status::error::{Error, Result};
+use twt_status::store::OrgScope;
+use twt_status::{clock, public_snapshot};
 use uuid::Uuid;
 
 const HOST: &str = "status.example.com";

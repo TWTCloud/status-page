@@ -95,10 +95,10 @@ impl Screen<'_> {
 
     fn guide_url(&self) -> &'static str {
         match (self.updates.apt, self.shell.page.locale) {
-            (false, Locale::En) => "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.en.md#docker-updates",
-            (false, Locale::Fr) => "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker",
-            (true, Locale::En) => "https://github.com/TWTCloud/status-page/blob/main/docs/operations/debian.en.md#updates",
-            (true, Locale::Fr) => "https://github.com/TWTCloud/status-page/blob/main/docs/operations/debian.fr.md#mises-%C3%A0-jour",
+            (false, Locale::En) => "https://github.com/TWTCloud/twt-status/blob/main/docs/operations/onboarding.en.md#docker-updates",
+            (false, Locale::Fr) => "https://github.com/TWTCloud/twt-status/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker",
+            (true, Locale::En) => "https://github.com/TWTCloud/twt-status/blob/main/docs/operations/debian.en.md#updates",
+            (true, Locale::Fr) => "https://github.com/TWTCloud/twt-status/blob/main/docs/operations/debian.fr.md#mises-%C3%A0-jour",
         }
     }
 

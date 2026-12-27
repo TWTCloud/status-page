@@ -193,7 +193,7 @@ pub(crate) fn restricted_builder(config: rustls::ClientConfig) -> reqwest::Clien
 
 /// A local socket can give control of the host, so only the operator names it, never a monitor.
 fn operator_socket(variable: &str) -> Option<PathBuf> {
-    std::env::var_os(variable)
+    crate::former_name::var_os(variable)
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
 }

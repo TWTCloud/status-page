@@ -3,11 +3,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::json;
-use status_page::monitor::{validate, Kind, Monitor, TailscalePingSpec, Timing};
-use status_page::probe::{tailscale_ping, Failure, Verdict};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::net::UnixListener;
+use twt_status::monitor::{validate, Kind, Monitor, TailscalePingSpec, Timing};
+use twt_status::probe::{tailscale_ping, Failure, Verdict};
 use url::form_urlencoded;
 
 const BUDGET: Duration = Duration::from_secs(3);

@@ -1,8 +1,8 @@
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{Endpoint, GrpcKeywordSpec, GrpcSchema, TlsMode};
-use status_page::probe::{grpc_keyword, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::net::Ipv4Addr;
 use std::time::Duration;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{Endpoint, GrpcKeywordSpec, GrpcSchema, TlsMode};
+use twt_status::probe::{grpc_keyword, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 const REQUEST: &str = r#"{"note":"fixture-request-secret"}"#;
@@ -185,7 +185,6 @@ mod enabled {
     use hyper_util::rt::{TokioExecutor, TokioIo};
     use prost_reflect::bytes::{BufMut, Bytes, BytesMut};
     use rustls::ServerConfig;
-    use status_page::probe::{tls, TlsInfo};
     use std::task::{Context, Poll};
     use std::{collections::VecDeque, convert::Infallible, future::poll_fn, pin::Pin, sync::Arc};
     use tokio::io::{AsyncRead, AsyncWrite};
@@ -193,6 +192,7 @@ mod enabled {
     use tokio::time::Instant;
     use tokio_rustls::TlsAcceptor;
     use tonic::{Code, Status};
+    use twt_status::probe::{tls, TlsInfo};
 
     const AUTHORIZATION: &str = "Bearer fixture-authorization-secret";
     const REPLY: &str = "matching-word fixture-response-secret";

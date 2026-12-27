@@ -4,12 +4,12 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::monitor::{validate, DockerSpec, Kind, Monitor, Timing};
-use status_page::probe::{docker, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::time::Duration;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::time::sleep;
+use twt_status::crypto::Key;
+use twt_status::monitor::{validate, DockerSpec, Kind, Monitor, Timing};
+use twt_status::probe::{docker, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(5);
 

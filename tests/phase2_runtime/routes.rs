@@ -370,7 +370,7 @@ async fn foreign_resource_is_indistinguishable_from_missing() {
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
-    let codec = status_page::http::admin::CursorCodec::new(fixture.key.clone());
+    let codec = twt_status::http::admin::CursorCodec::new(fixture.key.clone());
     let foreign = codec.encode(FOREIGN, "notifications", b"", &remote.id).unwrap();
     let tampered = format!("{foreign}a");
     let mut results = Vec::new();

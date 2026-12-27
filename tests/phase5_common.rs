@@ -1,17 +1,17 @@
 use serde_json::{json, Value};
-use status_page::collector_contract::{
+use std::io::Write;
+use std::time::Duration;
+use twt_status::collector_contract::{
     fixtures, AgentPrincipal, AssignmentGeneration, Capabilities, ExecutionAssignment, ExecutionSettings, Location,
     LocationKind, ProjectionError, ScopedAssignment, Transport, UnavailableReason,
 };
-use status_page::crypto::Key;
-use status_page::engine::{apply, MonitorState, Status};
-use status_page::error::Error;
-use status_page::import::{export, import};
-use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
-use status_page::probe::{Deadline, Failure};
-use status_page::store::{OrgScope, Store};
-use std::io::Write;
-use std::time::Duration;
+use twt_status::crypto::Key;
+use twt_status::engine::{apply, MonitorState, Status};
+use twt_status::error::Error;
+use twt_status::import::{export, import};
+use twt_status::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+use twt_status::probe::{Deadline, Failure};
+use twt_status::store::{OrgScope, Store};
 
 const SCOPE: OrgScope = OrgScope { org_id: 1 };
 const PASSWORD: &str = "fixture-phase5-password";
@@ -25,7 +25,7 @@ fn http() -> Value {
     json!({"type":"http", "spec":{"url":"https://example.com"}})
 }
 
-async fn apply_import(store: &Store, key: &Key, document: Value) -> status_page::error::Result<()> {
+async fn apply_import(store: &Store, key: &Key, document: Value) -> twt_status::error::Result<()> {
     let mut input = tempfile::NamedTempFile::new().unwrap();
     write!(input, "{document}").unwrap();
     import(store, key, input.path()).await?;
@@ -107,7 +107,7 @@ fn shared_rejection_precedes_resolution() {
         },
     };
     let platform = AgentPrincipal::shared(location.id);
-    let caps = status_page::collector_contract::ProtocolOffer::parse("1", "1.1.0", "http,redis", "proxy")
+    let caps = twt_status::collector_contract::ProtocolOffer::parse("1", "1.1.0", "http,redis", "proxy")
         .unwrap()
         .capabilities;
     for (kind, transport) in [("http", Transport::Proxy), ("redis", Transport::Direct)] {
@@ -216,7 +216,7 @@ async fn disabled_kind_roundtrips_but_cannot_run() {
     let key = Key::from_bytes(&[7; 32]);
     apply_import(&store, &key, document(redis())).await.unwrap();
     let monitor = repo::list(&SCOPE, &store, &key).await.unwrap().pop().unwrap();
-    assert!(status_page::monitor::validate(&monitor).is_ok());
+    assert!(twt_status::monitor::validate(&monitor).is_ok());
     assert_eq!(monitor.kind.name(), "redis");
     assert!(!Capabilities::compiled().supports_kind("redis"));
 }
@@ -227,7 +227,7 @@ fn collector_without_feature_is_unavailable() {
         id: 2,
         kind: LocationKind::Private { owner: SCOPE },
     };
-    let advertised = status_page::collector_contract::ProtocolOffer::parse("1", "1.1.0", "http", "")
+    let advertised = twt_status::collector_contract::ProtocolOffer::parse("1", "1.1.0", "http", "")
         .unwrap()
         .capabilities;
     let result = ExecutionAssignment::project(
@@ -306,7 +306,7 @@ async fn migrates_all_v1_1_0_monitor_kinds() {
 
 #[tokio::test]
 async fn sql_shape_rejects_raw_queries_and_keeps_parameters_out_of_the_statement() {
-    use status_page::monitor::{Scalar, SqlDialect, SqlRead};
+    use twt_status::monitor::{Scalar, SqlDialect, SqlRead};
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("data")).await.unwrap();
     let key = Key::from_bytes(&[7; 32]);
@@ -359,10 +359,10 @@ async fn api_and_form_report_unavailable_without_running_or_revealing_credential
     use axum::extract::ConnectInfo;
     use axum::http::{header, Method, Request, StatusCode};
     use axum::response::Response;
-    use status_page::http::admin::{credential_digest, csrf_token, runtime::Runtime, SESSION_COOKIE};
-    use status_page::settings::Settings;
     use std::{net::SocketAddr, sync::Arc};
     use tower::ServiceExt;
+    use twt_status::http::admin::{credential_digest, csrf_token, runtime::Runtime, SESSION_COOKIE};
+    use twt_status::settings::Settings;
     use uuid::Uuid;
 
     const ORIGIN: &str = "https://status.example.com";

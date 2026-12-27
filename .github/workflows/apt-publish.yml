@@ -24,7 +24,7 @@ permissions: {}
 
 jobs:
   publish:
-    if: github.repository == 'TWTCloud/status-page' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
+    if: github.repository == 'TWTCloud/twt-status' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
@@ -81,11 +81,11 @@ jobs:
           key="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" && !found { print $10; found = 1 }')"
           repository="$RUNNER_TEMP/site$REPOSITORY_PATH"
           mkdir -p "$repository"
-          gpg --batch --export "$key" > "$repository/status-page.gpg"
+          gpg --batch --export "$key" > "$repository/twt-status.gpg"
           if [[ "$FIRST_PUBLICATION" == true ]]; then
             bash packaging/apt-repo.sh absent "$URL"
           else
-            bash packaging/apt-repo.sh fetch "$repository" "$URL" "$repository/status-page.gpg"
+            bash packaging/apt-repo.sh fetch "$repository" "$URL" "$repository/twt-status.gpg"
           fi
           {
             echo "GNUPGHOME=$GNUPGHOME"
@@ -101,7 +101,7 @@ jobs:
       - name: Package the published Test image
         if: inputs.channel == 'test'
         env:
-          IMAGE: ghcr.io/twtcloud/status-page
+          IMAGE: ghcr.io/twtcloud/twt-status
           DEB_MAINTAINER: ${{ vars.APT_MAINTAINER }}
           APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
         run: |
@@ -125,10 +125,10 @@ jobs:
             [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' \
               "$IMAGE@$digest")" == "$TEST_VERSION" ]] || fail "The image does not carry $TEST_VERSION."
             container="$(docker create --platform "linux/$arch" "$IMAGE@$digest")"
-            docker cp "$container:/usr/local/bin/status-page" "$RUNNER_TEMP/status-page-$arch"
+            docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/twt-status-$arch"
             docker rm "$container" >/dev/null
             bash "$RUNNER_TEMP/source/packaging/build-deb.sh" \
-              "$RUNNER_TEMP/status-page-$arch" "$TEST_VERSION" "$arch" "$RUNNER_TEMP/debs"
+              "$RUNNER_TEMP/twt-status-$arch" "$TEST_VERSION" "$arch" "$RUNNER_TEMP/debs"
           done
           bash packaging/apt-repo.sh add "$REPOSITORY" test "$RUNNER_TEMP"/debs/*.deb
       - name: Give Stable the files of Test

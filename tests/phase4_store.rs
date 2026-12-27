@@ -1,16 +1,16 @@
 use rusqlite::{params, Connection};
-use status_page::collector_contract::{
-    fixtures, AckOutcome, AgentAuthorization, AgentConfiguration, Capabilities, CollectorContact, HeartbeatBatch,
-    HeartbeatIngestion, ProtocolError, ReceiveClock, ReplayCompletion, UpdateFailure,
-};
-use status_page::crypto::Key;
-use status_page::engine::retention::Cutoff;
-use status_page::engine::Sink;
-use status_page::store::{collectors::CollectorStore, OrgScope, Store, StoreSink};
-use status_page::update_docker::FailureReason;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
+use twt_status::collector_contract::{
+    fixtures, AckOutcome, AgentAuthorization, AgentConfiguration, Capabilities, CollectorContact, HeartbeatBatch,
+    HeartbeatIngestion, ProtocolError, ReceiveClock, ReplayCompletion, UpdateFailure,
+};
+use twt_status::crypto::Key;
+use twt_status::engine::retention::Cutoff;
+use twt_status::engine::Sink;
+use twt_status::store::{collectors::CollectorStore, OrgScope, Store, StoreSink};
+use twt_status::update_docker::FailureReason;
 use uuid::Uuid;
 
 const NOW: i64 = fixtures::NOW;
@@ -104,7 +104,7 @@ fn batch(now: i64, monitor: i64, generation: i64, observed_at: i64) -> Heartbeat
     serde_json::from_value(value).unwrap()
 }
 
-fn receive(now: i64, batch: HeartbeatBatch) -> status_page::collector_contract::ReceivedBatch {
+fn receive(now: i64, batch: HeartbeatBatch) -> twt_status::collector_contract::ReceivedBatch {
     ReceiveClock(now).validate(batch, 1024).unwrap()
 }
 
@@ -310,12 +310,12 @@ async fn stale_assignment_cannot_commit() {
         AckOutcome::Refused
     );
     assert_eq!(counts(&store).await, (0, 0, 0, 0, 0));
-    let stale_local = status_page::engine::Beat {
+    let stale_local = twt_status::engine::Beat {
         uuid: Uuid::new_v4(),
         org_id: 1,
         monitor_id: 1,
         time: NOW,
-        status: status_page::engine::Status::Down,
+        status: twt_status::engine::Status::Down,
         msg: "Fixture".into(),
         ping_ms: None,
         important: true,
@@ -324,9 +324,9 @@ async fn stale_assignment_cannot_commit() {
     };
     let sink = StoreSink::new(store.clone());
     assert_eq!(
-        sink.record(stale_local.clone(), Some(status_page::engine::Notify::Down))
+        sink.record(stale_local.clone(), Some(twt_status::engine::Notify::Down))
             .await,
-        Err(status_page::error::Error::NotFound),
+        Err(twt_status::error::Error::NotFound),
     );
     let scope = OrgScope { org_id: 1 };
     store
@@ -347,12 +347,12 @@ async fn stale_assignment_cannot_commit() {
     assert!(!sink.is_current_local(assignment).await.unwrap());
     assert!(matches!(
         sink.restore_local_assignment(assignment).await,
-        Err(status_page::error::Error::NotFound)
+        Err(twt_status::error::Error::NotFound)
     ));
     assert_eq!(
-        sink.record_local_assignment(assignment, stale_local, Some(status_page::engine::Notify::Down), None)
+        sink.record_local_assignment(assignment, stale_local, Some(twt_status::engine::Notify::Down), None)
             .await,
-        Err(status_page::error::Error::NotFound),
+        Err(twt_status::error::Error::NotFound),
     );
     assert_eq!(counts(&store).await, (0, 0, 0, 0, 0));
 }
@@ -387,8 +387,8 @@ async fn late_beats_update_only_history() {
 
 #[tokio::test]
 async fn recent_replay_cannot_set_or_replace_current_assignment_observation() {
-    use status_page::engine::Status;
-    use status_page::store::collectors::remote_observation_in;
+    use twt_status::engine::Status;
+    use twt_status::store::collectors::remote_observation_in;
 
     let (_dir, store) = fixture().await;
     let repo = adapter(&store);
@@ -580,7 +580,7 @@ async fn replay_marker_retry_has_one_summary() {
     let ack = repo.ingest(&grant, receive(NOW, input)).await.unwrap();
     assert_eq!(ack.replay.unwrap().outcome, AckOutcome::Duplicate);
     assert_eq!(event_counts(&store).await, (1, 2));
-    use status_page::store::collectors::CollectorEventKind;
+    use twt_status::store::collectors::CollectorEventKind;
     for (scope, observed) in [(OrgScope { org_id: 1 }, NOW - 700), (OrgScope { org_id: 2 }, NOW - 600)] {
         let events = repo.events(Some(scope), 0, 10).await.unwrap();
         assert_eq!(
@@ -708,7 +708,7 @@ async fn a_private_collector_outlives_the_suspension_of_its_organisation() {
     let repo = adapter(&store);
     let grant = repo.authorize(PRIVATE, NOW).await.unwrap();
     let caps = Capabilities::compiled();
-    let checks = |read: &status_page::collector_contract::ConfigRead| {
+    let checks = |read: &twt_status::collector_contract::ConfigRead| {
         read.snapshot.assignments.len() + read.snapshot.unavailable.len()
     };
     assert_eq!(checks(&repo.read(&grant, &caps, NOW).await.unwrap()), 1);
@@ -735,9 +735,9 @@ async fn a_private_collector_outlives_the_suspension_of_its_organisation() {
 
 #[tokio::test]
 async fn poll_releases_only_current_snapshot_and_commits_contact_once() {
-    use status_page::collector_contract::AgentGrant;
-    use status_page::crypto::Secret;
-    use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+    use twt_status::collector_contract::AgentGrant;
+    use twt_status::crypto::Secret;
+    use twt_status::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
     use url::Url;
 
     let (dir, store) = fixture().await;
@@ -852,9 +852,9 @@ async fn poll_releases_only_current_snapshot_and_commits_contact_once() {
 
 #[tokio::test]
 async fn a_shared_collector_that_ignores_the_target_policy_receives_no_monitor_while_it_is_on() {
-    use status_page::collector_contract::TARGET_POLICY_OPTION;
-    use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
-    use status_page::target_policy::TargetPolicy;
+    use twt_status::collector_contract::TARGET_POLICY_OPTION;
+    use twt_status::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+    use twt_status::target_policy::TargetPolicy;
     use url::Url;
 
     let (_dir, store) = fixture().await;
@@ -923,7 +923,7 @@ async fn shared_collector_events_reach_the_worker_and_the_platform_mail_queue() 
     }).await.unwrap();
     // An invalid sealed channel proves the worker decoded the collector
     // payload without requiring a monitor or sending across the network.
-    status_page::notify::Worker::new(store.clone(), key())
+    twt_status::notify::Worker::new(store.clone(), key())
         .unwrap()
         .run_once(NOW + 90)
         .await
@@ -952,14 +952,14 @@ async fn administration_rotates_a_live_credential_and_rolls_back_a_failed_rotati
         routing::get,
         Router,
     };
-    use status_page::collector_contract::{
-        CollectorAdminActor, CollectorAdministration, CollectorChange, CollectorCommand,
-    };
-    use status_page::http::admin::{
-        access::Access, credential_digest, identity::Identity, AdminState, ApiProblem, OrgRequest, SESSION_COOKIE,
-    };
     use std::sync::Arc;
     use tower::ServiceExt;
+    use twt_status::collector_contract::{
+        CollectorAdminActor, CollectorAdministration, CollectorChange, CollectorCommand,
+    };
+    use twt_status::http::admin::{
+        access::Access, credential_digest, identity::Identity, AdminState, ApiProblem, OrgRequest, SESSION_COOKIE,
+    };
 
     let (_dir, store) = fixture().await;
     let cookie = Uuid::new_v4().simple().to_string();

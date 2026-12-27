@@ -87,7 +87,7 @@ const addresses = (shared: boolean) => ({
 /** The refusals that come from the server's own address, not from what was asked. */
 const ADDRESS_REFUSALS = ["collector_https_required", "collector_remote_origin_required"];
 
-const containerName = (id: number) => `status-page-collector-${id}`;
+const containerName = (id: number) => `twt-status-collector-${id}`;
 
 /** A new key per click: the server never hands one code out twice. `randomUUID` would need HTTPS. */
 const issuePairing = (path: string, body: unknown = {}) =>
@@ -293,7 +293,7 @@ function Pairing({ api, shared, name, pairing, busy, again, leave }: {
               <div className="flex flex-col gap-1.5">
                 {pairing.package_command && (
                   <Expandable title={t("Installer le paquet Debian", "Install the Debian package")}>
-                    <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Sur une machine Debian 13 qui a la source APT de Status Page, exécutez plutôt cette commande.", "On a Debian 13 machine that has the Status Page APT source, run this command instead.")}</p>
+                    <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Sur une machine Debian 13 qui a la source APT de TWT Status, exécutez plutôt cette commande.", "On a Debian 13 machine that has the TWT Status APT source, run this command instead.")}</p>
                     <CommandBlock text={pairing.package_command} />
                   </Expandable>
                 )}
@@ -305,7 +305,7 @@ function Pairing({ api, shared, name, pairing, busy, again, leave }: {
                   <ul className="m-0 flex flex-col gap-2 pl-5 text-base text-pretty">
                     <li>{t("Regardez ce que dit le collecteur :", "Look at what the collector says:")} <CopyValue value={`docker logs ${container}`} /></li>
                     <li>{t("L’autre machine doit pouvoir ouvrir", "The other machine must be able to open")} <span className="donnee break-all">{pairing.server_url}</span>.</li>
-                    <li>{t("Le certificat de cette adresse doit être reconnu. Un certificat créé par le serveur lui-même est refusé ; une autorité privée se déclare avec STATUS_PAGE_AGENT_CA_FILE.", "The certificate of this address must be trusted. A certificate the server made for itself is refused; declare a private authority with STATUS_PAGE_AGENT_CA_FILE.")}</li>
+                    <li>{t("Le certificat de cette adresse doit être reconnu. Un certificat créé par le serveur lui-même est refusé ; une autorité privée se déclare avec TWT_STATUS_AGENT_CA_FILE.", "The certificate of this address must be trusted. A certificate the server made for itself is refused; declare a private authority with TWT_STATUS_AGENT_CA_FILE.")}</li>
                   </ul>
                 </Expandable>
                 <Expandable title={t("Passer par l’assistant de l’autre machine", "Use the other machine’s setup assistant")}>

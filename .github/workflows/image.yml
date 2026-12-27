@@ -83,32 +83,32 @@ jobs:
           outputs: |
             type=docker
             type=oci,dest=${{ runner.temp }}/candidate.oci.tar,compression=gzip
-          tags: status-page:candidate
+          tags: twt-status:candidate
           provenance: false
           sbom: false
           build-args: |
             VERSION=${{ env.TEST_VERSION }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
-            STATUS_PAGE_COLLECTOR_IMAGE=status-page:candidate
+            TWT_STATUS_COLLECTOR_IMAGE=twt-status:candidate
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
       - name: Export the binary the Debian packages will carry
         run: |
-          container=$(docker create status-page:candidate)
-          docker cp "$container:/usr/local/bin/status-page" "$RUNNER_TEMP/status-page"
+          container=$(docker create twt-status:candidate)
+          docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/twt-status"
           docker rm "$container"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.arch }}
-          path: ${{ runner.temp }}/status-page
+          path: ${{ runner.temp }}/twt-status
           if-no-files-found: error
           retention-days: 1
       - name: Export the image the Docker update test installs
         if: matrix.arch == 'amd64'
         shell: bash
-        run: docker save status-page:candidate | gzip > "$RUNNER_TEMP/candidate.tar.gz"
+        run: docker save twt-status:candidate | gzip > "$RUNNER_TEMP/candidate.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.arch == 'amd64'
         with:
@@ -125,7 +125,7 @@ jobs:
           outputs: |
             type=docker
             type=oci,dest=${{ runner.temp }}/minimal.oci.tar,compression=gzip
-          tags: status-page:minimal
+          tags: twt-status:minimal
           provenance: false
           sbom: false
           cache-from: type=gha,scope=image-minimal-${{ matrix.arch }}
@@ -133,10 +133,10 @@ jobs:
       - name: Test the image
         env:
           ARCH: ${{ matrix.arch }}
-          STATUS_PAGE_EXPECTED_VERSION: ${{ env.TEST_VERSION }}
+          TWT_STATUS_EXPECTED_VERSION: ${{ env.TEST_VERSION }}
         run: |
-          test "$(docker run --rm status-page:candidate --version)" = "$TEST_VERSION"
-          bash .github/scripts/test-image.sh status-page:candidate "$ARCH"
+          test "$(docker run --rm twt-status:candidate --version)" = "$TEST_VERSION"
+          bash .github/scripts/test-image.sh twt-status:candidate "$ARCH"
       - name: Exercise phase 5 probes in both image roles
         shell: bash
         env:
@@ -171,7 +171,7 @@ jobs:
             sleep 0.1
           done
           : > "$RUNNER_TEMP/phase5-rss.json"
-          sudo -n python3 .github/scripts/phase5-image.py status-page:candidate status-page:minimal \
+          sudo -n python3 .github/scripts/phase5-image.py twt-status:candidate twt-status:minimal \
             "$fixtures" "$RUNNER_TEMP/phase5-rss.json"
           kill -0 "$kafka_pid" "$mongo_pid"
       - name: Report compressed image bytes and peak RSS
@@ -252,7 +252,9 @@ jobs:
           LAUNCHER_CACHE: ${{ runner.temp }}/launcher-cache
         run: |
           docker version --format '{{.Server.Version}}'
-          bash tools/docker-update-test.sh status-page:candidate
+          bash tools/docker-update-test.sh twt-status:candidate
+      - name: Upgrade a 1.3.0 installation by hand, then go back to it
+        run: python3 tools/upgrade-from-1.3.0-test.py twt-status:candidate
 
   # Packages the binary of the image above, then installs them on Debian 13. Nothing is
   # published: the APT repository is only ever written by a workflow started by hand.
@@ -282,7 +284,7 @@ jobs:
       - name: Build the packages
         env:
           ARCH: ${{ matrix.arch }}
-        run: bash packaging/build-deb.sh "$RUNNER_TEMP/binary/status-page" "$TEST_VERSION" "$ARCH" "$RUNNER_TEMP/debs"
+        run: bash packaging/build-deb.sh "$RUNNER_TEMP/binary/twt-status" "$TEST_VERSION" "$ARCH" "$RUNNER_TEMP/debs"
       - name: Install, use and remove them on Debian 13
         run: bash packaging/test/run.sh "$RUNNER_TEMP/debs" "$TEST_VERSION"
       - name: Keep the packages of a pull request, to try them on a machine
@@ -296,7 +298,7 @@ jobs:
 
   publish:
     name: publish (${{ matrix.arch }})
-    if: github.event_name == 'push' && github.repository == 'TWTCloud/status-page'
+    if: github.event_name == 'push' && github.repository == 'TWTCloud/twt-status'
     needs: test
     strategy:
       fail-fast: true
@@ -347,7 +349,7 @@ jobs:
             VERSION=${{ env.TEST_VERSION }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
-            STATUS_PAGE_COLLECTOR_IMAGE=${{ steps.registries.outputs.ghcr }}:sha-${{ github.sha }}
+            TWT_STATUS_COLLECTOR_IMAGE=${{ steps.registries.outputs.ghcr }}:sha-${{ github.sha }}
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
       - name: Export the digest
@@ -364,7 +366,7 @@ jobs:
           retention-days: 1
 
   manifest:
-    if: github.event_name == 'push' && github.repository == 'TWTCloud/status-page'
+    if: github.event_name == 'push' && github.repository == 'TWTCloud/twt-status'
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -405,4 +407,5 @@ jobs:
           NAMES: ${{ steps.registries.outputs.names }}
           DIGESTS: ${{ runner.temp }}/digests
           OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
+          FORMER_IMAGE: ${{ steps.registries.outputs.former }}
         run: bash .github/scripts/manifest.sh

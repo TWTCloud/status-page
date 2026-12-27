@@ -18,11 +18,11 @@ not imported. Keep the Kuma data directory to retain access to them.
 ```bash
 chmod 0600 kuma.db
 sudo chown 65532:65532 kuma.db
-docker compose -f examples/compose.yaml stop status-page
+docker compose -f examples/compose.yaml stop twt-status
 docker compose -f examples/compose.yaml run --rm --no-deps \
-  -v "$PWD/kuma.db:/etc/status-page/kuma.db:ro" \
-  status-page import-kuma /etc/status-page/kuma.db
-docker compose -f examples/compose.yaml start status-page
+  -v "$PWD/kuma.db:/etc/twt-status/kuma.db:ro" \
+  twt-status import-kuma /etc/twt-status/kuma.db
+docker compose -f examples/compose.yaml start twt-status
 ```
 
 Add `--organization SLUG` to import into another organisation than `default`.

@@ -1,9 +1,9 @@
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{SqlRead, SqlServerSpec, TlsMode};
-use status_page::probe::{sqlserver, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::net::Ipv4Addr;
 use std::time::Duration;
 use tokio::net::TcpListener;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{SqlRead, SqlServerSpec, TlsMode};
+use twt_status::probe::{sqlserver, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(5);
 
@@ -46,9 +46,9 @@ async fn read_shape_rejects_writes() {
                 "relation" => read.relation = invalid.into(),
                 "column" => read.column = invalid.into(),
                 _ => {
-                    read.where_equal = Some(status_page::monitor::Equality {
+                    read.where_equal = Some(twt_status::monitor::Equality {
                         column: invalid.into(),
-                        value: status_page::monitor::Scalar::Null,
+                        value: twt_status::monitor::Scalar::Null,
                     });
                 }
             }
@@ -81,13 +81,13 @@ async fn unavailable_without_the_feature() {
 mod enabled {
     use super::*;
     use rustls::{ServerConfig, ServerConnection};
-    use status_page::monitor::{Equality, Scalar};
     use std::{io::Write, sync::Arc};
     use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::time::{timeout, Instant};
     use tokio_util::compat::TokioAsyncReadCompatExt;
+    use twt_status::monitor::{Equality, Scalar};
 
     const PRELOGIN: u8 = 0x12;
     const RESPONSE: u8 = 0x04;

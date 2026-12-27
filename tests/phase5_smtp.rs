@@ -1,8 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rcgen::{date_time_ymd, CertificateParams, DnType, IsCa, KeyPair};
-use status_page::crypto::Key;
-use status_page::monitor::{SmtpMode, SmtpSpec};
-use status_page::probe::{smtp, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 use std::future::Future;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -12,6 +9,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout, Instant};
 use tokio_rustls::TlsAcceptor;
+use twt_status::crypto::Key;
+use twt_status::monitor::{SmtpMode, SmtpSpec};
+use twt_status::probe::{smtp, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 const EHLO: &[u8] = b"EHLO example.com\r\n";

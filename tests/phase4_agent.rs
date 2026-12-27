@@ -8,16 +8,6 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use status_page::collector_contract::fixtures::{self, NOW};
-use status_page::collector_contract::{
-    AckOutcome, BatchAck, BeatAck, BeatEnvelope, HeartbeatBatch, ReplayAck, AGENT_PAIR_PATH, HEARTBEATS_PATH,
-    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, PROTOCOL_HEADER, REPLAY_HORIZON_S,
-    SELF_UPDATE_OPTION, TARGETS_HEADER, TARGET_POLICY_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
-};
-use status_page::collector_update::{CollectorUpdate, Replacement};
-use status_page::crypto::Secret;
-use status_page::http::setup::{CollectorSetupError, Contact};
-use status_page::update_docker::UpdateProgress;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -36,6 +26,16 @@ use tokio::task::JoinHandle;
 use tokio::time::{timeout, Instant};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
+use twt_status::collector_contract::fixtures::{self, NOW};
+use twt_status::collector_contract::{
+    AckOutcome, BatchAck, BeatAck, BeatEnvelope, HeartbeatBatch, ReplayAck, AGENT_PAIR_PATH, HEARTBEATS_PATH,
+    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, PROTOCOL_HEADER, REPLAY_HORIZON_S,
+    SELF_UPDATE_OPTION, TARGETS_HEADER, TARGET_POLICY_OPTION, UPDATE_FAILED_HEADER, UPDATE_HEADER,
+};
+use twt_status::collector_update::{CollectorUpdate, Replacement};
+use twt_status::crypto::Secret;
+use twt_status::http::setup::{CollectorSetupError, Contact};
+use twt_status::update_docker::UpdateProgress;
 use uuid::Uuid;
 
 const LIMIT: u32 = 100_000_000;
@@ -506,7 +506,7 @@ impl Server {
         }
     }
 
-    fn run(&self, dir: &Path) -> (oneshot::Sender<()>, JoinHandle<status_page::error::Result<()>>) {
+    fn run(&self, dir: &Path) -> (oneshot::Sender<()>, JoinHandle<twt_status::error::Result<()>>) {
         let token_file = dir.join("credential");
         fs::write(&token_file, Uuid::new_v4().to_string()).unwrap();
         let queue_dir = dir.join("queue");
@@ -756,7 +756,7 @@ async fn authenticated_private_agent_executes_phase5_assignment() {
     let monitor = snapshot["assignments"][0]["settings"]["monitor_id"].as_i64().unwrap();
     *server.state.snapshot.lock().unwrap() = snapshot;
     server.state.organisation.store(organisation, Relaxed);
-    server.state.now.store(status_page::clock::now(), Relaxed);
+    server.state.now.store(twt_status::clock::now(), Relaxed);
     let dir = tempdir().unwrap();
     let (stop, task) = server.run(dir.path());
 
@@ -772,8 +772,8 @@ async fn authenticated_private_agent_executes_phase5_assignment() {
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
     let beat = result.expect("private agent did not execute its SMTP assignment");
-    assert_eq!(beat.status, status_page::engine::Status::Up);
-    assert_eq!(beat.diagnostic, status_page::collector_contract::Diagnostic::Up);
+    assert_eq!(beat.status, twt_status::engine::Status::Up);
+    assert_eq!(beat.diagnostic, twt_status::collector_contract::Diagnostic::Up);
     peer.await.unwrap();
 }
 
@@ -788,7 +788,7 @@ async fn agent_without_authenticated_organisation_retains_shared_policy() {
         "spec":{"host":Ipv4Addr::LOCALHOST.to_string(), "port":listener.local_addr().unwrap().port(), "tls":"plain"}
     });
     *server.state.snapshot.lock().unwrap() = snapshot;
-    server.state.now.store(status_page::clock::now(), Relaxed);
+    server.state.now.store(twt_status::clock::now(), Relaxed);
     let dir = tempdir().unwrap();
     let (stop, task) = server.run(dir.path());
 
@@ -814,7 +814,7 @@ async fn a_shared_agent_applies_the_target_rules_it_receives() {
         let monitor = snapshot["assignments"][0]["settings"]["monitor_id"].as_i64().unwrap();
         *server.state.snapshot.lock().unwrap() = snapshot;
         *server.state.targets.lock().unwrap() = rules;
-        server.state.now.store(status_page::clock::now(), Relaxed);
+        server.state.now.store(twt_status::clock::now(), Relaxed);
         let dir = tempdir().unwrap();
         let (stop, task) = server.run(dir.path());
 
@@ -826,7 +826,7 @@ async fn a_shared_agent_applies_the_target_rules_it_receives() {
         };
         let contacted = timeout(Duration::from_millis(100), listener.accept()).await.is_ok();
         assert_eq!(contacted, rules.is_none());
-        assert_eq!(beat.status == status_page::engine::Status::Up, rules.is_none());
+        assert_eq!(beat.status == twt_status::engine::Status::Up, rules.is_none());
         stop.send(()).unwrap();
         task.await.unwrap().unwrap();
     }
@@ -899,7 +899,7 @@ async fn revoked_poll_stops_running_probe_and_preserves_safe_spool() {
     });
     let config_bytes = serde_json::to_vec(&snapshot).unwrap();
     *server.state.snapshot.lock().unwrap() = snapshot;
-    server.state.now.store(status_page::clock::now(), Relaxed);
+    server.state.now.store(twt_status::clock::now(), Relaxed);
     server.state.hold_results.store(true, Relaxed);
     let dir = tempdir().unwrap();
     let (_stop, task) = server.run(dir.path());
@@ -948,7 +948,7 @@ async fn revoked_poll_stops_running_probe_and_preserves_safe_spool() {
     }
     let mut queue = Spool::open(&queue_dir, LIMIT).unwrap();
     assert_eq!(
-        queue.prepare(status_page::clock::now(), false).unwrap().batch.beats,
+        queue.prepare(twt_status::clock::now(), false).unwrap().batch.beats,
         [result]
     );
 }
@@ -958,12 +958,12 @@ struct Unpublished(Mutex<Vec<String>>);
 
 #[async_trait::async_trait]
 impl Replacement for Unpublished {
-    async fn image(&self, version: &str) -> status_page::error::Result<String> {
+    async fn image(&self, version: &str) -> twt_status::error::Result<String> {
         self.0.lock().unwrap().push(version.to_owned());
-        Err(status_page::error::Error::Code("no such image"))
+        Err(twt_status::error::Error::Code("no such image"))
     }
 
-    async fn start(&self, _: &str) -> status_page::error::Result<()> {
+    async fn start(&self, _: &str) -> twt_status::error::Result<()> {
         unreachable!("nothing was downloaded")
     }
 

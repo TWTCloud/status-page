@@ -5,20 +5,20 @@ use crate::clock;
 use crate::error::{Context, Error, Result};
 use crate::probe::{restricted_client, tls};
 use crate::store::Store;
-use crate::update_docker::{self, DockerAvailability, UpdateProgress};
+use crate::update_docker::{self, DockerAvailability, UpdateProgress, FORMER_IMAGE};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{watch, Mutex, RwLock};
 
-const BUILD_VERSION: &str = match option_env!("STATUS_PAGE_BUILD_VERSION") {
+const BUILD_VERSION: &str = match option_env!("TWT_STATUS_BUILD_VERSION") {
     Some(version) if !version.is_empty() => version,
     _ => env!("CARGO_PKG_VERSION"),
 };
 
 pub(crate) use crate::update_docker::OFFICIAL_IMAGE;
-const FEED: &str = "https://raw.githubusercontent.com/TWTCloud/status-page/refs/heads/update-channels";
+const FEED: &str = "https://raw.githubusercontent.com/TWTCloud/twt-status/refs/heads/update-channels";
 const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
 const MAX_FEED_BYTES: usize = 96 * 1024;
 
@@ -58,8 +58,8 @@ fn installed_image() -> &'static (Channel, String) {
             return (channel, on_channel(BUILD_VERSION, channel));
         }
         image_identity(
-            std::env::var("STATUS_PAGE_CHANNEL").ok().as_deref(),
-            std::env::var("STATUS_PAGE_RELEASE_VERSION").ok(),
+            std::env::var("TWT_STATUS_CHANNEL").ok().as_deref(),
+            std::env::var("TWT_STATUS_RELEASE_VERSION").ok(),
         )
     })
 }
@@ -105,7 +105,7 @@ pub struct Release {
 
 impl Release {
     fn validate(self, channel: Channel) -> Result<Self> {
-        let valid = self.image == OFFICIAL_IMAGE
+        let valid = [OFFICIAL_IMAGE, FORMER_IMAGE].contains(&self.image.as_str())
             && self
                 .digest
                 .strip_prefix("sha256:")
@@ -114,7 +114,11 @@ impl Release {
                 .is_some_and(|(_, _, _, sequence)| sequence.is_some() == (channel == Channel::Test))
             && self.revision.as_deref().is_none_or(|revision| lower_hex(revision, 40));
         if valid {
-            Ok(self)
+            // Both names give the same image. The former one is there for the releases that only know it.
+            Ok(Self {
+                image: OFFICIAL_IMAGE.into(),
+                ..self
+            })
         } else {
             Err(Error::Code("invalid update feed"))
         }
@@ -236,7 +240,10 @@ impl UpdateService {
     pub fn new(store: Store, data_dir: PathBuf) -> Self {
         let channel = installed_channel();
         let data_dir = data_dir.canonicalize().unwrap_or(data_dir);
-        let checking_locked = matches!(std::env::var("STATUS_PAGE_UPDATE_CHECK").as_deref(), Ok("0" | "false"));
+        let checking_locked = matches!(
+            crate::former_name::var("TWT_STATUS_UPDATE_CHECK").as_deref(),
+            Ok("0" | "false")
+        );
         Self(Arc::new(UpdateState {
             store,
             data_dir,
@@ -513,7 +520,7 @@ mod tests {
             .require_confirmation(&format!("sha256:{}", "b".repeat(64)))
             .is_err());
         assert!(Release {
-            image: "example.org/unrelated/status-page".into(),
+            image: "example.org/unrelated/twt-status".into(),
             ..release()
         }
         .validate(Channel::Test)

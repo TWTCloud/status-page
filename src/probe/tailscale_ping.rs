@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 use url::Url;
 
-pub const SOCKET_ENV: &str = "STATUS_PAGE_TAILSCALE_SOCKET";
+pub const SOCKET_ENV: &str = "TWT_STATUS_TAILSCALE_SOCKET";
 /// The daemon refuses any other host name on its socket.
 const PING: &str = "http://local-tailscaled.sock/localapi/v0/ping";
 const BODY_LIMIT: usize = 64 * 1024;

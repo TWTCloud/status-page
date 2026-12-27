@@ -6,23 +6,23 @@ use axum::{Extension, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Transaction};
 use serde_json::{json, Value};
-use status_page::crypto::{Key, Secret};
-use status_page::engine::Registry;
-use status_page::error::Result;
-use status_page::http::admin::access::{accept_invitation, Access};
-use status_page::http::admin::contract::{
-    AccessLookup, AccountMail, AdapterFuture, IdentityLookup, MailKind, MailQueue, Role, SessionIdentity,
-};
-use status_page::http::admin::{
-    credential_digest, csrf_token, AdminState, ApiProblem, Locale, OrgRequest, Permission, SESSION_COOKIE,
-};
-use status_page::http::{router_with_admin, AppState};
-use status_page::probe::ProbeCtx;
-use status_page::store::{OrgScope, Store, StoreSink};
 use std::io::Write;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
+use twt_status::crypto::{Key, Secret};
+use twt_status::engine::Registry;
+use twt_status::error::Result;
+use twt_status::http::admin::access::{accept_invitation, Access};
+use twt_status::http::admin::contract::{
+    AccessLookup, AccountMail, AdapterFuture, IdentityLookup, MailKind, MailQueue, Role, SessionIdentity,
+};
+use twt_status::http::admin::{
+    credential_digest, csrf_token, AdminState, ApiProblem, Locale, OrgRequest, Permission, SESSION_COOKIE,
+};
+use twt_status::http::{router_with_admin, AppState};
+use twt_status::probe::ProbeCtx;
+use twt_status::store::{OrgScope, Store, StoreSink};
 use url::Url;
 
 const NOW: i64 = 1_800_000_000;
@@ -614,7 +614,7 @@ async fn bearer_scope_and_binding_are_enforced() {
     let key = Key::from_bytes(&[17; 32]);
     let first = format!("sp_{}", "b".repeat(43));
     let replacement = format!("sp_{}", "c".repeat(43));
-    status_page::import::import(&f.store, &key, import(&first).path())
+    twt_status::import::import(&f.store, &key, import(&first).path())
         .await
         .unwrap();
     let identity = f.access.bearer(credential_digest(&first), NOW).await.unwrap().unwrap();
@@ -631,7 +631,7 @@ async fn bearer_scope_and_binding_are_enforced() {
         .status(),
         StatusCode::NO_CONTENT,
     );
-    status_page::import::import(&f.store, &key, import(&replacement).path())
+    twt_status::import::import(&f.store, &key, import(&replacement).path())
         .await
         .unwrap();
     assert!(f.access.bearer(credential_digest(&first), NOW).await.unwrap().is_none());

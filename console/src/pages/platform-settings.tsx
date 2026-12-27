@@ -216,9 +216,9 @@ function Address(props: Tab) {
                 : {
                     description: proxiesLocked
                       ? data.trusted_proxies.source === "environment"
-                        ? t("Défini au démarrage par STATUS_PAGE_TRUSTED_PROXIES.", "Set at startup by STATUS_PAGE_TRUSTED_PROXIES.")
+                        ? t("Défini au démarrage par TWT_STATUS_TRUSTED_PROXIES.", "Set at startup by TWT_STATUS_TRUSTED_PROXIES.")
                         : lockedText(data.trusted_proxies.source)
-                      : t("Les proxys qui se connectent directement à Status Page. Chacun doit ajouter l’adresse de connexion à X-Forwarded-For.", "The proxies that connect directly to Status Page. Each must append the connecting address to X-Forwarded-For."),
+                      : t("Les proxys qui se connectent directement à TWT Status. Chacun doit ajouter l’adresse de connexion à X-Forwarded-For.", "The proxies that connect directly to TWT Status. Each must append the connecting address to X-Forwarded-For."),
                   })}
             />
           </Expandable>

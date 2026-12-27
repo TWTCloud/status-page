@@ -6,18 +6,6 @@ use axum::Router;
 use futures_util::{poll, stream};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use status_page::collector_contract::{
-    fakes, fixtures, AckOutcome, AgentAuthorization, AgentConfiguration, AgentGrant, AgentPrincipal, BatchAck, BeatAck,
-    BeatEnvelope, Capabilities, ConfigRead, ConfigRevision, ExecutionSnapshot, HeartbeatIngestion, MaintenanceRule,
-    MaintenanceSchedule, ProtocolError, ProtocolResult, ReceivedBatch, UpdateFailure, HEARTBEATS_PATH, KINDS_HEADER,
-    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, REPLAY_HORIZON_S,
-    TARGETS_HEADER, UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
-};
-use status_page::http::admin::{credential_digest, AdminState, SESSION_COOKIE};
-use status_page::http::agents;
-use status_page::store::{OrgScope, Store};
-use status_page::target_policy::TargetRules;
-use status_page::update_docker::FailureReason;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
@@ -29,6 +17,18 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tower::ServiceExt;
+use twt_status::collector_contract::{
+    fakes, fixtures, AckOutcome, AgentAuthorization, AgentConfiguration, AgentGrant, AgentPrincipal, BatchAck, BeatAck,
+    BeatEnvelope, Capabilities, ConfigRead, ConfigRevision, ExecutionSnapshot, HeartbeatIngestion, MaintenanceRule,
+    MaintenanceSchedule, ProtocolError, ProtocolResult, ReceivedBatch, UpdateFailure, HEARTBEATS_PATH, KINDS_HEADER,
+    MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, REPLAY_HORIZON_S,
+    TARGETS_HEADER, UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
+};
+use twt_status::http::admin::{credential_digest, AdminState, SESSION_COOKIE};
+use twt_status::http::agents;
+use twt_status::store::{OrgScope, Store};
+use twt_status::target_policy::TargetRules;
+use twt_status::update_docker::FailureReason;
 use uuid::Uuid;
 
 const NOW: i64 = fixtures::NOW;
@@ -141,7 +141,7 @@ impl HeartbeatIngestion for Ports {
                 return Err(ProtocolError::Unavailable);
             }
             let monitor = match grant.principal.authority {
-                status_page::collector_contract::AgentAuthority::Organisation(scope) => scope.org_id,
+                twt_status::collector_contract::AgentAuthority::Organisation(scope) => scope.org_id,
                 _ => panic!("expected private collectors"),
             };
             let results = batch

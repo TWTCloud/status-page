@@ -1,19 +1,19 @@
 use crate::agent::{client_tls, installation::Installation};
 use axum::serve::ListenerExt;
 use axum::{Extension, Router};
-use status_page::crypto::Secret;
-use status_page::error::{Error, Result};
-use status_page::http::admin::Locale;
-use status_page::http::setup::session::{SetupTls, HTTPS_PORT};
-use status_page::http::setup::{collector_status_routes, CollectorSetupError, Contact};
-use status_page::settings::Settings;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use twt_status::crypto::Secret;
+use twt_status::error::{Error, Result};
+use twt_status::http::admin::Locale;
+use twt_status::http::setup::session::{SetupTls, HTTPS_PORT};
+use twt_status::http::setup::{collector_status_routes, CollectorSetupError, Contact};
+use twt_status::settings::Settings;
 
-pub const PAIRING_CODE_ENV: &str = "STATUS_PAGE_AGENT_PAIRING_CODE";
+pub const PAIRING_CODE_ENV: &str = "TWT_STATUS_AGENT_PAIRING_CODE";
 
 /// Serve a collector: pair it first when a server is named, else resume its pairing.
 pub async fn agent_command(
@@ -29,7 +29,7 @@ pub async fn agent_command(
     if let Some(listen) = listen {
         settings.listen = listen;
     }
-    let _database_guard = status_page::backup::lock_database(directory)?;
+    let _database_guard = twt_status::backup::lock_database(directory)?;
     let _role_guard = crate::agent::installation::lock(directory)?;
     let tls = client_tls()?;
     let installed = match server {
@@ -43,7 +43,7 @@ pub async fn agent_command(
 
 /// Pair a collector and stop there, for the service that will run it.
 pub async fn pair_only(directory: &Path, server: &str) -> Result<()> {
-    let _database_guard = status_page::backup::lock_database(directory)?;
+    let _database_guard = twt_status::backup::lock_database(directory)?;
     let _role_guard = crate::agent::installation::lock(directory)?;
     let installed = Installation::pair(directory, server, pairing_code(), None, client_tls()?)
         .await
@@ -53,7 +53,7 @@ pub async fn pair_only(directory: &Path, server: &str) -> Result<()> {
 }
 
 fn pairing_code() -> Option<Secret> {
-    std::env::var(PAIRING_CODE_ENV).ok().map(Secret::new)
+    twt_status::former_name::var(PAIRING_CODE_ENV).ok().map(Secret::new)
 }
 
 pub fn start_worker(

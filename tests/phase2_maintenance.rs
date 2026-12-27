@@ -4,18 +4,18 @@ use axum::response::Response;
 use axum::Router;
 use jiff::Timestamp;
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::http::admin::contract::{
-    AccessLookup, AdapterFuture, IdentityLookup, MaintenanceLookup, Membership, Organisation, Role, SessionIdentity,
-    TokenIdentity, TokenScope,
-};
-use status_page::http::admin::maintenance::{page_occurrence, PageTarget, Resolver};
-use status_page::http::admin::{self, AdminState, Locale, SESSION_COOKIE};
-use status_page::store::{OrgScope, Store};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
+use twt_status::crypto::Key;
+use twt_status::http::admin::contract::{
+    AccessLookup, AdapterFuture, IdentityLookup, MaintenanceLookup, Membership, Organisation, Role, SessionIdentity,
+    TokenIdentity, TokenScope,
+};
+use twt_status::http::admin::maintenance::{page_occurrence, PageTarget, Resolver};
+use twt_status::http::admin::{self, AdminState, Locale, SESSION_COOKIE};
+use twt_status::store::{OrgScope, Store};
 use url::Url;
 
 const SCOPE: OrgScope = OrgScope { org_id: 1 };
@@ -949,12 +949,12 @@ async fn page_occurrence_requires_current_scoped_coverage() {
             for ids in [&[3, 5][..], &[4], &[]] {
                 assert_eq!(
                     page_occurrence(SCOPE, &tx, target(ids)),
-                    Err(status_page::error::Error::NotFound)
+                    Err(twt_status::error::Error::NotFound)
                 );
             }
             assert_eq!(
                 page_occurrence(OTHER_SCOPE, &tx, target(&[5])),
-                Err(status_page::error::Error::NotFound)
+                Err(twt_status::error::Error::NotFound)
             );
             Ok(())
         })

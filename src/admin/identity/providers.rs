@@ -573,7 +573,7 @@ mod tests {
     fn no_provider_takes_a_name_kept_for_the_proxy() {
         let settings = |name: &str| -> AuthSettings {
             serde_json::from_value(serde_json::json!({"oidc": {"providers": [{
-                "name": name, "issuer": "https://sso.example.com", "client_id": "status-page",
+                "name": name, "issuer": "https://sso.example.com", "client_id": "twt-status",
                 "client_secret": "unit-test-secret",
             }]}}))
             .unwrap()

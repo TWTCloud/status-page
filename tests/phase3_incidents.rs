@@ -8,11 +8,11 @@ use axum::middleware::{self, Next};
 use axum::{response::Response, Router};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
-use status_page::{clock, error};
 use tower::ServiceExt;
+use twt_status::{clock, error};
 
-use status_page::http::manage_incidents;
-use status_page::store::{incidents, OrgScope, Store};
+use twt_status::http::manage_incidents;
+use twt_status::store::{incidents, OrgScope, Store};
 
 use error::{Error, Result};
 use incidents::{

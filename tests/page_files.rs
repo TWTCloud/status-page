@@ -1,5 +1,5 @@
-use status_page::page_files::{export, index_html};
 use std::process::Command;
+use twt_status::page_files::{export, index_html};
 
 const API: &str = "https://api.status.example.com";
 
@@ -101,7 +101,7 @@ fn export_refuses_unsafe_input_and_used_directories() {
 #[test]
 fn the_command_needs_no_settings() {
     let dir = tempfile::tempdir().unwrap();
-    let status = Command::new(env!("CARGO_BIN_EXE_status-page"))
+    let status = Command::new(env!("CARGO_BIN_EXE_twt-status"))
         .args(["export-shell", "--api", API, "--page", "example", "--out"])
         .arg(dir.path())
         .status()
@@ -109,7 +109,7 @@ fn the_command_needs_no_settings() {
     assert!(status.success());
     assert!(dir.path().join("index.html").exists());
 
-    let usage = Command::new(env!("CARGO_BIN_EXE_status-page"))
+    let usage = Command::new(env!("CARGO_BIN_EXE_twt-status"))
         .args(["export-shell", "--api", API])
         .output()
         .unwrap();

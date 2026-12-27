@@ -6,26 +6,26 @@ use axum::Router;
 use futures_util::future::join_all;
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::collector_contract::MONITORS_PATH;
-use status_page::crypto::Key;
-use status_page::http::admin::access::Access;
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{
-    credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
-};
-use status_page::http::{router_with_phase3, AppState};
-use status_page::page_domains::{CustomDomains, DnsUnavailable, DomainDns};
-use status_page::phase3::Phase3;
-use status_page::settings::Settings;
-use status_page::store::pages::RELEASE_AFTER;
-use status_page::store::Store;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tower::ServiceExt;
+use twt_status::collector_contract::MONITORS_PATH;
+use twt_status::crypto::Key;
+use twt_status::http::admin::access::Access;
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{
+    credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
+};
+use twt_status::http::{router_with_phase3, AppState};
+use twt_status::page_domains::{CustomDomains, DnsUnavailable, DomainDns};
+use twt_status::phase3::Phase3;
+use twt_status::settings::Settings;
+use twt_status::store::pages::RELEASE_AFTER;
+use twt_status::store::Store;
 
 const NOW: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://app.example.com";
@@ -288,7 +288,7 @@ async fn a_proved_domain_serves_its_page() {
     let [txt, cname] = [&claim["records"][0], &claim["records"][1]];
     assert_eq!(
         (&txt["type"], &txt["name"]),
-        (&json!("TXT"), &json!("_status-page.status.example.net"))
+        (&json!("TXT"), &json!("_twt-status.status.example.net"))
     );
     assert_eq!(cname, &json!({"type": "CNAME", "name": CUSTOM, "value": TARGET}));
     f.assert_unserved("a claim proves nothing").await;
@@ -296,7 +296,7 @@ async fn a_proved_domain_serves_its_page() {
     // The CNAME alone, then someone else's value, are not a proof.
     f.dns.set(CUSTOM, Some(&["Pages.Example.com."]));
     f.dns
-        .set(txt["name"].as_str().unwrap(), Some(&["status-page-verification=guess"]));
+        .set(txt["name"].as_str().unwrap(), Some(&["twt-status-verification=guess"]));
     f.check_after(0).await;
     let pending = &f.claims(OWNER, page).await[0];
     assert_eq!(pending["problem"], "record_missing");
@@ -372,13 +372,7 @@ async fn a_customer_domain_never_reaches_the_administration() {
     let answer = f.app.clone().oneshot(ambiguous).await.unwrap();
     assert_eq!(answer.status(), StatusCode::NOT_FOUND);
 
-    for host in [
-        APP,
-        "localhost:8787",
-        "127.0.0.1:8787",
-        "[::1]:8787",
-        "status-page:8787",
-    ] {
+    for host in [APP, "localhost:8787", "127.0.0.1:8787", "[::1]:8787", "twt-status:8787"] {
         assert_eq!(f.visit(host, "/healthz").await.status, StatusCode::OK, "{host}");
     }
 }
@@ -391,7 +385,7 @@ async fn a_proxy_reaches_the_instance_by_its_own_name_only() {
     f.active_page().await;
     assert_eq!(f.relayed(APP, "/healthz").await, StatusCode::OK);
     assert_eq!(f.relayed(CUSTOM, "/").await, StatusCode::OK);
-    for host in ["localhost", "status-page", "127.0.0.1:8787", "[::1]:8787"] {
+    for host in ["localhost", "twt-status", "127.0.0.1:8787", "[::1]:8787"] {
         for path in ["/app/sign-in", "/healthz"] {
             assert_eq!(f.relayed(host, path).await, StatusCode::NOT_FOUND, "{host}{path}");
         }

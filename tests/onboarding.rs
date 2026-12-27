@@ -4,17 +4,6 @@ use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::{Extension, Router};
 use serde_json::{json, Value};
-use status_page::crypto::{Key, Secret};
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{PRE_SESSION_COOKIE, SESSION_COOKIE};
-use status_page::http::setup::session::SetupTls;
-use status_page::http::setup::{CollectorSetupError, Wizard};
-use status_page::phase3::Phase3;
-use status_page::platform_control::PlatformControl;
-use status_page::platform_settings::{setup_available, PlatformSettings};
-use status_page::settings::SettingsSource;
-use status_page::store::Store;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -23,6 +12,17 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
+use twt_status::crypto::{Key, Secret};
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{PRE_SESSION_COOKIE, SESSION_COOKIE};
+use twt_status::http::setup::session::SetupTls;
+use twt_status::http::setup::{CollectorSetupError, Wizard};
+use twt_status::phase3::Phase3;
+use twt_status::platform_control::PlatformControl;
+use twt_status::platform_settings::{setup_available, PlatformSettings};
+use twt_status::settings::SettingsSource;
+use twt_status::store::Store;
 
 const START: i64 = 1_800_000_000;
 const LAN: &str = "https://192.0.2.10:8787";
@@ -101,7 +101,7 @@ impl Fixture {
         Self::build(origin, via_proxy, false).await
     }
 
-    /// A server started with `STATUS_PAGE_CONSOLE`.
+    /// A server started with `TWT_STATUS_CONSOLE`.
     async fn console() -> Self {
         Self::build(LAN, false, true).await
     }
@@ -534,7 +534,7 @@ async fn completes_four_steps_and_signs_in_with_the_chosen_locale() {
     );
     let browser = fixture.open().await;
     assert!(browser.html.contains("<html lang=\"en\">"));
-    assert!(browser.html.contains("docker logs status-page"));
+    assert!(browser.html.contains("docker logs twt-status"));
     assert!(!browser.html.contains(code.expose()));
 
     assert_eq!(browser.html.matches("class=\"setup-step-marker\"").count(), 4);

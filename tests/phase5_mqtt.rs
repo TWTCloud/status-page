@@ -1,5 +1,5 @@
-use status_page::monitor::{MqttSpec, MqttSubscription, TlsMode};
-use status_page::probe::mqtt;
+use twt_status::monitor::{MqttSpec, MqttSubscription, TlsMode};
+use twt_status::probe::mqtt;
 
 fn spec(port: u16) -> MqttSpec {
     MqttSpec {
@@ -40,9 +40,9 @@ fn validates_exact_topics_and_payload_limits() {
 #[cfg(not(feature = "probe-mqtt"))]
 #[tokio::test]
 async fn mqtt_is_unavailable_without_feature() {
-    use status_page::crypto::Key;
-    use status_page::probe::{Failure, ProbeCtx, Verdict};
     use std::time::Duration;
+    use twt_status::crypto::Key;
+    use twt_status::probe::{Failure, ProbeCtx, Verdict};
 
     let ctx = ProbeCtx::new(Key::from_bytes(&[7; 32])).unwrap();
     let result = mqtt::check(&spec(1883), Duration::from_secs(1), &ctx).await;
@@ -55,8 +55,6 @@ async fn mqtt_is_unavailable_without_feature() {
 mod enabled {
     use super::*;
     use rumqttc::{Connect, Packet, Protocol, QoS};
-    use status_page::crypto::{Key, Secret};
-    use status_page::probe::{tls, Failure, ProbeCtx, ProbeResult, Verdict};
     use std::net::Ipv4Addr;
     use std::sync::Arc;
     use std::time::Duration;
@@ -64,6 +62,8 @@ mod enabled {
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{timeout, Instant};
     use tokio_rustls::TlsAcceptor;
+    use twt_status::crypto::{Key, Secret};
+    use twt_status::probe::{tls, Failure, ProbeCtx, ProbeResult, Verdict};
 
     const BUDGET: Duration = Duration::from_secs(2);
     const SHORT_BUDGET: Duration = Duration::from_millis(200);
@@ -355,7 +355,7 @@ mod enabled {
         assert!(started.elapsed() < SHORT_BUDGET + Duration::from_millis(400));
     }
 
-    fn broker_tls(name: &str, expired: bool) -> (String, TlsAcceptor, status_page::probe::TlsInfo) {
+    fn broker_tls(name: &str, expired: bool) -> (String, TlsAcceptor, twt_status::probe::TlsInfo) {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 

@@ -32,10 +32,10 @@ export function useCrumb(name: string | undefined, parent?: Required<Crumb>): vo
   // Publishes to the shell and to the browser tab, both outside this screen's tree.
   useEffect(() => {
     set(name === undefined ? undefined : { name, ...(title && to ? { parent: { title, to } } : {}) });
-    if (name) document.title = `${name} · Status Page`;
+    if (name) document.title = `${name} · TWT Status`;
     return () => {
       set(undefined);
-      document.title = "Status Page";
+      document.title = "TWT Status";
     };
   }, [name, title, to]);
 }

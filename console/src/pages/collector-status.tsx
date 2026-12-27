@@ -25,7 +25,7 @@ export function CollectorStatus() {
     <div className="flex min-h-full flex-col bg-kumo-canvas">
       <header className="flex h-[58px] shrink-0 items-center gap-2.5 px-4 text-kumo-default md:px-7">
         <Brand size={24} />
-        <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">Status Page</span>
+        <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">TWT Status</span>
       </header>
       <main className="mx-auto w-full max-w-[572px] flex-1 px-4 pt-4 pb-10">
         <Read resource={report} what={t("l’état du collecteur", "the collector status")} rows={3}>

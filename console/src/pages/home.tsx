@@ -125,7 +125,7 @@ function Overview({ slug }: { slug: string }) {
   const summary = (): string | undefined => {
     if (!monitors.data) return undefined;
     if (plain.length === 0)
-      return t("Status Page vérifie qu’un site, une machine ou un service répond, et vous prévient sinon.", "Status Page checks that a website, a machine or a service answers, and tells you when it does not.");
+      return t("TWT Status vérifie qu’un site, une machine ou un service répond, et vous prévient sinon.", "TWT Status checks that a website, a machine or a service answers, and tells you when it does not.");
     const running = active === 1 ? t("1 moniteur actif", "1 active monitor") : t(`${active} moniteurs actifs`, `${active} active monitors`);
     return t(`${running}, ${paused} en pause.`, `${running}, ${paused} paused.`);
   };
@@ -280,7 +280,7 @@ function Attention({ down, collectors, pages, incidents, maintenances }: {
       text: published !== null
         ? t(`Publié ${ago(published)}. Dernière mise à jour ${ago(incident.updated_at)}.`, `Published ${ago(published)}. Last update ${ago(incident.updated_at)}.`)
         : incident.automatic
-          ? t("Brouillon préparé par Status Page. Vos visiteurs ne le voient pas encore.", "Draft prepared by Status Page. Your visitors do not see it yet.")
+          ? t("Brouillon préparé par TWT Status. Vos visiteurs ne le voient pas encore.", "Draft prepared by TWT Status. Your visitors do not see it yet.")
           : t(`Brouillon commencé ${ago(incident.created_at)}. Vos visiteurs ne le voient pas.`, `Draft started ${ago(incident.created_at)}. Your visitors do not see it.`),
       to: `/incidents/${incident.id}`,
       action: !declare ? t("Lire", "Read") : published !== null ? t("Donner des nouvelles", "Post an update") : t("Relire et publier", "Review and publish"),

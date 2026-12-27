@@ -15,14 +15,14 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use identity_fixture::*;
 use one_auth::AuthSettings;
 use serde_json::{json, Value};
-use status_page::http::admin::{CSRF_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+use twt_status::http::admin::{CSRF_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE};
 
 const GUEST: &str = "guest@example.com";
-const CLIENT_ID: &str = "status-page";
+const CLIENT_ID: &str = "twt-status";
 const PROXY_PEER: &str = "192.0.2.10:443";
 
 /// A local OpenID Connect provider: discovery, keys, and a token endpoint that answers each code

@@ -121,7 +121,7 @@ mod enabled {
             .port(spec.port)
             .dbname(&spec.database)
             .user(spec.username.as_ref().map_or("monitor", Secret::expose))
-            .application_name("status-page")
+            .application_name("twt-status")
             .connect_timeout(deadline.remaining())
             .ssl_mode(if verified { SslMode::Require } else { SslMode::Disable });
         if let Some(password) = &spec.password {

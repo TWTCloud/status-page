@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use axum::body::Bytes;
-use status_page::error::Result;
-use status_page::public_snapshot::{Publication, SnapshotStorage};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Mutex;
+use twt_status::error::Result;
+use twt_status::public_snapshot::{Publication, SnapshotStorage};
 use uuid::Uuid;
 
 type Revision = (String, i64);

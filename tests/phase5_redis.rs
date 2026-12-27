@@ -1,5 +1,5 @@
-use status_page::monitor::{RedisSpec, TlsMode};
-use status_page::probe::redis;
+use twt_status::monitor::{RedisSpec, TlsMode};
+use twt_status::probe::redis;
 
 fn spec(port: u16) -> RedisSpec {
     RedisSpec {
@@ -34,11 +34,11 @@ fn validates_the_redis_key() {
 #[cfg(not(feature = "probe-redis"))]
 #[tokio::test]
 async fn redis_is_unavailable_without_the_feature() {
-    use status_page::{
+    use std::time::Duration;
+    use twt_status::{
         crypto::Key,
         probe::{Failure, ProbeCtx},
     };
-    use std::time::Duration;
 
     let ctx = ProbeCtx::new(Key::from_bytes(&[7; 32])).unwrap();
     assert!(!redis::available());
@@ -50,14 +50,14 @@ async fn redis_is_unavailable_without_the_feature() {
 mod enabled {
     use super::{redis, spec, RedisSpec, TlsMode};
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use status_page::crypto::{Key, Secret};
-    use status_page::probe::{Failure, ProbeCtx, ProbeResult, Verdict};
     use std::{future::Future, sync::Arc, time::Duration};
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::task::JoinHandle;
     use tokio::time::{timeout, Instant};
     use tokio_rustls::TlsAcceptor;
+    use twt_status::crypto::{Key, Secret};
+    use twt_status::probe::{Failure, ProbeCtx, ProbeResult, Verdict};
 
     const BUDGET: Duration = Duration::from_secs(3);
     const SHORT_BUDGET: Duration = Duration::from_millis(500);
@@ -290,7 +290,7 @@ mod enabled {
     #[tokio::test]
     #[ignore = "requires the redis CI fixture"]
     async fn fixture_ping_reports_the_verified_leaf() {
-        use status_page::probe::tls::info_from_der;
+        use twt_status::probe::tls::info_from_der;
 
         let result = redis::check(&fixture_spec(), BUDGET, &ctx()).await;
         assert_up(&result, BUDGET);
@@ -329,8 +329,8 @@ mod enabled {
     #[ignore = "requires the redis CI fixture"]
     async fn probe_principal_cannot_write_or_read_outside_the_key_scope() {
         use ::redis::{aio::MultiplexedConnection, RedisConnectionInfo, RedisResult, Value};
-        use status_page::probe::tls::verified_client_config;
         use tokio_rustls::TlsConnector;
+        use twt_status::probe::tls::verified_client_config;
 
         let spec = fixture_spec();
         let config = verified_client_config(spec.tls.ca_pem()).unwrap();

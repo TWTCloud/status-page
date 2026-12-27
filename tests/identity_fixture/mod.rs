@@ -10,15 +10,15 @@ use axum::response::Response;
 use axum::{Extension, Router};
 use one_auth::AuthSettings;
 use rusqlite::params;
-use status_page::crypto::{Key, Secret};
-use status_page::http::admin::identity::{Identity, InvitationAcceptance, InvitationClaim, Providers};
-use status_page::http::admin::{self, credential_digest, csrf_token, AdminState, PRE_SESSION_COOKIE, SESSION_COOKIE};
-use status_page::store::Store;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
+use twt_status::crypto::{Key, Secret};
+use twt_status::http::admin::identity::{Identity, InvitationAcceptance, InvitationClaim, Providers};
+use twt_status::http::admin::{self, credential_digest, csrf_token, AdminState, PRE_SESSION_COOKIE, SESSION_COOKIE};
+use twt_status::store::Store;
 
 pub const START: i64 = 1_800_000_000;
 /// The administration's public URL, where providers send the browser back.
@@ -32,7 +32,7 @@ pub const OUTSIDE: &str = "203.0.113.8:443";
 struct FixtureInvitations;
 
 impl InvitationAcceptance for FixtureInvitations {
-    fn accept(&self, tx: &rusqlite::Transaction<'_>, claim: InvitationClaim<'_>) -> status_page::error::Result<bool> {
+    fn accept(&self, tx: &rusqlite::Transaction<'_>, claim: InvitationClaim<'_>) -> twt_status::error::Result<bool> {
         let member = tx
             .query_row(
                 "UPDATE invitation SET accepted_at = ?3

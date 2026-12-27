@@ -1,12 +1,12 @@
 use md5::{Digest, Md5};
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::RadiusSpec;
-use status_page::probe::{radius, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::time::{sleep, timeout, Instant};
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::RadiusSpec;
+use twt_status::probe::{radius, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const USER: &str = "monitor";
 const PASSWORD: &str = "fixture-password-spans-more-than-one-block";

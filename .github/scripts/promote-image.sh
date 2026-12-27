@@ -2,14 +2,14 @@
 set -euo pipefail
 # shellcheck source=.github/scripts/image-channels.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/image-channels.sh"
-: "${NAMES:?}" "${OFFICIAL_IMAGE:?}" "${TEST_VERSION:?}" "${RELEASE_NOTES:?}"
+: "${NAMES:?}" "${OFFICIAL_IMAGE:?}" "${FORMER_IMAGE:?}" "${TEST_VERSION:?}" "${RELEASE_NOTES:?}"
 valid_test_version "$TEST_VERSION" || fail "Select a published numbered Test version."
 RELEASE_VERSION="${TEST_VERSION%-test.*}"
 
 read_channels
 candidate="$(read_channel_file "test/$TEST_VERSION.json")"
 [[ -n "$candidate" ]] || fail "$TEST_VERSION was not published to Test."
-jq -e --arg image "$OFFICIAL_IMAGE" --arg version "$TEST_VERSION" \
+jq -e --arg image "$FORMER_IMAGE" --arg version "$TEST_VERSION" \
   '.image == $image and .version == $version' <<< "$candidate" >/dev/null ||
   fail "The Test record does not match the official image."
 test_digest="$(jq -er '.digest' <<< "$candidate")"
@@ -40,8 +40,8 @@ for image in "${images[@]}"; do
     current_platform="$(platform_digest amd64 <<< "$current_index")"
     current_config="$(runtime_config amd64 "$image@$current_platform")"
     current_test="$(jq -er '.Labels["org.opencontainers.image.version"]' <<< "$current_config")"
-    current_release="$(jq -er '.Env[] | select(startswith("STATUS_PAGE_RELEASE_VERSION=")) |
-      ltrimstr("STATUS_PAGE_RELEASE_VERSION=")' <<< "$current_config")"
+    current_release="$(jq -er '.Env[] | capture("^(TWT_STATUS|STATUS_PAGE)_RELEASE_VERSION=(?<version>.*)$").version' \
+      <<< "$current_config")"
     if ! valid_test_version "$current_test" || ! valid_stable_version "$current_release"; then
       fail "The Stable image at $image has invalid release metadata."
     fi
@@ -69,7 +69,7 @@ done
   fail "The published Stable binary does not report $RELEASE_VERSION."
 # Run the checks that shipped with this build: later ones may expect behaviour it does not have.
 git archive "$revision" .github/scripts | tar -x -C "$work"
-STATUS_PAGE_EXPECTED_VERSION="$RELEASE_VERSION" \
+TWT_STATUS_EXPECTED_VERSION="$RELEASE_VERSION" \
   bash "$work/.github/scripts/test-image.sh" "$OFFICIAL_IMAGE@$digest" amd64 --onboarding-only
 
 printf '%s\n' "$RELEASE_NOTES" > "$work/notes"

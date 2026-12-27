@@ -331,7 +331,7 @@ const loadContent = async (page: number): Promise<Content> => {
 
 export function StatusPageDetail({ id }: { id: number }) {
   const page = useResource<StatusPage>(`/api/v1/pages/${id}`);
-  const content = useCombined(`status-page-content-${id}`, () => loadContent(id));
+  const content = useCombined(`twt-status-content-${id}`, () => loadContent(id));
   useCrumb(page.data ? pageName(page.data) : undefined);
   if (page.error instanceof ApiError && page.error.status === 404)
     return <NotFound title={t("Cette page de statut n’existe pas", "This status page does not exist")} back="/pages" label={t("Voir les pages", "See the pages")} />;

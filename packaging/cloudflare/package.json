@@ -1,5 +1,5 @@
 {
-  "name": "status-page-packages-worker",
+  "name": "twt-status-packages-worker",
   "private": true,
   "devDependencies": {
     "wrangler": "4.161.0"

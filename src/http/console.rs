@@ -1,5 +1,5 @@
 //! The React administration console, embedded from `console/dist` and served under `/console/`.
-//! It runs beside the server-rendered administration, only when `STATUS_PAGE_CONSOLE` asks for it.
+//! It runs beside the server-rendered administration, only when `TWT_STATUS_CONSOLE` asks for it.
 
 use super::admin::embedded_asset;
 use axum::extract::Path;
@@ -10,11 +10,11 @@ use axum::Router;
 
 include!(concat!(env!("OUT_DIR"), "/console_files.rs"));
 
-const ENABLE_ENV: &str = "STATUS_PAGE_CONSOLE";
-const VERSION_SLOT: &str = "__STATUS_PAGE_VERSION__";
+const ENABLE_ENV: &str = "TWT_STATUS_CONSOLE";
+const VERSION_SLOT: &str = "__TWT_STATUS_VERSION__";
 
 pub(super) fn enabled() -> bool {
-    std::env::var(ENABLE_ENV).is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
+    crate::former_name::var(ENABLE_ENV).is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
 }
 
 /// No routes at all unless enabled and built.
@@ -62,7 +62,7 @@ mod tests {
 
     const BUILT: &[(&str, &[u8])] = &[
         ("assets/app.js", b"export {}"),
-        ("index.html", b"<meta content=\"__STATUS_PAGE_VERSION__\">"),
+        ("index.html", b"<meta content=\"__TWT_STATUS_VERSION__\">"),
     ];
 
     async fn get(router: Router, path: &str) -> Response {

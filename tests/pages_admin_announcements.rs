@@ -4,22 +4,22 @@ use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::{Extension, Router};
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::clock;
-use status_page::crypto::Key;
-use status_page::http::admin::access::Access;
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::status_admin::paths::maintenance_announcements;
-use status_page::http::admin::{
-    credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
-};
-use status_page::http::{router_with_phase3, AppState};
-use status_page::monitor::{repo as monitors, Kind, Monitor, Timing};
-use status_page::phase3::Phase3;
-use status_page::store::{OrgScope, Store};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
+use twt_status::clock;
+use twt_status::crypto::Key;
+use twt_status::http::admin::access::Access;
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::status_admin::paths::maintenance_announcements;
+use twt_status::http::admin::{
+    credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
+};
+use twt_status::http::{router_with_phase3, AppState};
+use twt_status::monitor::{repo as monitors, Kind, Monitor, Timing};
+use twt_status::phase3::Phase3;
+use twt_status::store::{OrgScope, Store};
 
 const PUBLIC_ORIGIN: &str = "https://example.com";
 const ADMIN_ORIGIN: &str = "https://example.org";
@@ -598,7 +598,7 @@ US/Indiana-Starke US/Michigan US/Mountain US/Pacific US/Samoa UTC Universal W-SU
 
 #[tokio::test]
 async fn time_zone_forms_keep_the_same_names_and_order_without_zoneinfo() {
-    const CHILD: &str = "STATUS_PAGE_TEST_EMPTY_TZDIR";
+    const CHILD: &str = "TWT_STATUS_TEST_EMPTY_TZDIR";
     if std::env::var_os(CHILD).is_none() {
         let empty = tempfile::tempdir().unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())

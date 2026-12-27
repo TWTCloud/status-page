@@ -220,7 +220,7 @@ export async function withBrowser(chrome, { origin, now, certificate }, useBrows
   if (!Number.isFinite(timestamp)) throw new Error("The capture fixture needs a fixed time");
   if (!chrome) throw new Error(`Pass --chrome or set UI_AUDIT_CHROME to Chromium ${CHROME_VERSION}`);
 
-  const profile = await mkdtemp(join(tmpdir(), "status-page-chrome-"));
+  const profile = await mkdtemp(join(tmpdir(), "twt-status-chrome-"));
   // Only the fixture origin can bypass this proxy, even on loopback. Closing
   // each socket prevents redirects, subresources and background requests from
   // reaching another service.

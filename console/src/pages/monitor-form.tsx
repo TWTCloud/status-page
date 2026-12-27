@@ -644,7 +644,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
                 <>
                   <li>
                     {push
-                      ? t(`Status Page attend un signal ${frequency}.`, `Status Page expects a signal ${frequency}.`)
+                      ? t(`TWT Status attend un signal ${frequency}.`, `TWT Status expects a signal ${frequency}.`)
                       : <><strong className="font-medium">{collector}</strong>{t(" vérifie ", " checks ")}{address} {frequency}.</>}
                   </li>
                   <li>

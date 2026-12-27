@@ -208,8 +208,8 @@ impl Transaction {
         };
         let wire = format!(
             "OPTIONS {uri} SIP/2.0\r\nVia: SIP/2.0/{transport} {local};branch={branch}{rport}\r\n\
-             From: <sip:status-page@localhost>;tag={tag}\r\nTo: <{uri}>\r\nCall-ID: {call_id}\r\n\
-             CSeq: 1 OPTIONS\r\nMax-Forwards: 70\r\nUser-Agent: status-page\r\nContent-Length: 0\r\n\r\n"
+             From: <sip:twt-status@localhost>;tag={tag}\r\nTo: <{uri}>\r\nCall-ID: {call_id}\r\n\
+             CSeq: 1 OPTIONS\r\nMax-Forwards: 70\r\nUser-Agent: twt-status\r\nContent-Length: 0\r\n\r\n"
         );
         // Validate the request while preserving the configured URI spelling on the wire.
         Request::try_from(wire.as_str()).map_err(|_| Failure::UnexpectedReply)?;

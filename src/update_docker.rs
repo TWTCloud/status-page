@@ -2,6 +2,7 @@
 
 use crate::error::{Context, Error, Result};
 use crate::files;
+use crate::former_name;
 use reqwest::{Client, Method, StatusCode};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -13,10 +14,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::NamedTempFile;
 
-pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";
+pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/twt-status";
+/// Releases up to 1.3.0 only accept this name. Every build is published under both.
+pub(crate) const FORMER_IMAGE: &str = "ghcr.io/twtcloud/status-page";
 
 const SOCKET: &str = "/var/run/docker.sock";
-const BINARY: &str = "/usr/local/bin/status-page";
+const BINARY: &str = "/usr/local/bin/twt-status";
+const FORMER_BINARY: &str = "/usr/local/bin/status-page";
 const TARGET_LABEL: &str = "io.twtcloud.status-page.update-target";
 pub(crate) const STATE_DIR: &str = ".docker-update";
 const DATABASE: &str = "status-page.sqlite3";
@@ -326,9 +330,8 @@ fn is_name(value: &str) -> bool {
 pub fn validate_target(image: &str, announced_digest: &str) -> Result<()> {
     if announced_digest.strip_prefix("sha256:").is_some_and(is_id)
         && image
-            .strip_prefix(OFFICIAL_IMAGE)
-            .and_then(|image| image.strip_prefix('@'))
-            == Some(announced_digest)
+            .split_once('@')
+            .is_some_and(|(name, digest)| [OFFICIAL_IMAGE, FORMER_IMAGE].contains(&name) && digest == announced_digest)
     {
         Ok(())
     } else {
@@ -374,7 +377,7 @@ fn digest_list(image: &Value) -> Vec<String> {
 }
 
 fn enabled() -> bool {
-    std::env::var("STATUS_PAGE_DOCKER_UPDATES").is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
+    former_name::var("TWT_STATUS_DOCKER_UPDATES").is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
 }
 
 fn socket_mount(container: &Value) -> Option<&Value> {
@@ -628,15 +631,15 @@ impl Job {
     }
 
     fn old_name(&self) -> String {
-        format!("status-page-before-update-{}", self.request.id)
+        format!("twt-status-before-update-{}", self.request.id)
     }
 
     fn new_name(&self) -> String {
-        format!("status-page-after-update-{}", self.request.id)
+        format!("twt-status-after-update-{}", self.request.id)
     }
 
     fn rollback_name(&self) -> String {
-        format!("status-page-rollback-{}", self.request.id)
+        format!("twt-status-rollback-{}", self.request.id)
     }
 
     fn backup_path(&self, state: &Path) -> PathBuf {
@@ -750,7 +753,15 @@ fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value
                 .as_str()
                 .and_then(|entry| entry.split_once('='))
                 .map(|(key, _)| key);
-            !matches!(key, Some("STATUS_PAGE_CHANNEL" | "STATUS_PAGE_RELEASE_VERSION"))
+            !matches!(
+                key,
+                Some(
+                    "TWT_STATUS_CHANNEL"
+                        | "TWT_STATUS_RELEASE_VERSION"
+                        | "STATUS_PAGE_CHANNEL"
+                        | "STATUS_PAGE_RELEASE_VERSION"
+                )
+            )
         });
     }
     if let Some(labels) = config.get_mut("Labels").and_then(Value::as_object_mut) {
@@ -1100,7 +1111,21 @@ async fn manual_on_engine(docker: &Docker, name: &str, image: &str, data_dir: &P
     if !is_docker(&docker.read("/version").await?) {
         return Err(Error::Code("standalone Docker Engine is required"));
     }
-    let original = docker.container(name).await?;
+    // The commands shown for a collector only know the current names.
+    let original = match former_name::former_container(name) {
+        Some(former) if docker.lookup(name).await?.is_none() => docker.container(&former).await?,
+        _ => docker.container(name).await?,
+    };
+    let former_data_dir = Path::new(former_name::FORMER_DATA_DIR);
+    let data_dir = if data_dir == Path::new(former_name::DATA_DIR)
+        && array(&original["Mounts"])
+            .iter()
+            .any(|mount| mount["Destination"] == former_name::FORMER_DATA_DIR)
+    {
+        former_data_dir
+    } else {
+        data_dir
+    };
     check_manual_deployment(&original, data_dir)?;
     let job_id = new_job_id();
     let original_id = original["Id"].as_str().ok_or(INVALID_CONFIGURATION)?;
@@ -1367,7 +1392,14 @@ async fn wait_for_health(docker: &Docker, id: &str, job: &Job) -> Result<()> {
         .as_deref()
         .ok_or(Error::Code("unsupported Docker server command"))?;
     let deadline = tokio::time::Instant::now() + HEALTH_TIMEOUT;
-    let command: Vec<_> = [BINARY, "healthcheck"]
+    // A rollback can restart a release that only has the former program.
+    let entrypoint = &docker.container(id).await?["Config"]["Entrypoint"];
+    let binary = if array(entrypoint).iter().any(|argument| argument == FORMER_BINARY) {
+        FORMER_BINARY
+    } else {
+        BINARY
+    };
+    let command: Vec<_> = [binary, "healthcheck"]
         .into_iter()
         .chain(settings.iter().map(String::as_str))
         .collect();
@@ -1458,7 +1490,7 @@ mod tests {
         let other = format!("sha256:{}", "b".repeat(64));
         assert!(validate_target(&format!("{OFFICIAL_IMAGE}@{digest}"), &digest).is_ok());
         assert!(validate_target(&format!("{OFFICIAL_IMAGE}@{other}"), &digest).is_err());
-        assert!(validate_target(&format!("ghcr.io/third-party/status-page@{digest}"), &digest).is_err());
+        assert!(validate_target(&format!("ghcr.io/third-party/twt-status@{digest}"), &digest).is_err());
         assert!(validate_target(&format!("{OFFICIAL_IMAGE}-fake@{digest}"), &digest).is_err());
         assert!(validate_target(&format!("{OFFICIAL_IMAGE}:main"), &digest).is_err());
     }
@@ -1514,13 +1546,13 @@ mod tests {
     fn inspected_container(id: &str, host: Value) -> Value {
         json!({
             "Id": id,
-            "Name": "/status-page-example",
+            "Name": "/twt-status-example",
             "State": {"Running": true, "Paused": false, "Restarting": false},
-            "Config": {"Cmd": ["server"], "Image": "example.test/status-page:previous", "Env": null},
+            "Config": {"Cmd": ["server"], "Image": "example.test/twt-status:previous", "Env": null},
             "HostConfig": host,
             "Mounts": [
                 {"Type": "volume", "Name": "status-data", "Source": "/var/lib/docker/volumes/status-data/_data",
-                 "Destination": "/var/lib/status-page", "Driver": "local", "Mode": "z", "RW": true, "Propagation": ""},
+                 "Destination": "/var/lib/twt-status", "Driver": "local", "Mode": "z", "RW": true, "Propagation": ""},
                 {"Type": "bind", "Source": SOCKET, "Destination": SOCKET,
                  "Mode": "rw", "RW": true, "Propagation": "rprivate"}
             ],
@@ -1541,10 +1573,7 @@ mod tests {
         let request = JobRequest::for_container(id.clone(), &container, &target).unwrap();
         write_json(directory.path(), "job.json", &request).unwrap();
         let saved: Value = read_json(&directory.path().join("job.json")).unwrap();
-        assert_eq!(
-            saved,
-            json!({"id": id, "name": "status-page-example", "target": target})
-        );
+        assert_eq!(saved, json!({"id": id, "name": "twt-status-example", "target": target}));
     }
 
     #[test]
@@ -1557,14 +1586,14 @@ mod tests {
             directory.path(),
             "job.json",
             &json!({
-                "id": id, "name": "status-page-example", "target": target,
+                "id": id, "name": "twt-status-example", "target": target,
                 "old_id": "c".repeat(64), "replacement": {"Image": "example.test/stale"},
                 "settings_args": ["--settings", "/stale.json"], "collector": true,
             }),
         )
         .unwrap();
-        let original = inspected_container(&original_id, json!({"Binds": ["status-data:/var/lib/status-page"]}));
-        let data_dir = Path::new("/var/lib/status-page");
+        let original = inspected_container(&original_id, json!({"Binds": ["status-data:/var/lib/twt-status"]}));
+        let data_dir = Path::new("/var/lib/twt-status");
         let request = JobRequest::read(directory.path(), &id, &target).unwrap();
         let prepared = Job::prepare(request, &original, &original_id, data_dir).unwrap();
         assert_eq!(prepared.old_id, original_id);
@@ -1589,11 +1618,11 @@ mod tests {
         original["Config"]["Cmd"] = json!([
             "agent",
             "--data-dir",
-            "/var/lib/status-page",
+            "/var/lib/twt-status",
             "--server-url",
             "https://example.test",
         ]);
-        let data_dir = Path::new("/var/lib/status-page");
+        let data_dir = Path::new("/var/lib/twt-status");
         let target = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
         let request = JobRequest::for_container(new_job_id(), &original, &target).unwrap();
         let prepared = Job::prepare(request, &original, &id, data_dir).unwrap();
@@ -1742,10 +1771,10 @@ mod tests {
     #[test]
     fn replacement_preserves_volume_and_socket_across_docker_mount_syntaxes() {
         let id = "a".repeat(64);
-        let target = "example.test/status-page:next";
-        let volume_bind = "status-data:/var/lib/status-page";
+        let target = "example.test/twt-status:next";
+        let volume_bind = "status-data:/var/lib/twt-status";
         let socket_bind = "/var/run/docker.sock:/var/run/docker.sock:rw";
-        let volume_mount = json!({"Type": "volume", "Source": "status-data", "Target": "/var/lib/status-page",
+        let volume_mount = json!({"Type": "volume", "Source": "status-data", "Target": "/var/lib/twt-status",
             "VolumeOptions": {"NoCopy": true}});
         let socket_mount = json!({"Type": "bind", "Source": SOCKET, "Target": SOCKET,
             "BindOptions": {"Propagation": "rprivate"}});
@@ -1775,7 +1804,7 @@ mod tests {
                 .unwrap()
                 .extend(mount_options.as_object().unwrap().clone());
             let container = inspected_container(&id, host);
-            let data_dir = Path::new("/var/lib/status-page");
+            let data_dir = Path::new("/var/lib/twt-status");
             assert_eq!(deployment_reason(&container, data_dir), None);
             assert!(check_manual_deployment(&container, data_dir).is_ok());
             let replacement = replacement_config(&container, target, &id).unwrap();
@@ -1800,9 +1829,9 @@ mod tests {
             "--server-url",
             "https://example.test",
             "--data-dir",
-            "/var/lib/status-page"
+            "/var/lib/twt-status"
         ]);
-        let data_dir = Path::new("/var/lib/status-page");
+        let data_dir = Path::new("/var/lib/twt-status");
         assert_eq!(deployment_reason(&container, data_dir), None);
         container["Config"]["Cmd"][4] = json!("/elsewhere");
         assert_eq!(
@@ -1818,12 +1847,12 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let pinned = format!("{OFFICIAL_IMAGE}@sha256:{}", "a".repeat(64));
-        let mirrored = format!("example.test/status-page@sha256:{}", "b".repeat(64));
+        let mirrored = format!("example.test/twt-status@sha256:{}", "b".repeat(64));
         let digests = json!([mirrored, pinned]);
         let app = axum::Router::new().fallback(move |method: Verb, uri: Uri| {
             let digests = digests.clone();
             async move {
-                let pulled = "fromImage=ghcr.io%2Ftwtcloud%2Fstatus-page&tag=1.5.0";
+                let pulled = "fromImage=ghcr.io%2Ftwtcloud%2Ftwt-status&tag=1.5.0";
                 if method == Verb::POST && uri.path() == "/images/create" && uri.query() == Some(pulled) {
                     (Status::OK, "{}".to_owned())
                 } else if uri.path() == format!("/images/{OFFICIAL_IMAGE}:1.5.0/json") {
@@ -1855,7 +1884,7 @@ mod tests {
     fn absent_or_null_optional_fields_are_accepted() {
         let id = "a".repeat(64);
         let container = json!({"Config": {"Labels": null}, "HostConfig": {"Mounts": null}, "Mounts": null});
-        let replacement = replacement_config(&container, "example.test/status-page:next", &id).unwrap();
+        let replacement = replacement_config(&container, "example.test/twt-status:next", &id).unwrap();
         assert_eq!(replacement["HostConfig"]["Mounts"], json!([]));
         assert_eq!(replacement["HostConfig"]["Binds"], json!([]));
         assert_eq!(replacement["NetworkingConfig"]["EndpointsConfig"], json!({}));
@@ -1864,10 +1893,7 @@ mod tests {
     #[test]
     fn malformed_docker_configuration_is_unavailable_through_both_paths() {
         let id = "a".repeat(64);
-        let valid = inspected_container(
-            &id,
-            json!({"Binds": ["status-data:/var/lib/status-page"], "Mounts": []}),
-        );
+        let valid = inspected_container(&id, json!({"Binds": ["status-data:/var/lib/twt-status"], "Mounts": []}));
         for (pointer, value) in [
             ("/Config", json!([])),
             ("/HostConfig", Value::Null),
@@ -1880,9 +1906,9 @@ mod tests {
         ] {
             let mut container = valid.clone();
             *container.pointer_mut(pointer).unwrap() = value;
-            let data_dir = Path::new("/var/lib/status-page");
+            let data_dir = Path::new("/var/lib/twt-status");
             assert_eq!(
-                replacement_config(&container, "example.test/status-page:next", &id),
+                replacement_config(&container, "example.test/twt-status:next", &id),
                 Err(INVALID_CONFIGURATION)
             );
             assert_eq!(deployment_reason(&container, data_dir), Some(UNSUPPORTED_CONTAINER));

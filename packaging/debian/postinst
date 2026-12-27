@@ -2,17 +2,17 @@
 set -e
 
 if [ "$1" = configure ]; then
-    systemd-sysusers status-page.conf
-    install -d -m 0755 /etc/status-page
+    systemd-sysusers twt-status.conf
+    install -d -m 0755 /etc/twt-status
     # shellcheck disable=SC2194 # @PACKAGE@ is replaced when the package is built.
     case @PACKAGE@ in
-    status-page-collector)
+    twt-status-collector)
         # The pairing command writes here before the service has ever started.
-        install -d -m 0700 -o status-page -g status-page /var/lib/status-page-collector
+        install -d -m 0700 -o twt-status -g twt-status /var/lib/twt-status-collector
         ;;
     esac
 
-    units="@PACKAGE@.service status-page-update.path"
+    units="@PACKAGE@.service twt-status-update.path"
     # As dh_installsystemd: a unit the administrator disabled or masked stays so.
     for unit in $units; do
         deb-systemd-helper unmask "$unit" >/dev/null || true
@@ -25,7 +25,7 @@ if [ "$1" = configure ]; then
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload >/dev/null || true
         if [ -n "$2" ]; then action=restart; else action=start; fi
-        # status-page-update.service is never restarted: it may be what runs this upgrade.
+        # twt-status-update.service is never restarted: it may be what runs this upgrade.
         for unit in $units; do
             deb-systemd-invoke "$action" "$unit" >/dev/null || true
         done

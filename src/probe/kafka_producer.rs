@@ -134,7 +134,7 @@ mod enabled {
     pub const WORKER_ARG: &str = "--internal-kafka-probe";
     const MAX_INPUT: u64 = 512 * 1024;
     const MAX_RESPONSE: usize = 1024 * 1024;
-    const RECORD_VALUE: &[u8] = b"status-page probe";
+    const RECORD_VALUE: &[u8] = b"twt-status probe";
     // krafka's PEM setter replaces WebPKI roots. Carry the matching Mozilla
     // certificates in PEM form so the configured CA extends the same trust set.
     const PUBLIC_ROOTS: &[u8] = include_bytes!("kafka_producer/webpki-roots.pem");
@@ -361,7 +361,7 @@ mod enabled {
         let kafka = work
             .run(
                 Kafka::builder(seed)
-                    .client_id("status-page-probe")
+                    .client_id("twt-status-probe")
                     .security(security)
                     .allow_auto_create_topics(false)
                     .max_response_size(MAX_RESPONSE)

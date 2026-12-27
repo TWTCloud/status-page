@@ -264,7 +264,7 @@ export function Incidents() {
                               <a href={href(`/incidents/${incident.id}`)} className="text-base font-medium break-words text-kumo-default no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-kumo-brand focus-visible:after:ring-inset">{incident.name}</a>
                               <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
                                 {page ? `${pageName(page)}, ` : ""}{period(incident)}
-                                {incident.automatic && incident.published_at === null && t(", préparé par Status Page", ", prepared by Status Page")}
+                                {incident.automatic && incident.published_at === null && t(", préparé par TWT Status", ", prepared by TWT Status")}
                               </div>
                             </div>
                             <span className="flex items-center gap-2">
@@ -613,7 +613,7 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
             <Banner
               variant={blocker ? "alert" : "secondary"}
               icon={<WarningIcon size={18} />}
-              title={incident.automatic ? t("Status Page a préparé ce brouillon après la panne d’un moniteur", "Status Page prepared this draft after a monitor failed") : t("Vos visiteurs ne voient pas ce brouillon", "Your visitors do not see this draft")}
+              title={incident.automatic ? t("TWT Status a préparé ce brouillon après la panne d’un moniteur", "TWT Status prepared this draft after a monitor failed") : t("Vos visiteurs ne voient pas ce brouillon", "Your visitors do not see this draft")}
               description={blocker ?? (incident.automatic ? t("Relisez le message, puis publiez-le. Il reste privé jusque-là.", "Read the message again, then publish it. It stays private until then.") : t("Relisez-le, puis publiez-le.", "Read it again, then publish it."))}
             />
           )}
