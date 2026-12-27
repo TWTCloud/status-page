@@ -293,6 +293,10 @@ impl SettingsSource {
             }
             settings.public_url = url.clone();
         }
+        // Before the first setup, the only known host is a default: sorting would refuse everyone.
+        if sources.public_url == SettingSource::Default {
+            settings.custom_domains = None;
+        }
         if let Some(proxies) = database
             .trusted_proxies
             .as_ref()
@@ -632,7 +636,6 @@ mod tests {
         assert_eq!(target(&source), None);
     }
 
-    /// Until then the only known host is a default, and sorting by host would refuse everyone.
     #[test]
     fn custom_domains_wait_for_the_public_address() {
         let mut source = SettingsSource::default();
