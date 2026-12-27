@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.529",
-  "revision": "1fe1497b6c5aa8c5e0bb26ae9f92d04495504601",
+  "version": "1.4.0-test.532",
+  "revision": "055fa775d08f09f075ff35b156f2b71b082fe102",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:22901f421e6595e04a63760c8e681d7894cefb15f45ab67c47152dfdb0924ea8",
-  "notes": "Ajouter une console d'administration React à côté de l'actuelle, sans rien retirer (#197)\n\nLa console répond sous /console/ seulement si le serveur démarre avec STATUS_PAGE_CONSOLE=1. L'administration actuelle reste en place et reste celle par défaut."
+  "digest": "sha256:28e3d0074f68694a48be247962d56b2d9e11ef872bc733ef88a7615b02ca8fd9",
+  "notes": "Console React : nom à saisir copiable avant une suppression (#185)\n\nDans la console, un clic sur le nom demandé le copie, comme dans l'administration actuelle."
 }
