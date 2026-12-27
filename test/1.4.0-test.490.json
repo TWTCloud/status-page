@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.490",
+  "revision": "04efaae5f81821d26962efa03456eb5b05152aa4",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:ae122146a8bfe8cd740026926fb33652b8b2fb26eeba3456005aabd9d8148ef7",
+  "notes": "CI : essayer la mise à jour Docker sans recompiler l'image candidate (#190)\n\nL'essai reconstruisait sans cache l'image que test (amd64) venait de construire et dépassait parfois sa limite de 30 minutes. Il charge maintenant cette image."
+}
