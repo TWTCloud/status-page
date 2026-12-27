@@ -11,6 +11,7 @@ pub mod error;
 pub(crate) mod files;
 pub mod http;
 pub mod import;
+pub(crate) mod json_path;
 pub mod monitor;
 pub mod notify;
 pub mod page_domains;

@@ -1,5 +1,6 @@
 use crate::crypto::Secret;
 pub use crate::error::FieldError;
+use crate::json_path::JsonPath;
 use http::{HeaderName, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -345,7 +346,7 @@ pub fn validate(m: &Monitor) -> Result<(), Vec<FieldError>> {
         }
         Kind::JsonQuery(http, json) => {
             validate_http(http, &mut check);
-            check(serde_json_path::JsonPath::parse(&json.path).is_ok(), "json_path");
+            check(JsonPath::parse(&json.path).is_ok(), "json_path");
         }
         Kind::Dns(dns) => {
             check(valid_host(&dns.host), "host");

@@ -1,10 +1,10 @@
 use super::{Failure, HttpCheck, ProbeCtx, ProbeResult, Verdict};
+use crate::json_path::{JsonPath, Run, TooCostly, MAX_STEPS};
 use crate::monitor::{valid_web_url, HttpSpec, JsonOperator, JsonSpec};
 use crate::target_policy::is_refused;
 use http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use reqwest::{Client, Request, Response};
-use serde_json::{Number, Value};
-use serde_json_path::JsonPath;
+use serde_json::Value;
 use std::cmp::Ordering;
 use std::error::Error;
 use std::future::Future;
@@ -14,6 +14,7 @@ use tokio::time::{self, Instant};
 
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
 const BODY_LIMIT_MESSAGE: &str = "response body limit reached (2 MiB)";
+const TOO_COSTLY_MESSAGE: &str = "JSON query takes too many steps";
 
 pub(super) type CheckResult<T> = Result<T, &'static str>;
 
@@ -246,69 +247,42 @@ fn json_check(check: &JsonSpec, body: &[u8]) -> (Verdict, &'static str) {
     let Ok(document) = serde_json::from_slice::<Value>(body) else {
         return (Verdict::Down, "invalid JSON response");
     };
-    if path.query(&document).iter().any(|node| matches_json(node, check)) {
-        (Verdict::Up, "JSON query matched")
-    } else {
-        (Verdict::Down, "JSON query did not match")
+    match path.any(&document, MAX_STEPS, |run, node| matches_json(run, node, check)) {
+        Ok(true) => (Verdict::Up, "JSON query matched"),
+        Ok(false) => (Verdict::Down, "JSON query did not match"),
+        Err(TooCostly) => (Verdict::Down, TOO_COSTLY_MESSAGE),
     }
 }
 
-fn matches_json(actual: &Value, check: &JsonSpec) -> bool {
+fn matches_json(run: &mut Run<'_>, actual: &Value, check: &JsonSpec) -> Result<bool, TooCostly> {
     let expected = &check.expected;
-    let order = || match (actual, expected) {
-        (Value::Number(actual), Value::Number(expected)) => compare_numbers(actual, expected),
-        (Value::String(actual), Value::String(expected)) => Some(actual.cmp(expected)),
-        _ => None,
+    let order = match check.operator {
+        JsonOperator::Eq => return run.equal(actual, expected),
+        JsonOperator::Ne => return Ok(!run.equal(actual, expected)?),
+        JsonOperator::Contains => return contains_json(run, actual, expected),
+        JsonOperator::Lt => Ordering::is_lt,
+        JsonOperator::Le => Ordering::is_le,
+        JsonOperator::Gt => Ordering::is_gt,
+        JsonOperator::Ge => Ordering::is_ge,
     };
-    match check.operator {
-        JsonOperator::Eq => json_equal(actual, expected),
-        JsonOperator::Ne => !json_equal(actual, expected),
-        JsonOperator::Lt => order().is_some_and(Ordering::is_lt),
-        JsonOperator::Le => order().is_some_and(Ordering::is_le),
-        JsonOperator::Gt => order().is_some_and(Ordering::is_gt),
-        JsonOperator::Ge => order().is_some_and(Ordering::is_ge),
-        JsonOperator::Contains => match (actual, expected) {
-            (Value::String(actual), Value::String(expected)) => actual.contains(expected),
-            (Value::Array(actual), expected) => actual.iter().any(|item| json_equal(item, expected)),
-            _ => false,
-        },
-    }
+    Ok(run.order(actual, expected)?.is_some_and(order))
 }
 
-fn json_equal(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Number(left), Value::Number(right)) => compare_numbers(left, right) == Some(Ordering::Equal),
-        (Value::Array(left), Value::Array(right)) => {
-            left.len() == right.len() && left.iter().zip(right).all(|(left, right)| json_equal(left, right))
+fn contains_json(run: &mut Run<'_>, actual: &Value, expected: &Value) -> Result<bool, TooCostly> {
+    match (actual, expected) {
+        (Value::String(actual), Value::String(expected)) => {
+            run.read(actual.len())?;
+            Ok(actual.contains(expected))
         }
-        (Value::Object(left), Value::Object(right)) => {
-            left.len() == right.len()
-                && left
-                    .iter()
-                    .all(|(key, value)| right.get(key).is_some_and(|other| json_equal(value, other)))
+        (Value::Array(actual), expected) => {
+            for item in actual {
+                if run.equal(item, expected)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         }
-        _ => left == right,
-    }
-}
-
-fn compare_numbers(left: &Number, right: &Number) -> Option<Ordering> {
-    let integer = |number: &Number| {
-        number
-            .as_i64()
-            .map(i128::from)
-            .or_else(|| number.as_u64().map(i128::from))
-    };
-    let mixed = |integer: i128, float: f64| {
-        // Keep the integer exact, even beyond the precision of f64.
-        integer
-            .cmp(&(float as i128))
-            .then_with(|| 0.0_f64.partial_cmp(&float.fract()).unwrap_or(Ordering::Equal))
-    };
-    match (integer(left), integer(right)) {
-        (Some(left), Some(right)) => Some(left.cmp(&right)),
-        (Some(left), None) => Some(mixed(left, right.as_f64()?)),
-        (None, Some(right)) => Some(mixed(right, left.as_f64()?).reverse()),
-        (None, None) => left.as_f64()?.partial_cmp(&right.as_f64()?),
+        _ => Ok(false),
     }
 }
 

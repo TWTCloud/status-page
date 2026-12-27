@@ -5,7 +5,7 @@ export type Cause =
   | {
       code:
         | "timeout" | "name_not_found" | "dns_error" | "dns_no_record" | "connection_refused" | "connection_failed" | "tls"
-        | "redirect" | "response_too_large" | "text_missing" | "text_found" | "invalid_json" | "value_mismatch" | "unexpected_reply"
+        | "redirect" | "response_too_large" | "text_missing" | "text_found" | "invalid_json" | "value_mismatch" | "query_too_costly" | "unexpected_reply"
         | "authentication_failed" | "invalid_configuration" | "target_not_allowed" | "ping_unavailable" | "probe_unavailable"
         | "container_missing" | "container_down" | "no_signal" | "reported_down" | "member_down" | "member_pending"
         | "check_failed" | "answered";
@@ -44,6 +44,8 @@ export function causeText(cause: Cause): string {
       return t("La réponse n’est pas un JSON valide", "The response is not valid JSON");
     case "value_mismatch":
       return t("La réponse ne correspond pas à ce qui est attendu", "The response does not match what is expected");
+    case "query_too_costly":
+      return t("L’expression JSONPath demande trop de calculs sur cette réponse : précisez le chemin", "The JSONPath expression takes too much work on this response: use a more precise path");
     case "unexpected_reply":
       return t("Réponse incomplète ou incomprise", "The reply was incomplete or not understood");
     case "authentication_failed":

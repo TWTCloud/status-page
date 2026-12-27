@@ -112,9 +112,11 @@ fn json_path_must_parse() {
         expected: json!("operational"),
     };
     assert!(validate(&monitor(1, "JSON", Kind::JsonQuery(http.clone(), check.clone()))).is_ok());
-    check.path = "$[?".into();
-    let errors = validate(&monitor(1, "JSON", Kind::JsonQuery(http, check))).unwrap_err();
-    assert_eq!(errors[0].field, "json_path");
+    for path in ["$[?".to_owned(), format!("$[?{}@.id", "(".repeat(10_000))] {
+        check.path = path;
+        let errors = validate(&monitor(1, "JSON", Kind::JsonQuery(http.clone(), check.clone()))).unwrap_err();
+        assert_eq!(errors[0].field, "json_path");
+    }
 }
 
 #[test]
