@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.491",
+  "revision": "39dec0230f49c7da752756ce00fcaa58d74ebbcb",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:39bd5192f8cb42dbd74644ce580d15840ff7611f8a26129769d2765e1091cdd5",
+  "notes": "Rendre le nom à saisir copiable avant une suppression (#184)\n\nSupprimer une organisation demande de recopier son nom. Un clic le copie maintenant, y compris quand l'administration est servie en HTTP."
+}
