@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.577",
+  "revision": "fab4cf2d7ec7995e5cadf8a30607c1ed396eef4b",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:f4872ece7cbd5c7fa2e779bb158494cb09ba137166d20795f41ae4196cf1bfd2",
+  "notes": "Ouvrir la nouvelle console par défaut (#210)\n\nL'accueil, le premier démarrage et les liens des e-mails de compte y mènent.\nTWT_STATUS_CONSOLE=0 garde l'ancienne administration en page d'accueil."
+}
