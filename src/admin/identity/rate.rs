@@ -4,10 +4,15 @@ use crate::http::admin::credential_digest;
 use axum::http::HeaderMap;
 use ipnet::IpNet;
 use rusqlite::{params, Connection, Transaction};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 const WINDOW: i64 = 15 * 60;
+const HOUR: i64 = 60 * 60;
+const DAY: i64 = 24 * HOUR;
 const ADDRESS_ATTEMPTS: i64 = 30;
+/// One subscriber usually holds a whole IPv6 /64, but a provider may hand out up to a /48.
+const SUBSCRIBER: u32 = 64;
+const SITE: u32 = 48;
 const MAX_PROXY_HOPS: usize = 16;
 const FAILURE_THRESHOLD: usize = 5;
 const MAX_BACKOFF_EXPONENT: u32 = 8;
@@ -48,6 +53,45 @@ pub(super) fn admit_pre_session(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> R
 
 pub(super) fn admit_mail(tx: &Transaction<'_>, purpose: &str, email: &str, now: i64) -> Result<bool> {
     Ok(bucket(tx, "account", &format!("mail/{purpose}/{email}"), now, 60, 1)?.is_none())
+}
+
+/// One code by email for a sign-up. The narrowest limits come first, so that one network cannot use
+/// up what the whole instance may send.
+pub(super) fn admit_sign_up_code(tx: &Transaction<'_>, ip: IpAddr, email: &str, now: i64) -> Result<bool> {
+    let limits = [
+        ("address", format!("sign-up/code/{}", network(ip, SUBSCRIBER)), HOUR, 5),
+        ("address", format!("sign-up/code/site/{}", network(ip, SITE)), HOUR, 20),
+        ("account", format!("sign-up/minute/{email}"), 60, 1),
+        ("account", format!("sign-up/day/{email}"), DAY, 5),
+        ("address", "sign-up/instance".to_owned(), HOUR, 100),
+    ];
+    for (subject_type, subject, window, quota) in limits {
+        if bucket(tx, subject_type, &subject, now, window, quota)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn admit_sign_up(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    let limits = [
+        (format!("sign-up/account/{}", network(ip, SUBSCRIBER)), 3),
+        (format!("sign-up/account/site/{}", network(ip, SITE)), 12),
+    ];
+    for (subject, quota) in limits {
+        if let Some(wait) = bucket(tx, "address", &subject, now, DAY, quota)? {
+            return Ok(Some(wait));
+        }
+    }
+    Ok(None)
+}
+
+/// The network of an IPv6 address. An IPv4 address stands for itself.
+fn network(ip: IpAddr, prefix: u32) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << (128 - prefix)))),
+    }
 }
 
 fn bucket(
@@ -147,4 +191,79 @@ pub(super) fn purge(tx: &Transaction<'_>, now: i64) -> Result<()> {
         params![now.saturating_sub(WINDOW), now],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    const NOW: i64 = 1_800_000_000;
+
+    async fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).await.unwrap();
+        (dir, store)
+    }
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    fn person(index: usize) -> String {
+        format!("person{index}@example.test")
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_allocation_cannot_use_up_the_sign_ups_of_the_instance() {
+        let (_dir, store) = store().await;
+        let (codes, accounts, neighbour) = store.write(|tx| {
+            let (mut codes, mut accounts) = (0, 0);
+            for subnet in 0..30 {
+                let client = ip(&format!("2001:db8:1:{subnet:x}::1"));
+                codes += usize::from(admit_sign_up_code(tx, client, &person(subnet), NOW)?);
+                accounts += usize::from(admit_sign_up(tx, client, NOW)?.is_none());
+            }
+            let neighbour = admit_sign_up_code(tx, ip("2001:db8:2::1"), "neighbour@example.test", NOW)?;
+            Ok((codes, accounts, neighbour))
+        }).await.unwrap();
+        assert_eq!((codes, accounts), (20, 12));
+        assert!(neighbour);
+    }
+
+    #[tokio::test]
+    async fn one_subscriber_is_an_ipv4_address_or_an_ipv6_64() {
+        let (_dir, store) = store().await;
+        store.write(|tx| {
+            for (network, subscriber) in [("2001:db8:1:1::", "2001:db8:1:1:ffff::"), ("203.0.113.8", "203.0.113.8")] {
+                for index in 0..5 {
+                    assert!(admit_sign_up_code(tx, ip(network), &format!("{network}-{index}@example.test"), NOW)?);
+                }
+                assert!(!admit_sign_up_code(tx, ip(subscriber), &format!("{network}-last@example.test"), NOW)?);
+                for _ in 0..3 {
+                    assert_eq!(admit_sign_up(tx, ip(network), NOW)?, None);
+                }
+                assert_eq!(admit_sign_up(tx, ip(subscriber), NOW)?, Some(DAY));
+            }
+            assert_eq!(admit_sign_up(tx, ip("203.0.113.9"), NOW)?, None);
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_address_and_the_instance_have_their_own_limits() {
+        let (_dir, store) = store().await;
+        let client = |index: usize| ip(&format!("198.51.100.{index}"));
+        store.write(move |tx| {
+            for minute in 0..5 {
+                assert!(admit_sign_up_code(tx, client(minute), "one@example.test", NOW + 60 * minute as i64)?);
+            }
+            assert!(!admit_sign_up_code(tx, client(5), "one@example.test", NOW + 300)?, "five codes a day");
+            for index in 0..95 {
+                assert!(admit_sign_up_code(tx, client(100 + index), &person(index), NOW + 300)?);
+            }
+            assert!(!admit_sign_up_code(tx, client(200), "late@example.test", NOW + 300)?, "a hundred codes an hour");
+            Ok(())
+        }).await.unwrap();
+    }
 }

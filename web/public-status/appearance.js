@@ -16,6 +16,7 @@ export function appearance(page) {
     layout: setting("layout"),
     theme: setting("theme"),
     poweredBy: page.powered_by !== false,
+    githubLink: page.github_link !== false,
   };
 }
 

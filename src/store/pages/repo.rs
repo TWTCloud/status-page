@@ -5,7 +5,7 @@ use super::{
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
-use crate::store::{monitors, OrgScope, Store};
+use crate::store::{monitors, quotas, OrgScope, Store};
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row, Transaction};
 use serde::de::{value, DeserializeOwned};
 use std::collections::HashSet;
@@ -18,7 +18,7 @@ const PAGE_SELECT: &str = "SELECT id, public_id, lifecycle, revision, updated_at
                                    WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'logo'),
                                   (SELECT hash FROM page_branding AS b
                                    WHERE b.org_id = status_page.org_id AND b.page_id = status_page.id AND b.kind = 'favicon'),
-                                  bar_style, layout, theme, powered_by
+                                  bar_style, layout, theme, powered_by, github_link
                            FROM status_page WHERE org_id = ?1";
 const GROUP_SELECT: &str = "SELECT g.id, g.public_id, g.updated_at, g.name, g.description, g.position
                             FROM page_group AS g WHERE g.org_id = ?1 AND g.page_id = ?2";
@@ -556,7 +556,11 @@ impl PageRepo {
         visible_layout(scope, tx, page)
     }
 
-    async fn write<T: Send + 'static>(
+    pub(super) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub(super) async fn write<T: Send + 'static>(
         &self,
         scope: &OrgScope,
         actor: AuditActor,
@@ -583,7 +587,7 @@ impl PageRepo {
     }
 }
 
-fn page_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Page> {
+pub(super) fn page_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Page> {
     conn.query_row(
         &format!("{PAGE_SELECT} AND id = ?2"),
         params![scope.org_id, id],
@@ -637,6 +641,9 @@ pub(crate) fn list_in(scope: &OrgScope, conn: &Connection, order: &str) -> Resul
 
 fn save_page(scope: &OrgScope, tx: &Transaction<'_>, id: Option<i64>, fields: &PageFields) -> Result<i64> {
     validate_page_fields(fields)?;
+    if id.is_none() {
+        quotas::check_new_page(tx, *scope)?;
+    }
     let visibility = match fields.visibility {
         Visibility::Public => "public",
         Visibility::Unlisted => "unlisted",
@@ -650,19 +657,20 @@ fn save_page(scope: &OrgScope, tx: &Transaction<'_>, id: Option<i64>, fields: &P
         "UPDATE status_page SET slug = :slug, visibility = :visibility, title = :title, description = :description,
                                 locale = :locale, logo_url = :logo, favicon_url = :favicon, accent_color = :color,
                                 footer_links = :footer, bar_style = :bar_style, layout = :layout,
-                                theme = :theme, powered_by = :powered_by
+                                theme = :theme, powered_by = :powered_by, github_link = :github_link
          WHERE org_id = :org AND id = :id RETURNING id"
     } else {
         "INSERT INTO status_page (id, org_id, slug, visibility, title, description, locale, logo_url, favicon_url,
-                                  accent_color, footer_links, bar_style, layout, theme, powered_by)
+                                  accent_color, footer_links, bar_style, layout, theme, powered_by, github_link)
          VALUES (:id, :org, :slug, :visibility, :title, :description, :locale, :logo, :favicon, :color, :footer,
-                 :bar_style, :layout, :theme, :powered_by) RETURNING id"
+                 :bar_style, :layout, :theme, :powered_by, :github_link) RETURNING id"
     };
     tx.query_row(sql, named_params! {
         ":id": id, ":org": scope.org_id, ":slug": fields.slug, ":visibility": visibility, ":title": fields.title,
         ":description": fields.description, ":locale": locale, ":logo": fields.logo_url, ":favicon": fields.favicon_url,
         ":color": fields.accent_color, ":footer": footer, ":bar_style": fields.bar_style.as_str(),
         ":layout": fields.layout.as_str(), ":theme": fields.theme.as_str(), ":powered_by": fields.powered_by,
+        ":github_link": fields.github_link,
     }, |row| row.get(0)).map_err(slug_conflict)
 }
 
@@ -766,7 +774,7 @@ fn require_name(field: &'static str, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn require_changed(rows: usize) -> Result<()> {
+pub(super) fn require_changed(rows: usize) -> Result<()> {
     if rows == 0 {
         return Err(Error::NotFound);
     }
@@ -897,6 +905,7 @@ fn decode_page(row: &Row<'_>) -> rusqlite::Result<Page> {
             layout: decode_enum(&row.get::<_, String>(17)?, 17)?,
             theme: decode_enum(&row.get::<_, String>(18)?, 18)?,
             powered_by: row.get(19)?,
+            github_link: row.get(20)?,
         },
     })
 }
