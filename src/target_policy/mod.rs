@@ -14,7 +14,7 @@ use ipnet::IpNet;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::{error, fmt};
 use tokio::net::lookup_host;
@@ -64,6 +64,26 @@ fn public(ip: IpAddr) -> bool {
         IpAddr::V4(ip) => !REFUSED_V4.iter().any(|range| within_v4(ip, *range)),
         IpAddr::V6(ip) => within_v6(ip, PUBLIC_V6) && !REFUSED_V6.iter().any(|range| within_v6(ip, *range)),
     }
+}
+
+/// Whether this machine holds the address. Its own public address passes for an outside one, yet the
+/// connection never leaves the machine and avoids its firewall. Connecting a UDP socket sends
+/// nothing: the system only picks the source address, which is the target itself when it is local.
+fn held_here(ip: IpAddr) -> bool {
+    let any = match ip {
+        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    UdpSocket::bind((any, 0))
+        .and_then(|socket| {
+            socket.connect((ip, 9))?;
+            socket.local_addr()
+        })
+        .is_ok_and(|source| source.ip() == ip)
+}
+
+fn outside(ip: IpAddr) -> bool {
+    public(ip) && !held_here(ip)
 }
 
 /// The choice of the platform administrator.
@@ -294,7 +314,7 @@ impl Targets {
 
     /// Replaces the rules. Without rules, every address may be contacted.
     pub fn restrict(&self, rules: Option<TargetRules>) -> Result<()> {
-        self.restrict_outside(rules, public)
+        self.restrict_outside(rules, outside)
     }
 
     fn restrict_outside(&self, rules: Option<TargetRules>, public: fn(IpAddr) -> bool) -> Result<()> {

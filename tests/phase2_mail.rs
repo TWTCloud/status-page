@@ -138,6 +138,30 @@ async fn expired_codes_are_not_sent() {
 }
 
 #[tokio::test]
+async fn invitations_of_a_suspended_organisation_wait_until_it_is_resumed() {
+    async fn suspend(store: &Store, at: Option<i64>) {
+        store
+            .write(move |tx| {
+                tx.execute("UPDATE organization SET suspended_at = ?1 WHERE id = 1", [at])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    let fixture = Fixture::open().await;
+    let id = fixture.enqueue(MailKind::Invitation, Locale::En).await;
+    let relay = Relay::start(Mode::StartTls, ["250 accepted"]).await;
+    let worker = fixture.worker(relay.settings().validate().unwrap());
+    suspend(&fixture.store, Some(NOW)).await;
+    assert!(!worker.run_once().await.unwrap());
+    assert_eq!(job(&fixture.store, id).await.status, "queued");
+    suspend(&fixture.store, None).await;
+    assert!(worker.run_once().await.unwrap());
+    assert_eq!(job(&fixture.store, id).await.status, "sent");
+}
+
+#[tokio::test]
 async fn smtp_transient_retries_permanent_drops() {
     let fixture = Fixture::open().await;
     let retry = fixture.enqueue(MailKind::VerifyEmail, Locale::En).await;

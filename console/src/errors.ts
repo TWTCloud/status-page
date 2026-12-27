@@ -63,6 +63,7 @@ export function describe(error: unknown): string {
   if (!(error instanceof ApiError)) return t("Le serveur ne répond pas.", "The server does not answer.");
   const known = messages()[error.code];
   if (known) return known;
+  if (error.status === 401 && error.code === "unknown") return t("Le proxy placé devant le serveur a refusé la demande. Identifiez-vous auprès de lui, puis réessayez.", "The proxy in front of the server refused the request. Sign in to it, then try again.");
   if (error.status === 429) return messages()["rate_limit_exceeded"] as string;
   if (error.status === 403) return messages()["forbidden"] as string;
   if (error.status === 404) return messages()["not_found"] as string;

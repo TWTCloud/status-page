@@ -9,11 +9,13 @@ use crate::monitor::wire::WireKind;
 use crate::monitor::{Kind, Monitor, Timing};
 use crate::probe::{ProbeCtx, ProbeResult, Verdict};
 use crate::store::OrgScope;
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
+use tokio::sync::Semaphore;
 use tokio::time::{timeout, Instant};
 
 fn rules(checks_per_minute: u32) -> TargetRules {
@@ -236,6 +238,20 @@ fn private_local_and_reserved_addresses_are_refused_and_their_neighbours_are_not
         "2a00:1450:4007::1",
     ] {
         assert!(public(allowed.parse().unwrap()), "{allowed}");
+    }
+}
+
+#[test]
+fn the_addresses_of_this_machine_are_not_outside() {
+    assert!(held_here(Ipv4Addr::LOCALHOST.into()));
+    assert!(!held_here(Ipv4Addr::new(1, 1, 1, 1).into()));
+    // The address this machine would use to go out, when it has a network.
+    let own = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|socket| {
+        socket.connect((Ipv4Addr::new(1, 1, 1, 1), 9))?;
+        socket.local_addr()
+    });
+    if let Ok(own) = own {
+        assert!(held_here(own.ip()), "{}", own.ip());
     }
 }
 
@@ -466,24 +482,24 @@ async fn one_host_receives_no_more_checks_than_its_share() {
     targets.restrict(Some(rules(12))).unwrap();
     let start = Instant::now();
     for _ in 0..12 {
-        targets.wait("example.com").await;
+        targets.wait("example.com", 1).await;
     }
     assert_eq!(start.elapsed().as_secs(), 0);
     assert!(!targets.try_start("example.com"));
     assert!(targets.try_start("example.org"));
-    targets.wait("example.com").await;
+    targets.wait("example.com", 1).await;
     assert_eq!(start.elapsed().as_secs(), 60);
 
     // The checks already made count against a lower limit.
     assert!(targets.try_start("example.com"));
     targets.restrict(Some(rules(1))).unwrap();
     assert!(!targets.try_start("example.com"));
-    targets.wait("example.com").await;
+    targets.wait("example.com", 1).await;
     assert_eq!(start.elapsed().as_secs(), 120);
 
     targets.restrict(None).unwrap();
     for _ in 0..50 {
-        targets.wait("example.com").await;
+        targets.wait("example.com", 1).await;
         assert!(targets.try_start("example.com"));
     }
     assert_eq!(start.elapsed().as_secs(), 120);
@@ -497,11 +513,46 @@ async fn checks_of_every_monitor_on_a_host_share_its_limit() {
     let web = monitor(json!({"type": "http", "spec": {"url": "https://Example.com/a"}}));
     let port = monitor(json!({"type": "port", "spec": {"host": "example.com.", "port": 443}}));
     let ctx = context(&targets);
-    ctx.wait_for_hosts(&web.kind).await;
+    ctx.wait_for_hosts(&web).await;
     assert!(ctx.claim_hosts(&port.kind));
     assert!(!ctx.claim_hosts(&web.kind));
-    ctx.wait_for_hosts(&port.kind).await;
+    ctx.wait_for_hosts(&port).await;
     assert_eq!(start.elapsed().as_secs(), 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn organisations_take_turns_on_a_busy_host() {
+    let targets = Targets::default();
+    targets.restrict(Some(rules(1))).unwrap();
+    let ctx = context(&targets);
+    let permits = Semaphore::new(64);
+    let start = Instant::now();
+    let check = async |org_id: i64| {
+        let mut monitor = monitor(json!({"type": "port", "spec": {"host": "127.0.0.1", "port": 443}}));
+        monitor.org_id = org_id;
+        let result = engine::scheduled_check(&monitor, &ctx, &permits, &[], None, None)
+            .await
+            .unwrap();
+        assert!(is_refusal(&result.unwrap()));
+        start.elapsed().as_secs()
+    };
+    // The first one asks for five checks before the other asks for one.
+    let (first, other) = tokio::join!(join_all((0..5).map(|_| check(1))), check(2));
+    assert_eq!(first, [0, 60, 180, 240, 300]);
+    assert_eq!(other, 120);
+}
+
+/// They answer far more than an instance asks, and most DNS monitors use the same ones.
+#[test]
+fn public_resolvers_have_no_limit() {
+    let hosts = |servers: &str| {
+        let dns = json!({"type": "dns", "spec": {
+            "host": "example.com", "record_type": "A", "port": 53, "servers": servers
+        }});
+        target_hosts(&monitor(dns).kind)
+    };
+    assert_eq!(hosts("1.1.1.1, 8.8.8.8, 2606:4700:4700::1111"), Some(Vec::new()));
+    assert_eq!(hosts("1.1.1.1, 192.0.2.53"), Some(vec!["192.0.2.53".into()]));
 }
 
 #[test]

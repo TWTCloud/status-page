@@ -14,8 +14,9 @@ import { go, href, useRoute } from "../route.ts";
 import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
 import {
-  Card, ConfirmDialog, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, RouteTabs, StatusBadge, fieldError, type Tone,
+  Card, ConfirmDialog, ConfirmInput, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, RouteTabs, StatusBadge, fieldError, type Tone,
 } from "../ui.tsx";
+import { PageDomains } from "./page-domains.tsx";
 import { settingsOf } from "./page-settings.ts";
 
 type Visibility = "public" | "unlisted";
@@ -413,7 +414,10 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
       {tab === "appearance" ? (
         canManage ? <Appearance key={page.id} page={page} reload={reload} /> : <AppearanceDetails page={page} />
       ) : tab === "settings" ? (
-        canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />
+        <div className="flex flex-col gap-6">
+          {canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />}
+          <PageDomains pageId={page.id} published={published} />
+        </div>
       ) : (
         <Read resource={content} what={t("les composants", "the components")} rows={4}>
           {(data) => <Components page={page} data={data} reload={content.reload} />}
@@ -457,7 +461,7 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
         onConfirm={() => void erase()}
         text={t("La page, ses groupes, ses composants, ses incidents et ses annonces de maintenance sont effacés, sans retour possible. Les moniteurs restent.", "The page, its groups, components, incidents and maintenance announcements are erased for good. The monitors stay.")}
       >
-        <Input label={t(`Saisissez « ${name} » pour confirmer`, `Type “${name}” to confirm`)} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <ConfirmInput word={name} value={typed} onChange={setTyped} />
       </ConfirmDialog>
     </>
   );

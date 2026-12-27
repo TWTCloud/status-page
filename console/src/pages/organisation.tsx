@@ -9,7 +9,7 @@ import { t } from "../i18n.ts";
 import { go, href } from "../route.ts";
 import { rememberOrganisation, roleName, roleNames, useCan, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
-import { Card, ConfirmDialog, DetailList, EmptyState, Expandable, fieldError, Header, NoAccess, Page, Read } from "../ui.tsx";
+import { Card, ConfirmDialog, ConfirmInput, DetailList, EmptyState, Expandable, fieldError, Header, NoAccess, Page, Read } from "../ui.tsx";
 import { onField, permissionName, refusedFields } from "./access.tsx";
 
 /* ------------------------------------------------------------------ Shared fields */
@@ -183,13 +183,7 @@ function SettingsForm({ settings, channels }: { settings: OrganisationSettings; 
         text={t("Ses moniteurs, ses pages, ses canaux, ses jetons et tout l’historique sont effacés. Rien ne peut être récupéré.", "Its monitors, pages, channels, tokens and all history are erased. Nothing can be recovered.")}
         onConfirm={() => void erase()}
       >
-        <Input
-          label={<>{t("Écrivez", "Type")} <span className="font-semibold">{saved.name}</span> {t("pour confirmer", "to confirm")}</>}
-          aria-label={t(`Écrivez ${saved.name} pour confirmer`, `Type ${saved.name} to confirm`)}
-          autoComplete="off"
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-        />
+        <ConfirmInput word={saved.name} value={typed} onChange={setTyped} />
       </ConfirmDialog>
     </>
   );
@@ -263,6 +257,8 @@ const actionName = (action: string): string =>
     "page.publish": t("Publication", "Publication"),
     "page.unpublish": t("Dépublication", "Unpublication"),
     "page.delete": t("Suppression", "Deletion"),
+    "page.domain.create": t("Ajout d’un domaine", "Domain added"),
+    "page.domain.delete": t("Retrait d’un domaine", "Domain removed"),
     "page.group.create": t("Création d’un groupe", "Group creation"),
     "page.group.update": t("Modification d’un groupe", "Group change"),
     "page.group.delete": t("Suppression d’un groupe", "Group deletion"),
