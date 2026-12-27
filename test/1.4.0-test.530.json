@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.530",
+  "revision": "74986330de11e56bc2276f9095b840fae3de2e12",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:03a0ea1131db3907a7b78781410b5e176ca2c06241313aace1ceab90f7e724e4",
+  "notes": "Porter dans la console les écrans qui restaient sur l'ancienne administration (#169)\n\nLa console reçoit les réglages du serveur, les mises à jour, l'appairage des collecteurs, les annonces de maintenance, les autres modes de connexion et le premier démarrage. Elle reste désactivée par défaut."
+}
