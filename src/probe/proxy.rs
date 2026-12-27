@@ -425,7 +425,7 @@ fn driver_label_is(cause: &dyn Error, expected: &'static str) -> bool {
 fn safe_failure(message: &str) -> Failure {
     match message {
         "keyword found" | "keyword not found" | "JSON query did not match" => Failure::ConditionMismatch,
-        "invalid JSONPath" => Failure::InvalidConfiguration,
+        "invalid JSONPath" | "JSON query takes too many steps" => Failure::InvalidConfiguration,
         _ => Failure::ALL
             .into_iter()
             .find(|failure| failure.message() == message)

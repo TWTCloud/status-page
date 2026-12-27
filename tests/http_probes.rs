@@ -325,6 +325,32 @@ async fn json_query_each_operator() {
 }
 
 #[tokio::test]
+async fn a_saved_json_query_never_stops_the_probe() {
+    let levels = 22;
+    let nested = (0..levels).fold(json!([1]), |inner, _| json!([inner]));
+    let server = Server::http(Router::new().route("/", get(move || async move { axum::Json(nested) }))).await;
+    let ctx = ctx();
+    for (path, message) in [
+        (
+            format!("${}", "[0,0]".repeat(levels)),
+            "JSON query takes too many steps",
+        ),
+        (format!("$[?{}@.id", "(".repeat(10_000)), "invalid JSONPath"),
+    ] {
+        let check = JsonSpec {
+            path,
+            operator: JsonOperator::Eq,
+            expected: json!(2),
+        };
+        expect(
+            http(&server.spec("/"), HttpCheck::Json(&check), TIMEOUT, &ctx).await,
+            Verdict::Down,
+            message,
+        );
+    }
+}
+
+#[tokio::test]
 async fn message_never_contains_the_body() {
     let payload = "fixture-value-".repeat(80);
     let server = Server::http(
