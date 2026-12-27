@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.556",
-  "revision": "151f49290bee12ec210d62a5260cde38ed275d1b",
+  "version": "1.4.0-test.568",
+  "revision": "26d1dbb46c73fa4a3217bbd77618822959290b99",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:f7c11d5a5ee245667f43ed693413e732ce6382329b87eaf035d307718b7128c3",
-  "notes": "Rattacher les valeurs enregistrées à leur destination (#201)\n\nUn moniteur ou un canal dont la destination change demande de nouveau ses valeurs. Les connexions en IPv6 sont comptées par réseau."
+  "digest": "sha256:8cecdf5be4840c5dbb688fd84877631e99f3f42d4c97f143b8021cfe522e8c08",
+  "notes": "Garder les réglages d'envoi avec leur serveur (#206)\n\nLe mot de passe du relais est à saisir de nouveau quand le serveur, le port ou le chiffrement change. Un serveur Telegram autre que celui de Telegram se règle dans settings.json."
 }

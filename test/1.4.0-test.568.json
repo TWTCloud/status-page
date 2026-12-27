@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.568",
+  "revision": "26d1dbb46c73fa4a3217bbd77618822959290b99",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:8cecdf5be4840c5dbb688fd84877631e99f3f42d4c97f143b8021cfe522e8c08",
+  "notes": "Garder les réglages d'envoi avec leur serveur (#206)\n\nLe mot de passe du relais est à saisir de nouveau quand le serveur, le port ou le chiffrement change. Un serveur Telegram autre que celui de Telegram se règle dans settings.json."
+}
