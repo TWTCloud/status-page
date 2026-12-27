@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.537",
-  "revision": "90e142fd7c507f2123bf1e7fc4295e2c230438d7",
+  "version": "1.4.0-test.538",
+  "revision": "ec9040dcd787dc621b4ad38fcfd4e5deebf5b065",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:d53ee9cced2bb955880bf4cb46512931d559578014748aa5be05f7f8742353a9",
-  "notes": "Importer une base Uptime Kuma (#179)\n\nLa commande import-kuma lit une base SQLite d'Uptime Kuma 1 ou 2 et crée les moniteurs, les groupes et les canaux. Elle liste ce qu'elle laisse de côté et ce qu'il faut relire."
+  "digest": "sha256:e5bed3d9d57d45f3f3575e680b11c030a8567f7c5380f7156065740ebf65dcff",
+  "notes": "Surveiller l'état des conteneurs Docker (#180)\n\nNouveau type de moniteur : l'état d'un conteneur, par une adresse HTTP ou par le socket local que l'exploitant déclare."
 }
