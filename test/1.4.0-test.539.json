@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.539",
+  "revision": "b66d984b8daab5813421544326e5d180005abd15",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:42e628aeb3d1dfc22ff79af0eea7fccc4514f3c357a25d7752a1467429c4230b",
+  "notes": "Surveiller les serveurs de jeu Minecraft et Source (#181)\n\nNouveau type de moniteur pour Minecraft (Java) et les serveurs qui répondent au protocole A2S."
+}

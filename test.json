@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.538",
-  "revision": "ec9040dcd787dc621b4ad38fcfd4e5deebf5b065",
+  "version": "1.4.0-test.539",
+  "revision": "b66d984b8daab5813421544326e5d180005abd15",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:e5bed3d9d57d45f3f3575e680b11c030a8567f7c5380f7156065740ebf65dcff",
-  "notes": "Surveiller l'état des conteneurs Docker (#180)\n\nNouveau type de moniteur : l'état d'un conteneur, par une adresse HTTP ou par le socket local que l'exploitant déclare."
+  "digest": "sha256:42e628aeb3d1dfc22ff79af0eea7fccc4514f3c357a25d7752a1467429c4230b",
+  "notes": "Surveiller les serveurs de jeu Minecraft et Source (#181)\n\nNouveau type de moniteur pour Minecraft (Java) et les serveurs qui répondent au protocole A2S."
 }
