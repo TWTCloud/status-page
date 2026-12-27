@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.529",
+  "revision": "1fe1497b6c5aa8c5e0bb26ae9f92d04495504601",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:22901f421e6595e04a63760c8e681d7894cefb15f45ab67c47152dfdb0924ea8",
+  "notes": "Ajouter une console d'administration React à côté de l'actuelle, sans rien retirer (#197)\n\nLa console répond sous /console/ seulement si le serveur démarre avec STATUS_PAGE_CONSOLE=1. L'administration actuelle reste en place et reste celle par défaut."
+}
