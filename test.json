@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.549",
-  "revision": "73cd2256ce241d77c79658761ab186f11e1e77e1",
+  "version": "1.4.0-test.552",
+  "revision": "f9891d00f1078787f4fc23887ed77657f4f84e05",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:2f9d5cbe48008ca91d4bcddd31940854269d72fe01b28aa9ea7fabb68b698eaf",
-  "notes": "Console React : lieux compatibles avec un moniteur (#196)\n\nLa console grise les lieux qui ne peuvent pas exécuter un moniteur et en donne la raison."
+  "digest": "sha256:9ade5982cef06d68a214c7281d79e17f13d537b0c27c091d747506f849fc999b",
+  "notes": "CI : ne lancer que ce qu'un changement touche (#199)\n\nUne PR lançait 54 tâches quel que soit son contenu. Les contrôles obligatoires restent les mêmes ; la série complète des sondes est lancée avant chaque version stable et à la demande."
 }
