@@ -251,6 +251,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sign_in_attempts_are_counted_by_network() {
+        let (_dir, store) = store().await;
+        store.write(|tx| {
+            for admit in [admit_address, admit_round_trip, admit_pre_session] {
+                for host in 0..30 {
+                    assert_eq!(admit(tx, ip(&format!("2001:db8:1:1::{host:x}")), NOW)?, None);
+                }
+                assert_eq!(admit(tx, ip("2001:db8:1:1:ffff::1"), NOW)?, Some(WINDOW));
+                // A provider hands out a /64, a /56 or a /48: none of them can use up the next one.
+                let admitted = |customer: u16| {
+                    let attempts = (2..200).map(|subnet| {
+                        admit(tx, ip(&format!("2001:db8:1:{:x}::1", (customer << 8) | subnet)), NOW)
+                    });
+                    Ok::<_, crate::error::Error>(attempts.collect::<Result<Vec<_>>>()?.iter().filter(|wait| wait.is_none()).count())
+                };
+                assert_eq!(admitted(0)?, 90, "a /56 has four times the attempts of a /64");
+                for customer in 1..10 {
+                    assert_eq!(admitted(customer)?, 120);
+                }
+                assert_eq!(admitted(10)?, 0, "a /48 has ten times the attempts of a /56");
+                assert_eq!(admit(tx, ip("2001:db8:2::1"), NOW)?, None);
+                for _ in 0..30 {
+                    assert_eq!(admit(tx, ip("203.0.113.8"), NOW)?, None);
+                }
+                assert_eq!(admit(tx, ip("203.0.113.8"), NOW)?, Some(WINDOW));
+                assert_eq!(admit(tx, ip("203.0.113.9"), NOW)?, None);
+            }
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn an_address_and_the_instance_have_their_own_limits() {
         let (_dir, store) = store().await;
         let client = |index: usize| ip(&format!("198.51.100.{index}"));

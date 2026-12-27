@@ -464,3 +464,68 @@ impl Point {
 pub(crate) fn parse_kind(code: &str) -> Result<MonitorType> {
     MonitorType::parse(code).ok_or_else(|| Error::Validation(vec![crate::monitor::FieldError::invalid("kind")]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOCAL: i64 = 1;
+
+    fn monitor(location: i64, kind: &Value, previous: Option<&Monitor>) -> Result<Monitor> {
+        let input: MonitorInput =
+            serde_json::from_value(json!({"name": "Website", "location_id": location, "kind": kind})).unwrap();
+        input.into_monitor(OrgScope { org_id: 1 }, previous, LOCAL)
+    }
+
+    #[test]
+    fn saved_values_do_not_follow_a_monitor_to_another_collector() {
+        let http = |secret: Value| json!({"type": "http", "spec": {
+            "url": "https://example.com/", "headers": {"authorization": secret}
+        }});
+        let proxied = |secret: Value| json!({"type": "http", "spec": {"url": "https://example.com/", "proxy": {
+            "scheme": "http", "host": "proxy.example.com", "port": 3128,
+            "auth": {"username": secret, "password": secret}
+        }}});
+        let redis = |secret: Value| json!({"type": "redis", "spec": {
+            "host": "redis.example.com", "tls": {"mode": "plain"}, "password": secret
+        }});
+        let kinds: [&dyn Fn(Value) -> Value; 3] = [&http, &proxied, &redis];
+        for kind in kinds {
+            for (from, to, kept) in [
+                (LOCAL, LOCAL, true), (10, 10, true), (10, LOCAL, true), (LOCAL, 10, false), (10, 11, false),
+            ] {
+                let previous = monitor(from, &kind(json!("fixture-secret")), None).unwrap();
+                let moved = monitor(to, &kind(json!({"set": true})), Some(&previous));
+                assert_eq!(moved.is_ok(), kept, "{from} -> {to}: {}", kind(json!(null)));
+                assert!(monitor(to, &kind(json!("fixture-secret")), Some(&previous)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn the_host_header_is_part_of_the_destination() {
+        let kind = |host: Option<Value>| {
+            let mut headers = json!({"authorization": {"set": true}});
+            if let Some(host) = host {
+                headers["Host"] = host;
+            }
+            json!({"type": "http", "spec": {"url": "https://example.com/", "headers": headers}})
+        };
+        let previous = |headers: Value| {
+            let kind = json!({"type": "http", "spec": {"url": "https://example.com/", "headers": headers}});
+            monitor(LOCAL, &kind, None).unwrap()
+        };
+        let plain = previous(json!({"authorization": "fixture-secret"}));
+        let named = previous(json!({"authorization": "fixture-secret", "host": "site.example.com"}));
+        for (previous, host, kept) in [
+            (&plain, None, true),
+            (&plain, Some(json!("other.example.com")), false),
+            (&named, Some(json!({"set": true})), true),
+            (&named, Some(json!("site.example.com")), true),
+            (&named, Some(json!("other.example.com")), false),
+            (&named, None, false),
+        ] {
+            assert_eq!(monitor(LOCAL, &kind(host.clone()), Some(previous)).is_ok(), kept, "{host:?}");
+        }
+    }
+}

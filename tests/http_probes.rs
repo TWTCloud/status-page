@@ -180,6 +180,42 @@ async fn authorization_dropped_on_cross_origin_redirect() {
 }
 
 #[tokio::test]
+async fn the_body_stays_on_the_origin_it_was_entered_for() {
+    let destination = Server::http(Router::new().route(
+        "/end",
+        any(|request: Request| async move {
+            assert_ne!(request.method(), Method::GET);
+            assert!(to_bytes(request.into_body(), 64).await.unwrap().is_empty());
+            StatusCode::NO_CONTENT
+        }),
+    ))
+    .await;
+    for (method, status) in [
+        ("POST", StatusCode::TEMPORARY_REDIRECT),
+        ("POST", StatusCode::PERMANENT_REDIRECT),
+        ("PUT", StatusCode::FOUND),
+    ] {
+        let destination_url = destination.url("/end");
+        let source = Server::http(Router::new().route(
+            "/start",
+            any(move |request: Request| async move {
+                assert_eq!(to_bytes(request.into_body(), 64).await.unwrap(), "fixture-payload");
+                (status, [(header::LOCATION, destination_url)])
+            }),
+        ))
+        .await;
+        let mut spec = source.spec("/start");
+        spec.method = method.into();
+        spec.body = Some(Secret::new("fixture-payload"));
+        expect(
+            http(&spec, HttpCheck::Status, TIMEOUT, &ctx()).await,
+            Verdict::Up,
+            "HTTP 204",
+        );
+    }
+}
+
+#[tokio::test]
 async fn redirect_method_and_body_follow_http_semantics() {
     let server = Server::http(
         Router::new()

@@ -653,6 +653,57 @@ async fn clone_never_copies_credentials() {
     assert!(spec.headers.is_empty() && spec.body.is_none() && spec.query.is_none() && spec.basic_auth.is_none());
 }
 
+#[tokio::test]
+async fn saved_credentials_stay_on_the_route_they_were_entered_for() {
+    let fixture = Fixture::new().await;
+    let monitor = |index: usize, (url, proxy, ignore_tls): (&str, &Value, bool), saved: bool| {
+        let secret = |text: &str| if saved { json!({"set": true}) } else { json!(text) };
+        json!({"name": format!("Website {index}"), "kind": {"type": "http", "spec": {
+            "url": url, "method": "POST", "body": secret("fixture-body"),
+            "headers": {"authorization": secret("fixture-header")},
+            "basic_auth": {"username": secret("fixture-user"), "password": secret("fixture-pass")},
+            "proxy": proxy, "ignore_tls": ignore_tls,
+        }}})
+    };
+    let proxy = |host: &str, port: u16| json!({"scheme": "http", "host": host, "port": port});
+    let direct = Value::Null;
+    let proxied = proxy("proxy.example.com", 3128);
+    let (other_proxy, other_port) = (proxy("proxy.example.net", 3128), proxy("proxy.example.com", 3129));
+    let mut other_scheme = proxied.clone();
+    other_scheme["scheme"] = json!("https");
+    let site = "https://example.com/health";
+    // The same route, or a stricter one.
+    let kept = [
+        ((site, &direct, false), ("https://example.com/other", &direct, false)),
+        ((site, &proxied, false), (site, &proxied, false)),
+        ((site, &direct, true), (site, &direct, true)),
+        ((site, &direct, true), (site, &direct, false)),
+    ];
+    // Another destination.
+    let refused = [
+        ((site, &direct, false), ("https://example.net/health", &direct, false)),
+        ((site, &direct, false), ("http://example.com/health", &direct, false)),
+        ((site, &direct, false), (site, &proxied, false)),
+        ((site, &proxied, false), (site, &other_proxy, false)),
+        ((site, &proxied, false), (site, &other_port, false)),
+        ((site, &proxied, false), (site, &other_scheme, false)),
+        ((site, &proxied, false), (site, &direct, false)),
+        ((site, &direct, false), (site, &direct, true)),
+    ];
+    let kept = kept.map(|(from, to)| (from, to, StatusCode::OK));
+    let refused = refused.map(|(from, to)| (from, to, StatusCode::UNPROCESSABLE_ENTITY));
+    for (index, (from, to, status)) in kept.into_iter().chain(refused).enumerate() {
+        let created = fixture.json(Method::POST, API, monitor(index, from, false)).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let id = response_json(created).await["id"].as_i64().unwrap();
+        let path = format!("{API}/{id}");
+        let saved = fixture.json(Method::PUT, &path, monitor(index, to, true)).await;
+        assert_eq!(saved.status(), status, "{from:?} -> {to:?}");
+        let entered = fixture.json(Method::PUT, &path, monitor(index, to, false)).await;
+        assert_eq!(entered.status(), StatusCode::OK, "{from:?} -> {to:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn test_now_obeys_timeout_without_persisting() {
     let fixture = Fixture::new().await;
