@@ -632,6 +632,22 @@ mod tests {
         assert_eq!(target(&source), None);
     }
 
+    /// Until then the only known host is a default, and sorting by host would refuse everyone.
+    #[test]
+    fn custom_domains_wait_for_the_public_address() {
+        let mut source = SettingsSource::default();
+        source.set_environment_custom_domains("pages.example.com").unwrap();
+        let on = |database: &PlatformSettings| {
+            let effective = source.resolve_with(database, |_| None, []).unwrap();
+            effective.settings.custom_domains.is_some()
+        };
+        assert!(!on(&PlatformSettings::default()));
+        assert!(on(&PlatformSettings {
+            public_url: Some("https://app.example.com".parse().unwrap()),
+            ..PlatformSettings::default()
+        }));
+    }
+
     #[test]
     fn startup_trusted_proxies_override_file_and_database() {
         let directory = tempfile::tempdir().unwrap();

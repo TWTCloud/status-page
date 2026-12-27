@@ -3,23 +3,28 @@ use axum::body::{to_bytes, Body};
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::Router;
+use futures_util::future::join_all;
 use rusqlite::params;
 use serde_json::{json, Value};
+use status_page::collector_contract::MONITORS_PATH;
 use status_page::crypto::Key;
 use status_page::http::admin::access::Access;
 use status_page::http::admin::identity::Identity;
+use status_page::http::admin::runtime::Runtime;
 use status_page::http::admin::{
     credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
 };
 use status_page::http::{router_with_phase3, AppState};
 use status_page::page_domains::{CustomDomains, DnsUnavailable, DomainDns};
 use status_page::phase3::Phase3;
+use status_page::settings::Settings;
 use status_page::store::pages::RELEASE_AFTER;
 use status_page::store::Store;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tower::ServiceExt;
 
 const NOW: i64 = 1_800_000_000;
@@ -40,6 +45,7 @@ fn session(account: i64) -> String {
 struct FakeDns {
     records: Mutex<HashMap<String, Option<Vec<String>>>>,
     lookups: AtomicUsize,
+    slow: AtomicBool,
 }
 
 impl FakeDns {
@@ -48,8 +54,11 @@ impl FakeDns {
         self.records.lock().unwrap().insert(name.into(), values);
     }
 
-    fn read(&self, name: &str) -> Result<Vec<String>, DnsUnavailable> {
+    async fn read(&self, name: &str) -> Result<Vec<String>, DnsUnavailable> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
+        if self.slow.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
         match self.records.lock().unwrap().get(name) {
             Some(Some(values)) => Ok(values.clone()),
             Some(None) => Err(DnsUnavailable),
@@ -61,11 +70,11 @@ impl FakeDns {
 #[async_trait]
 impl DomainDns for FakeDns {
     async fn txt(&self, name: &str) -> Result<Vec<String>, DnsUnavailable> {
-        self.read(name)
+        self.read(name).await
     }
 
     async fn cname(&self, name: &str) -> Result<Vec<String>, DnsUnavailable> {
-        self.read(name)
+        self.read(name).await
     }
 }
 
@@ -164,6 +173,17 @@ impl Fixture {
             headers: parts.headers,
             body: String::from_utf8(bytes.to_vec()).unwrap(),
         }
+    }
+
+    /// As a reverse proxy passes it on, with the address of its own client.
+    async fn relayed(&self, host: &str, path: &str) -> StatusCode {
+        let request = Request::get(path)
+            .header(header::HOST, host)
+            .header("x-forwarded-for", "203.0.113.9")
+            .extension(ConnectInfo("192.0.2.10:12345".parse::<SocketAddr>().unwrap()))
+            .body(Body::empty())
+            .unwrap();
+        self.app.clone().oneshot(request).await.unwrap().status()
     }
 
     async fn api(&self, account: i64, method: Method, path: &str, body: Value) -> Answer {
@@ -363,6 +383,47 @@ async fn a_customer_domain_never_reaches_the_administration() {
     }
 }
 
+/// The proxy may protect the instance under its own name only. The block for customer domains must
+/// not be a second way in.
+#[tokio::test]
+async fn a_proxy_reaches_the_instance_by_its_own_name_only() {
+    let f = Fixture::new().await;
+    f.active_page().await;
+    assert_eq!(f.relayed(APP, "/app/sign-in").await, StatusCode::OK);
+    assert_eq!(f.relayed(CUSTOM, "/").await, StatusCode::OK);
+    for host in ["localhost", "status-page", "127.0.0.1:8787", "[::1]:8787"] {
+        for path in ["/app/sign-in", "/healthz"] {
+            assert_eq!(f.relayed(host, path).await, StatusCode::NOT_FOUND, "{host}{path}");
+        }
+    }
+}
+
+/// The running server also mounts the routes of the collectors.
+#[tokio::test]
+async fn the_running_server_sorts_hosts_too() {
+    let f = Fixture::new().await;
+    let settings = Settings {
+        public_url: ORIGIN.parse().unwrap(),
+        ..Settings::default()
+    };
+    let app = Runtime::new(f.store.clone(), Key::from_bytes(&[8; 32]), &settings, None)
+        .await
+        .unwrap()
+        .router_with_phase3(&f.phase3)
+        .unwrap();
+    for path in ["/app/sign-in", MONITORS_PATH] {
+        for host in [APP, "unknown.example.net"] {
+            let request = Request::get(path)
+                .header(header::HOST, host)
+                .extension(ConnectInfo("192.0.2.10:12345".parse::<SocketAddr>().unwrap()))
+                .body(Body::empty())
+                .unwrap();
+            let status = app.clone().oneshot(request).await.unwrap().status();
+            assert_eq!(status == StatusCode::NOT_FOUND, host != APP, "{host}{path}: {status}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn one_organisation_cannot_take_the_domain_of_another() {
     let f = Fixture::new().await;
@@ -530,6 +591,39 @@ async fn domains_follow_the_rights_on_their_page() {
         StatusCode::OK
     );
     assert_eq!(f.dns.lookups.load(Ordering::Relaxed), lookups);
+}
+
+#[tokio::test]
+async fn new_claims_do_not_delay_the_check_of_an_active_domain() {
+    let f = Fixture::new().await;
+    let (page, claim) = f.active_page().await;
+    let mut others = Vec::new();
+    for slug in ["east", "south", "west"] {
+        others.push(f.page(OWNER, slug).await);
+    }
+    f.now.fetch_add(3600, Ordering::Relaxed);
+    for other in others {
+        for index in 0..10 {
+            f.claim(OWNER, other, &format!("s{index}.p{other}.example.net")).await;
+        }
+    }
+    f.dns.set(claim["records"][0]["name"].as_str().unwrap(), Some(&[]));
+    f.check_after(0).await;
+    assert_eq!(f.claims(OWNER, page).await[0]["problem"], "record_missing");
+}
+
+#[tokio::test]
+async fn checks_asked_at_the_same_time_look_up_once() {
+    let f = Fixture::new().await;
+    let page = f.page(OWNER, "north").await;
+    let claim = f.claim(OWNER, page, CUSTOM).await;
+    f.prove(&claim);
+    f.dns.slow.store(true, Ordering::Relaxed);
+    let check = format!("/api/v1/pages/{page}/domains/{}/check", claim["id"]);
+    let answers = join_all((0..5).map(|_| f.api(OWNER, Method::POST, &check, json!({})))).await;
+    assert!(answers.iter().all(|answer| answer.status == StatusCode::OK));
+    assert_eq!(f.dns.lookups.load(Ordering::Relaxed), 2, "one TXT and one CNAME");
+    assert_eq!(f.claims(OWNER, page).await[0]["status"], "active");
 }
 
 #[tokio::test]
