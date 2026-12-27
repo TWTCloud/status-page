@@ -77,9 +77,10 @@ To keep it on the home page, start the server with `TWT_STATUS_CONSOLE=0`.
 
 ## Collectors
 
-1.3.0 collectors keep working with the new server. Update them afterwards, with
-the command shown on their page: it finds a container that still has the former
-name.
+1.3.0 collectors keep working with the new server. Update them afterwards: in the
+new console, open **Platform → Updates**, then **Update command** under
+“Collectors to update”. Run this command on the collector's machine: it finds a
+container that still has the former name.
 
 ## Go back to 1.3.0
 
