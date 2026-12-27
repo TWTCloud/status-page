@@ -101,9 +101,12 @@ with tarfile.open(sys.argv[1]) as archive:
             write_bit = 0o020
         if member.mode & write_bit:
             writable.append(member.name)
-    assert writable == ["var/lib/twt-status"], writable
-    data = archive.getmember("var/lib/twt-status")
-    assert (data.uid, data.gid, data.mode) == (65532, 65532, 0o700)
+    # Volumes created up to 1.3.0 are mounted on the former name.
+    data_dirs = ["var/lib/status-page", "var/lib/twt-status"]
+    assert sorted(writable) == data_dirs, writable
+    for name in data_dirs:
+        data = archive.getmember(name)
+        assert (data.uid, data.gid, data.mode) == (65532, 65532, 0o700), name
     config_dir = archive.getmember("etc/twt-status")
     assert (config_dir.uid, config_dir.gid, config_dir.mode) == (0, 0, 0o755), config_dir.mode
     assert "etc/twt-status/settings.json" not in archive.getnames()

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import ssl
 import subprocess
 import sys
@@ -122,7 +123,8 @@ class Installation:
 
     def request(self, method, path, body=None, form=False, status=200):
         headers = {"Host": "status.example.test", "Origin": ORIGIN, "Cookie": self.cookie,
-                   "X-CSRF-Token": self.csrf, "X-Organisation": "default", "Accept-Language": "en"}
+                   "X-CSRF-Token": self.csrf, "X-Organisation": "default", "Accept-Language": "en",
+                   "Idempotency-Key": secrets.token_hex(16)}
         data = None
         if body is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
@@ -291,7 +293,9 @@ def compose(stack, work, candidate):
         })
 
     def key(service):
-        return docker("cp", f"{PREFIX}-{service}-1:/var/lib/{service}/instance.key", "-")
+        copy = work / f"{service}.key"
+        docker("cp", f"{PREFIX}-{service}-1:/var/lib/{service}/instance.key", str(copy))
+        return copy.read_bytes()
 
     stack.callback(run, current, "down", "--volumes", "--remove-orphans")
     run(former, "up", "-d", "--wait")
