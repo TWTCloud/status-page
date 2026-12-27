@@ -261,6 +261,11 @@ pub struct TokenIdentity {
 pub trait IdentityLookup: Send + Sync {
     fn session(&self, digest: [u8; 32], now: i64) -> AdapterFuture<'_, Option<SessionIdentity>>;
     fn pre_session(&self, digest: [u8; 32], now: i64) -> AdapterFuture<'_, bool>;
+
+    /// Whether an ordinary account may sign in with a password.
+    fn local_sign_in(&self) -> bool {
+        true
+    }
 }
 
 /// Organisation-owned authentication. Resolve live membership and suspension,
