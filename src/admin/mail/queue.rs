@@ -123,6 +123,11 @@ impl ClaimedJob {
         self.context.kind == MailKind::Invitation && self.context.org_id.is_none()
     }
 
+    /// A verification without an account proves the address of a sign-up.
+    pub(super) fn sign_up(&self) -> bool {
+        self.context.kind == MailKind::VerifyEmail && self.context.account_id.is_none()
+    }
+
     pub(super) fn open(&self, key: &Key) -> Result<(Secret, Secret, Locale)> {
         let json = open_with_aad(key, &self.payload, self.context.aad().as_bytes())?;
         serde_json::from_str(json.expose()).or_code("invalid mail payload")
@@ -154,6 +159,9 @@ pub(super) async fn claim(store: &Store, now: i64, delivery_enabled: bool) -> Re
                      WHERE id = (
                          SELECT id FROM mail_job WHERE next_attempt_at <= ?1 AND expires_at > ?1
                          AND (status = 'queued' OR (status = 'sending' AND coalesce(lease_until, next_attempt_at) <= ?1))
+                         AND NOT EXISTS (
+                             SELECT 1 FROM organization o WHERE o.id = mail_job.org_id AND o.suspended_at IS NOT NULL
+                         )
                          ORDER BY next_attempt_at, id LIMIT 1
                      ) RETURNING id, org_id, account_id, kind, created_at, expires_at, attempts, payload",
                     params![now, now.saturating_add(LEASE_SECONDS)],

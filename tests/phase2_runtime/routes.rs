@@ -42,6 +42,8 @@ const ACCOUNT: &[(&str, &[&str])] = &[
     ("/auth/email-sign-in", &["post"]),
     ("/auth/email-sign-in/confirm", &["post"]),
     ("/auth/invitations/accept", &["post"]),
+    ("/auth/sign-up", &["post"]),
+    ("/auth/sign-up/confirm", &["post"]),
     ("/auth/sign-out", &["post"]),
     ("/account", &["get"]),
     ("/account/invitations/accept", &["post"]),
@@ -107,6 +109,8 @@ const PRE_FORMS: &[&str] = &[
     "/email-sign-in",
     "/email-sign-in/confirm",
     "/invitations/accept",
+    "/sign-up",
+    "/sign-up/confirm",
 ];
 const SESSION_FORMS: &[&str] = &[
     "/sign-out",
