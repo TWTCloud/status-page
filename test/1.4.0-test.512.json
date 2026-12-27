@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.512",
+  "revision": "f557184a39c751804afba649c821c63b109fa781",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:75f3661c958fa0be6aad53fccff6852b6e5f529523b6c65ab4d5f34adac882cf",
+  "notes": "Mode hébergé : quotas par organisation et inscription libre fermée par défaut (#186)\n\nL'administrateur de la plateforme peut limiter ce que chaque organisation utilise, la suspendre et la réactiver. L'inscription libre existe, fermée par défaut. Une instance existante ne change pas : aucune limite, aucune inscription, aucune migration.\n\nTant que la politique de cibles n'est pas livrée, n'ouvrez pas l'inscription sur Internet."
+}
