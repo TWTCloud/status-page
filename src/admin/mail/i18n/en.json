@@ -4,6 +4,8 @@
   "mail.ignore": "If you were not expecting this email, you can ignore it.",
   "mail.verify_email.subject": "Verify your email address",
   "mail.verify_email.instruction": "Open the verification page and enter the code below to verify your email address.",
+  "mail.sign_up.subject": "Your sign-up code",
+  "mail.sign_up.instruction": "Open the sign-up page and enter the code below to create your account. It is valid for one hour.",
   "mail.reset_password.subject": "Reset your password",
   "mail.reset_password.instruction": "Open the password reset page and enter the code below to choose a new password.",
   "mail.email_sign_in.subject": "Sign-in code",

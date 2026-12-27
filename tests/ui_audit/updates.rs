@@ -303,7 +303,7 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
             assert!(html.contains("APT met à jour le paquet"));
         } else {
             assert!(!html.contains(r#"<details class="update-confirm">"#));
-            assert!(html.contains("demande la source APT de Status Page"));
+            assert!(html.contains("demande la source APT de TWT Status"));
             assert!(html.contains("docs/operations/debian.fr.md#mises-%C3%A0-jour"));
         }
     }

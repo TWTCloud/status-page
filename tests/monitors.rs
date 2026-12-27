@@ -246,20 +246,47 @@ async fn page_appearance_moves_between_instances_by_slug() {
     let scope = source.scope("team-a").await;
     let other = source.scope("default").await;
     let add = "INSERT INTO status_page (org_id, slug, lifecycle, visibility, title, description, locale, footer_links,
-                                        bar_style, layout, theme, powered_by)
-               VALUES (?1, ?2, ?3, 'public', 'Example', '', 'en', '[]', ?4, ?5, ?6, ?7)";
+                                        bar_style, layout, theme, powered_by, github_link)
+               VALUES (?1, ?2, ?3, 'public', 'Example', '', 'en', '[]', ?4, ?5, ?6, ?7, ?8)";
     source
         .store
         .write(move |tx| {
-            for (org, slug, lifecycle, bars, layout, theme, mention) in [
-                (scope.org_id, "plain", "published", "solid", "legend", "auto", true),
-                (scope.org_id, "styled", "draft", "solid", "legend", "light", true),
-                (scope.org_id, "styled", "published", "rounded", "cards", "dark", false),
-                (other.org_id, "foreign", "published", "markers", "list", "dark", true),
+            for (org, slug, lifecycle, bars, layout, theme, mention, source) in [
+                (
+                    scope.org_id,
+                    "plain",
+                    "published",
+                    "solid",
+                    "legend",
+                    "auto",
+                    true,
+                    true,
+                ),
+                (scope.org_id, "styled", "draft", "solid", "legend", "light", true, true),
+                (
+                    scope.org_id,
+                    "styled",
+                    "published",
+                    "rounded",
+                    "cards",
+                    "dark",
+                    false,
+                    false,
+                ),
+                (
+                    other.org_id,
+                    "foreign",
+                    "published",
+                    "markers",
+                    "list",
+                    "dark",
+                    true,
+                    true,
+                ),
             ] {
                 tx.execute(
                     add,
-                    rusqlite::params![org, slug, lifecycle, bars, layout, theme, mention],
+                    rusqlite::params![org, slug, lifecycle, bars, layout, theme, mention, source],
                 )?;
             }
             Ok(())
@@ -268,7 +295,8 @@ async fn page_appearance_moves_between_instances_by_slug() {
         .unwrap();
     let mut document = export(&scope, &source.store, &source.key).await.unwrap();
     let styled = json!({
-        "slug": "styled", "bar_style": "rounded", "layout": "cards", "theme": "dark", "powered_by": false
+        "slug": "styled", "bar_style": "rounded", "layout": "cards", "theme": "dark",
+        "powered_by": false, "github_link": false
     });
     assert_eq!(document["pages"], json!([styled]));
 
@@ -284,7 +312,7 @@ async fn page_appearance_moves_between_instances_by_slug() {
             for org in [scope.org_id, other.org_id] {
                 tx.execute(
                     add,
-                    rusqlite::params![org, "styled", "draft", "solid", "legend", "auto", true],
+                    rusqlite::params![org, "styled", "draft", "solid", "legend", "auto", true, true],
                 )?;
             }
             Ok(())

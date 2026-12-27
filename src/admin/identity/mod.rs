@@ -7,10 +7,12 @@ mod password;
 mod providers;
 mod rate;
 mod repository;
+mod signup;
 mod web;
 
 pub(crate) use password::MIN_CHARS as PASSWORD_MIN_CHARS;
 pub use providers::Providers;
+pub(crate) use signup::SignUp;
 pub(super) use web::remember_browser_locale;
 pub use web::{openapi, routes};
 
@@ -246,6 +248,10 @@ impl IdentityLookup for Identity {
         Box::pin(async move {
             self.store.read(move |db| Ok(repository::pre_session(db, digest, now)?.is_some())).await
         })
+    }
+
+    fn local_sign_in(&self) -> bool {
+        self.providers.local_enabled()
     }
 }
 

@@ -663,6 +663,9 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/pages/{page}/components/reorder", vec!["put"]),
                 ("/api/v1/pages/{page}/components/overrides", vec!["put"]),
                 ("/api/v1/pages/{page}/components/override-reasons", vec!["get"]),
+                ("/api/v1/pages/{page}/domains", vec!["get", "post"]),
+                ("/api/v1/pages/{page}/domains/{domain}", vec!["delete"]),
+                ("/api/v1/pages/{page}/domains/{domain}/check", vec!["post"]),
                 ("/api/v1/pages/{page}/branding", vec!["get"]),
                 ("/api/v1/pages/{page}/branding/{kind}", vec!["delete", "put"]),
                 (

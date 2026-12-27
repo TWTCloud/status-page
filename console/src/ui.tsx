@@ -1,7 +1,8 @@
 /** The console's shared pieces, after the design mockup. */
-import { Badge, Button, Collapsible, Empty, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
+import { Badge, Button, Collapsible, Empty, Input, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
 import { CaretRightIcon, CheckIcon, CloudSlashIcon, CopyIcon, EyeIcon, EyeSlashIcon, LockSimpleIcon, QuestionIcon } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { copyExact } from "./copy.ts";
 import type { Resource } from "./data.ts";
 import { describe } from "./errors.ts";
 import { percent } from "./format.ts";
@@ -98,40 +99,49 @@ export function Help({ children, topic }: { children: ReactNode; topic: string }
 
 /* -------------------------------------------------------------------- Copying */
 
-function useCopy(text: string) {
+// "Copied" only when the copy went through; otherwise the value on screen is left selected.
+function useCopy(text: string, shown: RefObject<HTMLElement | null>) {
   const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2500);
+  const timer = useRef<number>(undefined);
+  const copy = async (event: MouseEvent<HTMLElement>) => {
+    const button = event.currentTarget;
+    const done = await copyExact(text, button);
+    window.clearTimeout(timer.current);
+    setCopied(done);
+    button.focus({ preventScroll: true });
+    if (done) timer.current = window.setTimeout(() => setCopied(false), 2500);
+    else if (shown.current) getSelection()?.selectAllChildren(shown.current);
   };
-  return [copied, copy] as const;
+  return [copied, (event: MouseEvent<HTMLElement>) => void copy(event)] as const;
 }
 
 /** A value to copy: shown whole, its button always visible. */
 export function CopyValue({ value }: { value: string }) {
-  const [copied, copy] = useCopy(value);
+  const shown = useRef<HTMLSpanElement>(null);
+  const [copied, copy] = useCopy(value, shown);
   return (
     <span className="inline-flex max-w-full items-center gap-1">
-      <span className="donnee min-w-0 break-all">{value}</span>
+      <span ref={shown} className="donnee min-w-0 break-all">{value}</span>
       <Button size="xs" variant="ghost" shape="square" icon={copied ? CheckIcon : CopyIcon} aria-label={copied ? t("Copié", "Copied") : t(`Copier ${value}`, `Copy ${value}`)} onClick={copy} />
     </span>
   );
 }
 
-export function CopyButton({ text, label, primary }: { text: string; label: string; primary?: boolean | undefined }) {
-  const [copied, copy] = useCopy(text);
+/** `shown` is where `text` is written on screen. */
+export function CopyButton({ text, label, primary, shown }: { text: string; label: string; primary?: boolean | undefined; shown: RefObject<HTMLElement | null> }) {
+  const [copied, copy] = useCopy(text, shown);
   return <Button size="sm" variant={primary ? "primary" : "secondary"} icon={copied ? CheckIcon : CopyIcon} onClick={copy}>{copied ? t("Copié", "Copied") : label}</Button>;
 }
 
 /** A command to paste into a terminal. */
 export function CommandBlock({ text, label, primary }: { text: string; label?: string; primary?: boolean }) {
   const name = label ?? t("Copier la commande", "Copy the command");
+  const shown = useRef<HTMLPreElement>(null);
   return (
     <div className="overflow-hidden rounded-lg bg-kumo-canvas ring ring-kumo-line">
-      <pre tabIndex={0} aria-label={t("Commande", "Command")} className="m-0 p-4 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12.5px] leading-[1.65] text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none focus-visible:ring-inset">{text}</pre>
+      <pre ref={shown} tabIndex={0} aria-label={t("Commande", "Command")} className="m-0 p-4 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12.5px] leading-[1.65] text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none focus-visible:ring-inset">{text}</pre>
       <div className="flex justify-end border-t border-kumo-hairline bg-kumo-base px-3 py-2.5">
-        <CopyButton text={text} label={name} primary={primary} />
+        <CopyButton text={text} label={name} primary={primary} shown={shown} />
       </div>
     </div>
   );
@@ -325,6 +335,66 @@ export function ConfirmDialog({ open, close, title, text, action, danger, disabl
         </LayerDialog.Actions>
       </LayerDialog.Content>
     </LayerDialog.Alert>
+  );
+}
+
+/**
+ * Every confirmation that asks for a word or a name uses this field: the expected value is a pill
+ * that copies it and returns focus to the input. The input is never filled in.
+ */
+export function ConfirmInput({ word, value, onChange }: { word: string; value: string; onChange: (value: string) => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const press = useRef({ x: 0, y: 0 });
+  const timer = useRef<number>(undefined);
+  const [copied, setCopied] = useState(false);
+
+  const click = async (event: MouseEvent<HTMLButtonElement>) => {
+    // A mouse drag or a double click selects the word: leave the focus where it is.
+    const dragged = Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 4;
+    if (event.detail > 1 || (event.detail === 1 && dragged)) return;
+    const button = event.currentTarget;
+    const done = await copyExact(word, button);
+    window.clearTimeout(timer.current);
+    setCopied(done);
+    if (!done) {
+      button.focus({ preventScroll: true });
+      getSelection()?.selectAllChildren(button);
+      return;
+    }
+    timer.current = window.setTimeout(() => setCopied(false), 2000);
+    field.current?.focus({ preventScroll: true });
+  };
+
+  return (
+    <Input
+      ref={field}
+      label={
+        <span>
+          {t("Saisissez", "Type")}{" "}
+          <span className="relative inline-block max-w-full">
+            {/* `select-all`: Chrome often refuses to start a selection inside a button, and the label is `select-none`. */}
+            <button
+              type="button"
+              title={t("Copier", "Copy")}
+              onPointerDown={(event) => { press.current = { x: event.clientX, y: event.clientY }; }}
+              onClick={(event) => void click(event)}
+              className="inline-flex max-w-full cursor-pointer select-all items-center gap-1 rounded border-0 bg-kumo-tint px-1.5 py-0 text-left font-mono text-[0.9em] whitespace-pre-wrap text-kumo-default [overflow-wrap:anywhere] hover:bg-kumo-fill focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none"
+            >
+              {word}
+              <CopyIcon aria-hidden="true" className="size-3 shrink-0 text-kumo-subtle" />
+            </button>
+            <span role="status" className={copied ? "pointer-events-none absolute inset-0 flex select-none items-center justify-center overflow-hidden rounded bg-kumo-tint text-sm whitespace-nowrap text-kumo-default" : "sr-only"}>
+              {copied ? t("Copié", "Copied") : ""}
+            </span>
+          </span>{" "}
+          {t("pour confirmer", "to confirm")}
+        </span>
+      }
+      autoComplete="off"
+      spellCheck={false}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
   );
 }
 

@@ -1,11 +1,14 @@
 use super::super::contract::{Membership, Role};
 use super::super::{append_audit, append_audit_detail, append_audit_for, AuditAction, AuditDetail, AuditResource};
 use super::lookup::{account_roles, combined, membership, read_organisation, require_current, scoped, Access};
+use super::random_secret;
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::platform::permissions;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
-use crate::http::admin::{Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest, Zone};
-use crate::store::{OrgScope, Store};
+use crate::http::admin::{
+    credential_digest, Actor, ActorId, AdminState, ApiProblem, Locale, Permission, SessionRequest, Zone,
+};
+use crate::store::{quotas::Quota, OrgScope, Store};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::{sync::watch, time};
@@ -52,56 +55,98 @@ pub(super) async fn create(
             let name = label(input.name, "name")?;
             validate_slug(&input.slug)?;
             let time_zone = input.time_zone.parse::<Zone>().map_err(|_| invalid("time_zone"))?;
-            let org_id = tx
-                .query_row(
-                    "INSERT INTO organization (slug, name, created_at) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(slug) DO NOTHING RETURNING id",
-                    params![input.slug, name, now],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()
-                .map_err(Error::from)?
+            let scope = insert(tx, session.identity.account_id, &name, &input.slug, time_zone, now)?
                 .ok_or_else(|| ApiProblem::conflict("slug_in_use"))?;
-            let account_id = session.identity.account_id;
-            let role = Role::Owner.key();
-            tx.execute(
-                "INSERT INTO organization_preference (org_id, time_zone) VALUES (?1, ?2)",
-                params![org_id, time_zone.name()],
-            )
-            .map_err(Error::from)?;
-            tx.execute(
-                "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![org_id, account_id, role, now],
-            )
-            .map_err(Error::from)?;
-            let scope = OrgScope { org_id };
-            let actor = ActorId::Account(account_id);
-            append_audit_for(
-                tx,
-                scope,
-                actor,
-                AuditResource::Organisation,
-                Some(org_id),
-                AuditAction::Created,
-                now,
-            )?;
-            append_audit_detail(
-                tx,
-                scope,
-                actor,
-                (AuditResource::Membership, Some(account_id)),
-                AuditAction::Created,
-                now,
-                AuditDetail::RoleAssigned {
-                    before: None,
-                    after: Some(role),
-                    before_name: None,
-                    after_name: None,
-                },
-            )?;
             Ok(settings(tx, scope)?)
         })
         .await
+}
+
+/// The organisation of an account that has just signed up, under a free address taken from its name.
+pub(crate) fn create_for_sign_up(tx: &Transaction<'_>, account_id: i64, name: String, now: i64) -> Result<OrgScope> {
+    let name = label(name, "organisation")?;
+    let base = slug_from(&name);
+    if let Some(scope) = insert(tx, account_id, &name, &base, Zone::UTC, now)? {
+        return Ok(scope);
+    }
+    // Eight random bytes do not collide in practice; a failure rolls the sign-up back.
+    let suffix = random_secret("")?;
+    let digest = credential_digest(suffix.expose());
+    let suffix: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    insert(tx, account_id, &name, &format!("{base}-{suffix}"), Zone::UTC, now)?
+        .ok_or(Error::Code("no free organisation address"))
+}
+
+/// At most 40 characters, so that a suffix still fits in the 64 allowed.
+fn slug_from(name: &str) -> String {
+    let mut slug = String::new();
+    for character in name.chars() {
+        if slug.len() >= 40 {
+            break;
+        }
+        if character.is_ascii_alphanumeric() {
+            slug.push(character.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() { "organisation" } else { slug }.to_owned()
+}
+
+/// Creates an organisation and its owner, or nothing when the address is taken.
+fn insert(
+    tx: &Transaction<'_>,
+    account_id: i64,
+    name: &str,
+    slug: &str,
+    time_zone: Zone,
+    now: i64,
+) -> Result<Option<OrgScope>> {
+    let created = tx
+        .query_row(
+            "INSERT INTO organization (slug, name, created_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(slug) DO NOTHING RETURNING id",
+            params![slug, name, now],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    let Some(org_id) = created else { return Ok(None) };
+    let role = Role::Owner.key();
+    tx.execute(
+        "INSERT INTO organization_preference (org_id, time_zone) VALUES (?1, ?2)",
+        params![org_id, time_zone.name()],
+    )?;
+    tx.execute(
+        "INSERT INTO membership (org_id, account_id, role, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![org_id, account_id, role, now],
+    )?;
+    let scope = OrgScope { org_id };
+    let actor = ActorId::Account(account_id);
+    append_audit_for(
+        tx,
+        scope,
+        actor,
+        AuditResource::Organisation,
+        Some(org_id),
+        AuditAction::Created,
+        now,
+    )?;
+    append_audit_detail(
+        tx,
+        scope,
+        actor,
+        (AuditResource::Membership, Some(account_id)),
+        AuditAction::Created,
+        now,
+        AuditDetail::RoleAssigned {
+            before: None,
+            after: Some(role),
+            before_name: None,
+            after_name: None,
+        },
+    )?;
+    Ok(Some(scope))
 }
 
 #[derive(Default, Deserialize)]
@@ -295,6 +340,7 @@ pub(super) async fn delete(
                 .map_err(Error::from)?;
             tx.execute("DELETE FROM location WHERE org_id = ?1", [scope.org_id])
                 .map_err(Error::from)?;
+            Quota::clear(tx, scope)?;
             // Preferences, memberships, invitations, scoped mail and audit cascade.
             // Preferred organisation is nulled on surviving account sessions.
             tx.execute("DELETE FROM organization WHERE id = ?1", [scope.org_id])
