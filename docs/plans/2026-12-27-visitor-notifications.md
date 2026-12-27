@@ -14,6 +14,7 @@ them after that plan, one pull request each, in this order. Nothing is started.
 | 6 | Public charts |
 | 7 | Supplier status |
 | 8 | Private pages |
+| 9 | Domain monitoring |
 
 RSS and Atom stay as they are. They carry the same content in two formats read by
 the same applications, and cost almost nothing to keep.
@@ -111,6 +112,37 @@ hides the address.
   page must not leave a readable copy there.
 - An incident belongs to one page today. Publishing it on several customers' pages
   at once is part of this step.
+
+## 9. Domain monitoring
+
+For the team, not for visitors: a domain lost by mistake takes the website and
+the mail down together. Today the tool warns before a certificate expires, not
+before a domain does.
+
+**Expiry.** A new `domain` monitor reads the registration over RDAP, using the
+list of servers published by IANA.
+
+- Read once a day, at a spread-out time: registries limit queries.
+- Warnings 60, 30, 14, 7 and 1 days before by default. A renewal seen at the
+  registry ends them.
+- A domain on hold, in redemption or pending deletion raises an alert at once.
+- A registry that cannot be read gives "unknown", never "up" or "down".
+- Checked on 2026-12-27: `.fr`, `.com` and `.org` publish the date. `.eu`, `.de`,
+  `.be`, `.ch`, `.it`, `.es` and `.io` are not in IANA's list: the team types the
+  date, and the console says it was typed.
+- Only dates, status, registrar and name servers are kept. RDAP answers can
+  contain a person's contact details, which are never stored or logged.
+
+**Changed settings.** The team records a reference for the name servers, the mail
+servers, SPF, DMARC and the DKIM selectors it names. A difference raises an alert
+with the value before and after, and a person accepts the new reference or fixes
+the domain.
+
+- A difference is confirmed by a second read from another resolver.
+- Website addresses (`A`, `AAAA`) are optional: some hosts change them often.
+
+Neither check opens an incident on a public page. The tool never buys, renews,
+transfers or edits a domain.
 
 ## For every step
 
