@@ -81,7 +81,7 @@ impl AccessLookup for DefaultAccess {
         Box::pin(async move {
             Ok(recognised.then(|| Membership {
                 organisation: self.0.clone(),
-                role: Role::Owner,
+                permissions: Role::Owner.permissions(),
             }))
         })
     }

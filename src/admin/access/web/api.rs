@@ -1,5 +1,5 @@
 use super::super::super::contract::{Role, RoleKey};
-use super::super::{members, organisations, roles, tokens, CommandResult};
+use super::super::{groups, members, organisations, roles, tokens, CommandResult};
 use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters, RolePath};
 use crate::http::admin::{
     write_once, Actor, AdminState, ApiJson, ApiProblem, IdempotencyRequest, MutationResponse, OrgRequest, Permission,
@@ -30,6 +30,8 @@ pub(super) const TOKENS: &str = "/api/v1/tokens";
 pub(super) const TOKEN: &str = "/api/v1/tokens/{id}";
 pub(super) const AUDIT: &str = "/api/v1/audit";
 pub(super) const ME: &str = "/api/v1/me";
+pub(super) const GROUPS: &str = "/api/v1/groups";
+pub(super) const GROUP: &str = "/api/v1/groups/{id}";
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
@@ -54,6 +56,8 @@ pub(super) fn routes() -> Router<AdminState> {
         .route(TOKENS, get(list_tokens).post(issue_token))
         .route(TOKEN, get(token).delete(revoke_token))
         .route(AUDIT, get(audit))
+        .route(GROUPS, get(list_groups))
+        .route(GROUP, axum::routing::delete(withdraw_group))
         .layer(DefaultBodyLimit::max(16 * 1024))
 }
 
@@ -128,11 +132,17 @@ struct Me {
 struct MyOrganisation {
     slug: String,
     name: String,
-    role: RoleKey,
-    role_name: Option<String>,
+    /// The direct role and those held through user groups. `permissions` is their union.
+    roles: Vec<MyRole>,
     permissions: Vec<&'static str>,
     /// The organisation last opened in this session.
     preferred: bool,
+}
+
+#[derive(Serialize)]
+struct MyRole {
+    role: RoleKey,
+    role_name: Option<String>,
 }
 
 async fn me(State(state): State<AdminState>, session: SessionRequest) -> CommandResult<Json<Me>> {
@@ -141,9 +151,15 @@ async fn me(State(state): State<AdminState>, session: SessionRequest) -> Command
         .await?
         .into_iter()
         .map(|choice| MyOrganisation {
-            permissions: choice.membership.role.permissions().iter().map(Permission::as_str).collect(),
-            role: choice.membership.role.key(),
-            role_name: choice.role_name,
+            permissions: choice.membership.permissions.iter().map(Permission::as_str).collect(),
+            roles: choice
+                .roles
+                .into_iter()
+                .map(|(role, role_name)| MyRole {
+                    role: role.key(),
+                    role_name,
+                })
+                .collect(),
             slug: choice.membership.organisation.slug,
             name: choice.membership.organisation.name,
             preferred: choice.preferred,
@@ -416,6 +432,25 @@ async fn remove_member(State(state): State<AdminState>, Id(id): Id, request: Mut
     request
         .run(&state, move |tx, actor, _, now| {
             members::remove_member(tx, actor, id, now)?;
+            Ok(MutationResponse::no_content())
+        })
+        .await
+}
+
+async fn list_groups(
+    State(state): State<AdminState>,
+    request: OrgRequest,
+) -> CommandResult<Json<Vec<groups::OrganisationGroup>>> {
+    let actor = request.actor();
+    actor.require(Permission::ManageMembers)?;
+    Ok(Json(scoped_read(&state, actor, groups::list).await?))
+}
+
+async fn withdraw_group(State(state): State<AdminState>, Id(id): Id, request: Mutation<()>) -> CommandResult<Response> {
+    request.actor.require(Permission::ManageMembers)?;
+    request
+        .run(&state, move |tx, actor, _, now| {
+            groups::withdraw(tx, actor, id, now)?;
             Ok(MutationResponse::no_content())
         })
         .await

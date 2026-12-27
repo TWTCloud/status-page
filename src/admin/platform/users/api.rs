@@ -91,7 +91,7 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
     });
     let user = json!({
         "type": "object",
-        "required": ["id", "email", "status", "rights", "organisations"],
+        "required": ["id", "email", "status", "rights", "organisations", "groups"],
         "properties": {
             "id": {"type": ["integer", "null"], "description": "Pending invitations have no account ID."},
             "email": {"type": "string", "format": "email"},
@@ -109,6 +109,15 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
                         "role": {"$ref": "#/components/schemas/OrganisationRoleKey"},
                         "role_name": {"type": "string", "description": "Custom role name, when applicable."}
                     }
+                }
+            },
+            "groups": {
+                "type": "array",
+                "description": "Groups the account belongs to; their roles add to the direct ones.",
+                "items": {
+                    "type": "object",
+                    "required": ["id", "name"],
+                    "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}
                 }
             }
         }

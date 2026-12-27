@@ -24,7 +24,8 @@ PY
 cluster_id=$(python3 - <<'PY'
 import base64
 import uuid
-print(base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("="))
+# Un « - » en tête serait lu comme une option par kafka-storage.
+print(base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=").replace("-", "_"))
 PY
 )
 admin_password=$(openssl rand -hex 24)

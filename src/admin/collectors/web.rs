@@ -8,6 +8,7 @@ use crate::http::admin::{
     Permission, SessionRequest, Shell, Zone, REGISTERED_FEATURES,
 };
 use crate::store::collectors::{CollectorEvent, CollectorEventKind};
+use crate::store::quotas;
 use askama::Template;
 use axum::extract::{FromRequest, OriginalUri, Request, State};
 use axum::http::{StatusCode, Uri};
@@ -518,16 +519,24 @@ struct Create<'a> {
     request_key: Uuid,
     name: &'a str,
     region: &'a str,
-    invalid: bool,
+    error: Option<&'a str>,
 }
 
-fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Result<Response, ApiProblem> {
+fn render_create(page: &Page, now: i64, form: &Form, problem: Option<&ApiProblem>) -> Result<Response, ApiProblem> {
     let platform = page.caller.scope().is_none();
     let title = page.text(if platform {
         "collectors.create_shared"
     } else {
         "collectors.create_private"
     });
+    let error = problem.map(|problem| {
+        page.text(if problem.field() == Some(quotas::FIELD) {
+            "collectors.error.quota"
+        } else {
+            "collectors.error.create"
+        })
+    });
+    let status = problem.map_or(StatusCode::OK, ApiProblem::status);
     page.render(title, false, status, |shell| {
         Create {
             shell,
@@ -537,7 +546,7 @@ fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Resu
             request_key: Uuid::new_v4(),
             name: &form.name,
             region: &form.region,
-            invalid: status == StatusCode::UNPROCESSABLE_ENTITY,
+            error,
         }
         .render()
     })
@@ -548,7 +557,7 @@ async fn create_form(State(state): State<AdminState>, caller: Caller) -> Result<
     if !page.caller.can_create_and_pair() {
         return Err(ApiProblem::forbidden());
     }
-    render_create(&page, state.now(), &Form::default(), StatusCode::OK)
+    render_create(&page, state.now(), &Form::default(), None)
 }
 
 async fn create(
@@ -578,7 +587,7 @@ async fn create(
     }
     .await;
     match result {
-        Err(err) if err.code() == "validation_failed" => render_create(&page, now, &form, err.status()),
+        Err(err) if err.code() == "validation_failed" => render_create(&page, now, &form, Some(&err)),
         Err(err) => feedback(&page, &page.base, err),
         Ok(response) => Ok(response),
     }
@@ -638,6 +647,8 @@ struct Pairing<'a> {
     command: &'a str,
     /// The same command, with what lets the collector replace its container.
     updates_command: &'a str,
+    /// On a server installed from a package, how to install the collector from one too.
+    package_command: Option<&'a str>,
     port_command: &'a str,
 }
 
@@ -685,11 +696,13 @@ pub(in super::super) fn collector_container_name(id: i64) -> String {
     format!("status-page-collector-{id}")
 }
 
-/// What the collector machine runs. Both commands hold the one-time code.
+/// What the collector machine runs. Every command but the last holds the one-time code.
 pub(super) struct PairingCommands {
     pub(super) command: Secret,
     /// The same command, with what lets the collector replace its container.
     pub(super) updates_command: Secret,
+    /// On a server installed from a package, how to install the collector from one too.
+    pub(super) package_command: Option<Secret>,
     pub(super) port_command: String,
 }
 
@@ -729,6 +742,14 @@ pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingC
             "--group-add \"$(stat -Lc '%g' /var/run/docker.sock)\"",
             "-e STATUS_PAGE_DOCKER_UPDATES=1",
         ]),
+        package_command: crate::apt::installed_package().map(|_| {
+            Secret::new(format!(
+                "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
+                 sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
+                shell_arg(code.expose()),
+                shell_arg(origin)
+            ))
+        }),
         port_command: format!("docker port {name} 8788/tcp"),
     }
 }
@@ -757,6 +778,7 @@ fn render_pairing(
                 status_href: &status_href,
                 command: commands.command.expose(),
                 updates_command: commands.updates_command.expose(),
+                package_command: commands.package_command.as_ref().map(Secret::expose),
                 port_command: &commands.port_command,
             }
             .render()

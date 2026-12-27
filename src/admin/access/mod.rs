@@ -1,5 +1,6 @@
 //! Organisation-scoped access policies and administration routes.
 
+mod groups;
 mod lookup;
 mod members;
 mod organisations;
@@ -7,11 +8,15 @@ mod roles;
 mod tokens;
 mod web;
 
+pub(crate) use groups::{
+    assign_group_role, assignable_roles, delete_group, group_roles, may_assign, set_group_membership,
+};
+use lookup::account_roles;
 pub use lookup::Access;
-pub(crate) use lookup::{read_optional_role, read_role, require_current};
+pub(crate) use lookup::{account_permissions, read_role, require_current};
 pub use members::accept_invitation;
 pub(super) use members::INVITATION_LIFETIME;
-pub(crate) use organisations::{prepare_initial_organisation, rename_initial_organisation};
+pub(crate) use organisations::{create_for_sign_up, prepare_initial_organisation, rename_initial_organisation};
 pub(super) use organisations::{role_label, workspace_navigation};
 pub use web::{openapi, routes};
 pub(crate) use web::{openapi_responses, openapi_schemas};

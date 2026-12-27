@@ -68,6 +68,8 @@ interface PairingCode {
   server_url: string;
   command: string;
   updates_command: string;
+  /** On a server installed from a Debian package. */
+  package_command: string | null;
   port_command: string;
 }
 
@@ -289,6 +291,12 @@ function Pairing({ api, shared, name, pairing, busy, again, leave }: {
             </div>
             <Card title={t("Besoin d’autre chose ?", "Need something else?")} bodyClassName="px-4 py-3">
               <div className="flex flex-col gap-1.5">
+                {pairing.package_command && (
+                  <Expandable title={t("Installer le paquet Debian", "Install the Debian package")}>
+                    <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Sur une machine Debian 13 qui a la source APT de Status Page, exécutez plutôt cette commande.", "On a Debian 13 machine that has the Status Page APT source, run this command instead.")}</p>
+                    <CommandBlock text={pairing.package_command} />
+                  </Expandable>
+                )}
                 <Expandable title={t("Autoriser les mises à jour depuis le serveur", "Allow updates from the server")}>
                   <p className="m-0 text-sm text-pretty text-kumo-warning">{t("Exécutez plutôt cette commande. Elle donne au collecteur l’accès à Docker sur sa machine, pour que Plateforme → Mises à jour puisse remplacer son conteneur. Qui prend le contrôle de ce collecteur contrôle alors toute la machine.", "Run this command instead. It gives the collector access to Docker on its machine, so that Platform → Updates can replace its container. Whoever takes control of this collector then controls the whole machine.")}</p>
                   <CommandBlock text={pairing.updates_command} />

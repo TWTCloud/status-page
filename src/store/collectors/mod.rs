@@ -27,6 +27,8 @@ pub(crate) struct OutdatedCollector {
     pub(crate) version: String,
     /// Whether it can be asked from here to install the server's release.
     pub(crate) updatable: bool,
+    /// It runs later code than this server, whose release would take it back.
+    pub(crate) ahead: bool,
     pub(crate) request: UpdateRequest,
 }
 
@@ -38,8 +40,8 @@ pub(crate) enum UpdateRequest {
     Failed(Option<FailureReason>),
 }
 
-/// The collectors that do not run `version`, the release of this server.
-pub(crate) fn outdated_collectors_in(conn: &Connection, version: &str) -> Result<Vec<OutdatedCollector>> {
+/// The collectors that do not run `version`, the release of this server, made from `build`.
+pub(crate) fn outdated_collectors_in(conn: &Connection, version: &str, build: &str) -> Result<Vec<OutdatedCollector>> {
     let mut query = conn.prepare(
         "SELECT l.id, l.name, c.binary_version, c.capabilities_json, u.version, u.failed_at, u.reason
          FROM location l JOIN collector_contact c ON c.collector_id = l.id
@@ -52,7 +54,9 @@ pub(crate) fn outdated_collectors_in(conn: &Connection, version: &str) -> Result
         let running: String = row.get(2)?;
         let capabilities: Option<String> = row.get(3)?;
         let capabilities = capabilities.and_then(|json| serde_json::from_str::<Capabilities>(&json).ok());
+        let ahead = crate::updates::built_after(&running, build);
         let updatable = release
+            && !ahead
             && crate::updates::newer_version(version, &running)
             && capabilities.is_some_and(|offer| offer.options.iter().any(|option| option == SELF_UPDATE_OPTION));
         let requested: Option<String> = row.get(4)?;
@@ -70,6 +74,7 @@ pub(crate) fn outdated_collectors_in(conn: &Connection, version: &str) -> Result
             name: row.get(1)?,
             version: running,
             updatable,
+            ahead,
             request,
         })
     })?;
@@ -81,10 +86,11 @@ pub(crate) fn request_collector_updates_in(
     tx: &Transaction<'_>,
     only: Option<i64>,
     version: &str,
+    build: &str,
     actor: i64,
     now: i64,
 ) -> Result<usize> {
-    let collectors = outdated_collectors_in(tx, version)?;
+    let collectors = outdated_collectors_in(tx, version, build)?;
     let asked = collectors
         .iter()
         .filter(|collector| collector.updatable && only.is_none_or(|id| id == collector.id));
@@ -183,5 +189,56 @@ fn protocol_error(error: Error) -> ProtocolError {
     match error {
         Error::NotFound => ProtocolError::Unauthorized,
         _ => ProtocolError::Internal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stable_server_does_not_take_a_later_test_collector_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(&directory.path().join("data")).await.unwrap();
+        store
+            .write(|tx| {
+                let versions = ["1.3.0", "1.4.0-test.300", "1.4.0-test.368", "1.4.0-test.400"];
+                for (id, version) in (10..).zip(versions) {
+                    tx.execute(
+                        "INSERT INTO location (id, org_id, name, kind) VALUES (?1, 1, ?2, 'agent')",
+                        params![id, version],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO collector_contact (collector_id, last_contact_at, binary_version, capabilities_json)
+                         VALUES (?1, 0, ?2, ?3)",
+                        params![
+                            id,
+                            version,
+                            format!(r#"{{"binary_version":"{version}","kinds":[],"options":["self-update"]}}"#)
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // Stable 1.4.0, promoted from 1.4.0-test.368.
+        let found = store
+            .read(|db| outdated_collectors_in(db, "1.4.0", "1.4.0-test.368"))
+            .await
+            .unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|collector| (collector.version.as_str(), collector.updatable, collector.ahead))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("1.3.0", true, false),
+                ("1.4.0-test.300", true, false),
+                ("1.4.0-test.368", true, false),
+                ("1.4.0-test.400", false, true),
+            ]
+        );
     }
 }

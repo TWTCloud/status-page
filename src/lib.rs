@@ -1,5 +1,6 @@
 //! Multi-organisation monitoring and status pages.
 
+pub mod apt;
 pub mod backup;
 pub mod clock;
 pub mod collector_contract;
@@ -12,6 +13,7 @@ pub mod http;
 pub mod import;
 pub mod monitor;
 pub mod notify;
+pub mod page_domains;
 pub mod page_files;
 pub mod phase3;
 pub mod platform_control;

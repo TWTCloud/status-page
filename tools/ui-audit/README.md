@@ -55,6 +55,9 @@ cover the chooser with and without creation rights and the creation form. The
 keyboard check issues an invitation and creates an organisation from a session
 with an explicit grant.
 
+The group captures show the group list and one group holding a member and an
+Editor role.
+
 The fixture setup and screen inventory follow the approach used in the
 [pxe-tools UI audit](https://github.com/TWTCloud/pxe-tools/pull/313).
 

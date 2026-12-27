@@ -669,6 +669,7 @@ mod mutations {
         Incident,
         Collector,
         Identity,
+        UserGroup,
     }
 
     impl AuditResource {
@@ -689,6 +690,7 @@ mod mutations {
                 Self::Incident => "incident",
                 Self::Collector => "collector",
                 Self::Identity => "identity",
+                Self::UserGroup => "user_group",
             }
         }
     }
@@ -778,6 +780,16 @@ mod mutations {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             after_name: Option<String>,
         },
+        /// A role gained or lost through a user group.
+        GroupAccess {
+            name: String,
+            before: Option<RoleKey>,
+            after: Option<RoleKey>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            before_name: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            after_name: Option<String>,
+        },
     }
 
     pub(crate) fn append_audit_detail(
@@ -832,7 +844,7 @@ mod mutations {
     ) -> Result<()> {
         tx.execute(
             "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at, provider)
-             SELECT org_id, 'account', ?1, ?2, ?3, ?4, ?5, ?6 FROM membership WHERE account_id = ?1",
+             SELECT DISTINCT org_id, 'account', ?1, ?2, ?3, ?4, ?5, ?6 FROM account_access WHERE account_id = ?1",
             params![
                 account_id,
                 AuditResource::Identity.code(),

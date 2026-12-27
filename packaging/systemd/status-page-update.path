@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for a Status Page update request
+
+[Path]
+PathExists=/run/status-page/update-request.json
+
+[Install]
+WantedBy=multi-user.target
