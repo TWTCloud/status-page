@@ -112,8 +112,9 @@ where
             return Err("invalid redirect");
         }
         if target.origin() != request.url().origin() {
-            // Custom monitor headers can carry credentials under any name.
+            // Custom monitor headers and bodies can carry credentials under any name.
             request.headers_mut().clear();
+            *request.body_mut() = None;
         }
         if status == StatusCode::SEE_OTHER
             || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND) && request.method() == Method::POST)

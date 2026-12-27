@@ -10,8 +10,12 @@ const WINDOW: i64 = 15 * 60;
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 const ADDRESS_ATTEMPTS: i64 = 30;
+const CUSTOMER_ATTEMPTS: i64 = 4 * ADDRESS_ATTEMPTS;
+/// Several customers may share a /48: one of them must not lock out the others.
+const SITE_ATTEMPTS: i64 = 10 * CUSTOMER_ATTEMPTS;
 /// One subscriber usually holds a whole IPv6 /64, but a provider may hand out up to a /48.
 const SUBSCRIBER: u32 = 64;
+const CUSTOMER: u32 = 56;
 const SITE: u32 = 48;
 const MAX_PROXY_HOPS: usize = 16;
 const FAILURE_THRESHOLD: usize = 5;
@@ -38,17 +42,31 @@ pub(super) fn address(peer: IpAddr, trusted_proxies: &[IpNet], headers: &HeaderM
 }
 
 pub(super) fn admit_address(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("auth/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+    admit_network(tx, "auth", ip, now)
 }
 
 /// Round trips to an identity provider start from a link, which keeps them apart from the
 /// password sign-ins of the address.
 pub(super) fn admit_round_trip(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("trip/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+    admit_network(tx, "trip", ip, now)
 }
 
 pub(super) fn admit_pre_session(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("pre/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+    admit_network(tx, "pre", ip, now)
+}
+
+fn admit_network(tx: &Transaction<'_>, purpose: &str, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    let limits = [
+        (format!("{purpose}/{}", network(ip, SUBSCRIBER)), ADDRESS_ATTEMPTS),
+        (format!("{purpose}/customer/{}", network(ip, CUSTOMER)), CUSTOMER_ATTEMPTS),
+        (format!("{purpose}/site/{}", network(ip, SITE)), SITE_ATTEMPTS),
+    ];
+    for (subject, quota) in limits {
+        if let Some(wait) = bucket(tx, "address", &subject, now, WINDOW, quota)? {
+            return Ok(Some(wait));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn admit_mail(tx: &Transaction<'_>, purpose: &str, email: &str, now: i64) -> Result<bool> {
@@ -246,6 +264,38 @@ mod tests {
                 assert_eq!(admit_sign_up(tx, ip(subscriber), NOW)?, Some(DAY));
             }
             assert_eq!(admit_sign_up(tx, ip("203.0.113.9"), NOW)?, None);
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sign_in_attempts_are_counted_by_network() {
+        let (_dir, store) = store().await;
+        store.write(|tx| {
+            for admit in [admit_address, admit_round_trip, admit_pre_session] {
+                for host in 0..30 {
+                    assert_eq!(admit(tx, ip(&format!("2001:db8:1:1::{host:x}")), NOW)?, None);
+                }
+                assert_eq!(admit(tx, ip("2001:db8:1:1:ffff::1"), NOW)?, Some(WINDOW));
+                // A provider hands out a /64, a /56 or a /48: none of them can use up the next one.
+                let admitted = |customer: u16| {
+                    let attempts = (2..200).map(|subnet| {
+                        admit(tx, ip(&format!("2001:db8:1:{:x}::1", (customer << 8) | subnet)), NOW)
+                    });
+                    Ok::<_, crate::error::Error>(attempts.collect::<Result<Vec<_>>>()?.iter().filter(|wait| wait.is_none()).count())
+                };
+                assert_eq!(admitted(0)?, 90, "a /56 has four times the attempts of a /64");
+                for customer in 1..10 {
+                    assert_eq!(admitted(customer)?, 120);
+                }
+                assert_eq!(admitted(10)?, 0, "a /48 has ten times the attempts of a /56");
+                assert_eq!(admit(tx, ip("2001:db8:2::1"), NOW)?, None);
+                for _ in 0..30 {
+                    assert_eq!(admit(tx, ip("203.0.113.8"), NOW)?, None);
+                }
+                assert_eq!(admit(tx, ip("203.0.113.8"), NOW)?, Some(WINDOW));
+                assert_eq!(admit(tx, ip("203.0.113.9"), NOW)?, None);
+            }
             Ok(())
         }).await.unwrap();
     }

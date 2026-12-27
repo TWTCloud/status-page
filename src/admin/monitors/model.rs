@@ -2,7 +2,7 @@ use crate::clock::DAY;
 use crate::crypto::Secret;
 use crate::engine::stats::{Bucket, Stats};
 use crate::error::{invalid, Context, Error, Result};
-use crate::monitor::wire::WireKind;
+use crate::monitor::wire::{HttpField, WireKind};
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::OrgScope;
 use serde::{Deserialize, Serialize};
@@ -271,7 +271,11 @@ impl MonitorInput {
         local: i64,
     ) -> Result<Monitor> {
         self.kind.split_websocket_query(|query| SecretWrite::Plain(Secret::new(query)))?;
-        let prior_kind = previous.map(|monitor| &monitor.kind);
+        let location_id = self.location_id.or_else(|| previous.map(|monitor| monitor.location_id)).unwrap_or(local);
+        // Saved credentials belong to the location they were entered for.
+        let prior_kind = previous
+            .filter(|monitor| location_id == local || location_id == monitor.location_id)
+            .map(|monitor| &monitor.kind);
         let prior_phase5 = prior_kind.filter(|kind| self.kind.is_same_phase5_target(kind));
         let kind = self.kind.map_secrets(
             |http| resolve_http(http, prior_kind.and_then(http_spec)),
@@ -290,7 +294,7 @@ impl MonitorInput {
             name: self.name,
             description: self.description,
             active: self.active.unwrap_or_else(|| previous.is_none_or(|monitor| monitor.active)),
-            location_id: self.location_id.or_else(|| previous.map(|monitor| monitor.location_id)).unwrap_or(local),
+            location_id,
             kind,
             timing: Timing {
                 interval,
@@ -319,12 +323,22 @@ fn resolve_http(mut input: HttpSpec<SecretWrite>, previous: Option<&HttpSpec>) -
         input.query = Some(SecretWrite::Plain(Secret::new(query)));
         input.url.set_query(None);
     }
-    let origin = input.url.origin();
+    let route_matches = previous.is_some_and(|prior| input.same_route(prior) && same_host_header(&input, prior));
     let proxy_matches = previous.is_some_and(|prior| input.same_proxy(prior));
     input.map_secrets(|field, input| {
-        let prior = previous.filter(|prior| if field.is_proxy() { proxy_matches } else { prior.url.origin() == origin });
+        let prior = previous.filter(|_| if field.is_proxy() { proxy_matches } else { route_matches });
         input.resolve(prior.and_then(|spec| spec.secret(field)), field.name())
     })
+}
+
+/// A shared front end picks the site by this header, whatever the address says.
+fn same_host_header(input: &HttpSpec<SecretWrite>, prior: &HttpSpec) -> bool {
+    let next = input.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, value)| value);
+    match (next, prior.secret(HttpField::Header("host"))) {
+        (None, None) | (Some(SecretWrite::Keep(_)), Some(_)) => true,
+        (Some(SecretWrite::Plain(next)), Some(prior)) => next == prior,
+        _ => false,
+    }
 }
 
 impl SecretWrite {
@@ -463,4 +477,69 @@ impl Point {
 
 pub(crate) fn parse_kind(code: &str) -> Result<MonitorType> {
     MonitorType::parse(code).ok_or_else(|| Error::Validation(vec![crate::monitor::FieldError::invalid("kind")]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOCAL: i64 = 1;
+
+    fn monitor(location: i64, kind: &Value, previous: Option<&Monitor>) -> Result<Monitor> {
+        let input: MonitorInput =
+            serde_json::from_value(json!({"name": "Website", "location_id": location, "kind": kind})).unwrap();
+        input.into_monitor(OrgScope { org_id: 1 }, previous, LOCAL)
+    }
+
+    #[test]
+    fn saved_values_do_not_follow_a_monitor_to_another_collector() {
+        let http = |secret: Value| json!({"type": "http", "spec": {
+            "url": "https://example.com/", "headers": {"authorization": secret}
+        }});
+        let proxied = |secret: Value| json!({"type": "http", "spec": {"url": "https://example.com/", "proxy": {
+            "scheme": "http", "host": "proxy.example.com", "port": 3128,
+            "auth": {"username": secret, "password": secret}
+        }}});
+        let redis = |secret: Value| json!({"type": "redis", "spec": {
+            "host": "redis.example.com", "tls": {"mode": "plain"}, "password": secret
+        }});
+        let kinds: [&dyn Fn(Value) -> Value; 3] = [&http, &proxied, &redis];
+        for kind in kinds {
+            for (from, to, kept) in [
+                (LOCAL, LOCAL, true), (10, 10, true), (10, LOCAL, true), (LOCAL, 10, false), (10, 11, false),
+            ] {
+                let previous = monitor(from, &kind(json!("fixture-secret")), None).unwrap();
+                let moved = monitor(to, &kind(json!({"set": true})), Some(&previous));
+                assert_eq!(moved.is_ok(), kept, "{from} -> {to}: {}", kind(json!(null)));
+                assert!(monitor(to, &kind(json!("fixture-secret")), Some(&previous)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn the_host_header_is_part_of_the_destination() {
+        let kind = |host: Option<Value>| {
+            let mut headers = json!({"authorization": {"set": true}});
+            if let Some(host) = host {
+                headers["Host"] = host;
+            }
+            json!({"type": "http", "spec": {"url": "https://example.com/", "headers": headers}})
+        };
+        let previous = |headers: Value| {
+            let kind = json!({"type": "http", "spec": {"url": "https://example.com/", "headers": headers}});
+            monitor(LOCAL, &kind, None).unwrap()
+        };
+        let plain = previous(json!({"authorization": "fixture-secret"}));
+        let named = previous(json!({"authorization": "fixture-secret", "host": "site.example.com"}));
+        for (previous, host, kept) in [
+            (&plain, None, true),
+            (&plain, Some(json!("other.example.com")), false),
+            (&named, Some(json!({"set": true})), true),
+            (&named, Some(json!("site.example.com")), true),
+            (&named, Some(json!("other.example.com")), false),
+            (&named, None, false),
+        ] {
+            assert_eq!(monitor(LOCAL, &kind(host.clone()), Some(previous)).is_ok(), kept, "{host:?}");
+        }
+    }
 }

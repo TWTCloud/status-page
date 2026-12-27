@@ -359,6 +359,14 @@ impl HttpField<'_> {
 }
 
 impl<S> HttpSpec<S> {
+    /// What the saved credentials were entered for. A stricter certificate check changes nothing.
+    pub(crate) fn same_route(&self, prior: &HttpSpec) -> bool {
+        let direct = self.proxy.is_none() && prior.proxy.is_none();
+        self.url.origin() == prior.url.origin()
+            && (direct || self.same_proxy(prior))
+            && (prior.ignore_tls || !self.ignore_tls)
+    }
+
     pub(crate) fn same_proxy(&self, prior: &HttpSpec) -> bool {
         self.proxy
             .as_ref()

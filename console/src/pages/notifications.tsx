@@ -318,8 +318,10 @@ function Editor({ channel, initialKind, first }: { channel?: Channel; initialKin
   const provider = kinds[kind];
 
   const value = (field: FieldName) => values[field]?.trim() ?? "";
-  // Another provider keeps nothing of what is stored.
-  const stored = (field: FieldName) => kind === channel?.type && (channel.secrets[field]?.set ?? false);
+  const saved = (field: FieldName) => kind === channel?.type && (channel.secrets[field]?.set ?? false);
+  // Another provider or another server keeps nothing of what is stored.
+  const moving = kind === channel?.type && value("server") !== "";
+  const stored = (field: FieldName) => saved(field) && (field === "server" || !moving);
   // The server refuses an enabled channel that lacks a required value.
   const erasing = provider.fields.some((field) => !field.optional && cleared.includes(field.name));
   const active = enabled && !erasing;
@@ -327,6 +329,7 @@ function Editor({ channel, initialKind, first }: { channel?: Channel; initialKin
     if (cleared.includes(field.name)) return undefined;
     const typed = value(field.name);
     if (typed) return formatProblem(field.name, typed);
+    if (saved(field.name) && !stored(field.name)) return t("Saisissez de nouveau cette valeur ou effacez-la.", "Enter this value again or clear it.");
     return active && !field.optional && !stored(field.name) ? t("À remplir.", "Required.") : undefined;
   };
 
@@ -400,13 +403,14 @@ function Editor({ channel, initialKind, first }: { channel?: Channel; initialKin
             {provider.fields.map((field) => {
               const erased = cleared.includes(field.name);
               const message = errors[field.name] ?? (tried ? problem(field) : undefined);
+              const hint = moving && field.name === "server" ? t("Avec une nouvelle adresse, saisissez de nouveau les autres valeurs.", "With a new address, enter the other values again.") : field.hint;
               const placeholder = erased
                 ? t("Sera effacé à l’enregistrement", "Will be cleared on save")
                 : stored(field.name) ? t("Enregistré. Laissez vide pour le garder.", "Saved. Leave empty to keep it.") : field.placeholder ?? "";
               return (
                 <div key={`${kind}-${field.name}`} className="flex flex-col gap-2">
                   {field.masked ? (
-                    <SecretField label={field.label} value={values[field.name] ?? ""} onValueChange={(text) => write(field.name, text)} error={message} description={field.hint} placeholder={placeholder} required={!field.optional} />
+                    <SecretField label={field.label} value={values[field.name] ?? ""} onValueChange={(text) => write(field.name, text)} error={message} description={hint} placeholder={placeholder} required={!field.optional} />
                   ) : (
                     <Input
                       label={field.label}
@@ -416,10 +420,10 @@ function Editor({ channel, initialKind, first }: { channel?: Channel; initialKin
                       placeholder={placeholder}
                       value={values[field.name] ?? ""}
                       onChange={(event) => write(field.name, event.target.value)}
-                      {...(message ? fieldError(message) : field.hint ? { description: field.hint } : {})}
+                      {...(message ? fieldError(message) : hint ? { description: hint } : {})}
                     />
                   )}
-                  {stored(field.name) && <Checkbox label={t("Effacer la valeur enregistrée", "Clear the saved value")} checked={erased} onCheckedChange={(on) => erase(field.name, Boolean(on))} />}
+                  {saved(field.name) && <Checkbox label={t("Effacer la valeur enregistrée", "Clear the saved value")} checked={erased} onCheckedChange={(on) => erase(field.name, Boolean(on))} />}
                 </div>
               );
             })}

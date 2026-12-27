@@ -506,6 +506,63 @@ async fn secret_edits_keep_replace_or_clear() {
 }
 
 #[tokio::test]
+async fn another_server_needs_every_other_value_again() {
+    let fixture = Fixture::open().await;
+    for (kind, first, others) in [
+        ("ntfy", "topic", json!({"topic": TOPIC, "token": BEARER})),
+        ("gotify", "app_token", json!({"app_token": BEARER})),
+        (
+            "matrix",
+            "access_token",
+            json!({"access_token": BEARER, "room_id": "!fixture:example.com"}),
+        ),
+    ] {
+        let with_server = |server: &str| {
+            let mut secrets = others.clone();
+            secrets["server"] = json!(server);
+            secrets
+        };
+        let id = fixture.create(kind, with_server("https://push.example.com/")).await;
+        let original = fixture.config(id).await;
+        let kept: serde_json::Map<_, _> = others
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|name| (name.clone(), json!({"set": true})))
+            .collect();
+        let mut marked = Value::Object(kept);
+        marked["server"] = json!("https://push.example.net");
+        for edit in [
+            json!({"server": "https://push.example.net"}),
+            json!({"server": "https://push.example.com:8443"}),
+            json!({"server": "https://push.example.com/other"}),
+            json!({"server": "http://push.example.com"}),
+            marked,
+        ] {
+            let (status, problem) = fixture.patch(id, json!({"secrets": edit})).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{kind} {edit}");
+            assert_eq!(problem["errors"][0]["field"], first, "{kind} {edit}");
+            assert_eq!(fixture.config(id).await, original);
+        }
+
+        let same = json!({"secrets": {"server": "https://PUSH.example.com:443"}});
+        assert_eq!(fixture.patch(id, same).await.0, StatusCode::OK, "{kind}");
+        let moved = json!({"secrets": with_server("https://push.example.net")});
+        assert_eq!(fixture.patch(id, moved).await.0, StatusCode::OK, "{kind}");
+
+        // The same goes in two steps.
+        let erased = json!({"secrets": {"server": null}});
+        assert_eq!(fixture.patch(id, erased).await.0, StatusCode::OK, "{kind}");
+        let elsewhere = json!({"enabled": true, "secrets": {"server": "https://push.example.org"}});
+        assert_eq!(
+            fixture.patch(id, elsewhere).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_delivery_uses_scoped_outbox() {
     let fixture = Fixture::open().await;
     let id = fixture

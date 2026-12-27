@@ -201,4 +201,15 @@ impl Credentials {
     pub(crate) fn get(&self, field: Field) -> Option<&Secret> {
         self.0.get(&field)
     }
+
+    /// Also true without a server: these credentials then have nowhere new to go.
+    pub(crate) fn same_server(&self, prior: &Self) -> bool {
+        let address = |credentials: &Self| {
+            credentials
+                .get(Field::Server)
+                .and_then(|url| Url::parse(url.expose()).ok())
+        };
+        let server = address(self);
+        server.is_none() || server == address(prior)
+    }
 }
