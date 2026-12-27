@@ -18,6 +18,7 @@ pub(super) struct Fields {
     pub layout: String,
     pub theme: String,
     pub powered_by: Option<String>,
+    pub github_link: Option<String>,
     footer_add: Option<String>,
     footer_remove: Option<usize>,
     #[serde(flatten)]
@@ -30,6 +31,7 @@ impl Fields {
             locale: locale.code().into(),
             visibility: "public".into(),
             powered_by: Some("true".into()),
+            github_link: Some("true".into()),
             ..Self::default()
         }
     }
@@ -46,6 +48,7 @@ impl Fields {
             layout: fields.layout.as_str().into(),
             theme: fields.theme.as_str().into(),
             powered_by: fields.powered_by.then(|| "true".into()),
+            github_link: fields.github_link.then(|| "true".into()),
             ..Self::default()
         };
         form.set_links(fields.footer_links.iter().cloned());
@@ -119,6 +122,7 @@ impl Fields {
             layout: choice("layout", &self.layout)?,
             theme: choice("theme", &self.theme)?,
             powered_by: self.powered_by.is_some(),
+            github_link: self.github_link.is_some(),
         })
     }
 }

@@ -2,6 +2,8 @@
 set -euo pipefail
 
 candidate="${1:-status-page/docker-update-ci:candidate}"
+# The release the candidate says it is. It must be newer than the launcher's 1.3.0-test.1.
+candidate_version="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$candidate")"
 baseline='ghcr.io/twtcloud/status-page@sha256:08976288079b4f28e7fa3bf17dbc541a9c7d64ca456ae872d1d823628334da24'
 registry='registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a'
 work="$(mktemp -d)"
@@ -54,7 +56,7 @@ cleanup() {
   docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$feed_volume" "$collector_volume" \
     >/dev/null 2>&1 || true
   if [[ -n "$repository" ]]; then
-    docker image rm "$repository:candidate" "$repository:unhealthy" "$repository:1.3.0-test.999" \
+    docker image rm "$repository:candidate" "$repository:unhealthy" "$repository:$candidate_version" \
       >/dev/null 2>&1 || true
   fi
   docker image rm "$launcher" "$unhealthy" >/dev/null 2>&1 || true
@@ -119,8 +121,21 @@ source = updates.read_text()
 endpoint = "https://raw.githubusercontent.com/TWTCloud/status-page/refs/heads/update-channels"
 assert source.count(endpoint) == 1
 updates.write_text(source.replace(endpoint, f"http://{feed}:8080"))
+# The launcher never ships. Without fat LTO its own crate compiles in a fraction of the time.
+manifest = Path(root) / "Cargo.toml"
+source = manifest.read_text()
+shipping = "lto = true\ncodegen-units = 1\n"
+assert source.count(shipping) == 1
+manifest.write_text(source.replace(shipping, ""))
 PY
-docker build --build-arg VERSION=1.3.0-test.1 --tag "$launcher" "$work/launcher-context"
+# With LAUNCHER_CACHE, dependencies compiled by an earlier run are read back from that directory.
+# The builder able to do that does not see local images, so it only builds the launcher.
+launcher_build=(docker build)
+if [[ -n "${LAUNCHER_CACHE:-}" ]]; then
+  launcher_build=(docker buildx build --builder "$LAUNCHER_BUILDER" --load
+    --cache-from "type=local,src=$LAUNCHER_CACHE" --cache-to "type=local,mode=max,dest=$LAUNCHER_CACHE")
+fi
+"${launcher_build[@]}" --build-arg VERSION=1.3.0-test.1 --tag "$launcher" "$work/launcher-context"
 
 # The replacement server writes a divergent row and stays offline. A marker
 # requests a separate failure during preparation, before any server teardown.
@@ -257,12 +272,12 @@ PY
 
 update_request() {
   local digest="${1#*@}" csrf response
-  python3 - "$repository" "$digest" <<'PY' |
+  python3 - "$repository" "$digest" "$candidate_version" <<'PY' |
 import json
 import sys
 
-image, digest = sys.argv[1:]
-print(json.dumps({"image": image, "digest": digest, "version": "1.3.0-test.999", "notes": "Docker fixture"}))
+image, digest, version = sys.argv[1:]
+print(json.dumps({"image": image, "digest": digest, "version": version, "notes": "Docker fixture"}))
 PY
     docker run --rm -i --network none --user 0:0 --entrypoint sh \
       --mount "type=volume,source=$feed_volume,target=/feed" "$unhealthy" \
@@ -520,7 +535,7 @@ done
 
 # A collector told by its server which release to run replaces its own container. The server is
 # a stand-in on the host: it only answers the collector protocol and names a version.
-publish_fixture "$candidate" 1.3.0-test.999 >/dev/null
+publish_fixture "$candidate" "$candidate_version" >/dev/null
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture authority' \
   -keyout "$work/authority.key" -out "$work/authority.pem" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj /CN=collector-server \
@@ -577,7 +592,7 @@ server.socket = context.wrap_socket(server.socket, server_side=True)
 (work / "port").write_text(str(server.server_port))
 server.serve_forever()
 PY
-python3 "$work/collector-server.py" "$work" 1.3.0-test.999 > "$work/collector-server.log" 2>&1 &
+python3 "$work/collector-server.py" "$work" "$candidate_version" > "$work/collector-server.log" 2>&1 &
 collector_server=$!
 for ((attempt = 0; attempt < 30; attempt++)); do
   [[ -s "$work/port" ]] && break
@@ -615,9 +630,9 @@ wait_stage succeeded
 [[ "$(docker inspect --format '{{.Id}}' "$container")" != "$old_id" ]]
 assert_replacement_config collector
 for ((attempt = 0; attempt < 30; attempt++)); do
-  grep -q '^1\.3\.0-test\.999 ' "$work/collector-requests" && break
+  grep -q "^${candidate_version//./\\.} " "$work/collector-requests" && break
   sleep 1
 done
-grep -q '^1\.3\.0-test\.999 ' "$work/collector-requests"
+grep -q "^${candidate_version//./\\.} " "$work/collector-requests"
 [[ "$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$container")" == 'true 0' ]]
 echo "A collector replaced its own container with the release its server asked for."

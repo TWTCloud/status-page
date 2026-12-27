@@ -1,9 +1,9 @@
 # Migrating from Uptime Kuma
 
 Use the Kuma monitor editor or a legacy JSON export as a reference and build a
-status-page import file. Kuma 2 removed the legacy JSON backup feature. Keep the
+TWT Status import file. Kuma 2 removed the legacy JSON backup feature. Keep the
 Kuma data directory to retain access to old check results, incidents, maintenance
-windows and status pages. The status-page import loads monitor and notification
+windows and status pages. The TWT Status import loads monitor and notification
 configuration into SQLite.
 
 Start with [monitors.example.json](../examples/monitors.example.json). Put the
@@ -109,7 +109,7 @@ through the proxy.
 ## Convert JSONata expressions to JSONPath
 
 Kuma evaluates the expression in its `jsonPath` field with JSONata. In
-status-page, `kind.spec.check.path` selects nodes using JSONPath. `operator`
+TWT Status, `kind.spec.check.path` selects nodes using JSONPath. `operator`
 compares each selected node with the typed JSON `expected` value. The probe
 passes when any selected node matches. An empty selection fails.
 
