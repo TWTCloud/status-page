@@ -654,6 +654,9 @@ impl std::io::Write for Log {
 #[tokio::test]
 async fn logs_and_audit_exclude_sensitive_fields() {
     use tracing::instrument::WithSubscriber;
+    // While a single subscriber exists, the first thread to reach a log line decides for all whether
+    // it is recorded: another test that delivers an alert would silence it here.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
