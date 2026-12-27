@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.531",
+  "revision": "9c64d88568265be1c8c04e2bd2e04b76f76a3866",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:ddfd6db2c6f1c169eec9ebfe44f0449f8fba5c46504a93f3c7fb29b0e0a128c9",
+  "notes": "Servir une page de statut sur le domaine de son organisation (CNAME) (#178)\n\nUne organisation peut servir sa page de statut sur son propre nom, après une preuve par enregistrement TXT. La fonction reste désactivée tant que l'exploitant ne définit pas de cible."
+}
