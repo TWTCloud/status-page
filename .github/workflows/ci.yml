@@ -45,6 +45,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+      - name: Keep the former name to the files that read it for an upgrade
+        run: |
+          ! git grep -nIE 'STATUS_PAGE_|Status Page|status_page::|/(lib|etc|bin)/status-page|[Tt][Ww][Tt][Cc]loud/status-page' -- . \
+            ':!.github' ':!docs' ':!tools' ':!src/store/migrations' ':!Dockerfile' \
+            ':!src/former_name.rs' ':!src/settings.rs' ':!src/update_docker.rs'
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy

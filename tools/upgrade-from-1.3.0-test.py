@@ -7,7 +7,7 @@ Its own update button is covered by docker-update-test.sh.
 
 import base64
 from contextlib import ExitStack, closing
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import hmac
@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -72,13 +73,46 @@ class Service(BaseHTTPRequestHandler):
     def do_GET(self):
         known = self.headers["Authorization"] == f"Basic {SERVICE}"
         if known:
-            self.server.checked.set()
+            self.server.checks.append(self.path)
         self.send_response(200 if known else 401)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def log_message(self, *_):
         pass
+
+
+class Edge(BaseHTTPRequestHandler):
+    """The HTTPS proxy a collector reaches the server through."""
+
+    def forward(self):
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        try:
+            with closing(HTTPConnection(self.server.upstream, timeout=40)) as upstream:
+                upstream.request(self.command, self.path, data, dict(self.headers))
+                response = upstream.getresponse()
+                body = response.read()
+        except (OSError, HTTPException):
+            self.close_connection = True
+            return
+        self.send_response(response.status)
+        for name, value in response.getheaders():
+            if name.lower() not in ("connection", "transfer-encoding", "content-length"):
+                self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = forward
+
+    def log_message(self, *_):
+        pass
+
+
+def serve(stack, server):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.shutdown)
+    return server
 
 
 class Installation:
@@ -137,12 +171,13 @@ class Upgrade:
                 "--mount", f"type=volume,source={volume},target=/var/lib/{names}",
                 "--mount", f"type=bind,source={self.settings},target=/etc/{names}/settings.json,readonly"]
 
-    def run(self, image, volume, names):
+    def run(self, image, volume, names, *command):
         self.count += 1
         name = f"{PREFIX}-{self.count}"
         self.stack.callback(docker, "rm", "-fv", name, check=False)
         docker("run", "-d", "--name", name, "--publish", "127.0.0.1::8787",
-               "--add-host", "service.example.test:host-gateway", *self.options(volume, names), image)
+               "--add-host", "service.example.test:host-gateway", "--add-host", "status.example.test:host-gateway",
+               *self.options(volume, names), image, *command)
         return name
 
     def start(self, image, volume, names):
@@ -163,19 +198,24 @@ class Upgrade:
         assert '"example-page"' in installation.request("GET", "/api/v1/pages")
         settings = installation.request("GET", "/platform/settings")
         assert "relay.example.test" in settings and "relay-user" in settings
-        self.service.checked.clear()
-        assert self.service.checked.wait(60), "The saved password no longer reaches the monitored service"
+        self.wait_check("/")
+
+    def wait_check(self, path):
+        self.service.checks.clear()
+        until(lambda: path in self.service.checks, f"the saved password at {path} on the monitored service")
+
+
+def monitor(name, port, path, **fields):
+    username, password = base64.b64decode(SERVICE).decode().split(":")
+    return {"name": name, "interval": 20, "timeout": 3, "kind": {"type": "http", "spec": {
+        "url": f"http://service.example.test:{port}{path}",
+        "basic_auth": {"username": username, "password": password},
+    }}, **fields}
 
 
 def fill(installation, port):
     installation.sign_in()
-    installation.request("POST", "/api/v1/monitors", {
-        "name": "Example service", "interval": 20, "timeout": 3,
-        "kind": {"type": "http", "spec": {
-            "url": f"http://service.example.test:{port}/",
-            "basic_auth": dict(zip(("username", "password"), base64.b64decode(SERVICE).decode().split(":"))),
-        }},
-    }, status=201)
+    installation.request("POST", "/api/v1/monitors", monitor("Example service", port, "/"), status=201)
     installation.request("POST", "/api/v1/pages", {
         "title": "Example page", "slug": "example-page", "visibility": "public", "locale": "en",
     }, status=201)
@@ -185,6 +225,56 @@ def fill(installation, port):
         "host": "relay.example.test", "port": "", "tls": "starttls", "from": "status@example.test",
         "username": "relay-user", "password": "A fictitious relay password",
     }, form=True)
+
+
+def certificate(work):
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=work, check=True, capture_output=True)
+
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=fixture authority",
+            "-keyout", "authority.key", "-out", "authority.pem")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=status.example.test",
+            "-keyout", "server.key", "-out", "server.csr")
+    (work / "server.ext").write_text(
+        "subjectAltName=DNS:status.example.test\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
+    openssl("x509", "-req", "-days", "1", "-in", "server.csr", "-extfile", "server.ext", "-out", "server.pem",
+            "-CA", "authority.pem", "-CAkey", "authority.key", "-CAcreateserial")
+    (work / "authority.pem").chmod(0o644)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(work / "server.pem", work / "server.key")
+    return context
+
+
+def collector(stack, work, upgrade, server, candidate):
+    """A 1.3.0 collector works with the upgraded server, and is upgraded after it."""
+    edge = ThreadingHTTPServer(("0.0.0.0", 0), Edge)
+    edge.upstream = server.address
+    edge.socket = certificate(work).wrap_socket(edge.socket, server_side=True)
+    serve(stack, edge)
+    identifier = json.loads(server.request("POST", "/api/v1/collectors", {"name": "Example site"}, status=201))["id"]
+    paired = json.loads(server.request("POST", f"/api/v1/collectors/{identifier}/pair", {}, status=201))
+    volume = upgrade.volume()
+    docker("run", "--rm", "-i", "--mount", f"type=volume,source={volume},target=/data", TOOLS, "sh", "-c",
+           "umask 077; cat > /data/token; chown -R 65532:65532 /data", input=paired["token"] + "\n")
+    server.request("POST", "/api/v1/monitors", monitor(
+        "Remote service", upgrade.service.server_port, "/remote", location_id=identifier), status=201)
+    for image in (STABLE, candidate):
+        name = f"{PREFIX}-collector"
+        stack.callback(docker, "rm", "-fv", name, check=False)
+        docker("run", "-d", "--name", name, "--read-only", "--cap-drop", "ALL",
+               "--security-opt", "no-new-privileges:true",
+               "--add-host", "service.example.test:host-gateway", "--add-host", "status.example.test:host-gateway",
+               "--mount", f"type=volume,source={volume},target=/var/lib/{FORMER}",
+               "--mount", f"type=bind,source={work / 'authority.pem'},target=/run/authority.pem,readonly",
+               "--env", "STATUS_PAGE_AGENT_CA_FILE=/run/authority.pem", image,
+               "agent", "--server-url", f"{ORIGIN}:{edge.server_port}",
+               "--token-file", f"/var/lib/{FORMER}/token", "--data-dir", f"/var/lib/{FORMER}")
+        try:
+            upgrade.wait_check("/remote")
+        except AssertionError:
+            print(docker("logs", name, check=False)[-3000:], file=sys.stderr)
+            raise
+        docker("rm", "-fv", name)
 
 
 def compose(stack, work, candidate):
@@ -216,9 +306,8 @@ def main(candidate):
         work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         work.chmod(0o755)
         service = ThreadingHTTPServer(("0.0.0.0", 0), Service)
-        service.checked = threading.Event()
-        threading.Thread(target=service.serve_forever, daemon=True).start()
-        stack.callback(service.shutdown)
+        service.checks = []
+        serve(stack, service)
         upgrade = Upgrade(stack, work, service)
 
         original = upgrade.volume()
@@ -241,6 +330,9 @@ def main(candidate):
                 shown = docker("exec", installation.name, f"/usr/local/bin/{program}", "--version")
                 assert shown == version, (program, shown)
             upgrade.check(installation)
+            if names == FORMER:
+                collector(stack, work, upgrade, installation, candidate)
+                print("A 1.3.0 collector worked with it, then so did its replacement.")
             docker("stop", installation.name)
             print(f"{version} kept everything with the {names} directories.")
 

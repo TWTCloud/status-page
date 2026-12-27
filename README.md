@@ -114,6 +114,10 @@ that version itself and restores its previous container if the new one stops.
 [Mises à jour Docker en français](docs/operations/onboarding.fr.md#mises-à-jour-docker) ·
 [Docker Engine security](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
 
+Releases up to 1.3.0 were named `status-page`:
+[Upgrade from 1.3.0](docs/operations/upgrade-from-1.3.en.md)
+([en français](docs/operations/upgrade-from-1.3.fr.md)).
+
 ## Install on Debian 13
 
 The `twt-status` and `twt-status-collector` packages install the same program
