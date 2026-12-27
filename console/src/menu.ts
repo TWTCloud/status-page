@@ -39,7 +39,7 @@ export const menu = (): Group[] => [
     { id: "settings", title: t("Réglages", "Settings"), path: "/settings", icon: GearSixIcon, rights: ["manage_organisation"] },
   ] },
   { title: t("Plateforme", "Platform"), platform: true, entries: [
-    { id: "platform-users", title: t("Utilisateurs", "Users"), path: "/platform/users", icon: IdentificationBadgeIcon },
+    { id: "platform-users", title: t("Utilisateurs", "Users"), path: "/platform/users", icon: IdentificationBadgeIcon, words: "comptes accounts groupes groups" },
     { id: "platform-organisations", title: "Organisations", path: "/platform/organisations", icon: BuildingsIcon, words: "quota limites limits inscription sign-up cibles targets suspension" },
     { id: "platform-collectors", title: t("Collecteurs partagés", "Shared collectors"), path: "/platform/collectors", icon: HardDrivesIcon },
     { id: "platform-settings", title: t("Réglages du serveur", "Server settings"), path: "/platform/settings", icon: SlidersHorizontalIcon, words: "smtp oidc telegram" },

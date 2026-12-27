@@ -1,23 +1,35 @@
-/** Every account of the server: invitations, platform rights and deactivation. */
+/** Every account of the server: invitations, platform rights and deactivation. Groups are the second tab. */
 import { Badge, Button, Checkbox, DropdownMenu, Input } from "@cloudflare/kumo";
 import { CheckIcon, DotsThreeIcon, PlusIcon, ProhibitIcon, SlidersHorizontalIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { post, put } from "../api.ts";
 import { useList } from "../data.ts";
 import { count } from "../format.ts";
 import { t } from "../i18n.ts";
+import { href } from "../route.ts";
 import { roleName, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
-import { Card, CommandBlock, ConfirmDialog, CopyValue, fieldError, FormDialog, Header, NoAccess, Page, Read } from "../ui.tsx";
+import { Card, CommandBlock, ConfirmDialog, CopyValue, fieldError, FormDialog, Header, Page, Read, RouteTabs } from "../ui.tsx";
 import { onField, refusedFields, useAsked } from "./access.tsx";
+import { platformOnly } from "./platform-settings.tsx";
 
-interface PlatformUser {
+export interface PlatformUser {
   /** `null` while the account only exists as an invitation. */
   id: number | null;
   email: string;
   status: "active" | "pending" | "disabled";
   rights: { platform_admin: boolean; can_create_organisations: boolean };
   organisations: { slug: string; name: string; role: string; role_name?: string | null }[];
+  groups: { id: number; name: string }[];
+}
+
+export function UsersHeader({ actions }: { actions?: ReactNode }) {
+  return (
+    <>
+      <Header title={t("Utilisateurs", "Users")} text={t("Tous les comptes de ce serveur. Les rôles se donnent dans chaque organisation, ou par un groupe.", "Every account of this server. Roles are given inside each organisation, or through a group.")} actions={actions} />
+      <div className="mb-5"><RouteTabs base="/platform/users" tabs={[{ id: "", title: t("Comptes", "Accounts") }, { id: "groups", title: t("Groupes", "Groups") }]} /></div>
+    </>
+  );
 }
 
 export function PlatformUsers() {
@@ -31,8 +43,7 @@ export function PlatformUsers() {
   const disabling = useAsked<PlatformUser>();
   const [busy, run] = useAction();
 
-  if (!me.platform_admin)
-    return <NoAccess title={t("Réservé aux administrateurs de la plateforme", "For platform administrators only")} text={t("Cet écran concerne tout le serveur, pas seulement votre organisation. Demandez à un administrateur de la plateforme.", "This screen concerns the whole server, not only your organisation. Ask a platform administrator.")} />;
+  if (!me.platform_admin) return platformOnly();
 
   const setStatus = async (user: PlatformUser, enabled: boolean) => {
     if (await run(() => put(`/api/v1/platform/users/${user.id}/status`, { enabled }), enabled ? t("Compte réactivé", "Account enabled again") : t("Compte désactivé", "Account disabled"))) users.reload();
@@ -47,11 +58,7 @@ export function PlatformUsers() {
 
   return (
     <Page>
-      <Header
-        title={t("Utilisateurs", "Users")}
-        text={t("Tous les comptes de ce serveur. Les rôles se donnent dans chaque organisation.", "Every account of this server. Roles are given inside each organisation.")}
-        actions={<Button variant="primary" icon={PlusIcon} onClick={() => setInviting(true)}>{t("Inviter sur la plateforme", "Invite to the platform")}</Button>}
-      />
+      <UsersHeader actions={<Button variant="primary" icon={PlusIcon} onClick={() => setInviting(true)}>{t("Inviter sur la plateforme", "Invite to the platform")}</Button>} />
       <Read resource={users} what={t("les utilisateurs", "the users")} rows={5}>
         {(all) => (
           <Card title={count(all.length, t("compte", "account"), t("comptes", "accounts"))} bodyClassName="p-0">
@@ -67,7 +74,13 @@ export function PlatformUsers() {
                         {user.status === "pending" && <Badge variant="outline">{t("Invité", "Invited")}</Badge>}
                       </div>
                       <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
-                        {user.organisations.length === 0 ? t("Aucune organisation", "No organisation") : user.organisations.map((item) => `${item.name} (${roleName(item.role, item.role_name)})`).join(", ")}
+                        {user.organisations.length > 0 ? user.organisations.map((item) => `${item.name} (${roleName(item.role, item.role_name)})`).join(", ") : user.groups.length === 0 && t("Aucune organisation", "No organisation")}
+                        {user.groups.length > 0 && (
+                          <div>
+                            {user.groups.length > 1 ? t("Groupes : ", "Groups: ") : t("Groupe : ", "Group: ")}
+                            {user.groups.map((group, i) => <span key={group.id}>{i > 0 && ", "}<a className="text-kumo-link" href={href(`/platform/users/groups/${group.id}`)}>{group.name}</a></span>)}
+                          </div>
+                        )}
                       </div>
                     </div>
                     {rightsOf(user) && <span className="text-sm text-kumo-subtle">{rightsOf(user)}</span>}
