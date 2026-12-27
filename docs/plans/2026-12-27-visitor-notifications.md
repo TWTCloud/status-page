@@ -125,6 +125,9 @@ list of servers published by IANA.
 - Read once a day, at a spread-out time: registries limit queries.
 - Warnings 60, 30, 14, 7 and 1 days before by default. A renewal seen at the
   registry ends them.
+- Warnings use the team's channels. The team can also name a contact for each
+  domain, such as the customer who pays for it, reached by email or by SMS with
+  the confirmation and limits of steps 2 and 3.
 - A domain on hold, in redemption or pending deletion raises an alert at once.
 - A registry that cannot be read gives "unknown", never "up" or "down".
 - Checked on 2026-12-27: `.fr`, `.com` and `.org` publish the date. `.eu`, `.de`,
