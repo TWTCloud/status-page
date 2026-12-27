@@ -401,7 +401,7 @@
   "pages.visibility.help": "Une page non répertoriée reste accessible par son lien.",
   "pages.visibility.public": "Publique",
   "pages.visibility.unlisted": "Non répertoriée",
-  "shell.published_by": "Édité par",
+  "shell.powered_by": "Propulsé par",
   "shell.administration": "Administration",
   "shell.breadcrumbs": "Fil d’Ariane",
   "shell.console": "Nouvelle console",

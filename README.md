@@ -35,7 +35,7 @@ No build step is needed on the host. Choose a tag:
 | `stable`, `latest`, `1` | Stable channel, for normal use (`1` stays on 1.x) |
 | `1.4.0` | a specific Stable release |
 | `main`, `test` | Test channel, published after each merge to `main` |
-| `1.4.0-test.N`, `sha-<commit>` | a specific Test build |
+| `1.5.0-test.N`, `sha-<commit>` | a specific Test build |
 
 Releases up to `1.3.0` are only available under the former image name,
 `status-page`.

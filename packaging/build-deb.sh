@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Package an already built binary, the one of the image, for Debian 13. Nothing is compiled.
 # Usage: build-deb.sh BINARY VERSION ARCH OUTPUT_DIR
-#   VERSION is what the binary reports, for example 1.4.0-test.42.
+#   VERSION is what the binary reports, for example 1.5.0-test.42.
 set -euo pipefail
 
 [[ $# == 4 ]] || { sed -n '2,4p' "$0" >&2; exit 2; }

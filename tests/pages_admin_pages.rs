@@ -446,6 +446,7 @@ async fn appearance_settings_round_trip_through_the_form_and_the_reader_view() {
     let html = expect_html(f.get(3, NEW).await, StatusCode::OK).await;
     assert!(html.contains("name=\"powered_by\" value=\"true\" checked"));
     assert!(html.contains("name=\"github_link\" value=\"true\" checked"));
+    assert!(html.contains("Propulsé par <a href=\"https://www.twtcloud.com\""));
     for label in [
         "Pleins",
         "Arrondis",

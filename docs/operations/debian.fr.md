@@ -44,7 +44,7 @@ ci-dessous.
 ## Serveur
 
 ```bash
-sudo apt install ./twt-status_1.4.0~test.42_amd64.deb
+sudo apt install ./twt-status_1.5.0~test.42_amd64.deb
 ```
 
 Le service démarre aussitôt et écoute sur toutes les interfaces : HTTP sur le
@@ -72,7 +72,7 @@ Créez le collecteur sur le serveur et ouvrez sa page d’appairage, puis, sur l
 machine du collecteur :
 
 ```bash
-sudo apt install ./twt-status-collector_1.4.0~test.42_amd64.deb
+sudo apt install ./twt-status-collector_1.5.0~test.42_amd64.deb
 sudo TWT_STATUS_AGENT_PAIRING_CODE='code-affiché' \
   twt-status-collector-pair 'https://status.example.com'
 ```

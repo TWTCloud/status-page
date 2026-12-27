@@ -187,7 +187,7 @@ Open **Platform → Updates** as a platform administrator to see the running
 build, the latest version for its channel and the release notes. The `:stable`
 tag follows Stable, for normal use, with a release version such as `1.4.0`. The
 `:main` and `:test` tags follow Test, which publishes a build such as
-`1.4.0-test.42` after each merge. Stable keeps the layers of the Test image it
+`1.5.0-test.42` after each merge. Stable keeps the layers of the Test image it
 comes from. To switch channels, recreate the container with the other image tag
 and keep its volume and settings. Stable cannot open a database upgraded by a
 newer Test build. With Compose, set

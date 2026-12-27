@@ -197,7 +197,7 @@ Ouvrez **Plateforme → Mises à jour** avec un compte administrateur de la
 plateforme pour voir la version installée, la dernière version de son canal
 et les nouveautés. L’étiquette `:stable` suit Stable, pour un usage normal, avec
 une version telle que `1.4.0`. Les étiquettes `:main` et `:test` suivent Test,
-qui publie une version telle que `1.4.0-test.42` après chaque fusion. Stable
+qui publie une version telle que `1.5.0-test.42` après chaque fusion. Stable
 conserve les couches de l’image Test dont elle vient. Pour changer de canal,
 recréez le conteneur avec l’autre étiquette en conservant son volume et ses
 réglages. Stable ne peut pas ouvrir une base mise à jour par une version Test

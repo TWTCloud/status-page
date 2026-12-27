@@ -22,9 +22,9 @@ published. Screen texts are French first, English second.
   asks for what the platform rule requires, in a window, then resumes the action.
 - Where the server has no JSON route for a function, the console links to the existing screen
   instead of dropping the function.
-- Footer on every administration screen, old and new: "Status Page <version> · Édité par TWT Cloud"
+- Footer on every administration screen, old and new: "TWT Status <version> · Propulsé par TWT Cloud"
   linking to `https://www.twtcloud.com`. The public status page already has its own mention
-  ("Propulsé par Status Page · TWT Cloud", without version, per page switch), coded with the page
+  ("TWT Status · Propulsé par TWT Cloud", without version, per page switch), coded with the page
   appearance; it is left as is.
 
 ## Order
