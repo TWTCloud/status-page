@@ -80,8 +80,10 @@ le serveur avec `TWT_STATUS_CONSOLE=0`.
 ## Collecteurs
 
 Les collecteurs 1.3.0 continuent de fonctionner avec le nouveau serveur.
-Mettez-les à jour ensuite, avec la commande affichée sur leur page : elle
-retrouve un conteneur qui porte encore l’ancien nom.
+Mettez-les à jour ensuite : dans la nouvelle console, ouvrez **Plateforme → Mises
+à jour**, puis **Commande de mise à jour** sous « Collecteurs à mettre à jour ».
+Lancez cette commande sur la machine du collecteur : elle retrouve un conteneur
+qui porte encore l’ancien nom.
 
 ## Revenir à la 1.3.0
 
