@@ -329,6 +329,36 @@ async fn retry_after_controls_429_and_other_4xx_are_terminal() {
 }
 
 #[tokio::test]
+async fn a_suspended_organisation_sends_nothing_until_it_is_resumed() {
+    async fn suspend(store: &Store, at: Option<i64>) {
+        store
+            .write(move |tx| {
+                tx.execute(
+                    "UPDATE organization SET suspended_at = ?2 WHERE id = ?1",
+                    rusqlite::params![SCOPE.org_id, at],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    let endpoint = Endpoint::start(Router::new().route("/hook", post(|| async { StatusCode::NO_CONTENT }))).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (store, worker) = open(&dir.path().join("data")).await;
+    configure(&store, &endpoint.url("/hook"), "webhook").await;
+    queue(&store, WHEN).await;
+
+    suspend(&store, Some(WHEN)).await;
+    worker.deliver_due(|| WHEN).await.unwrap();
+    assert_eq!(pending(&store).await, [(WHEN, 0)]);
+    suspend(&store, None).await;
+    worker.deliver_due(|| WHEN + 1).await.unwrap();
+    assert!(pending(&store).await.is_empty());
+    assert_eq!(last_outcome(&store).await, (WHEN + 1, "sent".into()));
+}
+
+#[tokio::test]
 async fn transport_errors_retry() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();

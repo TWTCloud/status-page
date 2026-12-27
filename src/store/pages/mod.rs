@@ -1,6 +1,7 @@
 //! Scoped page management and source rows for the public projection.
 
 mod branding;
+mod domains;
 mod repo;
 
 use super::OrgScope;
@@ -11,6 +12,8 @@ use std::collections::BTreeMap;
 use url::Url;
 
 pub use branding::{Branding, BrandingImage, BrandingKind};
+pub use domains::{DomainProblem, PageDomain, DOMAINS_PER_PAGE, RELEASE_AFTER};
+pub(crate) use domains::{Proof, ServedDomains};
 pub use repo::PageRepo;
 pub(crate) use repo::{is_asset_path, list_in};
 
@@ -153,6 +156,8 @@ pub struct PageFields {
     pub theme: Theme,
     #[serde(default = "shown")]
     pub powered_by: bool,
+    #[serde(default = "shown")]
+    pub github_link: bool,
 }
 
 pub(crate) fn shown() -> bool {

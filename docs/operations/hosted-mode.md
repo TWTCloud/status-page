@@ -45,7 +45,9 @@ address are not counted.
 ## Suspending an organisation
 
 A suspended organisation stops its checks, its pages answer 404 and its members
-cannot open it. Nothing is deleted, and resuming it brings everything back.
+cannot open it. Its private collectors stay connected with nothing to check.
+Alerts and invitations waiting to be sent stay in the queue and expire at their
+usual time. Nothing is deleted, and resuming it brings everything back.
 Copies already published to an external bucket are separate files: check them
 yourself when a page must disappear at once.
 
@@ -153,6 +155,7 @@ others unless an administrator allows it in **Platform → Users**.
 | Scope | Limit |
 | --- | --- |
 | Network (an IPv4 address or an IPv6 /64) | 5 codes an hour, 3 accounts a day |
+| IPv6 /48 | 20 codes an hour, 12 accounts a day |
 | Email address | 1 code a minute, 5 a day |
 | Instance | 100 codes an hour |
 
