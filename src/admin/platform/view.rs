@@ -48,6 +48,7 @@ impl Feedback {
                     "smtp.password" | "smtp.credentials" => "platform.settings.invalid_smtp_credentials",
                     "oidc.client_secret" => "platform.settings.invalid_client_secret",
                     "trusted_proxies" => "platform.settings.invalid_proxies",
+                    "telegram_api" => "platform.settings.invalid_telegram_api",
                     _ => "platform.settings.invalid_value",
                 };
                 let field = match field {
