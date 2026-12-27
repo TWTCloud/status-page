@@ -9,11 +9,13 @@ use crate::monitor::wire::WireKind;
 use crate::monitor::{Kind, Monitor, Timing};
 use crate::probe::{ProbeCtx, ProbeResult, Verdict};
 use crate::store::OrgScope;
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
+use tokio::sync::Semaphore;
 use tokio::time::{timeout, Instant};
 
 fn rules(checks_per_minute: u32) -> TargetRules {
@@ -502,6 +504,41 @@ async fn checks_of_every_monitor_on_a_host_share_its_limit() {
     assert!(!ctx.claim_hosts(&web.kind));
     ctx.wait_for_hosts(&port.kind).await;
     assert_eq!(start.elapsed().as_secs(), 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn organisations_take_turns_on_a_busy_host() {
+    let targets = Targets::default();
+    targets.restrict(Some(rules(1))).unwrap();
+    let ctx = context(&targets);
+    let permits = Semaphore::new(64);
+    let start = Instant::now();
+    let check = async |org_id: i64| {
+        let mut monitor = monitor(json!({"type": "port", "spec": {"host": "127.0.0.1", "port": 443}}));
+        monitor.org_id = org_id;
+        let result = engine::scheduled_check(&monitor, &ctx, &permits, &[], None, None)
+            .await
+            .unwrap();
+        assert!(is_refusal(&result.unwrap()));
+        start.elapsed().as_secs()
+    };
+    // The first one asks for five checks before the other asks for one.
+    let (first, other) = tokio::join!(join_all((0..5).map(|_| check(1))), check(2));
+    assert_eq!(first, [0, 60, 180, 240, 300]);
+    assert_eq!(other, 120);
+}
+
+/// They answer far more than an instance asks, and most DNS monitors use the same ones.
+#[test]
+fn public_resolvers_have_no_limit() {
+    let hosts = |servers: &str| {
+        let dns = json!({"type": "dns", "spec": {
+            "host": "example.com", "record_type": "A", "port": 53, "servers": servers
+        }});
+        target_hosts(&monitor(dns).kind)
+    };
+    assert_eq!(hosts("1.1.1.1, 8.8.8.8, 2606:4700:4700::1111"), Some(Vec::new()));
+    assert_eq!(hosts("1.1.1.1, 192.0.2.53"), Some(vec!["192.0.2.53".into()]));
 }
 
 #[test]

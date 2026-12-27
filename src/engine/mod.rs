@@ -555,7 +555,7 @@ async fn paused(
     Ok(rules.iter().any(|rule| rule.active(now)) || in_maintenance(maintenance, monitor, now).await?)
 }
 
-async fn scheduled_check(
+pub(crate) async fn scheduled_check(
     monitor: &Monitor,
     ctx: &ProbeCtx,
     checks: &Semaphore,
