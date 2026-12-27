@@ -134,14 +134,22 @@ class Installation:
             response = client.getresponse()
             text = response.read().decode()
             assert response.status == status, (method, path, response.status, text[:500])
-            for value in response.headers.get_all("Set-Cookie") or []:
-                self.cookie = value.split(";")[0]
+            for cookie in response.headers.get_all("Set-Cookie") or []:
+                # Signing in also clears the cookie of the step before it.
+                if not cookie.split(";")[0].endswith("="):
+                    self.cookie = cookie.split(";")[0]
             return text
 
     def sign_in(self):
         self.cookie = self.csrf = ""
         self.csrf = json.loads(self.request("GET", "/api/v1/auth/pre-session"))["csrf_token"]
-        self.request("POST", "/api/v1/auth/sign-in", {"email": EMAIL, "password": PASSWORD})
+        self.open_session("/api/v1/auth/sign-in", {"email": EMAIL, "password": PASSWORD})
+
+    def confirm_identity(self):
+        self.open_session("/api/v1/account/reauthenticate", {"password": PASSWORD}, status=204)
+
+    def open_session(self, path, body, **options):
+        self.request("POST", path, body, **options)
         session = self.cookie.split("=", 1)[1]
         tag = hmac.new(session.encode(), b"status-page browser CSRF v1", hashlib.sha256).digest()
         self.csrf = base64.urlsafe_b64encode(tag).decode().rstrip("=")
@@ -255,6 +263,7 @@ def collector(stack, work, upgrade, server, candidate):
     edge.socket = certificate(work).wrap_socket(edge.socket, server_side=True)
     serve(stack, edge)
     identifier = json.loads(server.request("POST", "/api/v1/collectors", {"name": "Example site"}, status=201))["id"]
+    server.confirm_identity()
     paired = json.loads(server.request("POST", f"/api/v1/collectors/{identifier}/pair", {}, status=201))
     volume = upgrade.volume()
     docker("run", "--rm", "-i", "--mount", f"type=volume,source={volume},target=/data", TOOLS, "sh", "-c",
