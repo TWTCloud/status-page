@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.570",
-  "revision": "517c66fff16d04d5ed01f189998fae525abb9bda",
+  "version": "1.4.0-test.575",
+  "revision": "521c11f2511d40171fc9b68e90c1abad1c2b6506",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:aed833128e92a8a16407d7385483a442bd7a63d0ad181a2aeb9c257fdf7100a6",
-  "notes": "Refuser la méthode TRACE dans un moniteur (#207)\n\nSa réponse répète la requête et ne dit rien de l'état d'un service."
+  "digest": "sha256:76336f5413fe28118443f13496d34dcca15f0978711cf7dc91a668ee32bcf7b3",
+  "notes": "Donner au programme le nom du produit (#209)\n\nL'image, le paquet, les dossiers et les variables suivent. Une installation\n1.3.0 continue de fonctionner avec les anciens noms."
 }

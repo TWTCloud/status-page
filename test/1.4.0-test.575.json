@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.575",
+  "revision": "521c11f2511d40171fc9b68e90c1abad1c2b6506",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:76336f5413fe28118443f13496d34dcca15f0978711cf7dc91a668ee32bcf7b3",
+  "notes": "Donner au programme le nom du produit (#209)\n\nL'image, le paquet, les dossiers et les variables suivent. Une installation\n1.3.0 continue de fonctionner avec les anciens noms."
+}
