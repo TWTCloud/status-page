@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.556",
+  "revision": "151f49290bee12ec210d62a5260cde38ed275d1b",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:f7c11d5a5ee245667f43ed693413e732ce6382329b87eaf035d307718b7128c3",
+  "notes": "Rattacher les valeurs enregistrées à leur destination (#201)\n\nUn moniteur ou un canal dont la destination change demande de nouveau ses valeurs. Les connexions en IPv6 sont comptées par réseau."
+}
