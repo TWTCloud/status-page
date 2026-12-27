@@ -349,9 +349,10 @@ fn events(
     let filters = query.filters()?;
     query.cursor_position(&state, &actor, &filters)?;
     PageSize::new(query.limit)?;
+    let place = state.live_updates.open(actor.id(), actor.scope().org_id)?;
     let mut timer = interval(STREAM_PERIOD);
     timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let updates = stream::unfold((state, actor, query, timer, since), |(state, actor, query, mut timer, previous)| async move {
+    let updates = stream::unfold((state, actor, query, timer, place, since), |(state, actor, query, mut timer, place, previous)| async move {
         tokio::select! {
             biased;
             _ = state.shutting_down() => return None,
@@ -369,7 +370,7 @@ fn events(
             actor.revalidate(&state).await.ok()?.require(Permission::Read).ok()?;
             Event::default().event("monitors").json_data(body).ok()?
         };
-        Some((Ok::<_, Infallible>(event), (state, actor, query, timer, Some(revision))))
+        Some((Ok::<_, Infallible>(event), (state, actor, query, timer, place, Some(revision))))
     });
     let mut response = Sse::new(updates).into_response();
     response.headers_mut().insert("x-accel-buffering", "no".parse().unwrap());

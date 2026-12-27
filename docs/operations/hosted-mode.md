@@ -38,6 +38,11 @@ Lowering a limit deletes nothing and slows nothing down. The organisation keeps
 what it has, cannot add more, and must respect the shortest interval at the next
 change of each monitor.
 
+Live updates of the monitor list have fixed limits on every installation: 10 open
+at once per account or token, 50 per organisation and 500 in all. Beyond them the
+server answers `429` with `too_many_live_updates`, and the page no longer updates
+by itself.
+
 An alert above the email limit is dropped, not sent the next day. The channel
 shows **Email limit reached**, and the other channels of the monitor still
 receive the alert. The codes that people ask for to sign in or to verify their
