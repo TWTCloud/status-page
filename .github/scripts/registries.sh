@@ -15,7 +15,7 @@ if [[ -n "${DOCKERHUB_NAMESPACE:-}" && -n "${DOCKERHUB_USERNAME:-}" && -n "${DOC
     echo "::error::DOCKERHUB_NAMESPACE is not a valid Docker Hub namespace."
     exit 1
   fi
-  names+=("docker.io/$namespace/twt-status")
+  names+=("docker.io/$namespace/twt-status" "docker.io/$namespace/status-page")
   dockerhub=true
 else
   echo "::warning title=Docker Hub skipped::Set the DOCKERHUB_NAMESPACE and DOCKERHUB_USERNAME variables and the DOCKERHUB_TOKEN secret to publish to Docker Hub. Publishing to GHCR only."
