@@ -15,13 +15,14 @@ pub(super) struct Authorized {
     pub revision: ConfigRevision,
 }
 
+/// A collector stops for good once it is refused. That of a suspended organisation stays connected,
+/// with nothing to check, so that it resumes with the organisation.
 fn lookup(conn: &Connection, digest: [u8; 32], now: i64) -> Result<Authorized> {
     let row = conn
         .query_row(
             "SELECT l.id, l.kind, l.org_id, l.region, l.config_revision, t.hash, a.id
              FROM api_token t
              JOIN location l ON l.id = t.agent_id AND l.org_id = t.org_id
-             JOIN organization o ON o.id = t.org_id AND o.suspended_at IS NULL
              JOIN account a ON a.id = t.issued_by AND a.disabled_at IS NULL
              WHERE t.hash = ?1 AND t.scope = 'agent' AND t.monitor_id IS NULL AND t.revoked_at IS NULL
                AND (t.expires_at IS NULL OR t.expires_at > ?2) AND l.kind = 'agent' AND l.suspended_at IS NULL

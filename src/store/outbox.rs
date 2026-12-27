@@ -22,7 +22,7 @@ impl Store {
     pub(crate) async fn organizations_with_due_deliveries(&self, now: i64) -> Result<Vec<OrgScope>> {
         self.read(move |conn| {
             let mut query = conn.prepare(
-                "SELECT id FROM organization WHERE EXISTS (
+                "SELECT id FROM organization WHERE suspended_at IS NULL AND EXISTS (
                      SELECT 1 FROM notification_outbox
                      WHERE org_id = organization.id AND next_attempt_at <= ?1
                  ) ORDER BY id",
