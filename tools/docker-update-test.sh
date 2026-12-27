@@ -5,6 +5,8 @@ candidate="${1:-twt-status/docker-update-ci:candidate}"
 # The release the candidate says it is. It must be newer than the launcher's 1.3.0-test.1.
 candidate_version="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$candidate")"
 baseline='ghcr.io/twtcloud/status-page@sha256:08976288079b4f28e7fa3bf17dbc541a9c7d64ca456ae872d1d823628334da24'
+# 1.3.0, the last Stable release under the former name.
+stable='ghcr.io/twtcloud/status-page@sha256:1415f3ad3c06a5cae4e402a47a01e072434072e9d742dcbd2ef34311b0c45d2d'
 registry='registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a'
 work="$(mktemp -d)"
 suffix="$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')"
@@ -16,6 +18,7 @@ volume=
 mixed_volume="$prefix-mixed-data"
 binds_volume="$prefix-binds-data"
 legacy_volume="$prefix-legacy-data"
+stable_volume="$prefix-stable-data"
 feed_volume="$prefix-feed-data"
 primary="$prefix-primary"
 secondary="$prefix-secondary"
@@ -53,7 +56,8 @@ cleanup() {
   done < <(docker ps -aq --filter "label=$fixture_label")
   docker rm -fv "$registry_name" >/dev/null 2>&1 || true
   docker network rm "$primary" "$secondary" >/dev/null 2>&1 || true
-  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$feed_volume" "$collector_volume" \
+  docker volume rm "$mixed_volume" "$binds_volume" "$legacy_volume" "$stable_volume" "$feed_volume" \
+    "$collector_volume" \
     >/dev/null 2>&1 || true
   if [[ -n "$repository" ]]; then
     docker image rm "$repository:candidate" "$repository:unhealthy" "$repository:$candidate_version" \
@@ -150,8 +154,10 @@ COPY <<'WRAPPER' /usr/local/bin/twt-status
 #!/bin/sh
 set -eu
 if [ "$1" = server ]; then
-    sqlite3 /var/lib/twt-status/status-page.sqlite3 "UPDATE docker_update_fixture SET value = 'failed replacement'"
-    touch /var/lib/twt-status/failed-health-wrote-data
+    data=/var/lib/twt-status
+    [ -d "$data" ] || data=/var/lib/status-page
+    sqlite3 "$data/status-page.sqlite3" "UPDATE docker_update_fixture SET value = 'failed replacement'"
+    touch "$data/failed-health-wrote-data"
     exec sleep 120
 fi
 if [ "$1" = docker-update-helper ] && [ -f "$2/abort-preparation" ]; then
@@ -369,7 +375,7 @@ for name in before_networks:
         assert before_networks[name]["IPAddress"] == after_networks[name]["IPAddress"], name
 before_mounts, after_mounts = ({mount["Destination"]: mount for mount in item["Mounts"]} for item in (before, after))
 # The replacement also gets the volume its image declares under the current name.
-declared = {"/var/lib/twt-status"} if mode == "legacy" else set()
+declared = {"/var/lib/twt-status"} if mode in ("legacy", "stable") else set()
 assert before_mounts.keys() | declared == after_mounts.keys()
 for path, original in before_mounts.items():
     replacement = after_mounts[path]
@@ -383,15 +389,42 @@ PY
 }
 
 docker image inspect "$target" > "$work/target.json"
-for mode in mixed binds legacy; do
+# Runs the update helper the way the server of a release under the former name starts it.
+former_helper() {
+  local job_id target="$1"
+  job_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+  python3 - "$job_id" "$container" "$target" <<'PY' |
+import json
+import sys
+
+id, name, target = sys.argv[1:]
+print(json.dumps({
+    "id": id, "name": name, "target": target,
+    "old_id": "0" * 64, "replacement": {"Image": "example.test/obsolete:old"},
+    "settings_args": ["--settings", "/obsolete.json"], "collector": True,
+}))
+PY
+    fixture_data sh -c 'umask 077; mkdir -p /var/lib/twt-status/.docker-update; cat > /var/lib/twt-status/.docker-update/job.json'
+  docker run --rm --name "status-page-update-$job_id" \
+    --label "io.twtcloud.status-page.update-target=$old_id" \
+    --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+    --group-add "$socket_group" \
+    --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+    --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+    --entrypoint /usr/local/bin/status-page \
+    "$target" docker-update-helper /var/lib/status-page "$job_id"
+}
+
+for mode in mixed binds legacy stable; do
   container="$prefix-$mode"
   volume="$container-data"
   docker volume create "$volume" >/dev/null
   image="$launcher"
   name=twt-status
-  if [[ "$mode" == legacy ]]; then
-    # That image only knows the former names.
-    image="$baseline"
+  if [[ "$mode" == legacy || "$mode" == stable ]]; then
+    # These images only know the former names.
+    image="$stable"
+    [[ "$mode" == stable ]] || image="$baseline"
     name='status-page'
   else
     create_fixture_admin
@@ -432,7 +465,7 @@ for mode in mixed binds legacy; do
   old_id="$(docker inspect --format '{{.Id}}' "$container")"
   original_ids+=("$old_id")
   query "CREATE TABLE docker_update_fixture (value TEXT NOT NULL); INSERT INTO docker_update_fixture VALUES ('original fixture');"
-  if [[ "$mode" != legacy ]]; then
+  if [[ "$name" == 'twt-status' ]]; then
     sign_in
   fi
 
@@ -498,28 +531,18 @@ for mode in mixed binds legacy; do
     echo "The update helper aborted during preparation. /healthz stayed healthy and the updates page reported failure."
   fi
 
-  if [[ "$mode" == legacy ]]; then
-    job_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-    python3 - "$job_id" "$container" "$target" <<'PY' |
-import json
-import sys
-
-id, name, target = sys.argv[1:]
-print(json.dumps({
-    "id": id, "name": name, "target": target,
-    "old_id": "0" * 64, "replacement": {"Image": "example.test/obsolete:old"},
-    "settings_args": ["--settings", "/obsolete.json"], "collector": True,
-}))
-PY
-      fixture_data sh -c 'umask 077; mkdir /var/lib/twt-status/.docker-update; cat > /var/lib/twt-status/.docker-update/job.json'
-    docker run --rm --name "status-page-update-$job_id" \
-      --label "io.twtcloud.status-page.update-target=$old_id" \
-      --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
-      --group-add "$socket_group" \
-      --mount "type=volume,source=$volume,target=/var/lib/status-page" \
-      --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
-      --entrypoint /usr/local/bin/status-page \
-      "$target" docker-update-helper /var/lib/status-page "$job_id"
+  if [[ "$name" == 'status-page' ]]; then
+    # The release under the former name comes back, with its data, if the current one does not start.
+    old_image="$(docker inspect --format '{{.Image}}' "$container")"
+    former_helper "$bad_target" || true
+    wait_stage rolled_back
+    wait_health
+    [[ "$(docker inspect --format '{{.Image}}' "$container")" == "$old_image" ]]
+    fixture_data test -f /var/lib/twt-status/failed-health-wrote-data
+    [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
+    old_id="$(docker inspect --format '{{.Id}}' "$container")"
+    original_ids+=("$old_id")
+    former_helper "$target"
   else
     update_request "$target"
   fi
@@ -537,6 +560,7 @@ PY
     mixed) echo "The update button recreated the --mount fixture at the advertised digest." ;;
     binds) echo "The update button recreated the -v-only fixture at the advertised digest." ;;
     legacy) echo "The helper recalculated the legacy job from inspection and recreated the fixture at the advertised digest." ;;
+    stable) echo "The helper of 1.3.0 restored it after a failed health check, then recreated it at the advertised digest." ;;
   esac
 done
 
