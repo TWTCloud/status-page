@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.555",
+  "revision": "725b319a03d4df9e14c3cc21a47aaa1809a901f9",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:3fe1599c06b53ad44093c0d5557d351b02a514501c32cf32bb379ec90adb4080",
+  "notes": "Garder les tailles que la CI ne mesure plus (#202)\n\nLa CI ne recompile plus ces anciennes révisions."
+}

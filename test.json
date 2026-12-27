@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.552",
-  "revision": "f9891d00f1078787f4fc23887ed77657f4f84e05",
+  "version": "1.4.0-test.555",
+  "revision": "725b319a03d4df9e14c3cc21a47aaa1809a901f9",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:9ade5982cef06d68a214c7281d79e17f13d537b0c27c091d747506f849fc999b",
-  "notes": "CI : ne lancer que ce qu'un changement touche (#199)\n\nUne PR lançait 54 tâches quel que soit son contenu. Les contrôles obligatoires restent les mêmes ; la série complète des sondes est lancée avant chaque version stable et à la demande."
+  "digest": "sha256:3fe1599c06b53ad44093c0d5557d351b02a514501c32cf32bb379ec90adb4080",
+  "notes": "Garder les tailles que la CI ne mesure plus (#202)\n\nLa CI ne recompile plus ces anciennes révisions."
 }
