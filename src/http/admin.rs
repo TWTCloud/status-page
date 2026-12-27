@@ -1183,7 +1183,7 @@ fn openapi_document(operations: Vec<OpenApiOperation>) -> Value {
     };
     json!({
         "openapi": "3.1.0",
-        "info": {"title": "status-page API", "version": crate::updates::installed_version()},
+        "info": {"title": "TWT Status API", "version": crate::updates::installed_version()},
         "paths": paths,
         "security": [{"bearerAuth": []}, {"sessionAuth": []}],
         "components": {

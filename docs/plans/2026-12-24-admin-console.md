@@ -39,6 +39,8 @@ published. Screen texts are French first, English second.
 `feat/console-organisations` adds the screens of the hosted mode, stacked on `feat/politique-cibles`.
 `feat/console-groupes`, stacked on it, adds the user groups: the platform's, and those with access to an
 organisation.
+A last branch, stacked on it, adds two warnings: before an invitation when the server cannot send
+email, and before an organisation is deleted.
 
 ## Parity list
 
@@ -50,11 +52,12 @@ existing screen; the existing screen keeps working in every case.
 | Shell | menu by permission, organisation switcher, breadcrumbs, account link, sign out, French and English, error messages | console |
 | Home | getting-started checklist (server, mail, Telegram, OIDC items, dismiss) | console |
 | Monitors, list | counts per state, search by name, state, type and tag filters, bulk pause and resume, live refresh, 24 h uptime, recent checks | console; groups and ordering by state apply to the rows loaded |
-| Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date |
+| Monitors, detail | status, test now, pause and resume, clone, delete, uptime 24 h, 30 d and 1 y, response chart by period, certificate, important events, recent checks | console; the four periods are always offered, the API giving no creation date; the cause of a failure, computed from `heartbeat.msg` when read, is given only to those who manage monitors |
 | Monitors, form | 22 types with their fields, location, group, tags, channels, timing, secrets kept unless changed, clone, group members | console; a location that cannot run the monitor stays in the list, greyed, with the reason `GET /api/v1/collectors` gives; snmp, sqlserver, mongodb, rabbitmq, radius and grpc-keyword are cloned as a new paused monitor, secrets to type again |
 | Status pages | list, create, settings, appearance, footer links, publish, unpublish, delete | console |
 | Status pages, content | components, groups, visibility with confirmation, forced status and its private reason, reorder | console |
 | Status pages, images | logo and favicon upload and removal | console |
+| Status pages, custom domains | add, DNS records, check, remove | console only |
 | Incidents | list by view, create with template, preview, publish, updates, edit, resolve | console; the preview shows the text as typed, not as published |
 | Incidents, templates | list, create, edit, use | console, without preview |
 | Incidents, scheduled announcements | list and follow | console |
@@ -63,11 +66,11 @@ existing screen; the existing screen keeps working in every case.
 | Notifications | list, create, edit, assigned monitors, test, delete | console |
 | Collectors | list, states, detail, assigned monitors, create, revoke, delete | console |
 | Collectors, pairing | one-time command, first contact, replace a container, recent events | console |
-| Members | members, invitations, roles, resend, revoke | console; no warning when the server cannot send e-mail |
+| Members | members, invitations, roles, resend, revoke | console; says beforehand when the server cannot send email, without a link to copy: the code of an invitation exists only in its email |
 | Members, groups with access | list with role and members, withdraw a group from the organisation | console |
 | Roles | built-in and custom roles, create, edit, duplicate, delete | console |
 | API tokens | list, issue (shown once), revoke | console |
-| Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation gives no counts |
+| Organisation settings | name, slug, time zone, default channel, audit retention, delete | console; the delete confirmation counts the monitors, pages, incidents and members |
 | Audit log | entries, role changes before and after | console; authors are named only if the role can list members or tokens, objects show their number |
 | Organisations | list, choose, create, accept an invitation | console |
 | Account | language, time zone, address verification, two-factor setup, replace, disable, password | console; the password is changed through recovery, as in the current screens |
@@ -87,7 +90,6 @@ existing screen; the existing screen keeps working in every case.
 
 Additions to existing routes:
 
-- Failure cause of a check (`heartbeat.msg` as a code that can be translated).
 - Author and object names in audit entries.
 - Day marks per maintenance rule in the calendar (the console reads one rule per request).
 - One incident list per organisation with a phase filter, and an error `code` on incident refusals.

@@ -159,6 +159,9 @@ pub(super) async fn claim(store: &Store, now: i64, delivery_enabled: bool) -> Re
                      WHERE id = (
                          SELECT id FROM mail_job WHERE next_attempt_at <= ?1 AND expires_at > ?1
                          AND (status = 'queued' OR (status = 'sending' AND coalesce(lease_until, next_attempt_at) <= ?1))
+                         AND NOT EXISTS (
+                             SELECT 1 FROM organization o WHERE o.id = mail_job.org_id AND o.suspended_at IS NOT NULL
+                         )
                          ORDER BY next_attempt_at, id LIMIT 1
                      ) RETURNING id, org_id, account_id, kind, created_at, expires_at, attempts, payload",
                     params![now, now.saturating_add(LEASE_SECONDS)],

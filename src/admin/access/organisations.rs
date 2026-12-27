@@ -183,6 +183,34 @@ pub(super) fn settings(conn: &Connection, scope: OrgScope) -> Result<Settings> {
     ))
 }
 
+/// What deleting the organisation takes away, counted for its confirmation.
+#[derive(Serialize)]
+pub(super) struct Losses {
+    pub monitors: i64,
+    pub pages: i64,
+    /// Accounts that lose access, whether their role is direct or held through a user group.
+    pub members: i64,
+    pub incidents: i64,
+}
+
+pub(super) fn losses(conn: &Connection, scope: OrgScope) -> Result<Losses> {
+    Ok(conn.query_row(
+        "SELECT (SELECT count(*) FROM monitor WHERE org_id = ?1),
+                (SELECT count(*) FROM status_page WHERE org_id = ?1),
+                (SELECT count(DISTINCT account_id) FROM account_access WHERE org_id = ?1),
+                (SELECT count(*) FROM incident WHERE org_id = ?1)",
+        [scope.org_id],
+        |row| {
+            Ok(Losses {
+                monitors: row.get(0)?,
+                pages: row.get(1)?,
+                members: row.get(2)?,
+                incidents: row.get(3)?,
+            })
+        },
+    )?)
+}
+
 pub(super) fn channel(conn: &Connection, scope: OrgScope, id: i64) -> Result<()> {
     scoped(conn.query_row(
         "SELECT 1 FROM notification WHERE org_id = ?1 AND id = ?2",

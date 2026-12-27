@@ -3,7 +3,7 @@
 use super::Targets;
 use crate::monitor::Kind;
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::Mutex as Turn;
@@ -14,11 +14,34 @@ use url::{Host, Url};
 pub(crate) const HOST_BUSY: &str = "target_busy";
 /// Each server listed loses a place, asked or not: one monitor must not take one everywhere.
 const MAX_DNS_SERVERS: usize = 4;
+/// Cloudflare, Google, Quad9 and OpenDNS. They answer far more than an instance can ask, and a limit
+/// would slow down every DNS monitor, since most of them use the same ones.
+const PUBLIC_RESOLVERS: [IpAddr; 16] = [
+    IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+    IpAddr::V4(Ipv4Addr::new(1, 0, 0, 1)),
+    IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+    IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)),
+    IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)),
+    IpAddr::V4(Ipv4Addr::new(149, 112, 112, 112)),
+    IpAddr::V4(Ipv4Addr::new(208, 67, 222, 222)),
+    IpAddr::V4(Ipv4Addr::new(208, 67, 220, 220)),
+    IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)),
+    IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1001)),
+    IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888)),
+    IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8844)),
+    IpAddr::V6(Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0xfe)),
+    IpAddr::V6(Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0x9)),
+    IpAddr::V6(Ipv6Addr::new(0x2620, 0x119, 0x35, 0, 0, 0, 0, 0x35)),
+    IpAddr::V6(Ipv6Addr::new(0x2620, 0x119, 0x53, 0, 0, 0, 0, 0x53)),
+];
 const MINUTE: Duration = Duration::from_secs(60);
 
 impl Targets {
-    /// Waits for room on the host, first come first served.
-    pub(crate) async fn wait(&self, host: &str) {
+    /// Waits for room on the host. An organisation holds one place at a time in the queue, so that
+    /// the ones that wait are served in turn, however many checks each of them asks for.
+    pub(crate) async fn wait(&self, host: &str, org_id: i64) {
+        let place = self.0.hosts.place(host, org_id);
+        let _place = place.lock().await;
         let starts = self.0.hosts.of(host);
         let mut starts = starts.lock().await;
         while let Some(guard) = self.guard() {
@@ -47,6 +70,7 @@ pub(super) struct Hosts(Mutex<Recent>);
 #[derive(Default)]
 struct Recent {
     starts: HashMap<String, Arc<Turn<Starts>>>,
+    places: HashMap<(String, i64), Arc<Turn<()>>>,
     swept: Option<Instant>,
 }
 
@@ -59,8 +83,14 @@ impl Hosts {
             recent.starts.retain(|_, starts| {
                 Arc::strong_count(starts) > 1 || starts.try_lock().is_ok_and(|mut starts| !starts.recent().is_empty())
             });
+            recent.places.retain(|_, place| Arc::strong_count(place) > 1);
         }
         recent.starts.entry(host.to_owned()).or_default().clone()
+    }
+
+    fn place(&self, host: &str, org_id: i64) -> Arc<Turn<()>> {
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.places.entry((host.to_owned(), org_id)).or_default().clone()
     }
 }
 
@@ -102,7 +132,13 @@ pub(crate) fn target_hosts(kind: &Kind) -> Option<Vec<String>> {
             url_host(&spec.url).into_iter().collect()
         }
         Kind::Dns(spec) if spec.servers.len() > MAX_DNS_SERVERS => return None,
-        Kind::Dns(spec) => spec.servers.iter().map(|ip| host_key(&ip.to_string())).collect(),
+        Kind::Dns(spec) => spec
+            .servers
+            .iter()
+            .map(|ip| ip.to_canonical())
+            .filter(|ip| !PUBLIC_RESOLVERS.contains(ip))
+            .map(|ip| ip.to_string())
+            .collect(),
         Kind::Port(spec) => vec![host_key(&spec.host)],
         Kind::Ping(spec) => vec![host_key(&spec.host)],
         Kind::Snmp(spec) => vec![host_key(&spec.host)],

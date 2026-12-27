@@ -1,7 +1,7 @@
 use super::super::roles::{MAX_DESCRIPTION, MAX_NAME};
 use super::api::{
-    ASSIGNABLE_ROLES, AUDIT, DUPLICATE_ROLE, GROUP, GROUPS, INVITATION, INVITATIONS, ME, MEMBER, MEMBERS, ORGANISATION,
-    ORGANISATIONS, RESEND, ROLE, ROLES, TOKEN, TOKENS,
+    ASSIGNABLE_ROLES, AUDIT, DELETION, DELIVERY, DUPLICATE_ROLE, GROUP, GROUPS, INVITATION, INVITATIONS, ME, MEMBER,
+    MEMBERS, ORGANISATION, ORGANISATIONS, RESEND, ROLE, ROLES, TOKEN, TOKENS,
 };
 use crate::http::admin::{OpenApiOperation, Permission};
 use axum::http::Method;
@@ -166,6 +166,13 @@ pub fn openapi() -> Vec<OpenApiOperation> {
     let role_option = json!({"type": "object", "required": ["key", "name"],
         "properties": {"key": role_key, "name": {"type": "string"}}
     });
+    let losses = json!({"type": "object", "required": ["monitors", "pages", "members", "incidents"], "properties": {
+        "monitors": {"type": "integer", "minimum": 0},
+        "pages": {"type": "integer", "minimum": 0},
+        "members": {"type": "integer", "minimum": 0, "description": "Accounts losing access, user groups included."},
+        "incidents": {"type": "integer", "minimum": 0}
+    }});
+    let delivery = json!({"type": "object", "required": ["email"], "properties": {"email": {"type": "boolean"}}});
     let prefs = json!({"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 128},
         "slug": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(?:-+[a-z0-9]+)*$"},
@@ -224,6 +231,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             false,
             Some(confirm),
         ),
+        (Method::GET, DELETION, "Count what deleting the organisation takes away", 200, false, None),
         (Method::GET, ROLES, "List predefined and organisation roles", 200, false, None),
         (Method::POST, ROLES, "Create an organisation role", 201, false, Some(schema("OrganisationRoleInput"))),
         (Method::GET, ASSIGNABLE_ROLES, "List roles the caller can assign", 200, false, None),
@@ -251,6 +259,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             false,
             Some(invite),
         ),
+        (Method::GET, DELIVERY, "Tell whether invitations can leave by email", 200, false, None),
         (Method::GET, INVITATION, "Read invitation metadata", 200, false, None),
         (
             Method::PATCH,
@@ -365,6 +374,12 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         if path == ASSIGNABLE_ROLES {
             operation["description"] = json!("Requires Manage members. Returns roles whose full permissions are held by the caller.");
         }
+        if path == DELETION {
+            operation["description"] = json!("Requires the right to delete the organisation.");
+        }
+        if path == DELIVERY {
+            operation["description"] = json!("Requires Manage members. While false, new invitations wait for email to be set up.");
+        }
         if creating_organisation {
             operation["security"] = json!([{"sessionAuth": []}]);
             operation["description"] = json!("Requires platform administration or permission to create organisations.");
@@ -426,6 +441,8 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 ASSIGNABLE_ROLES => json!({"type": "array", "items": role_option}),
                 GROUPS => json!({"type": "array", "items": schema("OrganisationGroup")}),
                 MEMBER => schema("OrganisationMember"),
+                DELETION => losses.clone(),
+                DELIVERY => delivery.clone(),
                 INVITATIONS | INVITATION | RESEND => schema("OrganisationInvitation"),
                 _ => json!({"type": "object"}),
             })

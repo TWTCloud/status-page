@@ -9,6 +9,7 @@ use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::http::admin::access::require_current;
 use crate::http::admin::collectors::repo::{placement, placements, Placement};
 use crate::http::admin::identity::session_in;
+use crate::http::admin::monitors::cause::Cause;
 use crate::http::admin::monitors::model::{
     clone_configuration, configuration, normalize_tags, target, CloneInput, Filters, Health, MonitorInput, Period,
     Point,
@@ -529,6 +530,8 @@ pub(crate) struct BeatView {
     pub status: Health,
     pub ping_ms: Option<u32>,
     pub important: bool,
+    /// Set for a failed check.
+    pub cause: Option<Cause>,
 }
 
 fn beats(
@@ -539,8 +542,9 @@ fn beats(
     size: u32,
     important: bool,
 ) -> Result<Vec<BeatView>> {
+    let push = kind_at(conn, scope, id)? == "push";
     let mut query = conn.prepare(
-        "SELECT rowid, time, status, ping_ms, important FROM heartbeat
+        "SELECT rowid, time, status, ping_ms, important, msg FROM heartbeat
          WHERE org_id = ?1 AND monitor_id = ?2 AND (?3 IS NULL OR rowid < ?3) AND (NOT ?4 OR important)
          ORDER BY rowid DESC LIMIT ?5",
     )?;
@@ -559,6 +563,10 @@ fn beats(
                 status,
                 ping_ms: row.get(3)?,
                 important: row.get(4)?,
+                cause: match status {
+                    Health::Down | Health::Pending => Some(Cause::read(row.get(5)?, push)),
+                    _ => None,
+                },
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

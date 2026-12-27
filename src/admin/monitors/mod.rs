@@ -1,5 +1,6 @@
 //! Authenticated administration of Phase 1 monitors and groups.
 
+pub(crate) mod cause;
 mod getting_started;
 pub(crate) mod model;
 mod web;
@@ -245,11 +246,21 @@ async fn list_body(state: &AdminState, actor: &Actor, page: repo::Listing, next:
     Ok(json!({"items": items, "total": page.matching, "next_cursor": next, "counts": counts, "tags": page.tags}))
 }
 
+/// Someone who may only read learns that a check failed, not why: a script's own text can say anything.
+fn hide_causes(actor: &Actor, beats: &mut [repo::BeatView]) {
+    if !actor.allows(Permission::ManageMonitors) {
+        for beat in beats {
+            beat.cause = None;
+        }
+    }
+}
+
 async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId) -> Result<Json<Value>, ApiProblem> {
     let actor = org.actor();
     repo::exists(&state.store, actor.scope(), id).await?;
     actor.require(Permission::Read)?;
-    let detail = repo::detail(&state.store, actor.scope(), state.instance_key()?, id).await?;
+    let mut detail = repo::detail(&state.store, actor.scope(), state.instance_key()?, id).await?;
+    hide_causes(actor, &mut detail.events);
     let reason = detail.placement.check(detail.monitor.kind.name(), detail.monitor.kind.transport())?;
     let status = match detail.recent.first() {
         _ if !detail.monitor.active => Health::Paused,
@@ -297,6 +308,7 @@ async fn heartbeats(
     } else {
         None
     };
+    hide_causes(actor, &mut rows);
     Ok(Json(json!({"items": rows, "next_cursor": next})))
 }
 

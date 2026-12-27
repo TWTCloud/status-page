@@ -131,7 +131,10 @@ function useLanguage(locale) {
     percent: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }),
   };
   document.querySelectorAll("[data-copy]").forEach((el) => { el.textContent = copy[el.dataset.copy]; });
-  document.querySelectorAll("[data-label]").forEach((el) => el.setAttribute("aria-label", copy[el.dataset.label]));
+  document.querySelectorAll("[data-label]").forEach((el) => {
+    el.setAttribute("aria-label", copy[el.dataset.label]);
+    if (el.title) el.title = copy[el.dataset.label];
+  });
   const archive = route.screen === "archive";
   const detail = route.screen === "detail";
   screenTitle.textContent = archive ? copy.archiveTitle : detail ? copy.detailTitle : copy.statusTitle;
@@ -202,8 +205,10 @@ function applyAppearance(page) {
     theme.receive(look.theme);
     themeToggle.hidden = look.theme !== "auto";
     document.querySelector("#powered-by").hidden = !look.poweredBy;
+    document.querySelector("#github-link").hidden = !look.githubLink;
   } else {
     document.querySelector("#powered-by").hidden = true;
+    document.querySelector("#github-link").hidden = true;
   }
   labelThemeToggle();
 }
