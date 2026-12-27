@@ -392,7 +392,11 @@ fn validate_http(spec: &HttpSpec, check: &mut impl FnMut(bool, &'static str)) {
         phase5::validate_proxy(proxy, check);
     }
     check(valid_web_url(&spec.url) && spec.url.query().is_none(), "url");
-    check(Method::from_bytes(spec.method.as_bytes()).is_ok(), "method");
+    // The answer to TRACE repeats the headers of the request. It says nothing about a service.
+    check(
+        Method::from_bytes(spec.method.as_bytes()).is_ok() && !spec.method.eq_ignore_ascii_case("TRACE"),
+        "method",
+    );
     let mut header_names = HashSet::new();
     check(
         spec.headers.iter().all(|(name, value)| {
