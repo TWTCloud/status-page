@@ -16,6 +16,7 @@ import { announce, toasts, useAction } from "../toast.ts";
 import {
   Card, CheckBars, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, Header, IconFrame, Loading, MonitorBadge, NotFound, Page, Read, RouteTabs, monitorStatus, type MonitorStatus,
 } from "../ui.tsx";
+import { causeText, type Cause } from "./cause.ts";
 import { Measures, ResponseChart, latency, periodName, ratio, type Bucket, type Period, type Summary } from "./chart.tsx";
 import { locationReason } from "./monitor-spec.ts";
 
@@ -54,6 +55,8 @@ interface Beat {
   status: MonitorStatus;
   ping_ms: number | null;
   important: boolean;
+  /** Set for a failed check, when the reader manages the monitors. */
+  cause: Cause | null;
 }
 
 interface Detail {
@@ -712,7 +715,7 @@ function Overview({ monitor }: { monitor: Detail }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <Situation monitor={monitor} pages={placements.data ?? []} />
+      <Situation monitor={monitor} cause={beats.data?.items[0]?.cause ?? null} pages={placements.data ?? []} />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_330px]">
         <div className="flex min-w-0 flex-col gap-6">
           {group && <Members monitor={monitor} />}
@@ -769,7 +772,7 @@ function Overview({ monitor }: { monitor: Detail }) {
 }
 
 /** What is wrong, in one line, above the figures. Nothing when all is well. */
-function Situation({ monitor, pages }: { monitor: Detail; pages: Placement[] }) {
+function Situation({ monitor, cause, pages }: { monitor: Detail; cause: Cause | null; pages: Placement[] }) {
   const declare = useCan("manage_incidents");
   const reason = monitor.unavailable_reason;
   if (reason === null && monitor.status !== "down") return null;
@@ -778,7 +781,7 @@ function Situation({ monitor, pages }: { monitor: Detail; pages: Placement[] }) 
     <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-lg bg-kumo-base px-4 py-3.5 ring ring-kumo-danger/45">
       <WarningOctagonIcon size={20} weight="fill" className="shrink-0 text-kumo-danger" />
       <div className="min-w-0 flex-1 basis-60">
-        <div className="text-base font-medium text-kumo-default">{reason !== null ? locationReason(reason) : t("Aucune réponse", "No answer")}</div>
+        <div className="text-base font-medium break-words text-kumo-default">{reason !== null ? locationReason(reason) : cause ? causeText(cause) : t("Aucune réponse", "No answer")}</div>
         <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
           {reason !== null ? t("L’état réel n’est pas connu.", "The real state is unknown.")
             : monitor.notifications.length ? t("Status Page continue de vérifier et vous préviendra au retour.", "Status Page keeps checking and will tell you when it is back.")
@@ -844,7 +847,10 @@ function Events({ events }: { events: Beat[] }) {
           {events.map((event, i) => (
             <li key={`${event.time}-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-kumo-hairline px-4 py-3 first:border-t-0">
               <span className="w-32"><MonitorBadge status={event.status} /></span>
-              <span className="min-w-0 flex-1 basis-52 text-base text-kumo-default">{words(event, events[i + 1])}</span>
+              <span className="min-w-0 flex-1 basis-52 text-base text-kumo-default">
+                {words(event, events[i + 1])}
+                {event.cause && <span className="block text-sm text-pretty break-words text-kumo-subtle">{causeText(event.cause)}</span>}
+              </span>
               <span className="chiffres text-sm text-kumo-subtle">{dateTime(event.time)}</span>
             </li>
           ))}
@@ -929,9 +935,10 @@ function Checks({ monitor }: { monitor: Detail }) {
             ) : (
               <ul className="m-0 list-none p-0">
                 {visible.map((beat, i) => (
-                  <li key={`${beat.time}-${i}`} className="flex items-center gap-x-4 border-t border-kumo-hairline px-4 py-2.5 first:border-t-0">
+                  <li key={`${beat.time}-${i}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-kumo-hairline px-4 py-2.5 first:border-t-0">
                     <span className="chiffres w-32 text-sm whitespace-nowrap text-kumo-subtle">{dayMonth(beat.time)} {timeSeconds(beat.time)}</span>
                     <MonitorBadge status={beat.status} />
+                    {beat.cause && <span className="min-w-0 flex-1 text-sm text-pretty break-words text-kumo-subtle max-sm:order-last max-sm:basis-full">{causeText(beat.cause)}</span>}
                     <span className="chiffres ml-auto text-sm text-kumo-subtle">{push && !beat.ping_ms ? "–" : latency(beat.ping_ms)}</span>
                   </li>
                 ))}
