@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.546",
-  "revision": "e0394cf4df4dabf06567cdd9ff79edb64cd9209d",
+  "version": "1.4.0-test.547",
+  "revision": "ad879214724f6e882234522f291ad987acf38283",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:d14a05866f44ffebc205babbd5040b9767d7b536d1a338aa650f6d391bdae52b",
-  "notes": "Console React : bouton GitHub d'une page de statut (#193)\n\nLe bouton GitHub d'une page de statut se règle aussi dans la console."
+  "digest": "sha256:a54385078b99fc4b798b372b10730b25e8b5fbec52879f4b636079e6f8e5e792",
+  "notes": "Prévenir avant une invitation sans e-mail et avant une suppression (#194)\n\nLa console prévient quand une invitation ne peut pas partir, et compte ce que supprime la fin d'une organisation."
 }

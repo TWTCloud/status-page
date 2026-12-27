@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.547",
+  "revision": "ad879214724f6e882234522f291ad987acf38283",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:a54385078b99fc4b798b372b10730b25e8b5fbec52879f4b636079e6f8e5e792",
+  "notes": "Prévenir avant une invitation sans e-mail et avant une suppression (#194)\n\nLa console prévient quand une invitation ne peut pas partir, et compte ce que supprime la fin d'une organisation."
+}
