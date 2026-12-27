@@ -7,7 +7,7 @@
     <p>{% if platform %}{{ shell.page.text("collectors.platform_intro") }}{% else %}{{ shell.page.text("collectors.create_intro") }}{% endif %}</p>
   </div>
 {% endcall %}
-{% if invalid %}<p role="alert" class="callout">{{ shell.page.text("collectors.error.create") }}</p>{% endif %}
+{% if let Some(message) = error %}<p role="alert" class="callout">{{ message }}</p>{% endif %}
 <form class="panel pad stack content-narrow" method="post" action="{{ base }}/new" autocomplete="off">
   {% call ui::csrf(shell.page) %}{% endcall %}
   <input type="hidden" name="request_key" value="{{ request_key }}">

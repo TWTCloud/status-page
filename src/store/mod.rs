@@ -22,6 +22,7 @@ pub mod pages;
 mod phase3;
 pub mod public_status;
 mod push;
+pub(crate) mod quotas;
 
 pub(crate) use phase3::Phase3Store;
 
@@ -74,6 +75,9 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0020_page_appearance.sql")),
     M::up(include_str!("migrations/0021_collector_update.sql")),
     M::up(include_str!("migrations/0022_user_groups.sql")),
+    M::up(include_str!("migrations/0025_page_github_link.sql")),
+    M::up(include_str!("migrations/0026_page_domains.sql")),
+    // Numbered before the two above, which reached the main branch first.
     NOTIFICATION_REBUILD,
 ];
 const READERS: usize = 4;
@@ -459,5 +463,58 @@ mod tests {
             }
             Ok(())
         }).await.unwrap();
+    }
+
+    /// `0022_user_groups.sql` and `0025_page_github_link.sql` reached `main` first: databases already
+    /// at version 23 hold both, and must still receive the domains.
+    #[tokio::test]
+    async fn a_database_with_user_groups_receives_page_domains() {
+        fn groups(conn: &Connection) -> Result<Vec<String>> {
+            let mut query = conn.prepare(
+                "SELECT json_array(g.name, x.org_id, x.account_id, x.role)
+                 FROM account_access x JOIN user_group g ON g.id = x.group_id ORDER BY g.id, x.account_id",
+            )?;
+            let rows = query.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..23])
+            .await
+            .unwrap();
+        previous
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO account (id, email, password_hash, created_at)
+                     VALUES (1, 'owner@example.test', 'fixture', 100), (2, 'support@example.test', 'fixture', 100);
+                     INSERT INTO membership VALUES (1, 1, 'owner', 100);
+                     INSERT INTO user_group VALUES (1, 'Support', 'support', 100);
+                     INSERT INTO user_group_member VALUES (1, 2, 100);
+                     INSERT INTO user_group_role VALUES (1, 1, 'editor', 100);
+                     INSERT INTO status_page (id, org_id, slug, visibility, title, description, locale, footer_links, github_link)
+                     VALUES (7, 1, 'example', 'public', 'Example', '', 'en', '[]', 0);",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let before = previous.read(groups).await.unwrap();
+        assert_eq!(before, [r#"["Support",1,2,"editor"]"#]);
+        drop(previous);
+
+        let current = Store::open(&data).await.unwrap();
+        assert_eq!(current.read(groups).await.unwrap(), before);
+        current
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO page_domain (org_id, page_id, hostname, token, created_at)
+                     VALUES (1, 7, 'status.example.test', 'fixture', 110)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 }

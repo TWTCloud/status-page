@@ -1,6 +1,6 @@
-# status-page
+# TWT Status
 
-status-page is a self-hosted monitoring service and status page, written in
+TWT Status is a self-hosted monitoring service and status page, written in
 Rust and shipped as one container image and as Debian packages.
 
 - **Monitoring:** HTTP, keyword, JSONPath, DNS, TCP, ICMP, WebSocket, push and
@@ -18,6 +18,8 @@ Rust and shipped as one container image and as Debian packages.
   that use the same image and connect outbound over HTTPS.
 - **Operations:** import from an Uptime Kuma export, scheduled backups to
   S3-compatible storage and a frozen copy of public pages for outages.
+
+The repository, the packages, the image and the program are named `status-page`.
 
 ## Start with Docker
 
@@ -223,6 +225,14 @@ with an unknown creation date show **Available measurements** until their
 recorded checks establish a full period. The interval view lists
 intervals with recorded checks, newest first, up to 50 per page.
 
+### Several organisations on one instance
+
+A platform administrator can limit the monitors, pages, private collectors and
+shortest interval of an organisation, suspend it, and open sign-up. By default
+there is no limit and sign-up is closed. Read
+[quotas, suspension and open sign-up](docs/operations/hosted-mode.md) first:
+sign-up must not be opened to the Internet yet.
+
 ### Sign-in through an identity provider
 
 People can also sign in through an OpenID Connect provider, GitHub, a trusted
@@ -383,11 +393,12 @@ incidents (`/api/v1/incidents`) and their updates use the same token. An
 `"visibility":"unlisted"` page is reachable by its URL and asks search engines
 not to index it.
 
-A page also has four appearance fields, in the API and in its settings form:
+A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
-`cards`), `theme` (`auto`, `light` or `dark`) and `powered_by`. The first
-value of each list and `true` are the defaults. A `PUT` that omits a field
-sets it back to its default.
+`cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer
+mention) and `github_link` (the button to the source code). The first value of
+each list and `true` are the defaults. A `PUT` that omits a field sets it back
+to its default.
 
 The published page is served at `/p/{slug}/`, with its history at
 `/p/{slug}/history`. The browser loads a static shell and reads public JSON
@@ -413,6 +424,13 @@ so that the server's `CDN-Cache-Control` sets the lifetime. Do not cache
 Frozen snapshot responses send `no-store` and are never cached. To keep a
 page readable while the server is down, configure the optional `snapshot`
 publisher described in [frozen public snapshots](src/public_snapshot/README.md).
+
+### Custom domains
+
+Organisations can serve their pages on their own host names, with a `CNAME` and
+a `TXT` record. Set `STATUS_PAGE_CUSTOM_DOMAINS_TARGET`, or `custom_domains` in
+the settings file, and let the reverse proxy obtain certificates on demand:
+[custom domains guide](docs/operations/custom-domains.md).
 
 ### Hosting the page on another origin
 
@@ -550,7 +568,8 @@ in the target organisation. Every remote reference needs a mapping to a
 collector eligible for that probe. Local monitor entries omit `location`.
 
 A `pages` list carries the appearance of the status pages that differ from the
-defaults: `slug`, `bar_style`, `layout`, `theme` and `powered_by`. An import
+defaults: `slug`, `bar_style`, `layout`, `theme`, `powered_by` and
+`github_link`. An import
 applies it to the page with that slug in the organisation. If drafts share a
 slug, it takes the published page, then the oldest. It creates no page, and
 prints unknown slugs under `pages_skipped`. An omitted field takes its default

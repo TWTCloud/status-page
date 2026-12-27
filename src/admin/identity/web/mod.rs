@@ -5,11 +5,13 @@ mod ui;
 use super::challenges::{EmailSubject, InvitationAccount, InvitationInput};
 use super::factors::{Factor, SecurityAction, SecurityUpdate};
 use super::repository::Account;
+use super::signup::NewSignUp;
 use super::{
     local_allowed, password, rate, Decision, Denied, Digest, Identity, PreAuthentication, SessionGrant, SignIn,
     CODE_LIFETIME, PRE_SESSION_LIFETIME,
 };
 use crate::crypto::Secret;
+use crate::error::Error;
 use crate::http::admin::contract::{IdentityLookup, MailKind};
 use crate::http::admin::{
     credential_digest, credentials, csrf_token, AdminState, ApiJson, ApiProblem, BrowserForm, Credential, Locale,
@@ -52,6 +54,8 @@ const EMAIL_CONFIRM: Paths = Paths { web: "/app/email-sign-in/confirm", api: "/a
 const SIGN_OUT: Paths = Paths { web: "/app/sign-out", api: "/api/v1/auth/sign-out" };
 const INVITE: Paths = Paths { web: "/app/invitations/accept", api: "/api/v1/auth/invitations/accept" };
 const INVITE_EXISTING: Paths = Paths { web: "/app/invitations/accept-existing", api: "/api/v1/account/invitations/accept" };
+const SIGN_UP: Paths = Paths { web: "/app/sign-up", api: "/api/v1/auth/sign-up" };
+const SIGN_UP_CONFIRM: Paths = Paths { web: "/app/sign-up/confirm", api: "/api/v1/auth/sign-up/confirm" };
 const ACCOUNT: Paths = Paths { web: "/app/account", api: "/api/v1/account" };
 const PREFERENCES: Paths = Paths { web: "/app/account/preferences", api: "/api/v1/account/preferences" };
 const VERIFY_SEND: Paths = Paths { web: "/app/account/verification/send", api: "/api/v1/account/verification/send" };
@@ -94,8 +98,9 @@ pub fn routes() -> Router<AdminState> {
         .route(RECOVER.web, get(recover_page))
         .route(EMAIL_SIGN_IN.web, get(email_sign_in_page))
         .route(INVITE.web, get(invitation_page))
+        .route(SIGN_UP.web, get(sign_up_page))
         .route(REAUTH.web, get(reauthentication_page));
-    let routes: [(Paths, MethodRouter<AdminState>); 17] = [
+    let routes: [(Paths, MethodRouter<AdminState>); 19] = [
         (SIGN_IN, post(sign_in)),
         (SECOND_FACTOR, post(second_factor)),
         (RECOVER, post(send_reset)),
@@ -105,6 +110,8 @@ pub fn routes() -> Router<AdminState> {
         (SIGN_OUT, post(sign_out)),
         (INVITE, post(accept_invitation)),
         (INVITE_EXISTING, post(accept_existing)),
+        (SIGN_UP, post(request_sign_up)),
+        (SIGN_UP_CONFIRM, post(sign_up)),
         (ACCOUNT, get(account)),
         (PREFERENCES, post(preferences)),
         (VERIFY_SEND, post(send_verification)),
@@ -372,6 +379,14 @@ struct NewInvitationForm {
 }
 
 #[derive(Deserialize)]
+struct SignUpForm {
+    email: String,
+    code: Secret,
+    password: Secret,
+    organisation: String,
+}
+
+#[derive(Deserialize)]
 struct ExistingInvitationForm {
     email: String,
     code: Secret,
@@ -442,7 +457,12 @@ async fn open_pre_session(ctx: Context, state: &AdminState, page: AuthPage) -> R
 }
 
 async fn pre_session_api(ctx: Context, State(state): State<AdminState>) -> Reply {
-    open_pre_session(ctx, &state, AuthPage::SignIn).await
+    open_pre_session(ctx, &state, AuthPage::SignIn { sign_up: false }).await
+}
+
+/// Without a mail relay nobody could receive a code, whatever the setting says.
+async fn sign_up_open(ctx: &Context, state: &AdminState) -> Result<bool, ApiProblem> {
+    Ok(state.smtp_configured && ctx.identity.sign_up_open().await?)
 }
 
 async fn sign_in_page(mut ctx: Context, State(state): State<AdminState>, uri: Uri) -> Reply {
@@ -450,7 +470,8 @@ async fn sign_in_page(mut ctx: Context, State(state): State<AdminState>, uri: Ur
     if let Some(locale) = selected {
         ctx.locale = locale;
     }
-    let mut response = open_pre_session(ctx, &state, AuthPage::SignIn).await?;
+    let page = AuthPage::SignIn { sign_up: sign_up_open(&ctx, &state).await? };
+    let mut response = open_pre_session(ctx, &state, page).await?;
     if let Some(locale) = selected {
         remember_browser_locale(&mut response, locale);
     }
@@ -494,7 +515,8 @@ async fn sign_in(ctx: Context, State(state): State<AdminState>, Input(guard, for
         Some(denied) => Err(denied),
         None => ctx.identity.password_sign_in(ctx.pre_auth(&guard), form.email, form.password, state.now()).await?,
     };
-    finish_pre_auth(&ctx, &guard, AuthPage::SignIn, decision)
+    let page = AuthPage::SignIn { sign_up: sign_up_open(&ctx, &state).await? };
+    finish_pre_auth(&ctx, &guard, page, decision)
 }
 
 fn finish_pre_auth(ctx: &Context, guard: &PreSessionRequest, page: AuthPage, decision: Decision<SignIn>) -> Reply {
@@ -612,6 +634,59 @@ async fn accept_existing(
     }
 }
 
+async fn sign_up_page(ctx: Context, State(state): State<AdminState>) -> Reply {
+    if !sign_up_open(&ctx, &state).await? {
+        return Err(ApiProblem::not_found());
+    }
+    open_pre_session(ctx, &state, AuthPage::SignUp).await
+}
+
+async fn request_sign_up(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, EmailForm>,
+) -> Reply {
+    if !sign_up_open(&ctx, &state).await? {
+        return Err(ApiProblem::not_found());
+    }
+    if ctx.admit(&state).await?.is_none() {
+        ctx.identity
+            .request_sign_up(state.mail_queue.clone(), guard.digest, ctx.client, &form.email, ctx.locale, state.now())
+            .await?;
+    }
+    if ctx.api {
+        Ok((StatusCode::ACCEPTED, Json(json!({"result": "accepted"}))).into_response())
+    } else {
+        let csrf = guard.csrf_token();
+        ui::auth(&ctx.identity.providers, AuthPage::SignUp, ctx.locale, Some(&csrf), Notice::SignUpRequested,
+            StatusCode::ACCEPTED)
+    }
+}
+
+async fn sign_up(
+    ctx: Context, State(state): State<AdminState>, Input(guard, form): Input<PreSessionRequest, SignUpForm>,
+) -> Reply {
+    if !sign_up_open(&ctx, &state).await? {
+        return Err(ApiProblem::not_found());
+    }
+    let outcome = match ctx.admit(&state).await? {
+        Some(denied) => Ok(Err(denied)),
+        None => ctx.identity.sign_up(NewSignUp {
+            email: form.email, code: form.code, password: form.password, organisation: form.organisation,
+            locale: ctx.locale, pre: guard.digest, client: ctx.client,
+        }, state.now()).await,
+    };
+    match outcome {
+        Ok(Ok(())) => {
+            let mut response = ctx.status(StatusCode::NO_CONTENT, SIGN_IN.web);
+            clear_cookie(&mut response, PRE_SESSION_COOKIE);
+            Ok(response)
+        }
+        Ok(Err(denied)) => pre_denied(&ctx, &guard.csrf_token(), AuthPage::SignUp, denied),
+        Err(Error::Validation(_)) if !ctx.api => ui::auth(&ctx.identity.providers, AuthPage::SignUp, ctx.locale,
+            Some(&guard.csrf_token()), Notice::SignUpInvalid, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn sign_out(ctx: Context, State(state): State<AdminState>, Input(guard, _): Input<SessionRequest, Empty>) -> Reply {
     ctx.identity.logout(ctx.session_digest()?, ctx.pre.as_ref().map(super::secret_digest), state.now()).await?;
     let mut response = ctx.status(StatusCode::NO_CONTENT, SIGN_IN.web);
@@ -713,8 +788,9 @@ fn return_path(uri: &Uri) -> Option<String> {
 }
 
 fn safe_return(path: &str) -> bool {
-    (matches!(path, "/platform/settings" | "/platform/users")
+    (matches!(path, "/platform/settings" | "/platform/users" | "/platform/organisations")
         || path.starts_with("/platform/groups/")
+        || path.starts_with("/platform/organisations/")
         || path.starts_with("/app/"))
         && !path.contains("//")
         && !path.contains("..")

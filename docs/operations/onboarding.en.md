@@ -280,7 +280,7 @@ offered the update nor taken back to it: the page shows it as newer.
 - **The socket is unreachable.** Check that `docker info` succeeds on the
   Docker host. Check the socket path and use its numeric group ID with
   `--group-add` or Compose's `group_add` when recreating the container.
-- **Status Page cannot identify its container.** Use the socket of the Docker
+- **TWT Status cannot identify its container.** Use the socket of the Docker
   Engine that runs the container. Check that `docker inspect status-page`
   on that host finds it, using its actual name. If the problem persists,
   use the manual update command from the Docker host.
