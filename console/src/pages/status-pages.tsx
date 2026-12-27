@@ -17,6 +17,7 @@ import {
   Card, ConfirmDialog, ConfirmInput, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, RouteTabs, StatusBadge, fieldError, type Tone,
 } from "../ui.tsx";
 import { PageDomains } from "./page-domains.tsx";
+import { settingsOf } from "./page-settings.ts";
 
 type Visibility = "public" | "unlisted";
 type BarStyle = "solid" | "rounded" | "markers";
@@ -45,9 +46,10 @@ interface PageFields {
   layout: PageLayout;
   theme: PageTheme;
   powered_by: boolean;
+  github_link: boolean;
 }
 
-interface StatusPage extends PageFields {
+export interface StatusPage extends PageFields {
   id: number;
   public_id: string;
   lifecycle: "draft" | "published";
@@ -1105,8 +1107,6 @@ function AppearanceDetails({ page }: { page: StatusPage }) {
 
 /* --------------------------------------------------------------------- Settings */
 
-const settingsOf = ({ title, slug, description, locale: language, visibility, powered_by }: StatusPage) => ({ title, slug, description, locale: language, visibility, powered_by });
-
 function Settings({ page, reload }: { page: StatusPage; reload: () => void }) {
   const [busy, run] = useAction();
   const [form, setForm] = useState(() => settingsOf(page));
@@ -1149,6 +1149,7 @@ function Settings({ page, reload }: { page: StatusPage; reload: () => void }) {
             <Radio.Item value="unlisted" label={t("Seulement ceux qui ont l’adresse (non répertoriée)", "Only those who have the address (unlisted)")} />
           </Radio.Group>
           <Switch label={t("Afficher la mention TWT Cloud", "Show the TWT Cloud mention")} checked={form.powered_by} onCheckedChange={(value) => update({ powered_by: Boolean(value) })} />
+          <Switch label={t("Afficher le bouton GitHub", "Show the GitHub button")} checked={form.github_link} onCheckedChange={(value) => update({ github_link: Boolean(value) })} />
         </div>
       </Card>
       <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!changed || busy}>{t("Enregistrer", "Save")}</Button></div>
@@ -1172,6 +1173,7 @@ function SettingsDetails({ page }: { page: StatusPage }) {
           { label: t("Langue", "Language"), value: languages()[page.locale] },
           { label: "Description", value: page.description || "–" },
           { label: t("Mention TWT Cloud", "TWT Cloud mention"), value: page.powered_by ? t("Affichée", "Shown") : t("Masquée", "Hidden") },
+          { label: t("Bouton GitHub", "GitHub button"), value: page.github_link ? t("Affiché", "Shown") : t("Masqué", "Hidden") },
         ]}
       />
     </Card>
