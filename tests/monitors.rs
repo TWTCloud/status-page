@@ -89,6 +89,25 @@ fn timing_bounds() {
 }
 
 #[test]
+fn http_method_is_one_that_checks_a_service() {
+    let mut http = HttpSpec::new("https://example.com".parse().unwrap());
+    for (method, accepted) in [
+        ("HEAD", true),
+        ("PROPFIND", true),
+        ("TRACE", false),
+        ("trace", false),
+        ("GET /", false),
+    ] {
+        http.method = method.into();
+        let result = validate(&monitor(1, "Website", Kind::Http(http.clone())));
+        assert_eq!(result.is_ok(), accepted, "{method}");
+        if let Err(errors) = result {
+            assert_eq!(errors[0].field, "method");
+        }
+    }
+}
+
+#[test]
 fn accepted_status_codes_syntax() {
     let mut http = HttpSpec::new("https://example.com".parse().unwrap());
     http.accepted_status_codes = vec!["200-299".into(), "418".into()];
