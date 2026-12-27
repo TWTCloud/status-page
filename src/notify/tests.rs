@@ -461,7 +461,7 @@ async fn an_organisation_does_not_wait_for_another() {
     let (received, mut requests) = tokio::sync::mpsc::unbounded_channel();
     let endpoint = Endpoint::start(
         Router::new()
-            .route("/slow", post(|| std::future::pending::<StatusCode>()))
+            .route("/slow", post(std::future::pending::<StatusCode>))
             .route(
                 "/hook",
                 post(move || {
