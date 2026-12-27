@@ -14,7 +14,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: image-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # On main a started publication always finishes, and of the commits waiting behind it only the
+  # last is built. An image only ever names the collector tag of its own commit.
+  group: image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -22,8 +24,40 @@ env:
   TEST_VERSION: 1.4.0-test.${{ github.event_name == 'push' && github.run_number || '0' }}
 
 jobs:
+  # Only pull requests are filtered. A job runs unless this one says `false`: if it fails, nothing is skipped.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        run: python3 .github/scripts/ci_scope.py ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }} | tee -a "$GITHUB_OUTPUT"
+
+  # Both names are required on a pull request, and a skipped matrix reports neither.
+  test-not-needed:
+    name: test (${{ matrix.arch }})
+    needs: scope
+    if: needs.scope.outputs.code == 'false'
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Only documentation changed.'
+
   test:
     name: test (${{ matrix.arch }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
