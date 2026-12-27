@@ -389,7 +389,7 @@ async fn a_customer_domain_never_reaches_the_administration() {
 async fn a_proxy_reaches_the_instance_by_its_own_name_only() {
     let f = Fixture::new().await;
     f.active_page().await;
-    assert_eq!(f.relayed(APP, "/app/sign-in").await, StatusCode::OK);
+    assert_eq!(f.relayed(APP, "/healthz").await, StatusCode::OK);
     assert_eq!(f.relayed(CUSTOM, "/").await, StatusCode::OK);
     for host in ["localhost", "status-page", "127.0.0.1:8787", "[::1]:8787"] {
         for path in ["/app/sign-in", "/healthz"] {
