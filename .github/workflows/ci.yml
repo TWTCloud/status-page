@@ -13,7 +13,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Only pull requests are filtered. A job runs unless this one says `false`: if it fails, nothing is skipped.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      console: ${{ steps.scope.outputs.console }}
+      web: ${{ steps.scope.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        run: python3 .github/scripts/ci_scope.py ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }} | tee -a "$GITHUB_OUTPUT"
+
   rust:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,6 +53,8 @@ jobs:
         run: cargo test --locked
 
   keycloak:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -46,6 +69,8 @@ jobs:
         run: bash tests/fixtures/identity/keycloak/ci.sh
 
   musl:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -70,6 +95,8 @@ jobs:
           "$binary" check-settings --settings examples/settings.example.json
 
   console:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.console != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -89,6 +116,8 @@ jobs:
           npm run build
 
   page:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.web != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

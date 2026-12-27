@@ -15,7 +15,44 @@ on:
 permissions: {}
 
 jobs:
+  candidate:
+    if: github.repository == 'TWTCloud/status-page' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.record.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: record
+        shell: bash
+        env:
+          TEST_VERSION: ${{ inputs.test_version }}
+        run: |
+          source .github/scripts/image-channels.sh
+          valid_test_version "$TEST_VERSION" || fail "Select a published numbered Test version."
+          read_channels
+          record="$(read_channel_file "test/$TEST_VERSION.json")"
+          [[ -n "$record" ]] || fail "$TEST_VERSION was not published to Test."
+          revision="$(jq -er '.revision' <<< "$record")"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid revision in the Test record."
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+  # Pull requests and main only run the probes they touch. All of them pass before Stable.
+  probes:
+    needs: candidate
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/phase5-probes.yml
+    with:
+      revision: ${{ needs.candidate.outputs.revision }}
+
   promote:
+    needs: probes
     if: github.repository == 'TWTCloud/status-page' && github.ref == 'refs/heads/main' && github.actor == 'williamboglietti' && github.triggering_actor == 'williamboglietti'
     runs-on: ubuntu-latest
     timeout-minutes: 15

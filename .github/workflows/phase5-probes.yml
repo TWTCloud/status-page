@@ -1,77 +1,127 @@
 name: phase5-probes
 
+# A change runs the probes it touches. Everything runs by hand, and before each Stable promotion.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        description: Commit to check
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: phase5-probes-${{ github.ref }}
-  cancel-in-progress: true
+  group: phase5-probes-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
+  REVISION: ${{ inputs.revision || github.sha }}
 
 jobs:
+  # A job runs unless this one says `false`: if it fails, nothing required is skipped.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      features: ${{ steps.scope.outputs.features }}
+      sizes: ${{ steps.scope.outputs.sizes }}
+      fixtures: ${{ steps.scope.outputs.fixtures }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 .github/scripts/test_ci_scope.py
+      - id: scope
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=HEAD^1 ;;
+            # Since main last passed, not since the previous push: a run that failed, or that a newer
+            # one replaced while waiting, leaves its changes to check.
+            push)
+              base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phase5-probes.yml/runs?branch=main&event=push&status=success&per_page=1" \
+                --jq '.workflow_runs[0].head_sha // empty')
+              ;;
+          esac
+          echo "Changes since: ${base:-the beginning}"
+          python3 .github/scripts/ci_scope.py "$base" | tee -a "$GITHUB_OUTPUT"
+
   msrv:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.REVISION }}
           persist-credentials: false
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: cargo +1.95.0 build --locked
 
   features:
-    name: features (${{ matrix.probe }})
+    name: features (${{ matrix.probes }})
+    needs: scope
+    if: needs.scope.outputs.features != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        probe:
-          - probe-snmp
-          - probe-mysql
-          - probe-postgres
-          - probe-sqlserver
-          - probe-mongodb
-          - probe-redis
-          - probe-grpc-keyword
-          - probe-mqtt
-          - probe-rabbitmq
-          - probe-kafka-producer
-          - all
+        probes: ${{ fromJSON(needs.scope.outputs.features) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.REVISION }}
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - name: Clippy and Phase 5 tests
         env:
-          PROBE: ${{ matrix.probe }}
+          PROBES: ${{ matrix.probes }}
         run: |
-          args=(--locked --no-default-features)
-          if [[ "$PROBE" == all ]]; then
-            args+=(--all-features)
-          else
-            args+=(--features "$PROBE")
-          fi
           cargo +stable fmt --all --check
-          cargo +stable clippy "${args[@]}" --all-targets -- -D warnings
-          cargo +stable test "${args[@]}"
+          for probe in $PROBES; do
+            echo "::group::$probe"
+            args=(--locked --no-default-features)
+            if [[ "$probe" == all ]]; then
+              args+=(--all-features)
+            else
+              args+=(--features "$probe")
+            fi
+            cargo +stable clippy "${args[@]}" --all-targets -- -D warnings
+            cargo +stable test "${args[@]}"
+            # Each set of features links every test again: keep only the dependencies.
+            cargo +stable clean --locked -p status-page
+            echo '::endgroup::'
+          done
 
   musl-features:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.REVISION }}
           persist-credentials: false
       - name: Toolchain and musl
         run: |
@@ -88,52 +138,24 @@ jobs:
           "$binary" check-settings --settings examples/settings.example.json
 
   musl-size:
-    name: musl-size (${{ matrix.build }})
+    name: musl-size (${{ matrix.builds }})
+    needs: scope
+    if: needs.scope.outputs.sizes != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        build:
-          - minimal
-          - probe-snmp
-          - probe-mysql
-          - probe-postgres
-          - probe-sqlserver
-          - probe-mongodb
-          - probe-redis
-          - probe-grpc-keyword
-          - probe-mqtt
-          - probe-rabbitmq
-          - probe-kafka-producer
-          - candidate
-        include:
-          # Same application, before removing reqwest's built-in provider.
-          - build: reqwest-provider
-            ref: 01cfadfe2575c5ed116ec62bcfa2a21d826d8ea8
-          # Phase 4 is the first parent of G1 merge #61. Each revision uses its lockfile.
-          - build: phase4
-            ref: 0cf846f1dc89e14d703920c9b1fb7aeaca58c283
-          - build: g1
-            ref: 885ca980e4f30062e3a722e804674df3aa0a2772
-          - build: builtin-radius
-            ref: f051bb39e3bec63c9ca323992de9aff2763017ae
-          - build: builtin-proxy
-            ref: 6f0572e072607cdd8490ca6975bae3987ff5d7bd
-          - build: builtin-smtp
-            ref: 90e80a10602415039e1f3b0f500b638065fa22f9
-          - build: builtin-websocket
-            ref: bcdee7fa0066aa98808f5eb47effbfbeb8e6cabe
-          - build: builtin-sip
-            ref: 0a7e56488c34485bb652954786adddd1a3495e0b
+        builds: ${{ fromJSON(needs.scope.outputs.sizes) }}
     env:
       CC_x86_64_unknown_linux_musl: musl-gcc
       CARGO_PROFILE_RELEASE_STRIP: symbols
-      BUILD: ${{ matrix.build }}
+      BUILDS: ${{ matrix.builds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.ref || github.sha }}
+          ref: ${{ env.REVISION }}
           persist-credentials: false
       - name: Toolchain and musl
         run: |
@@ -143,69 +165,75 @@ jobs:
       - name: Build, inspect and measure
         run: |
           target=x86_64-unknown-linux-musl
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/phase5-size-$BUILD"
-          args=(--locked --release --target "$target")
-          case "$BUILD" in
-            probe-*) args+=(--no-default-features --features "$BUILD") ;;
-            minimal) args+=(--no-default-features) ;;
-            candidate) args+=(--all-features) ;;
-          esac
-          cargo +1.95.0 build "${args[@]}"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/phase5-size"
           binary="$CARGO_TARGET_DIR/$target/release/status-page"
-          file "$binary"
-          readelf --wide --program-headers "$binary" > "$RUNNER_TEMP/program-headers"
-          readelf --wide --dynamic "$binary" > "$RUNNER_TEMP/dynamic"
-          cat "$RUNNER_TEMP/dynamic"
-          file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
-          if grep -w INTERP "$RUNNER_TEMP/program-headers" || grep -F '(NEEDED)' "$RUNNER_TEMP/dynamic"; then
-            exit 1
-          fi
-          "$binary" check-settings --settings examples/settings.example.json
-          stat -c '%s' "$binary" | tee "$BUILD.bytes"
+          mkdir "$RUNNER_TEMP/sizes"
+          for build in $BUILDS; do
+            echo "::group::$build"
+            args=(--locked --release --target "$target")
+            case "$build" in
+              probe-*) args+=(--no-default-features --features "$build") ;;
+              minimal) args+=(--no-default-features) ;;
+              candidate) args+=(--all-features) ;;
+              *) exit 1 ;;
+            esac
+            cargo +1.95.0 build "${args[@]}"
+            file "$binary"
+            readelf --wide --program-headers "$binary" > "$RUNNER_TEMP/program-headers"
+            readelf --wide --dynamic "$binary" > "$RUNNER_TEMP/dynamic"
+            cat "$RUNNER_TEMP/dynamic"
+            file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
+            if grep -w INTERP "$RUNNER_TEMP/program-headers" || grep -F '(NEEDED)' "$RUNNER_TEMP/dynamic"; then
+              exit 1
+            fi
+            "$binary" check-settings --settings examples/settings.example.json
+            stat -c '%s' "$binary" | tee "$RUNNER_TEMP/sizes/$build.bytes"
+            echo '::endgroup::'
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: phase5-size-${{ matrix.build }}
-          path: ${{ matrix.build }}.bytes
+          name: phase5-size-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/sizes/*.bytes
+          if-no-files-found: error
           retention-days: 7
 
+  # Required on pull requests, where a skipped job counts as passed: a failed build must fail here.
   measurements:
-    needs: musl-size
+    needs: [scope, musl-size]
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.musl-size.result != 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Require every build
+        env:
+          RESULT: ${{ needs.musl-size.result }}
+        run: test "$RESULT" = success
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: phase5-size-*
           merge-multiple: true
       - name: Report binary sizes
         run: |
-          base=$(cat phase4.bytes)
           minimal=$(cat minimal.bytes)
           {
-            echo '| x86_64 musl release | Bytes | Δ phase 4 | Δ phase 5 minimal |'
-            echo '|---|---:|---:|---:|'
-            for build in phase4 minimal reqwest-provider probe-*.bytes candidate; do
+            echo '| x86_64 musl release | Bytes | Δ minimal |'
+            echo '|---|---:|---:|'
+            for build in minimal probe-*.bytes candidate; do
               build=${build%.bytes}
               bytes=$(cat "$build.bytes")
-              printf '| %s | %d | %+d | %+d |\n' "$build" "$bytes" "$((bytes - base))" "$((bytes - minimal))"
-            done
-            echo
-            echo '| Built-in addition | Previous bytes | Merged bytes | Δ bytes |'
-            echo '|---|---:|---:|---:|'
-            previous=$(cat g1.bytes)
-            for build in radius proxy smtp websocket sip; do
-              bytes=$(cat "builtin-$build.bytes")
-              printf '| %s | %d | %d | %+d |\n' "$build" "$previous" "$bytes" "$((bytes - previous))"
-              previous=$bytes
+              printf '| %s | %d | %+d |\n' "$build" "$bytes" "$((bytes - minimal))"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   dependency-policy:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.REVISION }}
           persist-credentials: false
       - name: Install the policy checker
         run: cargo install cargo-deny --version "=0.20.2" --locked
@@ -228,49 +256,28 @@ jobs:
           sudo -n unshare --net -- runuser -u "$(id -un)" -- \
             env "PATH=$PATH" "$(command -v cargo-deny)" deny --offline --locked --all-features check licenses advisories
 
-  discover-fixtures:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      modules: ${{ steps.fixtures.outputs.modules }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Discover fixture entry scripts
-        id: fixtures
-        shell: bash
-        run: |
-          shopt -s nullglob
-          modules=()
-          for script in tests/fixtures/phase5/*/ci.sh; do
-            module=$(basename "$(dirname "$script")")
-            [[ "$module" =~ ^[a-z][a-z0-9_]*$ ]] || exit 1
-            modules+=("$module")
-          done
-          if (( ${#modules[@]} )); then
-            matrix=$(printf '%s\n' "${modules[@]}" | jq -Rc . | jq -sc .)
-          else
-            echo 'No Phase 5 fixture scripts were found.'
-            matrix='[]'
-          fi
-          printf 'modules=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
-
   fixture:
-    name: fixture (${{ matrix.module }})
-    needs: discover-fixtures
-    if: needs.discover-fixtures.outputs.modules != '[]'
+    name: fixture (${{ matrix.modules }})
+    needs: scope
+    if: needs.scope.outputs.fixtures != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        module: ${{ fromJSON(needs.discover-fixtures.outputs.modules) }}
+        modules: ${{ fromJSON(needs.scope.outputs.fixtures) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.REVISION }}
           persist-credentials: false
-      - name: Run fixture entry script
+      - name: Run the fixture entry scripts
         env:
-          MODULE: ${{ matrix.module }}
-        run: bash "tests/fixtures/phase5/$MODULE/ci.sh"
+          MODULES: ${{ matrix.modules }}
+        run: |
+          for module in $MODULES; do
+            echo "::group::$module"
+            bash "tests/fixtures/phase5/$module/ci.sh"
+            echo '::endgroup::'
+          done
