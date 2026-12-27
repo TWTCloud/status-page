@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.549",
+  "revision": "73cd2256ce241d77c79658761ab186f11e1e77e1",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:2f9d5cbe48008ca91d4bcddd31940854269d72fe01b28aa9ea7fabb68b698eaf",
+  "notes": "Console React : lieux compatibles avec un moniteur (#196)\n\nLa console grise les lieux qui ne peuvent pas exécuter un moniteur et en donne la raison."
+}
