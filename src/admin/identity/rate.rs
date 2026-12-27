@@ -10,8 +10,12 @@ const WINDOW: i64 = 15 * 60;
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 const ADDRESS_ATTEMPTS: i64 = 30;
+const CUSTOMER_ATTEMPTS: i64 = 4 * ADDRESS_ATTEMPTS;
+/// Several customers may share a /48: one of them must not lock out the others.
+const SITE_ATTEMPTS: i64 = 10 * CUSTOMER_ATTEMPTS;
 /// One subscriber usually holds a whole IPv6 /64, but a provider may hand out up to a /48.
 const SUBSCRIBER: u32 = 64;
+const CUSTOMER: u32 = 56;
 const SITE: u32 = 48;
 const MAX_PROXY_HOPS: usize = 16;
 const FAILURE_THRESHOLD: usize = 5;
@@ -38,17 +42,31 @@ pub(super) fn address(peer: IpAddr, trusted_proxies: &[IpNet], headers: &HeaderM
 }
 
 pub(super) fn admit_address(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("auth/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+    admit_network(tx, "auth", ip, now)
 }
 
 /// Round trips to an identity provider start from a link, which keeps them apart from the
 /// password sign-ins of the address.
 pub(super) fn admit_round_trip(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("trip/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+    admit_network(tx, "trip", ip, now)
 }
 
 pub(super) fn admit_pre_session(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("pre/{ip}"), now, WINDOW, ADDRESS_ATTEMPTS)
+    admit_network(tx, "pre", ip, now)
+}
+
+fn admit_network(tx: &Transaction<'_>, purpose: &str, ip: IpAddr, now: i64) -> Result<Option<i64>> {
+    let limits = [
+        (format!("{purpose}/{}", network(ip, SUBSCRIBER)), ADDRESS_ATTEMPTS),
+        (format!("{purpose}/customer/{}", network(ip, CUSTOMER)), CUSTOMER_ATTEMPTS),
+        (format!("{purpose}/site/{}", network(ip, SITE)), SITE_ATTEMPTS),
+    ];
+    for (subject, quota) in limits {
+        if let Some(wait) = bucket(tx, "address", &subject, now, WINDOW, quota)? {
+            return Ok(Some(wait));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn admit_mail(tx: &Transaction<'_>, purpose: &str, email: &str, now: i64) -> Result<bool> {

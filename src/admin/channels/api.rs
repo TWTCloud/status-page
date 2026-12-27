@@ -254,7 +254,7 @@ fn changes_schema(create: bool) -> Value {
             "enabled":{"type":"boolean"},
             "monitor_ids":{"type":"array","items":{"type":"integer"},"description":"Replace the channel's monitor assignments."},
             "secrets":{"type":"object","additionalProperties":false,"properties":properties,
-                "description":"Omit a field or send a set marker to keep it. Send a string to replace it or null to clear it. Clearing a required secret disables the channel unless the request explicitly enables it, in which case validation fails."}
+                "description":"Omit a field or send a set marker to keep it. Send a string to replace it or null to clear it. A new `server` needs every other value again. Clearing a required secret disables the channel unless the request explicitly enables it, in which case validation fails."}
         }
     })
 }

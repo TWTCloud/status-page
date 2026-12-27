@@ -214,6 +214,7 @@ pub(super) fn save(
         None => Credentials::default(),
     };
     let mut credentials = Credentials(old_credentials.0.clone());
+    let mut entered = BTreeSet::new();
     for (field, edit) in changes.secrets {
         if !kind.fields().contains(&field) {
             return Err(invalid(field.code()).into());
@@ -222,14 +223,25 @@ pub(super) fn save(
             Some(edit) => {
                 let replacing = !edit.retains_existing();
                 let value = edit.resolve(credentials.get(field), field.code())?;
-                if replacing && !field.valid(&value) {
-                    return Err(invalid(field.code()).into());
+                if replacing {
+                    if !field.valid(&value) {
+                        return Err(invalid(field.code()).into());
+                    }
+                    entered.insert(field);
                 }
                 credentials.0.insert(field, value);
             }
             None => {
                 credentials.0.remove(&field);
             }
+        }
+    }
+    // A value is entered for one server: another one needs it again.
+    if !credentials.same_server(&old_credentials) {
+        let carried = kind.fields().iter()
+            .find(|field| **field != Field::Server && credentials.get(**field).is_some() && !entered.contains(*field));
+        if let Some(field) = carried {
+            return Err(invalid(field.code()).into());
         }
     }
     let changed = old_kind != Some(kind) || old_credentials != credentials;

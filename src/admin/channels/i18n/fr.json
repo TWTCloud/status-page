@@ -32,7 +32,7 @@
   "channels.feedback.created": "Canal ajouté.",
   "channels.feedback.deleted": "Canal supprimé.",
   "channels.feedback.disabled": "Activez ce canal avant d’envoyer un test.",
-  "channels.feedback.invalid": "Vérifiez le nom du canal et les paramètres du fournisseur choisi. Renseignez les valeurs obligatoires pour activer le canal.",
+  "channels.feedback.invalid": "Vérifiez le nom du canal et les paramètres du fournisseur choisi. Renseignez les valeurs obligatoires pour activer le canal. Si vous changez de serveur, saisissez de nouveau les autres valeurs.",
   "channels.feedback.name_exists": "Un canal porte déjà ce nom.",
   "channels.feedback.queued": "Notification de test ajoutée à la file.",
   "channels.feedback.rate_limited": "Trop de notifications de test. Réessayez dans une minute.",

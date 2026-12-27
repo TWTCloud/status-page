@@ -32,7 +32,7 @@
   "channels.feedback.created": "Channel added.",
   "channels.feedback.deleted": "Channel deleted.",
   "channels.feedback.disabled": "Enable this channel before sending a test.",
-  "channels.feedback.invalid": "Check the channel name and the selected provider’s settings. Enter the required values to enable the channel.",
+  "channels.feedback.invalid": "Check the channel name and the selected provider’s settings. Enter the required values to enable the channel. When you change the server, enter the other values again.",
   "channels.feedback.name_exists": "A channel with this name already exists.",
   "channels.feedback.queued": "Test notification queued.",
   "channels.feedback.rate_limited": "Too many test notifications. Try again in a minute.",

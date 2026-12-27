@@ -1344,7 +1344,7 @@ pub mod schemas {
 
     pub(crate) fn admin_probe() -> Value {
         let secret = json!({"oneOf":[{"type":"string", "writeOnly":true}, secret_marker()],
-            "description":"Omit or use null to clear optional credentials. Use a string to replace or a set marker to retain at the same target."});
+            "description":"Omit or use null to clear optional credentials. Use a string to replace or a set marker to retain at the same target and location."});
         admin_probe_with_secret(&secret)
     }
 

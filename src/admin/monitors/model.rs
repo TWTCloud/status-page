@@ -2,7 +2,7 @@ use crate::clock::DAY;
 use crate::crypto::Secret;
 use crate::engine::stats::{Bucket, Stats};
 use crate::error::{invalid, Context, Error, Result};
-use crate::monitor::wire::WireKind;
+use crate::monitor::wire::{HttpField, WireKind};
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::OrgScope;
 use serde::{Deserialize, Serialize};
@@ -271,7 +271,11 @@ impl MonitorInput {
         local: i64,
     ) -> Result<Monitor> {
         self.kind.split_websocket_query(|query| SecretWrite::Plain(Secret::new(query)))?;
-        let prior_kind = previous.map(|monitor| &monitor.kind);
+        let location_id = self.location_id.or_else(|| previous.map(|monitor| monitor.location_id)).unwrap_or(local);
+        // Saved credentials belong to the location they were entered for.
+        let prior_kind = previous
+            .filter(|monitor| location_id == local || location_id == monitor.location_id)
+            .map(|monitor| &monitor.kind);
         let prior_phase5 = prior_kind.filter(|kind| self.kind.is_same_phase5_target(kind));
         let kind = self.kind.map_secrets(
             |http| resolve_http(http, prior_kind.and_then(http_spec)),
@@ -290,7 +294,7 @@ impl MonitorInput {
             name: self.name,
             description: self.description,
             active: self.active.unwrap_or_else(|| previous.is_none_or(|monitor| monitor.active)),
-            location_id: self.location_id.or_else(|| previous.map(|monitor| monitor.location_id)).unwrap_or(local),
+            location_id,
             kind,
             timing: Timing {
                 interval,
@@ -319,12 +323,22 @@ fn resolve_http(mut input: HttpSpec<SecretWrite>, previous: Option<&HttpSpec>) -
         input.query = Some(SecretWrite::Plain(Secret::new(query)));
         input.url.set_query(None);
     }
-    let origin = input.url.origin();
+    let route_matches = previous.is_some_and(|prior| input.same_route(prior) && same_host_header(&input, prior));
     let proxy_matches = previous.is_some_and(|prior| input.same_proxy(prior));
     input.map_secrets(|field, input| {
-        let prior = previous.filter(|prior| if field.is_proxy() { proxy_matches } else { prior.url.origin() == origin });
+        let prior = previous.filter(|_| if field.is_proxy() { proxy_matches } else { route_matches });
         input.resolve(prior.and_then(|spec| spec.secret(field)), field.name())
     })
+}
+
+/// A shared front end picks the site by this header, whatever the address says.
+fn same_host_header(input: &HttpSpec<SecretWrite>, prior: &HttpSpec) -> bool {
+    let next = input.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, value)| value);
+    match (next, prior.secret(HttpField::Header("host"))) {
+        (None, None) | (Some(SecretWrite::Keep(_)), Some(_)) => true,
+        (Some(SecretWrite::Plain(next)), Some(prior)) => next == prior,
+        _ => false,
+    }
 }
 
 impl SecretWrite {
