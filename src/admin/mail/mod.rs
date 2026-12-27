@@ -24,6 +24,7 @@ pub const VERIFY_EMAIL_PATH: &str = "/app/account";
 pub const RESET_PASSWORD_PATH: &str = "/app/recover";
 pub const EMAIL_SIGN_IN_PATH: &str = "/app/email-sign-in";
 pub const ACCEPT_INVITATION_PATH: &str = "/app/invitations/accept";
+pub const SIGN_UP_PATH: &str = "/app/sign-up";
 
 pub fn routes() -> Router<AdminState> {
     Router::new()
@@ -131,6 +132,7 @@ impl MailWorker {
             (locale.text("mail.collector_notice.subject").to_owned(), Zeroizing::new(code.expose().to_owned()))
         } else {
             let path = match kind {
+                MailKind::VerifyEmail if job.sign_up() => SIGN_UP_PATH,
                 MailKind::VerifyEmail => VERIFY_EMAIL_PATH,
                 MailKind::ResetPassword => RESET_PASSWORD_PATH,
                 MailKind::EmailSignIn => EMAIL_SIGN_IN_PATH,
@@ -141,11 +143,12 @@ impl MailWorker {
             link.set_path(path);
             link.set_query(None);
             link.set_fragment(None);
-            let subject_key = format!("mail.{}.subject", kind.as_str());
+            let message = if job.sign_up() { "sign_up" } else { kind.as_str() };
+            let subject_key = format!("mail.{message}.subject");
             let instruction_key = if job.platform_invitation() {
                 "mail.platform_invitation.instruction".to_owned()
             } else {
-                format!("mail.{}.instruction", kind.as_str())
+                format!("mail.{message}.instruction")
             };
             (locale.text(&subject_key).to_owned(), body(locale, &instruction_key, &link, code.expose()))
         };
