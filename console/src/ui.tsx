@@ -1,7 +1,7 @@
 /** The console's shared pieces, after the design mockup. */
-import { Badge, Button, Collapsible, Empty, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
+import { Badge, Button, Collapsible, Empty, Input, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
 import { CaretRightIcon, CheckIcon, CloudSlashIcon, CopyIcon, EyeIcon, EyeSlashIcon, LockSimpleIcon, QuestionIcon } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Resource } from "./data.ts";
 import { describe } from "./errors.ts";
 import { percent } from "./format.ts";
@@ -325,6 +325,94 @@ export function ConfirmDialog({ open, close, title, text, action, danger, disabl
         </LayerDialog.Actions>
       </LayerDialog.Content>
     </LayerDialog.Alert>
+  );
+}
+
+// Over HTTP on a LAN `navigator.clipboard` does not exist: the selection copy still works.
+async function copyExact(text: string, host: HTMLElement): Promise<boolean> {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Permission refused: fall back below.
+    }
+  }
+  const buffer = document.createElement("textarea");
+  buffer.value = text;
+  buffer.readOnly = true;
+  buffer.className = "fixed top-0 left-0 size-px opacity-0";
+  // Inside the dialog, so that its focus trap does not take the focus back.
+  host.append(buffer);
+  buffer.focus({ preventScroll: true });
+  buffer.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    // Refused by the browser.
+  }
+  buffer.remove();
+  return copied;
+}
+
+/**
+ * Every confirmation that asks for a word or a name uses this field: the expected value is a pill
+ * that copies it and returns focus to the input. The input is never filled in.
+ */
+export function ConfirmInput({ word, value, onChange }: { word: string; value: string; onChange: (value: string) => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const press = useRef({ x: 0, y: 0 });
+  const timer = useRef<number>(undefined);
+  const [copied, setCopied] = useState(false);
+
+  const click = async (event: MouseEvent<HTMLButtonElement>) => {
+    // A mouse drag or a double click selects the word: leave the focus where it is.
+    const dragged = Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 4;
+    if (event.detail > 1 || (event.detail === 1 && dragged)) return;
+    const button = event.currentTarget;
+    const done = await copyExact(word, button.parentElement ?? button);
+    window.clearTimeout(timer.current);
+    setCopied(done);
+    if (!done) {
+      button.focus({ preventScroll: true });
+      getSelection()?.selectAllChildren(button);
+      return;
+    }
+    timer.current = window.setTimeout(() => setCopied(false), 2000);
+    field.current?.focus({ preventScroll: true });
+  };
+
+  return (
+    <Input
+      ref={field}
+      label={
+        <span>
+          {t("Saisissez", "Type")}{" "}
+          <span className="relative inline-block max-w-full">
+            {/* `select-all`: Chrome often refuses to start a selection inside a button, and the label is `select-none`. */}
+            <button
+              type="button"
+              title={t("Copier", "Copy")}
+              onPointerDown={(event) => { press.current = { x: event.clientX, y: event.clientY }; }}
+              onClick={(event) => void click(event)}
+              className="inline-flex max-w-full cursor-pointer select-all items-center gap-1 rounded border-0 bg-kumo-tint px-1.5 py-0 text-left font-mono text-[0.9em] whitespace-pre-wrap text-kumo-default [overflow-wrap:anywhere] hover:bg-kumo-fill focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none"
+            >
+              {word}
+              <CopyIcon aria-hidden="true" className="size-3 shrink-0 text-kumo-subtle" />
+            </button>
+            <span role="status" className={copied ? "pointer-events-none absolute inset-0 flex select-none items-center justify-center overflow-hidden rounded bg-kumo-tint text-sm whitespace-nowrap text-kumo-default" : "sr-only"}>
+              {copied ? t("Copié", "Copied") : ""}
+            </span>
+          </span>{" "}
+          {t("pour confirmer", "to confirm")}
+        </span>
+      }
+      autoComplete="off"
+      spellCheck={false}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
   );
 }
 
