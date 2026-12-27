@@ -96,7 +96,7 @@ pub fn router(repo: PageRepo) -> Router {
         .with_state(repo)
 }
 
-async fn no_store(request: Request, next: Next) -> Response {
+pub(super) async fn no_store(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -104,8 +104,8 @@ async fn no_store(request: Request, next: Next) -> Response {
     response
 }
 
-struct ReadAccess(OrgScope);
-struct WriteAccess(OrgScope, AuditActor);
+pub(super) struct ReadAccess(pub(super) OrgScope);
+pub(super) struct WriteAccess(pub(super) OrgScope, pub(super) AuditActor);
 
 fn page_actor(parts: &Parts) -> ApiResult<PageActor> {
     parts
@@ -132,7 +132,7 @@ impl<S: Sync> FromRequestParts<S> for WriteAccess {
     }
 }
 
-struct Input<T>(T);
+pub(super) struct Input<T>(pub(super) T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Input<T> {
     type Rejection = Problem;
@@ -347,15 +347,15 @@ async fn override_components(
     Ok(StatusCode::NO_CONTENT)
 }
 
-type ApiResult<T> = std::result::Result<T, Problem>;
+pub(super) type ApiResult<T> = std::result::Result<T, Problem>;
 
-struct Problem {
+pub(super) struct Problem {
     status: StatusCode,
     errors: Vec<FieldError>,
 }
 
 impl Problem {
-    fn status(status: StatusCode) -> Self {
+    pub(super) fn status(status: StatusCode) -> Self {
         Self {
             status,
             errors: Vec::new(),

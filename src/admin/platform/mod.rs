@@ -1,6 +1,8 @@
 //! Instance settings for authenticated platform administrators.
 
 mod api;
+mod groups;
+mod organisations;
 pub(in super::super) mod permissions;
 mod users;
 mod view;
@@ -39,11 +41,15 @@ pub fn routes() -> Router<AdminState> {
         .merge(api::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(users::routes())
+        .merge(groups::routes())
+        .merge(organisations::routes())
 }
 
 pub fn openapi() -> Vec<OpenApiOperation> {
     let mut operations = users::openapi();
     operations.extend(api::openapi());
+    operations.extend(groups::openapi());
+    operations.extend(organisations::openapi());
     operations
 }
 

@@ -364,8 +364,13 @@ async fn invite_requires_matching_verified_address() {
     );
     assert!(!f.accept(6, email(6), code, NOW + 7 * DAY - 1).await);
     assert_eq!(
-        f.access.membership(6, "default", NOW).await.unwrap().unwrap().role,
-        Role::Viewer
+        f.access
+            .membership(6, "default", NOW)
+            .await
+            .unwrap()
+            .unwrap()
+            .permissions,
+        Role::Viewer.permissions()
     );
     let unverified = f.invite(7).await;
     assert!(!f.accept(7, email(7), unverified.clone(), NOW + 1).await);
@@ -613,7 +618,7 @@ async fn bearer_scope_and_binding_are_enforced() {
         .await
         .unwrap();
     let identity = f.access.bearer(credential_digest(&first), NOW).await.unwrap().unwrap();
-    assert!(identity.issuer_role.is_none());
+    assert!(identity.issuer_permissions.is_none());
     assert_eq!(
         f.session(
             2,
@@ -1348,7 +1353,7 @@ async fn deleting_org_preserves_other_memberships() {
         .unwrap();
     assert!(f.access.membership(1, "default", NOW).await.unwrap().is_none());
     assert_eq!(
-        f.access.membership(1, "other", NOW).await.unwrap().unwrap().role,
-        Role::Owner
+        f.access.membership(1, "other", NOW).await.unwrap().unwrap().permissions,
+        Role::Owner.permissions()
     );
 }

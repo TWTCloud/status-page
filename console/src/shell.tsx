@@ -11,7 +11,7 @@ import { menu, visibleMenu } from "./menu.ts";
 import { FirstSteps, Shortcuts } from "./help.tsx";
 import { go, href, useRoute } from "./route.ts";
 import { QuickSearch } from "./search.tsx";
-import { roleName, useSession } from "./session.ts";
+import { roleNames, useSession } from "./session.ts";
 import { chooseTheme, useTheme, type Theme } from "./theme.ts";
 import { announceError } from "./toast.ts";
 import { Brand, Signature } from "./ui.tsx";
@@ -44,7 +44,7 @@ function OrganisationChoice() {
           <DropdownMenu.Label>{t("Vos organisations", "Your organisations")}</DropdownMenu.Label>
           {me.organisations.map((o) => (
             <DropdownMenu.Item key={o.slug} selected={o.slug === organisation?.slug} onClick={() => { choose(o.slug); go("/"); }}>
-              <span className="flex flex-col"><span>{o.name}</span><span className="text-xs text-kumo-subtle">{roleName(o.role, o.role_name)}</span></span>
+              <span className="flex flex-col"><span>{o.name}</span><span className="text-xs text-kumo-subtle">{roleNames(o)}</span></span>
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Group>
@@ -183,7 +183,7 @@ export async function signOut() {
 function AccountMenu() {
   const { me, account, organisation } = useSession();
   const theme = useTheme();
-  const role = organisation ? roleName(organisation.role, organisation.role_name) : "";
+  const role = organisation ? roleNames(organisation) : "";
   const platform = me.platform_admin ? t("administrateur de la plateforme", "platform administrator") : "";
   return (
     <DropdownMenu>

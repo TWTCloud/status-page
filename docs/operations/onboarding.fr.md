@@ -278,6 +278,10 @@ version. Il télécharge lui-même l’image officielle de cette version et rest
 son ancien conteneur si le nouveau s’arrête ; la page affiche alors la raison.
 Sous Kubernetes, Swarm ou Podman, la commande à copier reste affichée.
 
+Une version Stable est l’une des versions Test de son numéro. Un collecteur resté
+sur un Test plus récent que celui dont vient la Stable du serveur n’est ni
+proposé à la mise à jour ni ramené en arrière : la page le dit plus récent.
+
 ### Si le bouton Mettre à jour est indisponible
 
 - **La mise à jour depuis le navigateur est désactivée.** Recréez le conteneur
@@ -289,7 +293,7 @@ Sous Kubernetes, Swarm ou Podman, la commande à copier reste affichée.
 - **Le socket est inaccessible.** Vérifiez que `docker info` fonctionne sur
   l’hôte Docker. Vérifiez le chemin du socket, puis utilisez son numéro de
   groupe avec `--group-add` ou `group_add` dans Compose pour recréer le conteneur.
-- **Status Page ne retrouve pas son conteneur.** Utilisez le socket du moteur
+- **TWT Status ne retrouve pas son conteneur.** Utilisez le socket du moteur
   Docker qui exécute le conteneur. Sur cet hôte, vérifiez que
   `docker inspect status-page` le retrouve en indiquant son nom réel. Si le
   problème persiste, utilisez la commande de mise à jour manuelle sur l’hôte.

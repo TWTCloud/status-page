@@ -1,5 +1,6 @@
 //! Installed build identity and the public Test and Stable update feeds.
 
+use crate::apt::{self, Problem};
 use crate::clock;
 use crate::error::{Context, Error, Result};
 use crate::probe::{restricted_client, tls};
@@ -21,7 +22,7 @@ const FEED: &str = "https://raw.githubusercontent.com/TWTCloud/status-page/refs/
 const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
 const MAX_FEED_BYTES: usize = 96 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
     Test,
     Stable,
@@ -37,9 +38,25 @@ fn image_identity(channel: Option<&str>, release: Option<String>) -> (Channel, S
     }
 }
 
+/// The version a numbered build goes by on a channel: Stable drops its Test number.
+pub(crate) fn on_channel(build: &str, channel: Channel) -> String {
+    match channel {
+        Channel::Test => build,
+        Channel::Stable => build.split_once("-test.").map_or(build, |(release, _)| release),
+    }
+    .to_owned()
+}
+
 fn installed_image() -> &'static (Channel, String) {
     static INSTALLATION: OnceLock<(Channel, String)> = OnceLock::new();
     INSTALLATION.get_or_init(|| {
+        // A package follows the suite of its APT source; an image carries its channel itself.
+        if apt::installed_package().is_some() {
+            let channel = apt::Paths::default()
+                .read_source()
+                .map_or(Channel::Test, |source| source.channel);
+            return (channel, on_channel(BUILD_VERSION, channel));
+        }
         image_identity(
             std::env::var("STATUS_PAGE_CHANNEL").ok().as_deref(),
             std::env::var("STATUS_PAGE_RELEASE_VERSION").ok(),
@@ -49,6 +66,12 @@ fn installed_image() -> &'static (Channel, String) {
 
 pub fn installed_version() -> &'static str {
     &installed_image().1
+}
+
+/// The numbered build of this binary. A Stable installation keeps the one of the Test it was
+/// promoted from, which its version no longer shows.
+pub(crate) fn build_version() -> &'static str {
+    BUILD_VERSION
 }
 
 pub(crate) fn installed_channel() -> Channel {
@@ -132,6 +155,17 @@ pub(crate) fn newer_version(version: &str, than: &str) -> bool {
     }
 }
 
+/// Whether `version` is known to carry later code than the numbered build `build`. A Stable release
+/// is one of the Test builds of its number, although `newer_version` puts it after all of them.
+pub(crate) fn built_after(version: &str, build: &str) -> bool {
+    match (parse_version(version), parse_version(build)) {
+        (Some((a, b, c, seq)), Some((x, y, z, other))) => {
+            (a, b, c) > (x, y, z) || (a, b, c) == (x, y, z) && matches!((seq, other), (Some(s), Some(o)) if s > o)
+        }
+        _ => false,
+    }
+}
+
 fn parse_version(value: &str) -> Option<(u64, u64, u64, Option<u64>)> {
     fn number(value: &str) -> Option<u64> {
         if value.len() > 1 && value.starts_with('0') || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -171,7 +205,16 @@ pub enum CheckState {
 pub enum CheckFailure {
     Unavailable,
     Invalid,
+    /// No APT source this program accepts.
+    Source,
+    /// The package is held back.
+    Held,
 }
+
+const NO_SOURCE: Error = Error::Code("APT source missing or not accepted");
+const HELD: Error = Error::Code("package held back");
+/// The database as it was before the last package update.
+const BEFORE_UPDATE: &str = "before-update.sqlite3";
 
 struct UpdateState {
     store: Store,
@@ -182,6 +225,8 @@ struct UpdateState {
     check: RwLock<CheckState>,
     request: Mutex<()>,
     fixture: Option<(DockerAvailability, Option<UpdateProgress>)>,
+    /// Set when a Debian package installed this server.
+    apt: Option<apt::Paths>,
 }
 
 #[derive(Clone)]
@@ -201,7 +246,22 @@ impl UpdateService {
             check: RwLock::new(CheckState::Pending),
             request: Mutex::new(()),
             fixture: None,
+            apt: apt::installed_package().map(|_| apt::Paths::default()),
         }))
+    }
+
+    /// Behave as a packaged installation whose files are elsewhere.
+    #[doc(hidden)]
+    pub fn with_apt(self, paths: apt::Paths) -> Self {
+        let mut state = Arc::into_inner(self.0).expect("inject isolated APT files before sharing them");
+        state.channel = paths.read_source().map_or(Channel::Test, |source| source.channel);
+        state.endpoint = format!("{FEED}/{}.json", state.channel.name());
+        state.apt = Some(paths);
+        Self(Arc::new(state))
+    }
+
+    pub(crate) fn apt(&self) -> Option<&apt::Paths> {
+        self.0.apt.as_ref()
     }
 
     #[doc(hidden)]
@@ -279,7 +339,10 @@ impl UpdateService {
         if self.0.fixture.is_some() {
             return;
         }
-        let release = fetch_release(&self.0.endpoint, self.0.channel).await;
+        let release = match &self.0.apt {
+            Some(paths) => self.packaged_release(paths).await,
+            None => fetch_release(&self.0.endpoint, self.0.channel).await,
+        };
         let at = clock::now();
         *self.0.check.write().await = match release {
             Ok(release) => CheckState::Checked { at, release },
@@ -287,11 +350,57 @@ impl UpdateService {
                 tracing::debug!(%error, "update check failed");
                 let reason = match error {
                     Error::Code("invalid update feed" | "update feed too large") => CheckFailure::Invalid,
+                    NO_SOURCE => CheckFailure::Source,
+                    HELD => CheckFailure::Held,
                     _ => CheckFailure::Unavailable,
                 };
                 CheckState::Failed { at, reason }
             }
         };
+    }
+
+    /// What the APT source offers, as the update service saw it. The package version stands for
+    /// the digest of an image: it is what the administrator confirms.
+    async fn packaged_release(&self, paths: &apt::Paths) -> Result<Release> {
+        let report = paths.check().await?;
+        match report.problem {
+            None => {}
+            Some(Problem::Source) => return Err(NO_SOURCE),
+            Some(Problem::Held) => return Err(HELD),
+            Some(_) => return Err(Error::Code("update feed unavailable")),
+        }
+        let (version, package, notes) = match report.upgrade {
+            Some(package) => {
+                let version =
+                    apt::release_version(&package, self.0.channel).ok_or(Error::Code("invalid update feed"))?;
+                let notes = self.notes(&version).await;
+                (version, package, notes)
+            }
+            None => (
+                installed_version().to_owned(),
+                report.installed.unwrap_or_default(),
+                String::new(),
+            ),
+        };
+        Ok(Release {
+            version,
+            image: String::new(),
+            digest: package,
+            notes,
+            revision: None,
+        })
+    }
+
+    /// The published notes of a version, when the feed of this channel has them.
+    async fn notes(&self, version: &str) -> String {
+        let url = match self.0.channel {
+            Channel::Test => format!("{}/{version}.json", self.0.endpoint.trim_end_matches(".json")),
+            Channel::Stable => self.0.endpoint.clone(),
+        };
+        match fetch_release(&url, self.0.channel).await {
+            Ok(release) if release.version == version => release.notes,
+            _ => String::new(),
+        }
     }
 
     pub async fn run_scheduled(&self, mut stop: watch::Receiver<bool>) {
@@ -326,17 +435,35 @@ impl UpdateService {
         if !self.checking_enabled().await? || self.0.fixture.is_some() {
             return Err(Error::Code("update installation unavailable"));
         }
-        if let CheckState::Checked { release, .. } = self.check_state().await {
-            release.require_confirmation(expected_digest)?;
-        } else {
-            return Err(Error::Code("update release changed"));
-        }
+        self.confirmed(expected_digest).await?;
         self.refresh().await;
+        let release = self.confirmed(expected_digest).await?;
+        let Some(paths) = &self.0.apt else {
+            return update_docker::launch(&self.0.data_dir, &release.image_ref(), &release.digest).await;
+        };
+        // A package update is not rolled back: keep the database as it was before it.
+        let backup = self.0.data_dir.join(BEFORE_UPDATE);
+        match std::fs::remove_file(&backup) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::Code("cannot replace the previous pre-update backup"));
+            }
+            _ => {}
+        }
+        self.0.store.backup(&backup).await?;
+        paths.install(&release.digest).await
+    }
+
+    /// The checked release, when it is still the one the administrator confirmed.
+    async fn confirmed(&self, expected: &str) -> Result<Release> {
         let CheckState::Checked { release, .. } = self.check_state().await else {
             return Err(Error::Code("update release changed"));
         };
-        release.require_confirmation(expected_digest)?;
-        update_docker::launch(&self.0.data_dir, &release.image_ref(), &release.digest).await
+        match &self.0.apt {
+            None => release.require_confirmation(expected)?,
+            Some(_) if release.digest == expected && release.is_newer() => {}
+            Some(_) => return Err(Error::Code("update release changed")),
+        }
+        Ok(release)
     }
 }
 
@@ -402,6 +529,27 @@ mod tests {
     }
 
     #[test]
+    fn only_a_known_later_build_counts_as_built_after() {
+        // Stable 1.4.0, promoted from 1.4.0-test.368.
+        let build = "1.4.0-test.368";
+        assert!(newer_version("1.4.0", "1.4.0-test.400"), "by release name alone");
+        for later in ["1.4.0-test.400", "1.5.0-test.401", "1.5.0"] {
+            assert!(built_after(later, build), "{later}");
+        }
+        // A Stable of the same number does not say which build it is.
+        for other in [
+            "1.4.0-test.368",
+            "1.4.0-test.9",
+            "1.4.0",
+            "1.3.0-test.999",
+            "1.3.0",
+            "dev",
+        ] {
+            assert!(!built_after(other, build), "{other}");
+        }
+    }
+
+    #[test]
     fn image_identity_selects_its_own_channel_and_version_format() {
         let (channel, version) = image_identity(Some("stable"), Some("1.3.0".into()));
         assert!(channel == Channel::Stable);
@@ -414,6 +562,51 @@ mod tests {
         let (channel, version) = image_identity(Some("test"), Some("1.3.0".into()));
         assert!(channel == Channel::Test);
         assert_eq!(version, BUILD_VERSION);
+    }
+
+    #[tokio::test]
+    async fn a_packaged_server_confirms_backs_up_and_asks_the_update_service() {
+        use crate::apt::tests::{answering, paths, Fake};
+
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let store = Store::open(&data).await.unwrap();
+        let updater = apt::Updater {
+            paths: paths(root.path(), "test"),
+            package: apt::SERVER_PACKAGE,
+            machine: Fake::new("1.4.0~test.1", "99.0.0~test.2"),
+        };
+        let mut service = UpdateService::new(store, data.clone()).with_apt(updater.paths.clone());
+        // No network in a test: the notes are simply missing.
+        Arc::get_mut(&mut service.0).unwrap().endpoint = "http://127.0.0.1:1/test.json".into();
+
+        answering(&updater, service.check()).await.unwrap();
+        let CheckState::Checked { release, .. } = service.check_state().await else {
+            panic!("the source offers a later package");
+        };
+        assert_eq!(release.version, "99.0.0-test.2");
+        assert_eq!(release.digest, "99.0.0~test.2");
+        assert!(release.is_newer());
+        assert!(service.apply("99.0.0~test.3").await.is_err());
+        assert!(updater.paths.install_report().is_none());
+
+        answering(&updater, service.apply("99.0.0~test.2")).await.unwrap();
+        assert!(data.join(BEFORE_UPDATE).is_file());
+        assert_eq!(*updater.machine.installed.lock().unwrap(), "99.0.0~test.2");
+
+        // Nothing later is left, whatever the running binary still calls itself.
+        answering(&updater, service.check()).await.unwrap();
+        let CheckState::Checked { release, .. } = service.check_state().await else {
+            panic!("the source still answers");
+        };
+        assert!(!release.is_newer());
+    }
+
+    #[test]
+    fn a_stable_package_drops_the_test_number_of_its_build() {
+        assert_eq!(on_channel("1.4.0-test.42", Channel::Stable), "1.4.0");
+        assert_eq!(on_channel("1.4.0-test.42", Channel::Test), "1.4.0-test.42");
+        assert_eq!(on_channel("1.4.0", Channel::Stable), "1.4.0");
     }
 
     #[tokio::test]

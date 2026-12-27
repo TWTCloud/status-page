@@ -427,6 +427,18 @@ async fn collectors_are_asked_to_update_after_a_confirmation() {
                     ],
                 )?;
             }
+            tx.execute(
+                "INSERT INTO location (id, org_id, name, kind) VALUES (12, 1, 'Nice', 'agent')",
+                [],
+            )?;
+            tx.execute(
+                "INSERT INTO collector_contact (collector_id, last_contact_at, binary_version, capabilities_json)
+                 VALUES (12, ?1, '999.0.0', ?2)",
+                params![
+                    NOW,
+                    r#"{"binary_version":"999.0.0","kinds":[],"options":["self-update"]}"#
+                ],
+            )?;
             Ok(())
         })
         .await
@@ -445,6 +457,10 @@ async fn collectors_are_asked_to_update_after_a_confirmation() {
         "the command stays for the others"
     );
     assert!(!html.contains("status-page-collector-10"));
+    // A newer collector is offered neither the button nor a command that would take it back.
+    assert!(!html.contains("name=\"collector\" value=\"12\""));
+    assert!(!html.contains("status-page-collector-12"));
+    assert!(html.contains("This collector is newer than the server"));
 
     let request = |data: &str| {
         let request = f

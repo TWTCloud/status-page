@@ -159,6 +159,7 @@ pub enum StatusSection {
     Settings,
     Audit,
     PlatformUsers,
+    PlatformGroups,
     PlatformSettings,
     PlatformCollectors,
     PlatformUpdates,
@@ -191,7 +192,11 @@ impl StatusNavigation {
     ) -> Self {
         Self::build(
             state,
-            membership.map(|member| (&member.organisation, move |permission| member.role.allows(permission))),
+            membership.map(|member| {
+                (&member.organisation, move |permission| {
+                    member.permissions.contains(permission)
+                })
+            }),
             platform_admin,
             locale,
             current,
@@ -287,6 +292,12 @@ impl StatusNavigation {
                 "platform.users.title",
                 installed("platform"),
                 StatusSection::PlatformUsers,
+            ),
+            (
+                "/platform/groups",
+                "platform.groups.title",
+                installed("platform"),
+                StatusSection::PlatformGroups,
             ),
             (
                 "/platform/settings",

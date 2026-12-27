@@ -267,7 +267,7 @@ impl AccessLookup for FixtureAccess {
     fn membership(&self, account_id: i64, slug: &str, _now: i64) -> AdapterFuture<'_, Option<Membership>> {
         let membership = (account_id == 7 && slug == "default").then(|| Membership {
             organisation: organisation(slug).unwrap(),
-            role: Role::Owner,
+            permissions: Role::Owner.permissions(),
         });
         Box::pin(async move { Ok(membership) })
     }
@@ -278,7 +278,7 @@ impl AccessLookup for FixtureAccess {
                 id: 8,
                 organisation: organisation("default").unwrap(),
                 scope: TokenScope::Write,
-                issuer_role: Some(Role::Owner),
+                issuer_permissions: Some(Role::Owner.permissions()),
             }))
         })
     }

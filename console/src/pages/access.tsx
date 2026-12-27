@@ -519,7 +519,7 @@ function RoleForm({ role, source }: { role?: RoleRecord; source?: RoleRecord }) 
     );
     if (!saved) return;
     // Changing one's own role changes what the menu offers.
-    if (role && role.key === organisation?.role) await reload();
+    if (role && organisation?.roles.some((held) => held.role === role.key)) await reload();
     go("/members/roles");
   };
 

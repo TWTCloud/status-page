@@ -89,7 +89,8 @@ export async function request<T = void>(
     csrf = null;
     return request(method, path, body, options, { ...retried, identity: true });
   }
-  if (response.status === 401 && error.code !== "invalid_credentials") signedOut();
+  // A 401 without a code comes from a proxy in front of the server: the session is still open.
+  if (response.status === 401 && problem.code && problem.code !== "invalid_credentials") signedOut();
   throw error;
 }
 

@@ -1,0 +1,48 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <div><h1>{{ shell.page.title }}</h1><p>{{ shell.page.text("platform.groups.intro") }}</p></div>
+  {% call ui::link_button("#create-group", shell.page.text("platform.groups.create"), "primary") %}{% endcall %}
+{% endcall %}
+<div class="stack-lg">
+  {% call ui::notice(notice) %}{% endcall %}
+  {% if let Some(message) = error %}<p class="callout" role="alert">{{ message }}</p>{% endif %}
+  {% call ui::section("panel", "platform-groups-heading", "platform-groups") %}
+    <header class="panel-head"><h2 id="platform-groups-heading">{{ shell.page.text("platform.groups.all") }}</h2></header>
+    {% if groups.is_empty() %}
+      <p class="pad muted">{{ shell.page.text("platform.groups.empty") }}</p>
+    {% else %}
+      {% call ui::table("data-table", shell.page.text("platform.groups.all"), true, "platform-groups-heading") %}
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.groups.name") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.groups.members") }}</th>
+          <th role="columnheader" scope="col">{{ shell.page.text("platform.groups.organisations") }}</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for group in groups %}
+        <tr role="row">
+          <td role="cell"><a href="/platform/groups/{{ group.id }}">{{ group.name }}</a></td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.groups.members") }}</span>{{ group.members }}</td>
+          <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("platform.groups.organisations") }}</span>{{ group.organisations }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endcall %}
+    {% endif %}
+  {% endcall %}
+  {% call ui::section("panel pad stack content-narrow", "create-group-heading", "create-group") %}
+    <h2 id="create-group-heading">{{ shell.page.text("platform.groups.create") }}</h2>
+    <form class="stack" method="post" action="/platform/groups">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::field("platform-group-name", shell.page.text("platform.groups.name")) %}
+        <input id="platform-group-name" name="name" type="text" maxlength="64" required autocomplete="off" value="{{ name }}"{% call ui::validation_attributes(refusal, "name") %}{% endcall %}>
+        {% call ui::validation_message(refusal, "name") %}{% endcall %}
+      {% endcall %}
+      <div>{% call ui::button(shell.page.text("platform.groups.create_submit"), "primary") %}{% endcall %}</div>
+    </form>
+  {% endcall %}
+</div>
+{% endblock %}

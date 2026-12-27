@@ -279,7 +279,7 @@ impl AccessLookup for Adapters {
         Box::pin(async move {
             Ok(scoped.map(|(scope, role)| Membership {
                 organisation: organisation(scope),
-                role,
+                permissions: role.permissions(),
             }))
         })
     }
@@ -293,7 +293,7 @@ impl AccessLookup for Adapters {
                     id: 1,
                     organisation: organisation(DEFAULT),
                     scope: TokenScope::Admin,
-                    issuer_role: Some(role),
+                    issuer_permissions: Some(role.permissions()),
                 }))
         })
     }
