@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.580",
+  "revision": "53c850caa189d5249f8f4fdb1033509beb25a1b7",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:57ad378e053d8f999922716668980660ff893a91752a04a7dbf8a8e726a27495",
+  "notes": "Dire où trouver la commande de mise à jour d'un collecteur (#212)\n\nLe guide renvoyait à la page du collecteur, qui ne la montre pas."
+}
