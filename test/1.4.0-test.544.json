@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.544",
+  "revision": "a4ee1a898ec8fc3074ac5fb2df3984e75328a4c4",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:e4ae2c333df77d80f1fff6889eceea46c5675e2f422ea4ea886e61ecc646d4f8",
+  "notes": "Console React : limites des organisations, inscription et cibles autorisées (#191)\n\nLa console règle les limites des organisations, l'inscription libre et les cibles autorisées."
+}
