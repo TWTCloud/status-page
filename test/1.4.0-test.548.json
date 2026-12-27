@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.548",
+  "revision": "e9d8a8340dba82818bd4d35fc73c361ebaf03b58",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:b3a1815e3a132c1454acf66bad1d5e06478fc8134dd15dad61e15fad55841a6e",
+  "notes": "Console React : cause d'un contrôle en échec (#195)\n\nLa console explique en une phrase pourquoi un contrôle échoue, aux personnes qui gèrent les moniteurs."
+}
