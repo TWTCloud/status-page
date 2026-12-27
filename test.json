@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.539",
-  "revision": "b66d984b8daab5813421544326e5d180005abd15",
+  "version": "1.4.0-test.543",
+  "revision": "9d6eb28d356c407d862229e4e41c1937f6ee7f32",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:42e628aeb3d1dfc22ff79af0eea7fccc4514f3c357a25d7752a1467429c4230b",
-  "notes": "Surveiller les serveurs de jeu Minecraft et Source (#181)\n\nNouveau type de moniteur pour Minecraft (Java) et les serveurs qui répondent au protocole A2S."
+  "digest": "sha256:2cdc9fd5a53b3cfefea0507cc73caf74795e2a3e35b0617de3c08721ad169b31",
+  "notes": "Politique de cibles du mode hébergé : refuser les adresses internes (#189)\n\nL'administrateur de la plateforme peut refuser les adresses privées et locales aux moniteurs et aux canaux, et limiter les contrôles reçus par un même hôte. La protection est désactivée par défaut. Une limite d'e-mails par jour s'ajoute aux quotas."
 }
