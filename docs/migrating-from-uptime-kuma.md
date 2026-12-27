@@ -1,6 +1,6 @@
 # Migrating from Uptime Kuma
 
-Status Page reads the monitors and notification channels of an Uptime Kuma
+TWT Status reads the monitors and notification channels of an Uptime Kuma
 SQLite database (versions 1 and 2) with one command. Kuma 2 installations that
 use MariaDB have to be [converted by hand](#convert-by-hand).
 
@@ -12,8 +12,8 @@ not imported. Keep the Kuma data directory to retain access to them.
 1. Stop Uptime Kuma, so that `kuma.db` holds its latest changes, and copy the
    file from its data directory.
 2. Make the copy private: it contains passwords and tokens. The owner must be
-   the user that runs Status Page, 65532 in the Docker image.
-3. Stop Status Page, run `import-kuma`, then start it again.
+   the user that runs TWT Status, 65532 in the Docker image.
+3. Stop TWT Status, run `import-kuma`, then start it again.
 
 ```bash
 chmod 0600 kuma.db
@@ -42,7 +42,7 @@ What to expect:
 - Push monitors keep their token with an `sp_` prefix. Their senders need the
   new address and header, [described below](#push-senders).
 - Database monitors with a password are imported paused unless the connection
-  already uses TLS, because Status Page sends a password over verified TLS only.
+  already uses TLS, because TWT Status sends a password over verified TLS only.
 - Docker monitors that used the local socket, and Tailscale monitors, stay down
   until the operator declares the [Docker](operations/phase5-monitors.md#docker-containers)
   or [Tailscale](operations/phase5-monitors.md#tailscale) socket.
@@ -57,7 +57,7 @@ Then delete the copy of `kuma.db`.
 ## Convert by hand
 
 Without a SQLite database, or to choose what to import, use the Kuma monitor
-editor or a legacy JSON export as a reference and build a status-page import
+editor or a legacy JSON export as a reference and build a TWT Status import
 file. Start with [monitors.example.json](../examples/monitors.example.json). Put
 the converted entries in `monitors` and the channels in `notifications`. The
 optional `organization` slug defaults to `default`. Keep the import file private
@@ -165,7 +165,7 @@ through the proxy.
 ## Convert JSONata expressions to JSONPath
 
 Kuma evaluates the expression in its `jsonPath` field with JSONata. In
-status-page, `kind.spec.check.path` selects nodes using JSONPath. `operator`
+TWT Status, `kind.spec.check.path` selects nodes using JSONPath. `operator`
 compares each selected node with the typed JSON `expected` value. The probe
 passes when any selected node matches. An empty selection fails.
 

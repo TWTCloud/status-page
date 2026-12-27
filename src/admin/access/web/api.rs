@@ -16,6 +16,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 
 pub(super) const ORGANISATION: &str = "/api/v1/organisation";
+pub(super) const DELETION: &str = "/api/v1/organisation/deletion";
 pub(super) const ORGANISATIONS: &str = "/api/v1/organisations";
 pub(super) const ROLES: &str = "/api/v1/roles";
 pub(super) const ROLE: &str = "/api/v1/roles/{role}";
@@ -24,6 +25,7 @@ pub(super) const DUPLICATE_ROLE: &str = "/api/v1/roles/{role}/duplicate";
 pub(super) const MEMBERS: &str = "/api/v1/members";
 pub(super) const MEMBER: &str = "/api/v1/members/{id}";
 pub(super) const INVITATIONS: &str = "/api/v1/invitations";
+pub(super) const DELIVERY: &str = "/api/v1/invitations/delivery";
 pub(super) const INVITATION: &str = "/api/v1/invitations/{id}";
 pub(super) const RESEND: &str = "/api/v1/invitations/{id}/resend";
 pub(super) const TOKENS: &str = "/api/v1/tokens";
@@ -41,6 +43,7 @@ pub(super) fn routes() -> Router<AdminState> {
             ORGANISATION,
             get(settings).patch(update_settings).delete(delete_settings),
         )
+        .route(DELETION, get(deletion))
         .route(ROLES, get(list_roles).post(create_role))
         .route(ASSIGNABLE_ROLES, get(assignable_roles))
         .route(ROLE, get(role).patch(update_role).delete(delete_role))
@@ -48,6 +51,7 @@ pub(super) fn routes() -> Router<AdminState> {
         .route(MEMBERS, get(list_members))
         .route(MEMBER, get(member).patch(change_role).delete(remove_member))
         .route(INVITATIONS, get(list_invitations).post(invite))
+        .route(DELIVERY, get(delivery))
         .route(
             INVITATION,
             get(invitation).patch(revise_invitation).delete(revoke_invitation),
@@ -223,6 +227,12 @@ async fn delete_settings(
     // The deleted scope invalidates all subsequent requests and cascades its idempotency records.
     delete_organisation(&state, request.actor, confirm).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn deletion(State(state): State<AdminState>, request: OrgRequest) -> CommandResult<Json<organisations::Losses>> {
+    let actor = request.actor();
+    actor.require(Permission::DeleteOrganisation)?;
+    Ok(Json(scoped_read(&state, actor, organisations::losses).await?))
 }
 
 async fn load_roles(state: &AdminState, actor: &Actor) -> CommandResult<Vec<roles::RoleDefinition>> {
@@ -473,6 +483,19 @@ async fn list_invitations(
         )
         .await?,
     ))
+}
+
+/// Whether an invitation can leave. Nothing here describes the mail server.
+#[derive(Serialize)]
+struct Delivery {
+    email: bool,
+}
+
+async fn delivery(State(state): State<AdminState>, request: OrgRequest) -> CommandResult<Json<Delivery>> {
+    request.actor().require(Permission::ManageMembers)?;
+    Ok(Json(Delivery {
+        email: state.smtp_configured,
+    }))
 }
 
 async fn load_invite(state: &AdminState, actor: &Actor, id: i64) -> CommandResult<members::Invitation> {

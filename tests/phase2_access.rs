@@ -1329,6 +1329,49 @@ async fn query_credentials_are_refused() {
 }
 
 #[tokio::test]
+async fn warnings_are_told_only_to_those_who_can_act_on_them() {
+    let f = Fixture::new().await;
+    f.store
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO status_page
+                   (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                   VALUES (1, 1, 'main', 'published', 'public', 'Main', '', 'en', '[]'),
+                          (2, 2, 'other', 'published', 'public', 'Other', '', 'en', '[]');
+                 INSERT INTO incident
+                   (org_id, page_id, name, impact, status, automatic, created_at, updated_at, published_at)
+                   VALUES (1, 1, 'Published', 'minor', 'investigating', 0, 1, 1, 1),
+                          (1, 1, 'Draft', 'minor', 'investigating', 0, 1, 1, NULL),
+                          (2, 2, 'Elsewhere', 'minor', 'investigating', 0, 1, 1, 1);
+                 INSERT INTO user_group (id, name, name_key, created_at) VALUES (1, 'Support', 'support', 1);
+                 INSERT INTO user_group_member (group_id, account_id, created_at) VALUES (1, 2, 1), (1, 7, 1);
+                 INSERT INTO user_group_role (group_id, org_id, role, created_at) VALUES (1, 1, 'viewer', 1);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let read = |account, path| f.session(account, "default", Method::GET, path, Value::Null);
+
+    let deletion = "/api/v1/organisation/deletion";
+    // Account 2 is also a direct member: it counts once.
+    assert_eq!(
+        json_body(read(1, deletion).await).await,
+        json!({"monitors": 2, "pages": 1, "members": 6, "incidents": 2})
+    );
+    for account in [2, 3, 4] {
+        assert_eq!(read(account, deletion).await.status(), StatusCode::FORBIDDEN);
+    }
+
+    let delivery = "/api/v1/invitations/delivery";
+    // The fixture has no mail server. The answer says so and nothing else.
+    assert_eq!(json_body(read(2, delivery).await).await, json!({"email": false}));
+    for account in [3, 4] {
+        assert_eq!(read(account, delivery).await.status(), StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
 async fn deleting_org_preserves_other_memberships() {
     let f = Fixture::new().await;
     f.invite(7).await;

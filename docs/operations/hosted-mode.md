@@ -46,7 +46,9 @@ address are not counted.
 ## Suspending an organisation
 
 A suspended organisation stops its checks, its pages answer 404 and its members
-cannot open it. Nothing is deleted, and resuming it brings everything back.
+cannot open it. Its private collectors stay connected with nothing to check.
+Alerts and invitations waiting to be sent stay in the queue and expire at their
+usual time. Nothing is deleted, and resuming it brings everything back.
 Copies already published to an external bucket are separate files: check them
 yourself when a page must disappear at once.
 
@@ -77,9 +79,12 @@ redirect, in IPv4 and IPv6, and the connection uses the address that was
 checked. A refused monitor is down with the message `target not allowed`, and a
 refused channel shows **Address not allowed**.
 
-**Other networks to refuse** takes up to 64 addresses or networks. Add the
-public addresses of the platform: a request sent from inside may skip the
-firewall in front of them.
+The addresses of the machine that runs the check are refused too, the public ones
+included. A container does not hold the public address of its host.
+
+**Other networks to refuse** takes up to 64 addresses or networks. Add the other
+public addresses of the platform, and that of the host when the server runs in a
+container: a request sent from inside may skip the firewall in front of them.
 
 ### Types that stop working
 
@@ -111,6 +116,10 @@ is busy.
   the addresses of a content network. Several names of one server count
   separately.
 - A redirect also counts for the host it leads to.
+- Organisations that wait for the same host are served in turn: the checks of one
+  do not all pass before those of another.
+- The public DNS servers of Cloudflare, Google, Quad9 and OpenDNS are not counted
+  when a DNS monitor asks them.
 
 ### Before turning it on
 
@@ -147,6 +156,7 @@ others unless an administrator allows it in **Platform → Users**.
 | Scope | Limit |
 | --- | --- |
 | Network (an IPv4 address or an IPv6 /64) | 5 codes an hour, 3 accounts a day |
+| IPv6 /48 | 20 codes an hour, 12 accounts a day |
 | Email address | 1 code a minute, 5 a day |
 | Instance | 100 codes an hour |
 
