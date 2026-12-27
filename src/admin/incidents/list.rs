@@ -1,8 +1,8 @@
 use super::forms::{impact_key, status_key};
 use super::{page_title, paths, query_url, selected_id, Screen};
 use crate::http::admin::status_admin::{resource_problem, DisplayDate, StatusActor, StatusFeature};
-use crate::http::admin::{AdminState, ApiProblem, AppShell, PageSize, Permission};
-use crate::store::incidents::{AdminPagination, AnnouncementFilter, IncidentPhase};
+use crate::http::admin::{AdminState, ApiProblem, AppShell, PageSize, Permission, Zone};
+use crate::store::incidents::{AdminPagination, AnnouncementFilter, AnnouncementSummary, IncidentPhase, Window};
 use crate::store::pages::Page;
 use askama::Template;
 use axum::extract::{RawQuery, State};
@@ -96,6 +96,35 @@ struct List<'a> {
     first: Option<String>,
 }
 
+/// The announcements whose window has not started, one cursor page at a time.
+pub(super) struct Scheduled {
+    pub items: Vec<(AnnouncementSummary, Window)>,
+    pub next_cursor: Option<String>,
+    /// The zone the maintenance scheduler reads its times in.
+    pub zone: Zone,
+}
+
+pub(super) async fn scheduled(
+    state: &AdminState,
+    actor: &StatusActor,
+    page: Option<i64>,
+    pagination: AdminPagination<'_>,
+) -> Result<Scheduled, ApiProblem> {
+    let now = state.now();
+    let scope = actor.scope();
+    let authority = actor.incident_actor().authority;
+    let filter = page.map_or(AnnouncementFilter::All, AnnouncementFilter::Page);
+    let result = state.status_admin()?.incidents
+        .admin_announcements(&scope, &authority, filter, pagination, now).await?;
+    let zone = state.store.read(move |conn| super::super::maintenance::schedule_zone(conn, scope))
+        .await.map_err(resource_problem)?;
+    let items = result.items.into_iter().filter_map(|item| {
+        let window = item.window.filter(|window| window.starts_at > now)?;
+        Some((item, window))
+    }).collect();
+    Ok(Scheduled { items, next_cursor: result.next_cursor, zone })
+}
+
 pub(super) async fn show(
     State(state): State<AdminState>, actor: StatusActor, RawQuery(query): RawQuery,
 ) -> Result<Response, ApiProblem> {
@@ -128,22 +157,16 @@ pub(super) async fn show(
         }).collect();
         (rows, result.next_cursor)
     } else {
-        let now = state.now();
-        let filter = page.map_or(AnnouncementFilter::All, AnnouncementFilter::Page);
-        let result = admin.incidents.admin_announcements(&scope, &authority, filter, pagination, now).await?;
-        let zone = state.store.read(move |conn| super::super::maintenance::schedule_zone(conn, scope))
-            .await.map_err(resource_problem)?;
+        let upcoming = scheduled(&state, &actor, page, pagination).await?;
         let linked = StatusFeature::MaintenanceAnnouncements.is_available(&state);
-        let rows = result.items.into_iter().filter_map(|item| {
-            let window = item.window.filter(|window| window.starts_at > now)?;
-            Some(Row {
-                name: item.name, page: titles.get(&item.page_id).copied().unwrap_or_default(),
-                href: linked.then(|| paths::maintenance_announcements(screen.slug, item.maintenance_id)), impact: None,
-                start: screen.time(window.starts_at, zone), end: Some(screen.time(window.ends_at, zone)),
-                state: "incidents.state.scheduled", tone: "maintenance", automatic: false,
-            })
+        let zone = upcoming.zone;
+        let rows = upcoming.items.into_iter().map(|(item, window)| Row {
+            name: item.name, page: titles.get(&item.page_id).copied().unwrap_or_default(),
+            href: linked.then(|| paths::maintenance_announcements(screen.slug, item.maintenance_id)), impact: None,
+            start: screen.time(window.starts_at, zone), end: Some(screen.time(window.ends_at, zone)),
+            state: "incidents.state.scheduled", tone: "maintenance", automatic: false,
         }).collect();
-        (rows, result.next_cursor)
+        (rows, upcoming.next_cursor)
     };
     let (code, _, heading, empty) = view.labels();
     let new = format!("{}/new", screen.list);

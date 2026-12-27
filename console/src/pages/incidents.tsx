@@ -1,6 +1,6 @@
 /** Incidents: what an organisation writes on its status pages, and the templates it starts from. */
 import { Badge, Banner, Button, Checkbox, Input, InputArea, LinkButton, Radio, Select, Tabs, cn, useSidebar } from "@cloudflare/kumo";
-import { ArrowSquareOutIcon, CheckIcon, FileTextIcon, PencilSimpleIcon, PlusIcon, WarningDiamondIcon, WarningIcon } from "@phosphor-icons/react";
+import { ArrowSquareOutIcon, CalendarBlankIcon, CheckIcon, FileTextIcon, PencilSimpleIcon, PlusIcon, WarningDiamondIcon, WarningIcon } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
 import { ApiError, get, getAll, patch, post, put } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
@@ -9,9 +9,10 @@ import { fieldErrors } from "../errors.ts";
 import { count, date, dateTime, time } from "../format.ts";
 import { t } from "../i18n.ts";
 import { go, href, replace, useRoute } from "../route.ts";
-import { useCan, useSession } from "../session.ts";
+import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
-import { Card, ClassicLink, ConfirmDialog, DetailList, EmptyState, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError, type Tone } from "../ui.tsx";
+import { Card, ConfirmDialog, DetailList, EmptyState, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError, type Tone } from "../ui.tsx";
+import { zonedWindow } from "./announcements.tsx";
 
 /* ------------------------------------------------------------------ What the API says */
 
@@ -59,6 +60,17 @@ interface StatusPage {
   lifecycle: "draft" | "published";
   slug: string;
   title: string;
+  public_url: string;
+}
+
+/** A maintenance announcement whose window has not started. */
+interface Upcoming {
+  id: number;
+  page_id: number;
+  maintenance_id: number;
+  name: string;
+  starts_at: number;
+  ends_at: number;
 }
 
 interface PageComponent {
@@ -131,8 +143,9 @@ function IncidentBadge({ incident }: { incident: Incident }) {
 
 /* ------------------------------------------------------------------------------- List */
 
-type View = "active" | "drafts" | "resolved";
-const KEEP: Record<View, (incident: Incident) => boolean> = {
+type Listed = "active" | "drafts" | "resolved";
+type View = Listed | "scheduled";
+const KEEP: Record<Listed, (incident: Incident) => boolean> = {
   active: (incident) => incident.published_at !== null && incident.resolved_at === null,
   drafts: (incident) => incident.published_at === null,
   resolved: (incident) => incident.resolved_at !== null,
@@ -140,8 +153,24 @@ const KEEP: Record<View, (incident: Incident) => boolean> = {
 
 const address = (view: View, page: string): string => `/incidents?view=${view}${page === "all" ? "" : `&page=${page}`}`;
 
+/** The announcements have their own list, with the zone their windows are written in. */
+async function loadUpcoming(): Promise<{ items: Upcoming[]; zone: string }> {
+  const items: Upcoming[] = [];
+  let cursor: string | null = null;
+  let zone = "UTC";
+  for (let asked = 0; asked < 50; asked += 1) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (cursor) query.set("cursor", cursor);
+    const answer: { items: Upcoming[]; next_cursor: string | null; time_zone: string } = await get(`/api/v1/incidents/scheduled?${query.toString()}`);
+    items.push(...answer.items);
+    zone = answer.time_zone;
+    cursor = answer.next_cursor;
+    if (!cursor) break;
+  }
+  return { items, zone };
+}
+
 export function Incidents() {
-  const slug = useSession().organisation?.slug ?? "";
   const manage = useCan("manage_incidents");
   const managePages = useCan("manage_pages");
   const { params } = useRoute();
@@ -150,8 +179,8 @@ export function Incidents() {
     "incidents",
     async () => {
       const pages = await getAll<StatusPage>("/api/v1/pages");
-      const lists = await Promise.all(pages.map((page) => getAll<Incident>(`/api/v1/incidents?page_id=${page.id}`)));
-      return { pages, incidents: lists.flat() };
+      const [upcoming, lists] = await Promise.all([loadUpcoming(), Promise.all(pages.map((page) => getAll<Incident>(`/api/v1/incidents?page_id=${page.id}`)))]);
+      return { pages, incidents: lists.flat(), upcoming };
     },
     60_000,
   );
@@ -159,10 +188,10 @@ export function Incidents() {
   const all = list.data?.incidents ?? [];
   const asked = params.get("view");
   const view: View =
-    asked === "active" || asked === "drafts" || asked === "resolved" ? asked : all.some(KEEP.active) || !all.some(KEEP.drafts) ? "active" : "drafts";
+    asked === "active" || asked === "drafts" || asked === "resolved" || asked === "scheduled" ? asked : all.some(KEEP.active) || !all.some(KEEP.drafts) ? "active" : "drafts";
   const pageFilter = params.get("page") ?? "all";
-  const titles: Record<View, string> = { active: t("En cours", "Ongoing"), drafts: t("Brouillons", "Drafts"), resolved: t("Résolus", "Resolved") };
-  const empty: Record<View, string> = {
+  const titles: Record<View, string> = { active: t("En cours", "Ongoing"), drafts: t("Brouillons", "Drafts"), resolved: t("Résolus", "Resolved"), scheduled: t("Programmées", "Scheduled") };
+  const empty: Record<Listed, string> = {
     active: t("Aucun incident en cours sur vos pages.", "No ongoing incident on your pages."),
     drafts: t("Aucun brouillon.", "No drafts."),
     resolved: t("Aucun incident résolu.", "No resolved incident."),
@@ -176,7 +205,6 @@ export function Incidents() {
         actions={
           <>
             <LinkButton href={href("/incidents/templates")} variant="secondary" icon={FileTextIcon}>{t("Gabarits", "Templates")}</LinkButton>
-            <ClassicLink path={`/app/o/${slug}/incidents?view=scheduled`}>{t("Annonces programmées", "Scheduled announcements")}</ClassicLink>
             {manage && (list.data?.pages.length ?? 0) > 0 && (
               <LinkButton href={href(`/incidents/new${pageFilter === "all" ? "" : `?page=${pageFilter}`}`)} variant="primary" icon={PlusIcon}>
                 <span className="whitespace-nowrap">{t("Déclarer un incident", "Report an incident")}</span>
@@ -186,16 +214,17 @@ export function Incidents() {
         }
       />
       <Read resource={list} what={t("les incidents", "the incidents")} rows={4}>
-        {({ pages, incidents }) => {
+        {({ pages, incidents, upcoming }) => {
           if (pages.length === 0)
             return (
               <EmptyState icon={<WarningDiamondIcon size={40} className="text-kumo-subtle" />} title={t("Il faut d’abord une page de statut", "You need a status page first")} text={t("Un incident se publie sur une page de statut, et cette organisation n’en a pas encore.", "An incident is published on a status page, and this organisation has none yet.")}>
                 {managePages && <LinkButton href={href("/pages/new")} variant="primary">{t("Créer une page", "Create a page")}</LinkButton>}
               </EmptyState>
             );
+          const onPage = (item: { page_id: number }) => pageFilter === "all" || String(item.page_id) === pageFilter;
           const when = (incident: Incident) => (view === "resolved" ? incident.resolved_at ?? incident.created_at : incident.created_at);
-          const shown = incidents
-            .filter((incident) => KEEP[view](incident) && (pageFilter === "all" || String(incident.page_id) === pageFilter))
+          const shown = view === "scheduled" ? [] : incidents
+            .filter((incident) => KEEP[view](incident) && onPage(incident))
             .sort((a, b) => when(b) - when(a) || b.id - a.id);
           return (
             <>
@@ -204,8 +233,8 @@ export function Incidents() {
                   className="w-fit"
                   value={view}
                   onValueChange={(value) => replace(address(value as View, pageFilter))}
-                  tabs={(Object.keys(KEEP) as View[]).map((key) => {
-                    const total = incidents.filter(KEEP[key]).length;
+                  tabs={(Object.keys(titles) as View[]).map((key) => {
+                    const total = key === "scheduled" ? upcoming.items.length : incidents.filter(KEEP[key]).length;
                     return { value: key, label: key === "resolved" || total === 0 ? titles[key] : <>{titles[key]} <span className="chiffres ml-1 text-kumo-subtle">{total}</span></> };
                   })}
                 />
@@ -218,38 +247,65 @@ export function Incidents() {
                   />
                 )}
               </div>
-              <Card title={shown.length === 0 ? t("Aucun incident", "No incident") : count(shown.length, "incident", "incidents")} bodyClassName="p-0">
-                {shown.length === 0 ? (
-                  <p className="m-0 px-4 py-6 text-base text-kumo-subtle">{empty[view]}</p>
-                ) : (
-                  <ul className="m-0 list-none p-0">
-                    {shown.map((incident) => {
-                      const page = pages.find((item) => item.id === incident.page_id);
-                      return (
-                        <li key={incident.id} className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-kumo-hairline px-4 py-4 first:border-t-0 hover:bg-kumo-tint">
-                          <IconFrame><WarningDiamondIcon size={18} /></IconFrame>
-                          <div className="min-w-0 flex-1 basis-60">
-                            <a href={href(`/incidents/${incident.id}`)} className="text-base font-medium break-words text-kumo-default no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-kumo-brand focus-visible:after:ring-inset">{incident.name}</a>
-                            <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
-                              {page ? `${pageName(page)}, ` : ""}{period(incident)}
-                              {incident.automatic && incident.published_at === null && t(", préparé par Status Page", ", prepared by Status Page")}
+              {view === "scheduled" ? (
+                <Scheduled items={upcoming.items.filter(onPage)} zone={upcoming.zone} pages={pages} />
+              ) : (
+                <Card title={shown.length === 0 ? t("Aucun incident", "No incident") : count(shown.length, "incident", "incidents")} bodyClassName="p-0">
+                  {shown.length === 0 ? (
+                    <p className="m-0 px-4 py-6 text-base text-kumo-subtle">{empty[view]}</p>
+                  ) : (
+                    <ul className="m-0 list-none p-0">
+                      {shown.map((incident) => {
+                        const page = pages.find((item) => item.id === incident.page_id);
+                        return (
+                          <li key={incident.id} className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-kumo-hairline px-4 py-4 first:border-t-0 hover:bg-kumo-tint">
+                            <IconFrame><WarningDiamondIcon size={18} /></IconFrame>
+                            <div className="min-w-0 flex-1 basis-60">
+                              <a href={href(`/incidents/${incident.id}`)} className="text-base font-medium break-words text-kumo-default no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-kumo-brand focus-visible:after:ring-inset">{incident.name}</a>
+                              <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
+                                {page ? `${pageName(page)}, ` : ""}{period(incident)}
+                                {incident.automatic && incident.published_at === null && t(", préparé par Status Page", ", prepared by Status Page")}
+                              </div>
                             </div>
-                          </div>
-                          <span className="flex items-center gap-2">
-                            <span className="text-sm text-kumo-subtle max-sm:hidden">{impacts()[incident.impact]}</span>
-                            <IncidentBadge incident={incident} />
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </Card>
+                            <span className="flex items-center gap-2">
+                              <span className="text-sm text-kumo-subtle max-sm:hidden">{impacts()[incident.impact]}</span>
+                              <IncidentBadge incident={incident} />
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </Card>
+              )}
             </>
           );
         }}
       </Read>
     </Page>
+  );
+}
+
+function Scheduled({ items, zone, pages }: { items: Upcoming[]; zone: string; pages: StatusPage[] }) {
+  return (
+    <Card title={items.length === 0 ? t("Aucune annonce", "No announcement") : count(items.length, t("annonce programmée", "scheduled announcement"), t("annonces programmées", "scheduled announcements"))} bodyClassName="p-0">
+      {items.length === 0 ? (
+        <p className="m-0 px-4 py-6 text-base text-kumo-subtle">{t("Aucune annonce de maintenance n’est programmée.", "No maintenance announcement is scheduled.")}</p>
+      ) : (
+        items.map((item) => {
+          const page = pages.find((candidate) => candidate.id === item.page_id);
+          return (
+            <Row
+              key={item.id}
+              icon={<IconFrame><CalendarBlankIcon size={18} /></IconFrame>}
+              title={item.name}
+              to={`/maintenances/${item.maintenance_id}/announcements?announcement=${item.id}`}
+              text={`${page ? `${pageName(page)}, ` : ""}${zonedWindow(item.starts_at, item.ends_at, zone)} (${zone})`}
+            />
+          );
+        })
+      )}
+    </Card>
   );
 }
 
@@ -544,7 +600,7 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
         actions={
           <>
             {published && page.lifecycle === "published" && (
-              <LinkButton href={`/p/${page.slug}/incidents/${incident.public_id}`} target="_blank" rel="noopener noreferrer" variant="secondary" icon={ArrowSquareOutIcon}>{t("Voir la page", "View the page")}</LinkButton>
+              <LinkButton href={`${page.public_url}incidents/${incident.public_id}`} target="_blank" rel="noopener noreferrer" variant="secondary" icon={ArrowSquareOutIcon}>{t("Voir la page", "View the page")}</LinkButton>
             )}
             {manage && published && !resolved && <Button variant="secondary" icon={CheckIcon} onClick={() => open("resolve")}>{t("Résoudre", "Resolve")}</Button>}
             {manage && !published && <Button variant="primary" disabled={busy || blocker !== null} onClick={() => setDialog("publish")}>{t("Publier", "Publish")}</Button>}

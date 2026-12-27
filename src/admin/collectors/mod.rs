@@ -85,6 +85,10 @@ impl Caller {
         }
     }
 
+    fn can_create_and_pair(&self) -> bool {
+        self.allows(Permission::ManageOrganisation) && self.allows(Permission::IssueTokens)
+    }
+
     async fn get(&self, state: &AdminState, id: i64) -> Result<CollectorSummary, ApiProblem> {
         state.collectors.get(self.actor(), id, state.now()).await
     }

@@ -90,7 +90,12 @@ fn phase3_router(
     phase3: &crate::phase3::Phase3,
     mut operations: Vec<admin::OpenApiOperation>,
 ) -> Router {
-    let management = manage_status::router(&admin, phase3.pages.clone(), phase3.incidents.clone());
+    let management = manage_status::router(
+        &admin,
+        phase3.pages.clone(),
+        phase3.incidents.clone(),
+        phase3.public.page_origin().clone(),
+    );
     let public = public_pages::router(
         phase3.public.clone(),
         phase3.ingress.clone(),

@@ -1,9 +1,9 @@
 /** Status pages: the list, creation, and one page with its components, appearance and settings. */
 import { Badge, Banner, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Radio, Select, Switch } from "@cloudflare/kumo";
 import {
-  ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BroadcastIcon, CheckCircleIcon, DotsThreeIcon, EyeIcon, EyeSlashIcon, FolderPlusIcon, HandIcon, PencilSimpleIcon, PlusIcon, TrashIcon, WarningIcon, XIcon,
+  ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BroadcastIcon, CheckCircleIcon, DotsThreeIcon, EyeIcon, EyeSlashIcon, FolderPlusIcon, HandIcon, ImageIcon, PencilSimpleIcon, PlusIcon, TrashIcon, WarningIcon, XIcon,
 } from "@phosphor-icons/react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ApiError, get, getAll, post, put, remove, type Paginated } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useResource, type Resource } from "../data.ts";
@@ -11,10 +11,10 @@ import { fieldErrors } from "../errors.ts";
 import { count, date } from "../format.ts";
 import { locale, t, type Locale } from "../i18n.ts";
 import { go, href, useRoute } from "../route.ts";
-import { useCan, useSession } from "../session.ts";
+import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
 import {
-  Card, ClassicLink, ConfirmDialog, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, RouteTabs, StatusBadge, fieldError, type Tone,
+  Card, ConfirmDialog, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, RouteTabs, StatusBadge, fieldError, type Tone,
 } from "../ui.tsx";
 
 type Visibility = "public" | "unlisted";
@@ -52,6 +52,8 @@ interface StatusPage extends PageFields {
   lifecycle: "draft" | "published";
   revision: number;
   updated_at: number;
+  /** Where visitors open the page: the server knows which origin serves it. */
+  public_url: string;
 }
 
 interface PageGroup {
@@ -86,6 +88,8 @@ interface Content {
   components: PageComponent[];
   groups: PageGroup[];
   monitors: MonitorSource[];
+  /** The private note of each forced component, by component. */
+  reasons: Record<string, string>;
 }
 
 interface LatestIncident {
@@ -99,8 +103,9 @@ interface LatestIncident {
 /* ------------------------------------------------------------------------ Words */
 
 const pageName = (page: StatusPage): string => page.title.trim() || page.slug;
-const publicPath = (slug: string): string => `/p/${slug}/`;
-const publicAddress = (slug: string): string => `${window.location.host}${publicPath(slug || "…")}`;
+const shownAddress = (url: string): string => url.replace(/^https?:\/\//, "");
+/** The address a slug being typed would have, on the origin that serves the pages. */
+const addressFor = (slug: string, known: string | undefined): string => `${new URL(known ?? window.location.origin).host}/p/${slug || "…"}/`;
 
 const languages = () => ({ fr: t("Français", "French"), en: t("Anglais", "English") });
 const layouts = () => ({ legend: t("Légende sous les bâtons", "Legend below the bars"), list: t("Liste", "List"), cards: t("Cartes", "Cards") });
@@ -173,7 +178,7 @@ function publicationRefusal(error: unknown): string | undefined {
 
 /** The update replaces the whole page: read it again and change only what this form holds. */
 async function savePage(id: number, changes: Partial<PageFields>): Promise<void> {
-  const { id: _id, public_id: _publicId, lifecycle: _lifecycle, revision: _revision, updated_at: _updatedAt, ...current } = await get<StatusPage>(`/api/v1/pages/${id}`);
+  const { id: _id, public_id: _publicId, lifecycle: _lifecycle, revision: _revision, updated_at: _updatedAt, public_url: _publicUrl, ...current } = await get<StatusPage>(`/api/v1/pages/${id}`);
   await put(`/api/v1/pages/${id}`, { ...current, ...changes });
 }
 
@@ -214,7 +219,7 @@ export function StatusPages() {
                     <div className="min-w-0 flex-1 basis-60">
                       <a href={href(`/pages/${page.id}`)} className="text-base font-medium break-words text-kumo-default no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-kumo-brand focus-visible:after:ring-inset">{pageName(page)}</a>
                       <div className="mt-0.5 text-sm break-words text-kumo-subtle">
-                        {page.lifecycle === "published" ? <span className="donnee">{publicAddress(page.slug)}</span> : t("Adresse disponible à la publication", "Address available once published")}
+                        {page.lifecycle === "published" ? <span className="donnee">{shownAddress(page.public_url)}</span> : t("Adresse disponible à la publication", "Address available once published")}
                       </div>
                     </div>
                     <div className="w-64 min-w-0 text-sm text-kumo-subtle max-lg:hidden">
@@ -254,6 +259,8 @@ export function NewStatusPage() {
   const [description, setDescription] = useState("");
   const [tried, setTried] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Any page tells on which origin pages are served.
+  const existing = useResource<StatusPage[]>(canManage ? "/api/v1/pages" : null);
   if (!canManage) return <NoAccess title={t("Vous ne pouvez pas créer de page", "You cannot create a page")} />;
   const address = slug ?? slugify(title);
 
@@ -285,7 +292,7 @@ export function NewStatusPage() {
               className="font-mono"
               value={address}
               onChange={(event) => setSlug(event.target.value.toLowerCase())}
-              description={<>{t("La page sera sur ", "The page will be at ")}<span className="donnee">{publicAddress(address)}</span></>}
+              description={<>{t("La page sera sur ", "The page will be at ")}<span className="donnee">{addressFor(address, existing.data?.[0]?.public_url)}</span></>}
               {...fieldError(errors["slug"] ?? (tried && title.trim() && !SLUG.test(address) ? slugMessage() : undefined))}
             />
             <Radio.Group legend={t("Qui peut la trouver une fois publiée ?", "Who can find it once published?")} value={visibility} onValueChange={(value) => setVisibility(String(value) as Visibility)}>
@@ -310,12 +317,13 @@ export function NewStatusPage() {
 /* ----------------------------------------------------------------------- Detail */
 
 const loadContent = async (page: number): Promise<Content> => {
-  const [components, groups, monitors] = await Promise.all([
+  const [components, groups, monitors, reasons] = await Promise.all([
     get<PageComponent[]>(`/api/v1/pages/${page}/components`),
     get<PageGroup[]>(`/api/v1/pages/${page}/groups`),
     getAll<MonitorSource>("/api/v1/monitors"),
+    get<Record<string, string>>(`/api/v1/pages/${page}/components/override-reasons`),
   ]);
-  return { components, groups, monitors };
+  return { components, groups, monitors, reasons };
 };
 
 export function StatusPageDetail({ id }: { id: number }) {
@@ -343,7 +351,7 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
   const [busy, run] = useAction();
   const published = page.lifecycle === "published";
   const name = pageName(page);
-  const address = publicAddress(page.slug);
+  const address = shownAddress(page.public_url);
   const shown = content.data?.components.filter((component) => component.published).length;
   const close = () => setDialog(null);
 
@@ -367,7 +375,7 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
         text={
           published ? (
             <>
-              <a className="donnee text-kumo-subtle" href={publicPath(page.slug)} target="_blank" rel="noopener noreferrer">{address}</a>
+              <a className="donnee text-kumo-subtle" href={page.public_url} target="_blank" rel="noopener noreferrer">{address}</a>
               {page.visibility === "unlisted" && t(", non répertoriée", ", unlisted")}
             </>
           ) : (
@@ -377,7 +385,7 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
         actions={
           <>
             <LinkButton href={href(`/incidents?page=${page.id}`)} variant="ghost">Incidents</LinkButton>
-            {published && <LinkButton href={publicPath(page.slug)} target="_blank" rel="noopener noreferrer" variant="secondary" icon={ArrowSquareOutIcon}>{t("Voir la page", "View the page")}</LinkButton>}
+            {published && <LinkButton href={page.public_url} target="_blank" rel="noopener noreferrer" variant="secondary" icon={ArrowSquareOutIcon}>{t("Voir la page", "View the page")}</LinkButton>}
             {canManage && !published && <Button variant="primary" disabled={busy} onClick={() => setDialog("publish")}>{t("Publier", "Publish")}</Button>}
             {canManage && (
               <DropdownMenu>
@@ -557,6 +565,9 @@ function Components({ page, data, reload }: { page: StatusPage; data: Content; r
                           {t("Moniteur : ", "Monitor: ")}
                           {source ? <a className="text-kumo-subtle hover:text-kumo-default" href={href(`/monitors/${component.monitor_id}`)}>{source}</a> : t("introuvable", "not found")}
                         </div>
+                        {forced && data.reasons[component.id] && (
+                          <div className="mt-0.5 text-sm break-words text-kumo-subtle">{t("Motif : ", "Reason: ")}{data.reasons[component.id]}</div>
+                        )}
                       </div>
                       <span className="max-sm:order-last max-sm:basis-full">
                         {forced ? <StatusBadge tone={forced.tone}>{forced.label}</StatusBadge> : <Badge variant="outline">{t("Automatique", "Automatic")}</Badge>}
@@ -586,7 +597,7 @@ function Components({ page, data, reload }: { page: StatusPage; data: Content; r
       )}
 
       {editing?.kind === "component" && <ComponentDialog page={page} data={data} component={editing.component} close={close} reload={reload} />}
-      {editing?.kind === "override" && <OverrideDialog page={page} component={editing.component} name={nameOf(editing.component)} close={close} reload={reload} />}
+      {editing?.kind === "override" && <OverrideDialog page={page} component={editing.component} name={nameOf(editing.component)} reason={data.reasons[editing.component.id] ?? ""} close={close} reload={reload} />}
       {editing?.kind === "group" && <GroupDialog page={page} groups={data.groups} group={editing.group} close={close} reload={reload} />}
       {editing?.kind === "visibility" && (
         <ConfirmDialog
@@ -752,19 +763,23 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
 
 const AUTOMATIC = "auto";
 
-function OverrideDialog({ page, component, name, close, reload }: { page: StatusPage; component: PageComponent; name: string; close: () => void; reload: () => void }) {
-  const slug = useSession().organisation?.slug ?? "";
+function OverrideDialog({ page, component, name, reason, close, reload }: { page: StatusPage; component: PageComponent; name: string; reason: string; close: () => void; reload: () => void }) {
   const [busy, run] = useAction();
   const current: string = component.operator_override ?? AUTOMATIC;
   const [status, setStatus] = useState(current);
+  const [note, setNote] = useState(reason);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const statuses = componentStatuses();
 
   const submit = async () => {
-    // Writing also erases the private reason on the server: only write a change.
-    if (status === current) return true;
+    setErrors({});
+    // Each write replaces the note: it goes with the state, and leaves with it.
+    const kept = status === AUTOMATIC ? "" : note.trim();
+    if (status === current && kept === reason) return true;
     const done = await run(
-      () => put(`/api/v1/pages/${page.id}/components/overrides`, { overrides: [{ component_id: component.id, status: status === AUTOMATIC ? null : status }] }),
+      () => put(`/api/v1/pages/${page.id}/components/overrides`, { overrides: [{ component_id: component.id, status: status === AUTOMATIC ? null : status, ...(kept ? { reason: kept } : {}) }] }),
       status === AUTOMATIC ? t("Forçage retiré", "Forced state removed") : t("État forcé enregistré", "Forced state saved"),
+      (error) => setErrors(fieldErrors(error)),
     );
     if (done) reload();
     return done;
@@ -784,11 +799,9 @@ function OverrideDialog({ page, component, name, close, reload }: { page: Status
         <Radio.Item value={AUTOMATIC} label={t("Automatique, d’après le moniteur", "Automatic, from the monitor")} />
         {(Object.keys(statuses) as ComponentStatus[]).map((value) => <Radio.Item key={value} value={value} label={statuses[value].label} />)}
       </Radio.Group>
-      <p className="m-0 text-sm text-kumo-subtle">
-        {component.operator_override && t("Changer l’état ici efface le motif interne déjà saisi. ", "Changing the state here erases the private reason already written. ")}
-        {t("Pour noter un motif interne, ", "To record a private reason, ")}
-        <a className="text-kumo-link" href={`/app/o/${slug}/pages/${page.id}/components?panel=force&item=${component.id}#override-editor`}>{t("utilisez l’ancienne administration", "use the previous administration")}</a>.
-      </p>
+      {status !== AUTOMATIC && (
+        <Input label={t("Motif", "Reason")} required={false} maxLength={240} value={note} onChange={(event) => setNote(event.target.value)} description={t("Pour votre équipe. Il n’est pas montré aux visiteurs.", "For your team. Visitors do not see it.")} {...fieldError(errors["reason"])} />
+      )}
     </FormDialog>
   );
 }
@@ -886,7 +899,6 @@ const linkProblem = (link: FooterLink): string | undefined => {
 };
 
 function Appearance({ page, reload }: { page: StatusPage; reload: () => void }) {
-  const slug = useSession().organisation?.slug ?? "";
   const [busy, run] = useAction();
   const [form, setForm] = useState(() => appearanceOf(page));
   const [tried, setTried] = useState(false);
@@ -971,13 +983,96 @@ function Appearance({ page, reload }: { page: StatusPage; reload: () => void }) 
           <Button type="submit" variant="primary" disabled={!changed || busy}>{t("Enregistrer", "Save")}</Button>
         </div>
       </form>
-      <Card title={t("Logo et icône d’onglet", "Logo and tab icon")} bodyClassName="p-5">
-        <div className="flex flex-col items-start gap-3">
-          <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Les images s’envoient et se retirent pour l’instant dans l’ancienne administration, qui montre aussi un aperçu.", "Images are uploaded and removed in the previous administration for now, which also shows a preview.")}</p>
-          <ClassicLink path={`/app/o/${slug}/pages/${page.id}/edit#page-appearance`}>{t("Gérer les images", "Manage the images")}</ClassicLink>
-        </div>
-      </Card>
+      <Images pageId={page.id} reload={reload} />
     </div>
+  );
+}
+
+type ImageKind = "logo" | "favicon";
+
+/** The same limits as the server, so that a file too large is not sent at all. */
+const IMAGE_KIB: Record<ImageKind, number> = { logo: 512, favicon: 128 };
+
+const imageProblem = (code: string, kind: ImageKind): string =>
+  code === "too_large"
+    ? t(`Ce fichier dépasse ${IMAGE_KIB[kind]} Kio.`, `This file is larger than ${IMAGE_KIB[kind]} KiB.`)
+    : code === "image_dimensions"
+      ? t("Cette image dépasse 2048 × 2048 pixels.", "This image is larger than 2048 × 2048 pixels.")
+      : t("Choisissez une image PNG, JPEG ou WebP.", "Choose a PNG, JPEG or WebP image.");
+
+function Images({ pageId, reload }: { pageId: number; reload: () => void }) {
+  const images = useResource<Record<ImageKind, string | null>>(`/api/v1/pages/${pageId}/branding`);
+  const changed = () => {
+    images.reload();
+    // An uploaded image replaces the address the page may have held.
+    reload();
+  };
+  return (
+    <Card title="Images" bodyClassName="p-0">
+      <Read resource={images} what={t("les images", "the images")} rows={2}>
+        {(data) => (
+          <>
+            <ImageRow pageId={pageId} kind="logo" src={data.logo} title="Logo" help={t("PNG, JPEG ou WebP, 512 Kio et 2048 × 2048 px au plus.", "PNG, JPEG or WebP, 512 KiB and 2048 × 2048 px at most.")} done={changed} />
+            <ImageRow pageId={pageId} kind="favicon" src={data.favicon} title={t("Icône d’onglet", "Tab icon")} help={t("PNG, JPEG ou WebP, 128 Kio au plus.", "PNG, JPEG or WebP, 128 KiB at most.")} done={changed} />
+          </>
+        )}
+      </Read>
+    </Card>
+  );
+}
+
+function ImageRow({ pageId, kind, src, title, help, done }: { pageId: number; kind: ImageKind; src: string | null; title: string; help: string; done: () => void }) {
+  const [busy, run] = useAction();
+  const [problem, setProblem] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
+  const path = `/api/v1/pages/${pageId}/branding/${kind}`;
+
+  const send = async (file: File) => {
+    setProblem(undefined);
+    if (file.size > IMAGE_KIB[kind] * 1024) {
+      setProblem(imageProblem("too_large", kind));
+      return;
+    }
+    const refused = (error: unknown) => {
+      const code = error instanceof ApiError ? error.fields[0]?.code : undefined;
+      if (code) setProblem(imageProblem(code, kind));
+    };
+    if (await run(() => put(path, file), t("Image enregistrée", "Image saved"), refused)) done();
+  };
+  const erase = async () => {
+    setProblem(undefined);
+    if (await run(() => remove(path), t("Image retirée", "Image removed"))) done();
+  };
+
+  return (
+    <Row
+      title={title}
+      text={<>{help}{problem && <span role="alert" className="mt-1 block text-kumo-danger">{problem}</span>}</>}
+      icon={
+        <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-kumo-canvas ring ring-kumo-line">
+          {src ? <img src={src} alt="" className="max-h-full max-w-full" /> : <ImageIcon size={20} className="text-kumo-subtle" />}
+        </span>
+      }
+    >
+      <input
+        ref={input}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // The same file can be chosen again after a refusal.
+          event.target.value = "";
+          if (file) void send(file);
+        }}
+      />
+      <Button size="sm" variant="secondary" disabled={busy} aria-label={src ? t(`Remplacer : ${title}`, `Replace: ${title}`) : t(`Choisir un fichier : ${title}`, `Choose a file: ${title}`)} onClick={() => input.current?.click()}>
+        {src ? t("Remplacer", "Replace") : t("Choisir un fichier", "Choose a file")}
+      </Button>
+      {src && <Button size="sm" variant="ghost" disabled={busy} aria-label={t(`Retirer : ${title}`, `Remove: ${title}`)} onClick={() => void erase()}>{t("Retirer", "Remove")}</Button>}
+    </Row>
   );
 }
 
@@ -1039,7 +1134,7 @@ function Settings({ page, reload }: { page: StatusPage; reload: () => void }) {
             className="font-mono"
             value={form.slug}
             onChange={(event) => update({ slug: event.target.value.toLowerCase() })}
-            description={<span className="donnee">{publicAddress(form.slug)}</span>}
+            description={<span className="donnee">{addressFor(form.slug, page.public_url)}</span>}
             {...fieldError(errors["slug"] ?? (tried && !SLUG.test(form.slug) ? slugMessage() : undefined))}
           />
           {page.lifecycle === "published" && form.slug !== page.slug && <Banner variant="alert" size="sm" icon={<WarningIcon size={16} weight="fill" />} description={t("L’ancienne adresse ne fonctionnera plus. Prévenez les personnes qui l’ont enregistrée.", "The old address will stop working. Tell those who saved it.")} />}
@@ -1065,8 +1160,8 @@ function SettingsDetails({ page }: { page: StatusPage }) {
           {
             label: t("Adresse publique", "Public address"),
             value: page.lifecycle === "published"
-              ? <a className="text-kumo-link" href={publicPath(page.slug)} target="_blank" rel="noopener noreferrer">{publicAddress(page.slug)}</a>
-              : <>{publicAddress(page.slug)} · {t("disponible à la publication", "available once published")}</>,
+              ? <a className="text-kumo-link" href={page.public_url} target="_blank" rel="noopener noreferrer">{shownAddress(page.public_url)}</a>
+              : <>{shownAddress(page.public_url)} · {t("disponible à la publication", "available once published")}</>,
           },
           { label: t("Titre", "Title"), value: page.title || "–" },
           { label: t("Visibilité", "Visibility"), value: visibilityLabel(page.visibility) },

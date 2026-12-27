@@ -6,10 +6,11 @@ import { ApiError, get, getAll, post, put, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useList } from "../data.ts";
 import { locale, t } from "../i18n.ts";
-import { go, href } from "../route.ts";
-import { useCan, useSession } from "../session.ts";
+import { go, href, useRoute } from "../route.ts";
+import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
-import { Card, ClassicLink, ConfirmDialog, EmptyState, Expandable, FormDialog, Header, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError } from "../ui.tsx";
+import { Card, ConfirmDialog, EmptyState, Expandable, FormDialog, Header, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError } from "../ui.tsx";
+import { Announcements } from "./announcements.tsx";
 
 /* ------------------------------------------------------------------ What the API says */
 
@@ -194,9 +195,6 @@ const monitorLabel = (monitor: Monitor): string => (monitor.kind === "group" ? `
 const targetNames = (rule: Maintenance, monitors: Monitor[]): string =>
   monitors.filter((monitor) => rule.monitor_ids.includes(monitor.id)).map((monitor) => monitor.name).join(", ") || t("Aucun moniteur", "No monitor");
 
-/** Announcements have no complete JSON route: they stay on the previous screen. */
-const announcementsPath = (slug: string, id: number) => `/app/o/${slug}/maintenances/${id}/announcements`;
-
 /* ----------------------------------------------------------------------------- State */
 
 type RuleState = "running" | "planned" | "ready" | "over" | "disabled";
@@ -291,7 +289,6 @@ function WeekCard({ week, offset, onOffset }: { week: Week; offset: number; onOf
 /* ------------------------------------------------------------------------------ List */
 
 export function Maintenances() {
-  const slug = useSession().organisation?.slug ?? "";
   const manage = useCan("manage_maintenance");
   const manageMonitors = useCan("manage_monitors");
   const announce = useCan("manage_incidents");
@@ -371,7 +368,7 @@ export function Maintenances() {
                                 <DropdownMenu.Trigger render={<Button variant="ghost" size="sm" shape="square" aria-label={t(`Actions pour ${name}`, `Actions for ${name}`)}><DotsThreeIcon size={18} weight="bold" /></Button>} />
                                 <DropdownMenu.Content align="end" className="min-w-56">
                                   {manage && <DropdownMenu.LinkItem href={href(`/maintenances/${rule.id}`)} icon={PencilSimpleIcon}>{t("Modifier", "Edit")}</DropdownMenu.LinkItem>}
-                                  {!byHand && <DropdownMenu.LinkItem href={announcementsPath(slug, rule.id)} icon={MegaphoneIcon}>{announce ? t("Annoncer sur une page", "Announce on a page") : t("Voir les annonces", "View announcements")}</DropdownMenu.LinkItem>}
+                                  {!byHand && <DropdownMenu.LinkItem href={href(`/maintenances/${rule.id}/announcements`)} icon={MegaphoneIcon}>{announce ? t("Annoncer sur une page", "Announce on a page") : t("Voir les annonces", "View announcements")}</DropdownMenu.LinkItem>}
                                   {manage && (
                                     <>
                                       <DropdownMenu.Separator />
@@ -449,6 +446,12 @@ function ImmediateDialog({ monitors, open, close, done }: { monitors: Monitor[];
 /* --------------------------------------------------------------------------- One rule */
 
 export function MaintenanceForm({ id }: { id?: number }) {
+  const { segments } = useRoute();
+  if (id !== undefined && segments[2] === "announcements") return <Announcements ruleId={id} />;
+  return <MaintenanceRule {...(id === undefined ? {} : { id })} />;
+}
+
+function MaintenanceRule({ id }: { id?: number }) {
   const manage = useCan("manage_maintenance");
   // The current week says whether the rule runs, and in which time zone its times are written.
   const resource = useCombined(`maintenance:${id ?? "new"}`, async () => {
@@ -471,7 +474,6 @@ export function MaintenanceForm({ id }: { id?: number }) {
 }
 
 function RuleSheet({ entry, zone, monitors }: { entry: Entry | undefined; zone: string; monitors: Monitor[] }) {
-  const slug = useSession().organisation?.slug ?? "";
   const manage = useCan("manage_maintenance");
   const announce = useCan("manage_incidents");
   const [removing, setRemoving] = useState(false);
@@ -485,7 +487,7 @@ function RuleSheet({ entry, zone, monitors }: { entry: Entry | undefined; zone: 
         actions={
           rule && (
             <>
-              {rule.schedule.kind !== "manual" && <ClassicLink path={announcementsPath(slug, rule.id)}>{announce ? t("Annoncer", "Announce") : t("Voir les annonces", "View announcements")}</ClassicLink>}
+              {rule.schedule.kind !== "manual" && <LinkButton href={href(`/maintenances/${rule.id}/announcements`)} variant="secondary" icon={MegaphoneIcon}>{announce ? t("Annoncer", "Announce") : t("Voir les annonces", "View announcements")}</LinkButton>}
               {manage && <Button variant="secondary-destructive" onClick={() => setRemoving(true)}>{t("Supprimer…", "Delete…")}</Button>}
             </>
           )

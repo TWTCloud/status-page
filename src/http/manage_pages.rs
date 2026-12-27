@@ -2,7 +2,8 @@
 
 use crate::error::{Error, FieldError};
 use crate::store::pages::{
-    AuditActor, Component, ComponentFields, ComponentOverride, GroupFields, Page, PageFields, PageGroup, PageRepo,
+    page_address, AuditActor, Component, ComponentFields, ComponentOverride, GroupFields, Page, PageFields, PageGroup,
+    PageRepo,
 };
 use crate::store::OrgScope;
 use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
@@ -10,9 +11,10 @@ use axum::http::{header, request::Parts, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
-use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::json;
+use axum::{Extension, Json, Router};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use url::Url;
 
 /// A server-side extension. Install a write grant after checking Phase 2 permission
 /// and, for session requests, CSRF. The organisation must come from the credential.
@@ -33,6 +35,36 @@ impl PageActor {
             writer: Some(actor),
         }
     }
+}
+
+/// The origin that serves public pages. Without it, reads carry no address.
+#[derive(Clone)]
+pub struct PageOrigin(pub Url);
+
+type Origin = Option<Extension<PageOrigin>>;
+
+/// A page as this API answers it: its fields, and the address visitors open.
+#[derive(Serialize)]
+struct PageView {
+    #[serde(flatten)]
+    page: Page,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_url: Option<String>,
+}
+
+fn view(origin: &Origin, page: Page) -> PageView {
+    let public_url = origin
+        .as_ref()
+        .map(|Extension(PageOrigin(origin))| page_address(origin, &page.fields.slug).into());
+    PageView { page, public_url }
+}
+
+/// The fields of a write. A client may send back what it read: the address is not a field.
+fn page_fields(mut input: Value) -> ApiResult<PageFields> {
+    if let Some(object) = input.as_object_mut() {
+        object.remove("public_url");
+    }
+    serde_json::from_value(input).map_err(|_| Problem::status(StatusCode::UNPROCESSABLE_ENTITY))
 }
 
 pub fn router(repo: PageRepo) -> Router {
@@ -125,49 +157,61 @@ struct Overrides {
     overrides: Vec<ComponentOverride>,
 }
 
-async fn list_pages(ReadAccess(scope): ReadAccess, State(repo): State<PageRepo>) -> ApiResult<Json<Vec<Page>>> {
-    Ok(Json(repo.list(&scope).await?))
+async fn list_pages(
+    ReadAccess(scope): ReadAccess,
+    State(repo): State<PageRepo>,
+    origin: Origin,
+) -> ApiResult<Json<Vec<PageView>>> {
+    let pages = repo.list(&scope).await?;
+    Ok(Json(pages.into_iter().map(|page| view(&origin, page)).collect()))
 }
 
 async fn get_page(
     ReadAccess(scope): ReadAccess,
     State(repo): State<PageRepo>,
+    origin: Origin,
     Path(page): Path<i64>,
-) -> ApiResult<Json<Page>> {
-    Ok(Json(repo.get(&scope, page).await?))
+) -> ApiResult<Json<PageView>> {
+    Ok(Json(view(&origin, repo.get(&scope, page).await?)))
 }
 
 async fn create_page(
     WriteAccess(scope, actor): WriteAccess,
     State(repo): State<PageRepo>,
-    Input(fields): Input<PageFields>,
-) -> ApiResult<(StatusCode, Json<Page>)> {
-    Ok((StatusCode::CREATED, Json(repo.create(&scope, actor, fields).await?)))
+    origin: Origin,
+    Input(input): Input<Value>,
+) -> ApiResult<(StatusCode, Json<PageView>)> {
+    let page = repo.create(&scope, actor, page_fields(input)?).await?;
+    Ok((StatusCode::CREATED, Json(view(&origin, page))))
 }
 
 async fn update_page(
     WriteAccess(scope, actor): WriteAccess,
     State(repo): State<PageRepo>,
+    origin: Origin,
     Path(page): Path<i64>,
-    Input(fields): Input<PageFields>,
-) -> ApiResult<Json<Page>> {
-    Ok(Json(repo.update(&scope, actor, page, fields).await?))
+    Input(input): Input<Value>,
+) -> ApiResult<Json<PageView>> {
+    let page = repo.update(&scope, actor, page, page_fields(input)?).await?;
+    Ok(Json(view(&origin, page)))
 }
 
 async fn publish_page(
     WriteAccess(scope, actor): WriteAccess,
     State(repo): State<PageRepo>,
+    origin: Origin,
     Path(page): Path<i64>,
-) -> ApiResult<Json<Page>> {
-    Ok(Json(repo.publish(&scope, actor, page).await?))
+) -> ApiResult<Json<PageView>> {
+    Ok(Json(view(&origin, repo.publish(&scope, actor, page).await?)))
 }
 
 async fn unpublish_page(
     WriteAccess(scope, actor): WriteAccess,
     State(repo): State<PageRepo>,
+    origin: Origin,
     Path(page): Path<i64>,
-) -> ApiResult<Json<Page>> {
-    Ok(Json(repo.unpublish(&scope, actor, page).await?))
+) -> ApiResult<Json<PageView>> {
+    Ok(Json(view(&origin, repo.unpublish(&scope, actor, page).await?)))
 }
 
 async fn delete_page(

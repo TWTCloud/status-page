@@ -1,6 +1,7 @@
 //! Browser-only initialization over direct or proxied HTTPS.
 
 mod collector;
+mod console_api;
 mod forms;
 pub mod session;
 mod view;
@@ -136,6 +137,7 @@ struct Inner {
     collector_ready: AtomicBool,
     now: Box<dyn Fn() -> i64 + Send + Sync>,
     configure_collector: Option<Box<ConfigureCollector>>,
+    console: bool,
 }
 
 type CollectorResult = std::result::Result<(), CollectorSetupError>;
@@ -163,7 +165,17 @@ impl Wizard {
             collector_ready: AtomicBool::new(false),
             now: Box::new(now),
             configure_collector: None,
+            console: super::console::enabled(),
         })))
+    }
+
+    /// Offer setup to the React console too. `STATUS_PAGE_CONSOLE` decides it by default.
+    #[doc(hidden)]
+    pub fn with_console(mut self, console: bool) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("wizard configured before sharing")
+            .console = console;
+        self
     }
 
     pub fn with_collector_setup(
@@ -177,10 +189,14 @@ impl Wizard {
     }
 
     pub fn routes(&self) -> Router {
-        Router::new()
+        let mut routes = Router::new()
             .route("/setup", get(show).post(submit))
+            .route_layer(middleware::from_fn(require_https));
+        if self.0.console {
+            routes = routes.merge(console_api::routes());
+        }
+        routes
             .layer(DefaultBodyLimit::max(16 * 1024))
-            .route_layer(middleware::from_fn(require_https))
             .route_layer(middleware::from_fn(admin_headers))
             .with_state(self.clone())
     }
@@ -235,7 +251,13 @@ async fn guide(State(wizard): State<Wizard>, request: Request, next: Next) -> Re
     let page = (request.method() == Method::GET || head)
         && !matches!(path, "/setup" | HEALTH_PATH)
         && !path.starts_with("/assets/admin/");
+    let setup_route = path == console_api::PATH;
+    let console_file = page && (path == "/console" || path.starts_with("/console/"));
     if !(page || api) || !wizard.pending().await.unwrap_or(false) {
+        return next.run(request).await;
+    }
+    // The console has its own setup screen and route, which ask for all that `/setup` asks for.
+    if wizard.0.console && (setup_route || console_file && setup_request(&request).is_ok()) {
         return next.run(request).await;
     }
     let mut response = if api {
@@ -348,26 +370,64 @@ async fn submit(
         return session_error(locale, &origin, SessionError::Forbidden, None);
     };
     let mut draft = wizard.0.draft.lock().await;
+    match apply(&wizard, &mut draft, &request, &headers, &mut form, locale).await {
+        Outcome::Step => Redirect::to("/setup").into_response(),
+        Outcome::Paired => forget_browser(Redirect::to("/collector").into_response()),
+        Outcome::Completed(locale, sign_in) => forget_browser(render_completed(locale, &origin, &sign_in)),
+        Outcome::Refused(locale, error, browser) => session_error(locale, &origin, error, browser.as_ref()),
+        Outcome::OtherBrowser(browser) => {
+            with_browser_cookie(forbid_other_browser(locale, &origin, &browser), &browser)
+        }
+        Outcome::Rejected(browser, status, notice) => {
+            show_step(&draft, locale, &origin, &browser, status, Some(notice), Some(&form))
+        }
+    }
+}
+
+/// Where a submitted step leads, whether it came from the form or from the console.
+enum Outcome {
+    /// Show the current step: the code was accepted, the draft moved, or the submission was stale.
+    Step,
+    /// This machine now collects for another server.
+    Paired,
+    /// The administrator exists and signs in at this address.
+    Completed(Locale, Url),
+    Refused(Locale, SessionError, Option<Browser>),
+    /// Another browser holds the session.
+    OtherBrowser(Browser),
+    /// The current step, with why it was not accepted.
+    Rejected(Browser, StatusCode, Feedback),
+}
+
+/// One submitted step, from either interface: same session, code, attempt limit and order.
+/// The caller has checked that setup is still pending and holds the draft.
+async fn apply(
+    wizard: &Wizard,
+    draft: &mut Draft,
+    request: &SetupRequest,
+    headers: &HeaderMap,
+    form: &mut SetupForm,
+    locale: Locale,
+) -> Outcome {
+    let origin = url_origin(&request.url);
     let now = (wizard.0.now)();
-    let browser = match wizard.0.session.check_form(&headers, &origin, &form.csrf_token, now) {
+    let browser = match wizard.0.session.check_form(headers, &origin, &form.csrf_token, now) {
         Ok(browser) => browser,
         Err(SessionError::MissingCookie) => {
-            return match wizard.0.session.visit(&headers, &origin, now) {
-                Ok(browser) if browser.access == BrowserAccess::Other => {
-                    with_browser_cookie(forbid_other_browser(locale, &origin, &browser), &browser)
-                }
-                Ok(_) => session_error(locale, &origin, SessionError::Forbidden, None),
-                Err(error) => session_error(locale, &origin, error, None),
+            return match wizard.0.session.visit(headers, &origin, now) {
+                Ok(browser) if browser.access == BrowserAccess::Other => Outcome::OtherBrowser(browser),
+                Ok(_) => Outcome::Refused(locale, SessionError::Forbidden, None),
+                Err(error) => Outcome::Refused(locale, error, None),
             };
         }
-        Err(error) => return session_error(locale, &origin, error, None),
+        Err(error) => return Outcome::Refused(locale, error, None),
     };
     if browser.access != BrowserAccess::Owner {
         if form.step != Step::Code || form.intent != Intent::Continue {
             return if browser.access == BrowserAccess::Other {
-                forbid_other_browser(locale, &origin, &browser)
+                Outcome::OtherBrowser(browser)
             } else {
-                session_error(locale, &origin, SessionError::Forbidden, None)
+                Outcome::Refused(locale, SessionError::Forbidden, None)
             };
         }
         let chosen = match form.lang.as_str() {
@@ -378,35 +438,35 @@ async fn submit(
         let code = form.code.as_ref().map_or("", |value| value.expose());
         let expires_at = match wizard.0.session.redeem(&browser, code, now) {
             Ok(expires_at) => expires_at,
-            Err(error) => return session_error(chosen, &origin, error, Some(&browser)),
+            Err(error) => return Outcome::Refused(chosen, error, Some(browser)),
         };
         if browser.access == BrowserAccess::Code {
-            draft.start(&wizard.0.control, request, chosen);
-            wizard.expire_draft(&mut draft, now, expires_at);
+            draft.start(&wizard.0.control, request.clone(), chosen);
+            wizard.expire_draft(draft, now, expires_at);
         }
-        return Redirect::to("/setup").into_response();
+        return Outcome::Step;
     }
     if form.step != draft.step {
-        return Redirect::to("/setup").into_response();
+        return Outcome::Step;
     }
     if form.intent == Intent::Restart {
         let locale = draft.locale.unwrap_or(locale);
-        draft.start(&wizard.0.control, request, locale);
-        return Redirect::to("/setup").into_response();
+        draft.start(&wizard.0.control, request.clone(), locale);
+        return Outcome::Step;
     }
     if form.intent == Intent::Edit {
         let Some(target) = form
             .edit_step
             .filter(|step| matches!(step, Step::Account | Step::Organisation))
         else {
-            return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
+            return Outcome::Refused(draft.locale.unwrap_or(locale), SessionError::Forbidden, None);
         };
         if draft.step != Step::Review {
-            return session_error(draft.locale.unwrap_or(locale), &origin, SessionError::Forbidden, None);
+            return Outcome::Refused(draft.locale.unwrap_or(locale), SessionError::Forbidden, None);
         }
         draft.editing = true;
         draft.step = target;
-        return Redirect::to("/setup").into_response();
+        return Outcome::Step;
     }
     if form.intent == Intent::Back {
         draft.step = if std::mem::take(&mut draft.editing) {
@@ -414,15 +474,15 @@ async fn submit(
         } else {
             draft.step.previous()
         };
-        return Redirect::to("/setup").into_response();
+        return Outcome::Step;
     }
     if draft.step == Step::Role {
         match form.role {
             Some(forms::Role::Server) => draft.move_forward(Step::Account),
             Some(forms::Role::Collector) => draft.move_forward(Step::Collector),
-            None => return session_error(locale, &origin, SessionError::Forbidden, None),
+            None => return Outcome::Refused(locale, SessionError::Forbidden, None),
         }
-        return Redirect::to("/setup").into_response();
+        return Outcome::Step;
     }
     if draft.step == Step::Collector {
         let result = match (&wizard.0.configure_collector, take_secret(&mut form.pairing_code)) {
@@ -434,30 +494,18 @@ async fn submit(
         };
         if let Err(error) = result {
             draft.collector_url = form.display_server_url();
-            return show_step(
-                &draft,
-                locale,
-                &origin,
-                &browser,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Some(Feedback::Collector(error)),
-                Some(&form),
-            );
+            return Outcome::Rejected(browser, StatusCode::UNPROCESSABLE_ENTITY, Feedback::Collector(error));
         }
         wizard.0.collector_ready.store(true, Ordering::Release);
         wizard.0.done.store(true, Ordering::Release);
         let _ = wizard.0.session.complete(&browser, (wizard.0.now)());
         *draft = Draft::default();
-        let mut response = Redirect::to("/collector").into_response();
-        response
-            .headers_mut()
-            .append(header::SET_COOKIE, SetupSession::clear_cookie());
-        return response;
+        return Outcome::Paired;
     }
-    match advance(&mut draft, &mut form).await {
+    match advance(draft, form).await {
         Ok(()) => {
             if draft.step == Step::Review {
-                return finish(&wizard, &mut draft, &browser, locale, &origin, now, &form).await;
+                return finish(wizard, draft, browser, locale, now).await;
             }
             let next_step = if std::mem::take(&mut draft.editing) {
                 Step::Review
@@ -465,16 +513,12 @@ async fn submit(
                 draft.step.next()
             };
             draft.move_forward(next_step);
-            Redirect::to("/setup").into_response()
+            Outcome::Step
         }
-        Err(error) => show_step(
-            &draft,
-            locale,
-            &origin,
-            &browser,
+        Err(error) => Outcome::Rejected(
+            browser,
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some(Feedback::Invalid(form_field(&error, draft.step))),
-            Some(&form),
+            Feedback::Invalid(form_field(&error, draft.step)),
         ),
     }
 }
@@ -509,15 +553,7 @@ async fn advance(draft: &mut Draft, form: &mut SetupForm) -> Result<()> {
     Ok(())
 }
 
-async fn finish(
-    wizard: &Wizard,
-    draft: &mut Draft,
-    browser: &Browser,
-    locale: Locale,
-    origin: &str,
-    now: i64,
-    form: &SetupForm,
-) -> Response {
+async fn finish(wizard: &Wizard, draft: &mut Draft, browser: Browser, locale: Locale, now: i64) -> Outcome {
     let result = async {
         let admin = draft.admin.clone().ok_or_else(|| invalid("email"))?;
         let organisation = draft.organisation.clone();
@@ -546,46 +582,47 @@ async fn finish(
         Ok(sign_in) => {
             let locale = draft.locale.unwrap_or(locale);
             wizard.0.done.store(true, Ordering::Release);
-            let _ = wizard.0.session.complete(browser, (wizard.0.now)());
+            let _ = wizard.0.session.complete(&browser, (wizard.0.now)());
             *draft = Draft::default();
-            let mut response = render(View {
-                locale,
-                step: Step::Review,
-                origin,
-                csrf: None,
-                notice: None,
-                status: StatusCode::OK,
-                resume: false,
-                values: BTreeMap::new(),
-                summary: vec![],
-                furthest_step: Step::Review,
-                has_password: false,
-                editing: false,
-                sign_in: Some(sign_in.as_str()),
-                detected_proxy: None,
-            });
-            response
-                .headers_mut()
-                .append(header::SET_COOKIE, SetupSession::clear_cookie());
-            response
+            Outcome::Completed(locale, sign_in)
         }
         Err(error) => {
             tracing::warn!(%error, "first configuration could not be applied");
-            show_step(
-                draft,
-                locale,
-                origin,
-                browser,
-                StatusCode::CONFLICT,
-                Some(Feedback::FinishFailed),
-                Some(form),
-            )
+            Outcome::Rejected(browser, StatusCode::CONFLICT, Feedback::FinishFailed)
         }
     }
 }
 
-fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Option<&Browser>) -> Response {
-    let (status, notice) = match error {
+fn render_completed(locale: Locale, origin: &str, sign_in: &Url) -> Response {
+    render(View {
+        locale,
+        step: Step::Review,
+        origin,
+        csrf: None,
+        notice: None,
+        status: StatusCode::OK,
+        resume: false,
+        values: BTreeMap::new(),
+        summary: vec![],
+        furthest_step: Step::Review,
+        has_password: false,
+        editing: false,
+        sign_in: Some(sign_in.as_str()),
+        detected_proxy: None,
+    })
+}
+
+/// Setup has finished in this browser: its cookie is of no more use.
+fn forget_browser(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, SetupSession::clear_cookie());
+    response
+}
+
+/// What a refused browser or code is told, and with which status.
+fn session_feedback(error: SessionError) -> (StatusCode, Feedback) {
+    match error {
         SessionError::InvalidCode => (StatusCode::FORBIDDEN, Feedback::InvalidCode),
         SessionError::Forbidden | SessionError::MissingCookie | SessionError::Origin => {
             (StatusCode::FORBIDDEN, Feedback::Forbidden)
@@ -593,7 +630,11 @@ fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Opt
         SessionError::Expired => (StatusCode::GONE, Feedback::Expired),
         SessionError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, Feedback::Unavailable),
         SessionError::RateLimited(wait) => (StatusCode::TOO_MANY_REQUESTS, Feedback::RateLimited(wait)),
-    };
+    }
+}
+
+fn session_error(locale: Locale, origin: &str, error: SessionError, browser: Option<&Browser>) -> Response {
+    let (status, notice) = session_feedback(error);
     let browser = browser.filter(|_| matches!(notice, Feedback::InvalidCode | Feedback::RateLimited(_)));
     let mut response = render_feedback(locale, origin, status, notice, browser);
     if let Feedback::RateLimited(wait) = notice {

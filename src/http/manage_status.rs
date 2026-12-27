@@ -5,11 +5,18 @@ use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::Router;
+use axum::{Extension, Router};
 use serde_json::{json, Value};
+use url::Url;
 
-pub(crate) fn router(state: &AdminState, pages: pages::PageRepo, incidents: incidents::IncidentRepo) -> Router {
+pub(crate) fn router(
+    state: &AdminState,
+    pages: pages::PageRepo,
+    incidents: incidents::IncidentRepo,
+    page_origin: Url,
+) -> Router {
     manage_pages::router(pages)
+        .layer(Extension(manage_pages::PageOrigin(page_origin)))
         .merge(manage_incidents::router(incidents))
         .route_layer(middleware::from_fn_with_state(state.clone(), authorize))
         .route_layer(middleware::from_fn(admin::admin_headers))

@@ -1,3 +1,4 @@
+use super::branding::image_url;
 use super::form::Fields;
 use super::super::status_admin::{paths, StatusActor, StatusAdmin, StatusFeature, StatusNavigation, StatusSection};
 use super::super::{AdminState, ApiProblem, AppShell, Locale, NavigationLink, PageSize, Shell, REGISTERED_FEATURES};
@@ -5,7 +6,7 @@ use crate::error::{Error, FieldError};
 use crate::http::admin::status_admin::resource_problem;
 use crate::http::admin::Permission;
 use crate::store::incidents::{AdminPagination, IncidentStatus, IncidentSummary};
-use crate::store::pages::{is_asset_path, BrandingKind, FooterLink, Lifecycle, Locale as PageLocale, Page, Visibility};
+use crate::store::pages::{BrandingKind, FooterLink, Lifecycle, Locale as PageLocale, Page, Visibility};
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
@@ -289,24 +290,8 @@ struct Preview<'a> {
 
 impl<'a> Preview<'a> {
     fn new(editor: &'a Editor<'_>, action_root: &str) -> Self {
-        let image = |kind: BrandingKind, hash: Option<&String>, legacy: Option<&String>| {
-            hash.map(|hash| format!("{action_root}/{}", kind.asset_path(hash)))
-                .or_else(|| legacy.filter(|path| is_asset_path(path)).cloned())
-        };
-        let (logo, favicon) = editor.page.map_or((None, None), |page| {
-            (
-                image(
-                    BrandingKind::Logo,
-                    page.branding.logo.as_ref(),
-                    page.fields.logo_url.as_ref(),
-                ),
-                image(
-                    BrandingKind::Favicon,
-                    page.branding.favicon.as_ref(),
-                    page.fields.favicon_url.as_ref(),
-                ),
-            )
-        });
+        let image = |kind| editor.page.and_then(|page| image_url(page, kind, action_root));
+        let (logo, favicon) = (image(BrandingKind::Logo), image(BrandingKind::Favicon));
         let fields = &editor.fields;
         let color = fields
             .accent_color

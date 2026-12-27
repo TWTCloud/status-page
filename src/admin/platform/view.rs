@@ -11,6 +11,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 use one_auth::settings::ProviderSettings;
+use serde_json::{json, Value};
 
 const CHOOSER: &str = "/app/organisations";
 
@@ -140,25 +141,7 @@ struct SmtpView {
 impl SmtpView {
     fn new(db: &PlatformSettings, effective: &EffectiveSettings, draft: Option<&SmtpForm>) -> Self {
         let source = effective.sources.smtp;
-        let mut secret_set = false;
-        let mut settings = SmtpForm::default();
-        if let Some(smtp) = db.smtp.as_ref().filter(|_| writable(source)) {
-            settings.host.clone_from(&smtp.host);
-            settings.port = smtp.port.map_or_else(String::new, |port| port.to_string());
-            settings.tls = smtp.tls;
-            settings.from.clone_from(&smtp.from);
-            settings.username = smtp.username.clone().unwrap_or_default();
-            secret_set = smtp.password.is_some();
-        } else if let Some(smtp) = &effective.settings.smtp {
-            settings.host.clone_from(&smtp.host);
-            settings.port = smtp.port.map_or_else(String::new, |port| port.to_string());
-            settings.tls = smtp.tls;
-            settings.from = smtp.from.expose().into();
-            if smtp.username.is_some() {
-                settings.username = "••••••".into();
-            }
-            secret_set = smtp.password_file.is_some();
-        }
+        let (settings, secret_set) = saved_relay(db, effective);
         let submitted = draft.filter(|_| writable(source)).unwrap_or(&settings);
         let tls = match submitted.tls {
             SmtpTls::StartTls => "starttls",
@@ -188,6 +171,42 @@ impl SmtpView {
             recipient: Input::text("smtp.recipient", draft.map_or("", |form| form.recipient.as_str())).kind("email"),
         }
     }
+}
+
+/// The relay as a screen shows it, and whether it has a password.
+fn saved_relay(db: &PlatformSettings, effective: &EffectiveSettings) -> (SmtpForm, bool) {
+    let mut secret_set = false;
+    let mut settings = SmtpForm::default();
+    if let Some(smtp) = db.smtp.as_ref().filter(|_| writable(effective.sources.smtp)) {
+        settings.host.clone_from(&smtp.host);
+        settings.port = smtp.port.map_or_else(String::new, |port| port.to_string());
+        settings.tls = smtp.tls;
+        settings.from.clone_from(&smtp.from);
+        settings.username = smtp.username.clone().unwrap_or_default();
+        secret_set = smtp.password.is_some();
+    } else if let Some(smtp) = &effective.settings.smtp {
+        settings.host.clone_from(&smtp.host);
+        settings.port = smtp.port.map_or_else(String::new, |port| port.to_string());
+        settings.tls = smtp.tls;
+        settings.from = smtp.from.expose().into();
+        if smtp.username.is_some() {
+            settings.username = "••••••".into();
+        }
+        secret_set = smtp.password_file.is_some();
+    }
+    (settings, secret_set)
+}
+
+/// The address to register with a provider; `{name}` stands for a name that is not usable yet.
+fn callback_address(effective: &EffectiveSettings, name: Option<&str>) -> String {
+    let path_name = name.filter(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    });
+    let origin = effective.settings.public_url.origin().ascii_serialization();
+    format!("{origin}/app/sign-in/oidc/{}/callback", path_name.unwrap_or("{name}"))
 }
 
 struct OidcView<'a> {
@@ -229,14 +248,7 @@ impl<'a> OidcView<'a> {
                 Input::text("oidc.label", label.unwrap_or_default()),
                 secret_field("oidc.client_secret", saved.is_some(), true),
             ];
-            let path_name = name.filter(|name| {
-                !name.is_empty()
-                    && name
-                        .bytes()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-            });
-            let origin = effective.settings.public_url.origin().ascii_serialization();
-            callback = format!("{origin}/app/sign-in/oidc/{}/callback", path_name.unwrap_or("{name}"));
+            callback = callback_address(effective, name);
         }
         Self {
             fields,
@@ -468,4 +480,68 @@ fn connections(settings: &EffectiveSettings, draft: Option<&ConnectionForm>) -> 
             .help("platform.settings.telegram_api_help")
             .source(source.telegram_api),
     ]
+}
+
+fn source_key(source: SettingSource) -> &'static str {
+    match source {
+        SettingSource::Default => "default",
+        SettingSource::Database => "database",
+        SettingSource::File => "file",
+        SettingSource::Environment => "environment",
+    }
+}
+
+/// What the console reads: the same values as the screen. Secrets stay on the server.
+pub(super) fn document(current: &PlatformSettings, effective: &EffectiveSettings, confirmation: Confirmation) -> Value {
+    let sources = &effective.sources;
+    let (relay, password_set) = saved_relay(current, effective);
+    let provider = current
+        .oidc
+        .as_ref()
+        .filter(|_| writable(sources.oidc))
+        .map(|provider| {
+            json!({
+                "name": provider.name,
+                "issuer": provider.issuer.as_str(),
+                "client_id": provider.client_id,
+                "label": provider.label
+            })
+        });
+    let read_only = effective.auth.oidc.providers.iter().filter(|_| !writable(sources.oidc));
+    let providers: Vec<Value> = read_only
+        .map(|provider| {
+            json!({
+                "name": provider.name,
+                "issuer": provider.issuer,
+                "client_id": provider.client_id,
+                "label": provider.label,
+                "secret_set": provider.client_secret.is_some() || provider.client_secret_file.is_some()
+            })
+        })
+        .collect();
+    let mut document = json!({
+        "revision": current.revision,
+        "smtp": {
+            "source": source_key(sources.smtp),
+            "configured": effective.smtp.is_some(),
+            "host": relay.host,
+            "port": relay.port,
+            "tls": relay.tls,
+            "from": relay.from,
+            "username": relay.username,
+            "password_set": password_set
+        },
+        "oidc": {
+            "source": source_key(sources.oidc),
+            "configured": !effective.auth.oidc.providers.is_empty(),
+            "callback": callback_address(effective, None),
+            "provider": provider,
+            "providers": providers
+        },
+        "confirmation": confirmation.key()
+    });
+    for input in connections(effective, None) {
+        document[input.field] = json!({"value": input.value, "source": input.source.map(source_key)});
+    }
+    document
 }

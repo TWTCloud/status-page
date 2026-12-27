@@ -1,14 +1,12 @@
 #[path = "form.rs"]
 mod form;
-#[path = "getting_started.rs"]
-mod getting_started;
 #[path = "phase5_form.rs"]
 mod phase5_form;
 
 use super::model::{clone_configuration, parse_kind, Filters, Health, MonitorType, Period};
 use super::{
-    active_command, command, events, query, run_test, AdminState, ApiProblem, ListQuery, MonitorId, OrgRequest, Permission,
-    StatsQuery,
+    active_command, command, events, getting_started, query, run_test, AdminState, ApiProblem, ListQuery, MonitorId,
+    OrgRequest, Permission, StatsQuery,
 };
 use crate::collector_contract::{LocationKind, Transport};
 use crate::error::Error;
@@ -571,7 +569,7 @@ async fn dashboard(
     let can_reset = list.cursor.is_some() || !filters.search.is_empty() || !filters.status.is_empty()
         || !filters.kind.is_empty() || !filters.tag.is_empty();
     let getting_started = if platform.is_some() {
-        getting_started::items(&state, ws.actor(), page.total > 0).await?
+        getting_started::items(&state, ws.actor()).await?
     } else {
         None
     };

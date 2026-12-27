@@ -1,4 +1,4 @@
-/** The organisation's settings and audit log, the list of organisations, and one's own account. */
+/** The organisation's settings and audit log, and the list of organisations. */
 import { Badge, Button, Collapsible, Combobox, Input, LinkButton, Select, cn } from "@cloudflare/kumo";
 import { BuildingsIcon, CaretRightIcon, ClockCounterClockwiseIcon, PlusIcon } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
@@ -7,14 +7,14 @@ import { useCombined, useResource } from "../data.ts";
 import { accountTimeZone, count, dateTime } from "../format.ts";
 import { t } from "../i18n.ts";
 import { go, href } from "../route.ts";
-import { organisationRoleNames, rememberOrganisation, roleName, useCan, useSession } from "../session.ts";
+import { rememberOrganisation, roleName, roleNames, useCan, useSession } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
-import { Card, ClassicLink, CommandBlock, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, fieldError, FormDialog, Header, NoAccess, Page, Read, SecretField } from "../ui.tsx";
+import { Card, ConfirmDialog, DetailList, EmptyState, Expandable, fieldError, Header, NoAccess, Page, Read } from "../ui.tsx";
 import { onField, permissionName, refusedFields } from "./access.tsx";
 
 /* ------------------------------------------------------------------ Shared fields */
 
-function TimeZoneField({ label, help, value, onChange }: { label: string; help?: string; value: string; onChange: (zone: string) => void }) {
+export function TimeZoneField({ label, help, value, onChange }: { label: string; help?: string; value: string; onChange: (zone: string) => void }) {
   const known = [...new Set(["Europe/Paris", ...Intl.supportedValuesOf("timeZone"), "UTC"])];
   // A zone saved under an older name stays selectable.
   const zones = known.includes(value) ? known : [value, ...known];
@@ -199,7 +199,8 @@ function SettingsForm({ settings, channels }: { settings: OrganisationSettings; 
 
 type AuditDetail =
   | { kind: "role_changed"; name: string; before: string[]; after: string[] }
-  | { kind: "role_assigned"; before: string | null; after: string | null; before_name?: string | null; after_name?: string | null };
+  | { kind: "role_assigned"; before: string | null; after: string | null; before_name?: string | null; after_name?: string | null }
+  | { kind: "group_access"; name: string; before: string | null; after: string | null; before_name?: string | null; after_name?: string | null };
 
 interface AuditEntry {
   id: number;
@@ -230,6 +231,7 @@ const resourceName = (resource: string): string =>
     incident: "Incident",
     collector: t("Collecteur", "Collector"),
     identity: t("Fournisseur d’identité", "Identity provider"),
+    user_group: t("Groupe d’utilisateurs", "User group"),
   })[resource] ?? resource;
 
 const actionName = (action: string): string =>
@@ -337,11 +339,11 @@ function AuditLine({ entry, author }: { entry: AuditEntry; author: string }) {
   const rights = (list: string[]) => list.map(permissionName).join(" ; ");
   const role = (key: string | null, name?: string | null) => (key === null && !name ? t("Aucun", "None") : roleName(key ?? "", name));
   const change = detail?.kind === "role_changed" ? { before: rights(detail.before), after: rights(detail.after) }
-    : detail?.kind === "role_assigned" ? { before: role(detail.before, detail.before_name), after: role(detail.after, detail.after_name) }
+    : detail?.kind === "role_assigned" || detail?.kind === "group_access" ? { before: role(detail.before, detail.before_name), after: role(detail.after, detail.after_name) }
       : null;
   // Dotted codes name their own family, which is what the line is about.
   const resource = resourceName(entry.action.includes(".") ? (entry.action.split(".")[0] ?? entry.resource) : entry.resource);
-  const object = detail?.kind === "role_changed" ? `${resource} « ${detail.name} »`
+  const object = detail?.kind === "role_changed" || detail?.kind === "group_access" ? `${resource} « ${detail.name} »`
     : entry.provider ? `${resource} « ${entry.provider} »`
       : entry.resource_id !== null ? `${resource} nº ${entry.resource_id}` : resource;
   return (
@@ -386,7 +388,7 @@ export function Organisations() {
               <li key={item.slug} className="flex flex-wrap items-center justify-between gap-3 border-t border-kumo-hairline px-4 py-3.5 first:border-t-0">
                 <div className="min-w-0">
                   <div className="text-base font-medium break-words">{item.name}</div>
-                  <div className="mt-0.5 text-sm text-kumo-subtle">{organisationRoleNames(item)}</div>
+                  <div className="mt-0.5 text-sm text-kumo-subtle">{roleNames(item)}</div>
                 </div>
                 {item.slug === organisation?.slug
                   ? <Badge variant="outline">{t("Ouverte", "Open")}</Badge>
@@ -456,250 +458,5 @@ export function NewOrganisation() {
         </div>
       </form>
     </Page>
-  );
-}
-
-/* ------------------------------------------------------------------------ Account */
-
-export function AccountPage() {
-  const { account } = useSession();
-  return (
-    <Page narrow>
-      <Header
-        title={t("Mon compte", "My account")}
-        text={account.email_verified ? t(`${account.email}, adresse vérifiée`, `${account.email}, address verified`) : t(`${account.email}, adresse non vérifiée`, `${account.email}, address not verified`)}
-      />
-      <div className="flex flex-col gap-6">
-        {!account.email_verified && <EmailVerification />}
-        <TwoStep />
-        <Preferences />
-        <AcceptInvitation />
-        <Card title={t("Comptes reliés", "Linked accounts")} bodyClassName="flex-row flex-wrap items-center justify-between gap-4 p-5">
-          <p className="m-0 min-w-0 flex-1 basis-72 text-base text-pretty text-kumo-subtle">{t("Les comptes d’entreprise et les autres comptes externes se relient dans l’ancienne administration.", "Company accounts and other external accounts are linked in the previous administration.")}</p>
-          <ClassicLink path="/app/account">{t("Gérer les comptes reliés", "Manage linked accounts")}</ClassicLink>
-        </Card>
-        <p className="m-0 text-sm text-kumo-subtle">
-          {t("Pour changer de mot de passe, utilisez", "To change your password, use")} <a className="text-kumo-link" href="/app/recover">{t("« Mot de passe oublié »", "“Forgotten password”")}</a>.
-        </p>
-      </div>
-    </Page>
-  );
-}
-
-function EmailVerification() {
-  const { account, reload } = useSession();
-  const [code, setCode] = useState("");
-  const [busy, run] = useAction();
-
-  const verify = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!code.trim()) return;
-    if (await run(() => post("/api/v1/account/verification", { code: code.trim() }), t("Adresse vérifiée", "Address verified"))) await reload();
-  };
-
-  return (
-    <Card title={t("Vérifier votre adresse", "Verify your address")} bodyClassName="p-5">
-      <form noValidate className="flex flex-col gap-4" onSubmit={verify}>
-        <p className="m-0 text-base text-pretty text-kumo-subtle">{t(`Un code envoyé à ${account.email} confirme que l’adresse est à vous.`, `A code sent to ${account.email} confirms the address is yours.`)}</p>
-        <Input label={t("Code reçu par e-mail", "Code received by email")} autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(() => post("/api/v1/account/verification/send"), t("Code envoyé", "Code sent"))}>{t("Envoyer un code", "Send a code")}</Button>
-          <Button type="submit" variant="primary" disabled={busy || !code.trim()}>{t("Vérifier", "Verify")}</Button>
-        </div>
-      </form>
-    </Card>
-  );
-}
-
-interface Proof {
-  password: string;
-  code: string;
-  recovery: boolean;
-}
-
-const NO_PROOF: Proof = { password: "", code: "", recovery: false };
-
-/** What the server takes: the password, and one second factor when there is one. */
-const proofBody = ({ password, code, recovery }: Proof) => ({ password, ...(code.trim() ? (recovery ? { recovery_code: code.trim() } : { totp: code.trim() }) : {}) });
-
-function ProofFields({ proof, onChange, factor }: { proof: Proof; onChange: (proof: Proof) => void; factor: boolean }) {
-  return (
-    <>
-      <SecretField label={t("Mot de passe", "Password")} value={proof.password} onValueChange={(password) => onChange({ ...proof, password })} autoComplete="current-password" />
-      {factor && (
-        <div className="flex flex-col gap-2">
-          <Input
-            label={proof.recovery ? t("Code de secours", "Recovery code") : t("Code à 6 chiffres", "6-digit code")}
-            inputMode={proof.recovery ? "text" : "numeric"}
-            autoComplete="one-time-code"
-            value={proof.code}
-            onChange={(event) => onChange({ ...proof, code: event.target.value })}
-          />
-          <button type="button" className="w-fit cursor-pointer border-0 bg-transparent p-0 text-sm text-kumo-link underline" onClick={() => onChange({ ...proof, code: "", recovery: !proof.recovery })}>
-            {proof.recovery ? t("Utiliser l’application", "Use the application") : t("Utiliser un code de secours", "Use a recovery code")}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
-type Enrolment = { step: "proof" } | { step: "key"; key: string } | { step: "codes"; codes: string[] };
-
-function TwoStep() {
-  const { me, account, reload } = useSession();
-  const enabled = account.two_factor_enabled;
-  const asksCode = me.confirmation === "code" || me.confirmation === "password_and_code";
-  const [enrolment, setEnrolment] = useState<Enrolment | null>(null);
-  const [disabling, setDisabling] = useState(false);
-  const [proof, setProof] = useState(NO_PROOF);
-  const [totp, setTotp] = useState("");
-  const [busy, run] = useAction();
-
-  const close = () => {
-    const enrolled = enrolment?.step === "codes";
-    setEnrolment(null);
-    setDisabling(false);
-    setProof(NO_PROOF);
-    setTotp("");
-    // Read again only once the recovery codes have been seen.
-    if (enrolled) void reload();
-  };
-
-  // Each step answers `false`: the window stays for the next one.
-  const next = async () => {
-    if (enrolment?.step === "proof") {
-      await run(async () => {
-        const { setup_key } = await post<{ setup_key: string }>("/api/v1/account/totp/start", proofBody(proof));
-        setEnrolment({ step: "key", key: setup_key });
-      });
-    } else if (enrolment?.step === "key") {
-      await run(async () => {
-        const { recovery_codes } = await post<{ recovery_codes: string[] }>("/api/v1/account/totp/confirm", { totp: totp.trim() });
-        setEnrolment({ step: "codes", codes: recovery_codes });
-      }, enabled ? t("Application remplacée", "Application replaced") : t("Vérification en deux étapes activée", "Two-step verification turned on"));
-    }
-    return false;
-  };
-
-  return (
-    <>
-      <Card title={t("Vérification en deux étapes", "Two-step verification")} bodyClassName="flex-row flex-wrap items-center justify-between gap-4 p-5">
-        <div className="min-w-0 flex-1 basis-72">
-          <div className="text-base font-medium">{enabled ? t("Activée", "On") : t("Pas encore activée", "Not on yet")}</div>
-          <p className="m-0 mt-0.5 text-sm text-pretty text-kumo-subtle">
-            {enabled
-              ? t("Un code de votre téléphone est demandé à la connexion.", "A code from your phone is asked at sign-in.")
-              : asksCode
-                ? t("Elle est nécessaire pour ajouter un collecteur, créer un jeton ou changer les droits de quelqu’un.", "It is needed to add a collector, create a token or change someone’s rights.")
-                : t("Un code de votre téléphone s’ajoute à votre mot de passe à la connexion.", "A code from your phone is added to your password at sign-in.")}
-          </p>
-        </div>
-        {enabled ? (
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setEnrolment({ step: "proof" })}>{t("Changer de téléphone", "Change phone")}</Button>
-            <Button variant="ghost" onClick={() => setDisabling(true)}>{t("Désactiver…", "Turn off…")}</Button>
-          </div>
-        ) : <Button variant="primary" onClick={() => setEnrolment({ step: "proof" })}>{t("Activer", "Turn on")}</Button>}
-      </Card>
-
-      <FormDialog
-        open={enrolment !== null}
-        close={close}
-        title={enrolment?.step === "codes" ? t("Gardez vos codes de secours", "Keep your recovery codes") : enabled ? t("Changer de téléphone", "Change phone") : t("Activer la vérification en deux étapes", "Turn on two-step verification")}
-        {...(enrolment?.step === "proof" ? { action: t("Continuer", "Continue") } : enrolment?.step === "key" ? { action: t("Activer", "Turn on") } : {})}
-        busy={busy}
-        submit={next}
-      >
-        {enrolment?.step === "proof" && <ProofFields proof={proof} onChange={setProof} factor={enabled} />}
-        {enrolment?.step === "key" && (
-          <>
-            <p className="m-0 text-base text-pretty">{t("Dans votre application d’authentification, ajoutez un compte avec cette clé, puis saisissez le code qu’elle affiche. La clé vaut cinq minutes.", "In your authenticator application, add an account with this key, then enter the code it shows. The key lasts five minutes.")}</p>
-            <CopyValue value={enrolment.key} />
-            <Input label={t("Code à 6 chiffres", "6-digit code")} inputMode="numeric" autoComplete="one-time-code" value={totp} onChange={(event) => setTotp(event.target.value)} />
-          </>
-        )}
-        {enrolment?.step === "codes" && (
-          <>
-            <p className="m-0 text-base text-pretty">{t("Ils ne sont affichés qu’une fois. Chacun remplace une fois votre téléphone s’il est perdu.", "They are shown only once. Each one stands in for your phone, once, if you lose it.")}</p>
-            <CommandBlock text={enrolment.codes.join("\n")} label={t("Copier les codes", "Copy the codes")} primary />
-            <div className="flex justify-end"><Button variant="secondary" onClick={close}>{t("J’ai noté les codes", "I saved the codes")}</Button></div>
-          </>
-        )}
-      </FormDialog>
-
-      <FormDialog
-        open={disabling}
-        close={close}
-        danger
-        title={t("Désactiver la vérification en deux étapes ?", "Turn two-step verification off?")}
-        text={asksCode
-          ? t("Votre mot de passe suffira pour entrer. Vous serez déconnecté de vos autres appareils, et les actions sensibles vous seront refusées.", "Your password alone will let you in. You will be signed out of your other devices, and sensitive actions will be refused.")
-          : t("Votre mot de passe suffira pour entrer. Vous serez déconnecté de vos autres appareils.", "Your password alone will let you in. You will be signed out of your other devices.")}
-        action={t("Désactiver", "Turn off")}
-        busy={busy}
-        submit={async () => {
-          const done = await run(() => post("/api/v1/account/totp/disable", proofBody(proof)), t("Vérification désactivée", "Verification turned off"));
-          if (done) void reload();
-          return done;
-        }}
-      >
-        <ProofFields proof={proof} onChange={setProof} factor />
-      </FormDialog>
-    </>
-  );
-}
-
-function Preferences() {
-  const { account } = useSession();
-  const [language, setLanguage] = useState<string>(account.locale);
-  const [zone, setZone] = useState(account.time_zone);
-  const [busy, run] = useAction();
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    // Both are read when the console opens: loading it again applies them everywhere.
-    if (await run(() => post("/api/v1/account/preferences", { locale: language, time_zone: zone }))) window.location.reload();
-  };
-
-  return (
-    <Card title={t("Langue et heure", "Language and time")} bodyClassName="p-5">
-      <form className="flex flex-col gap-5" onSubmit={save}>
-        <div className="grid items-start gap-5 sm:grid-cols-2">
-          <Select label={t("Langue", "Language")} className="w-full" value={language} onValueChange={(value) => setLanguage(String(value))} items={{ fr: "Français", en: "English" }} />
-          <TimeZoneField label={t("Fuseau horaire", "Time zone")} value={zone} onChange={setZone} />
-        </div>
-        <div className="flex justify-end"><Button type="submit" variant="primary" disabled={busy}>{t("Enregistrer", "Save")}</Button></div>
-      </form>
-    </Card>
-  );
-}
-
-function AcceptInvitation() {
-  const { account, reload } = useSession();
-  const [email, setEmail] = useState(account.email);
-  const [code, setCode] = useState("");
-  const [busy, run] = useAction();
-
-  const accept = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!email.trim() || !code.trim()) return;
-    if (await run(() => post("/api/v1/account/invitations/accept", { email: email.trim(), code: code.trim() }))) {
-      announce(t("Invitation acceptée", "Invitation accepted"));
-      setCode("");
-      await reload();
-    }
-  };
-
-  return (
-    <Card title={t("Accepter une invitation", "Accept an invitation")} text={t("Saisissez le code reçu pour rejoindre une organisation avec ce compte.", "Enter the code you received to join an organisation with this account.")} bodyClassName="p-5">
-      <form noValidate className="flex flex-col gap-4" onSubmit={accept}>
-        <div className="grid items-start gap-4 sm:grid-cols-2">
-          <Input type="email" label={t("Adresse invitée", "Invited address")} value={email} onChange={(event) => setEmail(event.target.value)} />
-          <Input label={t("Code d’invitation", "Invitation code")} autoComplete="off" value={code} onChange={(event) => setCode(event.target.value)} />
-        </div>
-        <div className="flex justify-end"><Button type="submit" variant="secondary" disabled={busy || !code.trim()}>{t("Rejoindre", "Join")}</Button></div>
-      </form>
-    </Card>
   );
 }

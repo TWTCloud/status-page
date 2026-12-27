@@ -499,33 +499,8 @@ impl PageRepo {
         page_id: i64,
         changes: Vec<ComponentOverride>,
     ) -> Result<()> {
-        self.write_overrides(scope, actor, page_id, changes, None).await
-    }
-
-    /// Save a browser operator's optional private reason alongside the current override.
-    pub async fn override_component_with_reason(
-        &self,
-        scope: &OrgScope,
-        actor: AuditActor,
-        page_id: i64,
-        change: ComponentOverride,
-        reason: String,
-    ) -> Result<()> {
-        self.write_overrides(scope, actor, page_id, vec![change], Some(reason))
-            .await
-    }
-
-    async fn write_overrides(
-        &self,
-        scope: &OrgScope,
-        actor: AuditActor,
-        page_id: i64,
-        changes: Vec<ComponentOverride>,
-        reason: Option<String>,
-    ) -> Result<()> {
         self.write(scope, actor, "page.component.override", move |_, scope, tx| {
             page_in(scope, tx, page_id)?;
-            let reason = reason.as_deref().map(str::trim).filter(|text| !text.is_empty());
             let mut seen = HashSet::new();
             let mut statement = tx.prepare(
                 "UPDATE page_component SET operator_override = ?4, updated_at = unixepoch()
@@ -541,6 +516,7 @@ impl PageRepo {
                 if !seen.insert(change.component_id) {
                     return Err(invalid("overrides"));
                 }
+                let reason = change.reason.as_deref().map(str::trim).filter(|text| !text.is_empty());
                 if let Some(reason) = reason.filter(|_| change.status.is_some()) {
                     if reason.chars().count() > OVERRIDE_REASON_MAX || reason.chars().any(char::is_control) {
                         return Err(invalid("reason"));

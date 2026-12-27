@@ -7,7 +7,7 @@ use crate::error::Error;
 use crate::http::admin::{Actor, ActorId, ApiProblem, BrowserForm, OpenApiOperation, OrgRequest, Permission};
 use crate::phase3::Phase3;
 use crate::store::incidents::{self, IncidentRepo};
-use crate::store::pages::{AuditActor, Lifecycle, Page, PageRepo};
+use crate::store::pages::{page_address, AuditActor, Lifecycle, Page, PageRepo};
 use crate::store::OrgScope;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -53,9 +53,7 @@ impl StatusAdmin {
     /// Build the path-based public address from a scoped repository record.
     /// For an unpublished page use this address as text in the editor.
     pub fn page_path_url(&self, page: &Page) -> Url {
-        let mut url = self.path_origin.clone();
-        url.set_path(&format!("/p/{}/", page.fields.slug));
-        url
+        page_address(&self.path_origin, &page.fields.slug)
     }
 
     pub fn published_page_url(&self, page: &Page) -> Option<Url> {
@@ -440,6 +438,21 @@ impl FromRequestParts<AdminState> for StatusActor {
 
     async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiProblem> {
         Self::from_session(OrgRequest::from_request_parts(parts, state).await?)
+    }
+}
+
+/// A browser session on a JSON route. `OrgRequest` has already checked the
+/// origin and the CSRF header of an unsafe method, so writes are granted there.
+pub struct StatusSession(pub StatusActor);
+
+impl FromRequestParts<AdminState> for StatusSession {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AdminState) -> Result<Self, ApiProblem> {
+        let verified = !parts.method.is_safe();
+        let mut actor = StatusActor::from_request_parts(parts, state).await?;
+        actor.csrf_verified = verified;
+        Ok(Self(actor))
     }
 }
 

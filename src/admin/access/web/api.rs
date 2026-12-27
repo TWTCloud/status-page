@@ -132,6 +132,7 @@ struct Me {
 struct MyOrganisation {
     slug: String,
     name: String,
+    /// The direct role and those held through user groups. `permissions` is their union.
     roles: Vec<MyRole>,
     permissions: Vec<&'static str>,
     /// The organisation last opened in this session.

@@ -1,5 +1,6 @@
 //! Platform administrator's update dashboard.
 
+mod api;
 pub mod view;
 
 use super::collectors::{collector_container_name, shell_arg};
@@ -8,7 +9,9 @@ use super::{AdminState, AppShell, NavigationLink, Shell, Zone};
 use crate::apt::{self, InstallReport, Problem, Stage};
 use crate::error::Error;
 use crate::http::admin::{identity, ApiProblem, BrowserForm, OpenApiOperation, SessionRequest};
-use crate::store::collectors::{outdated_collectors_in, request_collector_updates_in, UpdateRequest};
+use crate::store::collectors::{
+    outdated_collectors_in, request_collector_updates_in, OutdatedCollector, UpdateRequest,
+};
 use crate::update_docker::{FailureReason, UpdateProgress, UpdateStage, INVALID_CONFIGURATION, UNSUPPORTED_CONTAINER};
 use crate::updates::{
     build_version, installed_version, Channel, CheckFailure, CheckState, Release, UpdateService, OFFICIAL_IMAGE,
@@ -40,12 +43,13 @@ pub fn routes() -> Router<AdminState> {
         .route("/app/platform/updates/settings", post(save_settings))
         .route("/app/platform/updates/apply", post(apply))
         .route("/app/platform/updates/collectors", post(update_collectors))
+        .merge(api::routes())
         .layer(DefaultBodyLimit::max(4096))
         .merge(view::asset_routes())
 }
 
 pub fn openapi() -> Vec<OpenApiOperation> {
-    Vec::new()
+    api::openapi()
 }
 
 fn service<'a>(state: &'a AdminState, session: &SessionRequest) -> Result<&'a UpdateService, ApiProblem> {
@@ -82,10 +86,7 @@ async fn save_settings(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, SettingsForm>,
 ) -> Reply {
     let updates = service(&state, &guard)?;
-    if updates.checking_locked() {
-        return Err(ApiProblem::forbidden());
-    }
-    updates.set_checking(form.enabled).await?;
+    set_checking(updates, form.enabled).await?;
     render(
         &state,
         &guard,
@@ -94,6 +95,13 @@ async fn save_settings(
         Some(Feedback::Notice("updates.feedback.saved")),
     )
     .await
+}
+
+async fn set_checking(updates: &UpdateService, enabled: bool) -> Result<(), ApiProblem> {
+    if updates.checking_locked() {
+        return Err(ApiProblem::forbidden());
+    }
+    Ok(updates.set_checking(enabled).await?)
 }
 
 #[derive(Deserialize)]
@@ -107,42 +115,33 @@ async fn apply(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, ApplyForm>,
 ) -> Reply {
     let updates = service(&state, &guard)?;
+    match install(updates, &form).await {
+        Ok(()) => Ok(Redirect::to(WEB).into_response()),
+        Err(problem) if problem.status() == StatusCode::CONFLICT => {
+            let notice = match problem.code() {
+                "update_release_changed" => "updates.feedback.release_changed",
+                "update_unsupported_configuration" => "updates.docker.unsupported",
+                _ => "updates.feedback.start_failed",
+            };
+            let feedback = Some(Feedback::Notice(notice));
+            render(&state, &guard, updates, StatusCode::CONFLICT, feedback).await
+        }
+        Err(problem) => Err(problem),
+    }
+}
+
+/// Starts the replacement of the server with the confirmed release.
+async fn install(updates: &UpdateService, form: &ApplyForm) -> Result<(), ApiProblem> {
     if !form.confirm {
         return Err(ApiProblem::bad_request("update_confirmation_required"));
     }
-    match updates.apply(&form.digest).await {
-        Ok(()) => Ok(Redirect::to(WEB).into_response()),
-        Err(Error::Code("update release changed")) => {
-            render(
-                &state,
-                &guard,
-                updates,
-                StatusCode::CONFLICT,
-                Some(Feedback::Notice("updates.feedback.release_changed")),
-            )
-            .await
-        }
-        Err(INVALID_CONFIGURATION) => {
-            render(
-                &state,
-                &guard,
-                updates,
-                StatusCode::CONFLICT,
-                Some(Feedback::Notice("updates.docker.unsupported")),
-            )
-            .await
-        }
-        Err(_) => {
-            render(
-                &state,
-                &guard,
-                updates,
-                StatusCode::CONFLICT,
-                Some(Feedback::Notice("updates.feedback.start_failed")),
-            )
-            .await
-        }
-    }
+    updates.apply(&form.digest).await.map_err(|error| {
+        ApiProblem::conflict(match error {
+            Error::Code("update release changed") => "update_release_changed",
+            INVALID_CONFIGURATION => "update_unsupported_configuration",
+            _ => "update_start_failed",
+        })
+    })
 }
 
 #[derive(Deserialize)]
@@ -156,9 +155,25 @@ async fn update_collectors(
     BrowserForm { guard, form }: BrowserForm<SessionRequest, CollectorsForm>,
 ) -> Reply {
     let updates = service(&state, &guard)?;
+    let requested = request_collectors(&state, &guard, form.collector).await;
+    let (status, feedback) = match requested {
+        Ok(0) => (StatusCode::CONFLICT, Feedback::Notice("updates.collector.none")),
+        Ok(_) => return Ok(Redirect::to(WEB).into_response()),
+        Err(problem) if problem.code() == "reauthentication_required" => (StatusCode::FORBIDDEN, Feedback::Unconfirmed),
+        Err(problem) => return Err(problem),
+    };
+    render(&state, &guard, updates, status, Some(feedback)).await
+}
+
+/// Asks the named collector, or every collector that can be asked, to update. Returns how many were.
+async fn request_collectors(
+    state: &AdminState,
+    session: &SessionRequest,
+    collector: Option<i64>,
+) -> Result<usize, ApiProblem> {
     let now = state.now();
-    let session = guard.clone();
-    let requested = state
+    let session = session.clone();
+    state
         .store
         .write_with(move |tx| -> Result<usize, ApiProblem> {
             // A collector will replace its own container on this word: the session must still
@@ -170,21 +185,71 @@ async fn update_collectors(
             let version = installed_version();
             Ok(request_collector_updates_in(
                 tx,
-                form.collector,
+                collector,
                 version,
                 build_version(),
                 current.account_id,
                 now,
             )?)
         })
-        .await;
-    let (status, feedback) = match requested {
-        Ok(0) => (StatusCode::CONFLICT, Feedback::Notice("updates.collector.none")),
-        Ok(_) => return Ok(Redirect::to(WEB).into_response()),
-        Err(problem) if problem.code() == "reauthentication_required" => (StatusCode::FORBIDDEN, Feedback::Unconfirmed),
-        Err(problem) => return Err(problem),
+        .await
+}
+
+/// What the screen and the API both report.
+struct Overview {
+    checking_enabled: bool,
+    /// `Pending` while checking is turned off.
+    check: CheckState,
+    platform: Installation,
+    can_apply: bool,
+    /// Each outdated collector, with the command to run when it cannot be asked from here.
+    collectors: Vec<(OutdatedCollector, String)>,
+}
+
+async fn overview(state: &AdminState, updates: &UpdateService) -> Result<Overview, ApiProblem> {
+    let checking_enabled = updates.checking_enabled().await?;
+    let check = if checking_enabled {
+        updates.check_state().await
+    } else {
+        CheckState::Pending
     };
-    render(&state, &guard, updates, status, Some(feedback)).await
+    let release = match &check {
+        CheckState::Checked { release, .. } => Some(release),
+        _ => None,
+    };
+    let platform = match updates.apt() {
+        Some(paths) => packaged_installation(paths),
+        None => container_installation(updates, release).await,
+    };
+    let can_apply = checking_enabled
+        && platform.blocker.is_none()
+        && !platform.recovery_needed
+        && platform
+            .operation
+            .as_ref()
+            .is_none_or(|operation| !operation.in_progress());
+    let channel = updates.channel();
+    let collectors = state
+        .store
+        .read(|db| outdated_collectors_in(db, installed_version(), build_version()))
+        .await?
+        .into_iter()
+        .map(|collector| {
+            let command = if collector.updatable || collector.ahead {
+                String::new()
+            } else {
+                collector_command(collector.id, channel)
+            };
+            (collector, command)
+        })
+        .collect();
+    Ok(Overview {
+        checking_enabled,
+        check,
+        platform,
+        can_apply,
+        collectors,
+    })
 }
 
 async fn render(
@@ -228,8 +293,14 @@ async fn render(
         }),
         sign_out: Some("/app/sign-out"),
     };
-    let checking_enabled = updates.checking_enabled().await?;
-    let (release, check_state_key, at, failure_key) = match (checking_enabled, updates.check_state().await) {
+    let Overview {
+        checking_enabled,
+        check,
+        platform,
+        can_apply,
+        collectors,
+    } = overview(state, updates).await?;
+    let (release, check_state_key, at, failure_key) = match (checking_enabled, check) {
         (false, _) => (None, "updates.check.disabled", None, "updates.check.disabled"),
         (true, CheckState::Pending) => (None, "updates.check.pending", None, "updates.check.unavailable"),
         (true, CheckState::Failed { at, reason }) => {
@@ -261,36 +332,23 @@ async fn render(
         }
         None => format!("{}. {}", locale.text("updates.check.failed"), locale.text(failure_key)),
     });
-    let platform = match updates.apt() {
-        Some(paths) => packaged_installation(paths),
-        None => container_installation(updates, release.as_ref()).await,
+    let help = platform.blocker.filter(|_| !platform.recovery_needed).map(blocker_keys);
+    let reason_key = if platform.recovery_needed {
+        Some("updates.docker.recovery_needed")
+    } else {
+        help.map(|(reason, _)| reason)
     };
-    let can_apply = checking_enabled
-        && platform.blocker.is_none()
-        && !platform.recovery_needed
-        && platform
-            .operation
-            .as_ref()
-            .is_none_or(|operation| !operation.in_progress);
     let latest = release.map(|release| ReleaseView {
         update_available: release.is_newer(),
         version: release.version,
         digest: release.digest,
         notes: release.notes,
     });
-    let channel = updates.channel();
-    let collectors: Vec<_> = state
-        .store
-        .read(|db| outdated_collectors_in(db, installed_version(), build_version()))
-        .await?
+    let collectors: Vec<_> = collectors
         .into_iter()
-        .map(|collector| CollectorView {
+        .map(|(collector, command)| CollectorView {
             id: collector.id,
-            command: if collector.updatable || collector.ahead {
-                String::new()
-            } else {
-                collector_command(collector.id, channel)
-            },
+            command,
             name: collector.name,
             version: collector.version,
             updatable: collector.updatable,
@@ -316,18 +374,15 @@ async fn render(
         checking_locked: updates.checking_locked(),
         can_apply,
         apt: updates.apt().is_some(),
-        docker_reason_key: platform.reason_key,
-        docker_action_key: platform
-            .blocker
-            .filter(|_| !platform.recovery_needed)
-            .map(|(_, action)| action),
+        docker_reason_key: reason_key,
+        docker_action_key: help.map(|(_, action)| action),
         manual_command: platform.manual_command,
-        operation: platform.operation,
+        operation: platform.operation.as_ref().map(operation_view),
         update_all: collectors.iter().filter(|collector| collector.updatable).count() > 1,
         collectors,
         unconfirmed: matches!(feedback, Some(Feedback::Unconfirmed)),
         feedback_key: match feedback {
-            Some(Feedback::Notice(key)) if Some(key) != platform.reason_key => Some(key),
+            Some(Feedback::Notice(key)) if Some(key) != reason_key => Some(key),
             _ => None,
         },
         check_feedback,
@@ -340,24 +395,32 @@ async fn render(
 
 /// What depends on how this server was installed.
 struct Installation {
-    operation: Option<OperationView>,
+    operation: Option<Operation>,
     recovery_needed: bool,
-    /// Why nothing can be installed from here, and what to do about it.
-    blocker: Option<(&'static str, &'static str)>,
-    reason_key: Option<&'static str>,
+    /// The code of why nothing can be installed from here.
+    blocker: Option<&'static str>,
     manual_command: String,
 }
 
+enum Operation {
+    Container(UpdateProgress),
+    Package(InstallReport),
+}
+
+impl Operation {
+    fn in_progress(&self) -> bool {
+        match self {
+            Self::Container(progress) => progress.stage.is_active(),
+            Self::Package(report) => report.stage.is_active(),
+        }
+    }
+}
+
 fn packaged_installation(paths: &apt::Paths) -> Installation {
-    let blocker = paths
-        .read_source()
-        .is_none()
-        .then_some(("updates.apt.no_source", "updates.apt.no_source.action"));
     Installation {
-        operation: paths.install_report().as_ref().map(package_operation),
+        operation: paths.install_report().map(Operation::Package),
         recovery_needed: false,
-        blocker,
-        reason_key: blocker.map(|(reason, _)| reason),
+        blocker: paths.read_source().is_none().then_some("no_source"),
         manual_command: format!(
             "sudo apt-get update &&\nsudo apt-get install --only-upgrade {}",
             apt::SERVER_PACKAGE
@@ -367,9 +430,6 @@ fn packaged_installation(paths: &apt::Paths) -> Installation {
 
 async fn container_installation(updates: &UpdateService, release: Option<&Release>) -> Installation {
     let (docker, progress) = updates.docker_status().await;
-    let operation = progress.as_ref().map(operation_view);
-    let recovery_needed = progress.is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed);
-    let blocker = docker.reason.filter(|_| !recovery_needed).map(docker_reason);
     let container_name = docker
         .container_name
         .or_else(|| std::env::var("STATUS_PAGE_CONTAINER_NAME").ok())
@@ -384,15 +444,19 @@ async fn container_installation(updates: &UpdateService, release: Option<&Releas
         docker.swarm_service.as_deref(),
     );
     Installation {
-        operation,
-        recovery_needed,
-        blocker: docker.reason.map(docker_reason),
-        reason_key: if recovery_needed {
-            Some("updates.docker.recovery_needed")
-        } else {
-            blocker.map(|(reason, _)| reason)
-        },
+        recovery_needed: progress
+            .as_ref()
+            .is_some_and(|progress| progress.stage == UpdateStage::RollbackFailed),
+        operation: progress.map(Operation::Container),
+        blocker: docker.reason,
         manual_command,
+    }
+}
+
+fn operation_view(operation: &Operation) -> OperationView {
+    match operation {
+        Operation::Container(progress) => container_operation(progress),
+        Operation::Package(report) => package_operation(report),
     }
 }
 
@@ -418,8 +482,10 @@ fn package_operation(report: &InstallReport) -> OperationView {
     }
 }
 
-fn docker_reason(reason: &str) -> (&'static str, &'static str) {
-    match reason {
+/// Why nothing can be installed from here, and what to do about it.
+fn blocker_keys(blocker: &str) -> (&'static str, &'static str) {
+    match blocker {
+        "no_source" => ("updates.apt.no_source", "updates.apt.no_source.action"),
         "disabled" => ("updates.docker.disabled", "updates.docker.disabled.action"),
         "no_socket" => ("updates.docker.missing", "updates.docker.missing.action"),
         "socket_read_only" => ("updates.docker.read_only", "updates.docker.read_only.action"),
@@ -439,7 +505,7 @@ fn docker_reason(reason: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn operation_view(progress: &UpdateProgress) -> OperationView {
+fn container_operation(progress: &UpdateProgress) -> OperationView {
     let status_key = match progress.stage {
         UpdateStage::Pulling => "updates.operation.pulling",
         UpdateStage::Preparing => "updates.operation.preparing",

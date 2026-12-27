@@ -9,6 +9,7 @@ use crate::http::admin::{time_zone_names, AdminState, ApiProblem, AppShell, Loca
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
+use serde::Serialize;
 
 #[derive(Clone, Copy)]
 pub(super) enum AuthPage {
@@ -85,6 +86,11 @@ pub(super) enum Notice {
 }
 
 impl Notice {
+    /// What the JSON API calls this notice: the key of its message, without the catalogue's prefix.
+    pub(super) fn code(self) -> &'static str {
+        self.text().and_then(|key| key.strip_prefix("identity.")).unwrap_or("none")
+    }
+
     fn text(self) -> Option<&'static str> {
         match self {
             Self::None => None,
@@ -172,7 +178,7 @@ pub(super) enum AccountPanel<'a> {
 }
 
 impl AccountPanel<'_> {
-    fn notice(&self) -> Notice {
+    pub(super) fn notice(&self) -> Notice {
         match self {
             Self::Settings(notice) | Self::Reauthenticate(notice, _) | Self::Enrolment { notice, .. } => *notice,
             Self::RecoveryCodes(_) => Notice::None,
@@ -223,7 +229,8 @@ impl Confirm {
 }
 
 /// The identity providers on the account page.
-struct Sources<'a> {
+#[derive(Serialize)]
+pub(super) struct Sources<'a> {
     linked: Vec<LinkedSource<'a>>,
     /// The providers the account may still link.
     available: Vec<&'a Provider>,
@@ -236,7 +243,7 @@ struct Sources<'a> {
 }
 
 impl<'a> Sources<'a> {
-    fn new(providers: &'a Providers, linked: &'a [LinkedIdentity], password: bool) -> Self {
+    pub(super) fn new(providers: &'a Providers, linked: &'a [LinkedIdentity], password: bool) -> Self {
         let is_linked = |name: &str| linked.iter().any(|identity| identity.provider == name);
         Self {
             linked: linked
@@ -259,6 +266,7 @@ impl<'a> Sources<'a> {
     }
 }
 
+#[derive(Serialize)]
 struct LinkedSource<'a> {
     id: i64,
     label: &'a str,

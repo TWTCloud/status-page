@@ -32,9 +32,25 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         ],
         &["email", "email_verified", "locale", "time_zone", "two_factor_enabled", "reauthenticated", "csrf_token"],
     );
+    let providers = list(object(
+        &[("name", text()), ("label", text()), ("reauthenticates", boolean())],
+        &["name", "label", "reauthenticates"],
+    ));
+    let pre_session = object(
+        &[("csrf_token", text()), ("providers", providers.clone()), ("proxy", boolean()), ("local", boolean())],
+        &["csrf_token", "providers", "proxy", "local"],
+    );
+    let identities = object(
+        &[
+            ("password", boolean()), ("password_sign_in", boolean()), ("proxy", boolean()),
+            ("linked", list(object(&[("id", integer()), ("label", text())], &["id", "label"]))),
+            ("available", providers.clone()), ("reauthenticate", providers),
+        ],
+        &["password", "password_sign_in", "proxy", "linked", "available", "reauthenticate"],
+    );
+    let url = object(&[("url", text())], &["url"]);
     vec![
-        get(PRE_SESSION_API, "Start a browser pre-session", Anonymous,
-            object(&[("csrf_token", text())], &["csrf_token"])),
+        get(PRE_SESSION_API, "Start a browser pre-session and list the ways to sign in", Anonymous, pre_session),
         post(SIGN_IN, "Sign in with a password", PreSession,
             object_with_password(vec![("email", text())], &["email"]), 200, next.clone()),
         post(SECOND_FACTOR, "Complete sign-in with one second factor", PreSession,
@@ -65,6 +81,16 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             object(&[("totp", secret())], &["totp"]), 200,
             object(&[("recovery_codes", json!({"type": "array", "items": text()}))], &["recovery_codes"])),
         post(TOTP_DISABLE, "Disable two-factor authentication", Session, security, 204, Value::Null),
+        post(OIDC_SIGN_IN, "Start a sign-in at an identity provider", PreSession, object(&[], &[]), 200, url.clone()),
+        post(OIDC_INVITE, "Start accepting an invitation at an identity provider", PreSession,
+            object(&invite, &["email", "code"]), 200, url.clone()),
+        get(IDENTITIES_API, "List the linked identity providers and what may still be linked", Session, identities),
+        post(OIDC_LINK, "Start linking an identity provider to the account", Session,
+            object(&reauthentication, &[]), 200, url.clone()),
+        post(UNLINK, "Unlink an identity provider", Session,
+            object(&[("identity", integer())], &["identity"]), 204, Value::Null),
+        post(OIDC_REAUTH, "Start confirming identity at a linked provider", Session,
+            object(&[("return_to", text())], &[]), 200, url),
     ]
 }
 
@@ -78,6 +104,14 @@ fn secret() -> Value {
 
 fn boolean() -> Value {
     json!({"type": "boolean"})
+}
+
+fn integer() -> Value {
+    json!({"type": "integer"})
+}
+
+fn list(items: Value) -> Value {
+    json!({"type": "array", "items": items})
 }
 
 fn object(fields: &[(&str, Value)], required: &[&str]) -> Value {
@@ -132,7 +166,12 @@ fn operation(
     }
     let mut operation = json!({"summary": summary, "tags": ["Identity"], "security": security, "responses": responses});
     if let Some(schema) = request {
-        operation["parameters"] = json!([{"in": "header", "name": "X-CSRF-Token", "required": true, "schema": text()}]);
+        let mut parameters =
+            vec![json!({"in": "header", "name": "X-CSRF-Token", "required": true, "schema": text()})];
+        if path.contains("{provider}") {
+            parameters.push(json!({"in": "path", "name": "provider", "required": true, "schema": text()}));
+        }
+        operation["parameters"] = json!(parameters);
         operation["requestBody"] = json!({"required": true, "content": {"application/json": {"schema": schema}}});
     }
     OpenApiOperation { method, path, operation }

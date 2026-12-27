@@ -11,7 +11,7 @@ use crate::store::collectors::{CollectorEvent, CollectorEventKind};
 use crate::store::quotas;
 use askama::Template;
 use axum::extract::{FromRequest, OriginalUri, Request, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -109,10 +109,6 @@ impl Page {
             .identity()
             .and_then(|identity| identity.require_recent_reauthentication(now))
             .is_ok()
-    }
-
-    fn can_create_and_pair(&self) -> bool {
-        self.caller.allows(Permission::ManageOrganisation) && self.caller.allows(Permission::IssueTokens)
     }
 
     fn time(&self, time: Option<i64>) -> Option<Time> {
@@ -296,7 +292,7 @@ async fn list(State(state): State<AdminState>, caller: Caller) -> Result<Respons
             platform: page.caller.scope().is_none(),
             rows,
             events,
-            can_create: page.can_create_and_pair(),
+            can_create: page.caller.can_create_and_pair(),
         }
         .render()
     })
@@ -424,31 +420,14 @@ async fn pairing_status(
     resource: Resource,
     OriginalUri(uri): OriginalUri,
 ) -> Result<Json<Value>, ApiProblem> {
-    if resource.action.as_deref() != Some("pairing-status") {
-        return Err(ApiProblem::not_found());
-    }
-    let summary = caller.get(&state, resource.id).await?;
-    if !caller.can_see_telemetry(&summary) {
-        return Err(ApiProblem::not_found());
-    }
+    let (summary, status) = pairing_progress(&state, &caller, &resource, &uri).await?;
     let identity = caller.identity()?;
-    let now = state.now();
-    let query: PairingStatus = serde_urlencoded::from_str(uri.query().unwrap_or_default())
-        .map_err(|_| ApiProblem::bad_request("invalid_pairing_status"))?;
-    let status = if let Some(installation) = query.installation {
-        match repo::pairing_contacted(&state.store, resource.id, installation, now).await? {
-            Some(false) => StateCode::Waiting,
-            Some(true) => StateCode::Online,
-            None => {
-                return Ok(Json(json!({
-                    "state": "invalid",
-                    "tone": "down",
-                    "label": identity.locale.text("collectors.state.invalid_code"),
-                })));
-            }
-        }
-    } else {
-        StateCode::remote(&summary, now)
+    let Some(status) = status else {
+        return Ok(Json(json!({
+            "state": "invalid",
+            "tone": "down",
+            "label": identity.locale.text("collectors.state.invalid_code"),
+        })));
     };
     let contact = summary.last_contact_at.and_then(|timestamp| {
         Some(Time {
@@ -470,6 +449,36 @@ async fn pairing_status(
 #[derive(Deserialize)]
 struct PairingStatus {
     installation: Option<Uuid>,
+}
+
+/// What both pairing-status routes check and read. The state is `None` once the code given to
+/// `installation` no longer stands for anything.
+pub(super) async fn pairing_progress(
+    state: &AdminState,
+    caller: &Caller,
+    resource: &Resource,
+    uri: &Uri,
+) -> Result<(CollectorSummary, Option<StateCode>), ApiProblem> {
+    if resource.action.as_deref() != Some("pairing-status") {
+        return Err(ApiProblem::not_found());
+    }
+    let summary = caller.get(state, resource.id).await?;
+    if !caller.can_see_telemetry(&summary) {
+        return Err(ApiProblem::not_found());
+    }
+    caller.identity()?;
+    let now = state.now();
+    let query: PairingStatus = serde_urlencoded::from_str(uri.query().unwrap_or_default())
+        .map_err(|_| ApiProblem::bad_request("invalid_pairing_status"))?;
+    let status = match query.installation {
+        Some(installation) => match repo::pairing_contacted(&state.store, resource.id, installation, now).await? {
+            Some(true) => Some(StateCode::Online),
+            Some(false) => Some(StateCode::Waiting),
+            None => None,
+        },
+        None => Some(StateCode::remote(&summary, now)),
+    };
+    Ok((summary, status))
 }
 
 #[derive(Default, Deserialize)]
@@ -545,7 +554,7 @@ fn render_create(page: &Page, now: i64, form: &Form, problem: Option<&ApiProblem
 
 async fn create_form(State(state): State<AdminState>, caller: Caller) -> Result<Response, ApiProblem> {
     let page = Page::new(&state, caller).await?;
-    if !page.can_create_and_pair() {
+    if !page.caller.can_create_and_pair() {
         return Err(ApiProblem::forbidden());
     }
     render_create(&page, state.now(), &Form::default(), None)
@@ -556,12 +565,12 @@ async fn create(
     OriginalUri(uri): OriginalUri,
     FormPost(page, form): FormPost,
 ) -> Result<Response, ApiProblem> {
-    if !page.can_create_and_pair() {
+    if !page.caller.can_create_and_pair() {
         return Err(ApiProblem::forbidden());
     }
     let now = state.now();
     let result = async {
-        let origin = public_origin(state.public_url()?, state.public_url_configured)?;
+        let origin = pairing_origin(&state)?;
         let command = CollectorCommand::CreateAndPair {
             name: form.name.clone(),
             region: (!form.region.is_empty()).then(|| form.region.clone()),
@@ -611,7 +620,7 @@ async fn change(
             }
             _ => return Err(ApiProblem::not_found()),
         };
-        let origin = public_origin(state.public_url()?, state.public_url_configured)?;
+        let origin = pairing_origin(&state)?;
         let key = credential_request(uri.path(), &form.request_key, &command)?;
         match page.caller.apply(&state, command, Some(key)).await? {
             CollectorChange::PairingCodeIssued {
@@ -674,6 +683,11 @@ fn public_origin(url: &Url, configured: bool) -> Result<String, ApiProblem> {
     Ok(url.origin().ascii_serialization())
 }
 
+/// The address the collector machine is told to reach, or why no code can be issued.
+pub(super) fn pairing_origin(state: &AdminState) -> Result<String, ApiProblem> {
+    public_origin(state.public_url()?, state.public_url_configured)
+}
+
 pub(in super::super) fn shell_arg(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -682,15 +696,17 @@ pub(in super::super) fn collector_container_name(id: i64) -> String {
     format!("status-page-collector-{id}")
 }
 
-fn render_pairing(
-    page: &Page,
-    id: i64,
-    installation: Uuid,
-    code: &Secret,
-    origin: &str,
-) -> Result<Response, ApiProblem> {
-    let done = format!("{}/{id}", page.base);
-    let status_href = format!("{done}/pairing-status?installation={installation}");
+/// What the collector machine runs. Every command but the last holds the one-time code.
+pub(super) struct PairingCommands {
+    pub(super) command: Secret,
+    /// The same command, with what lets the collector replace its container.
+    pub(super) updates_command: Secret,
+    /// On a server installed from a package, how to install the collector from one too.
+    pub(super) package_command: Option<Secret>,
+    pub(super) port_command: String,
+}
+
+pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingCommands {
     let name = collector_container_name(id);
     let image = match crate::updates::installed_channel() {
         crate::updates::Channel::Stable => format!(
@@ -719,21 +735,35 @@ fn render_pairing(
         ]);
         Secret::new(lines.join(" \\\n"))
     };
-    let command = run(&[]);
-    let updates_command = run(&[
-        "--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
-        "--group-add \"$(stat -Lc '%g' /var/run/docker.sock)\"",
-        "-e STATUS_PAGE_DOCKER_UPDATES=1",
-    ]);
-    let port_command = format!("docker port {name} 8788/tcp");
-    let package_command = crate::apt::installed_package().map(|_| {
-        Secret::new(format!(
-            "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
-             sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
-            shell_arg(code.expose()),
-            shell_arg(origin)
-        ))
-    });
+    PairingCommands {
+        command: run(&[]),
+        updates_command: run(&[
+            "--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
+            "--group-add \"$(stat -Lc '%g' /var/run/docker.sock)\"",
+            "-e STATUS_PAGE_DOCKER_UPDATES=1",
+        ]),
+        package_command: crate::apt::installed_package().map(|_| {
+            Secret::new(format!(
+                "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
+                 sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
+                shell_arg(code.expose()),
+                shell_arg(origin)
+            ))
+        }),
+        port_command: format!("docker port {name} 8788/tcp"),
+    }
+}
+
+fn render_pairing(
+    page: &Page,
+    id: i64,
+    installation: Uuid,
+    code: &Secret,
+    origin: &str,
+) -> Result<Response, ApiProblem> {
+    let done = format!("{}/{id}", page.base);
+    let status_href = format!("{done}/pairing-status?installation={installation}");
+    let commands = pairing_commands(id, code, origin);
     page.render(
         page.text("collectors.pairing_title"),
         false,
@@ -746,10 +776,10 @@ fn render_pairing(
                 code: code.expose(),
                 origin,
                 status_href: &status_href,
-                command: command.expose(),
-                updates_command: updates_command.expose(),
-                package_command: package_command.as_ref().map(Secret::expose),
-                port_command: &port_command,
+                command: commands.command.expose(),
+                updates_command: commands.updates_command.expose(),
+                package_command: commands.package_command.as_ref().map(Secret::expose),
+                port_command: &commands.port_command,
             }
             .render()
         },

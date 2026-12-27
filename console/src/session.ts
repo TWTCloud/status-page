@@ -12,6 +12,7 @@ export type Permission =
 export interface MyOrganisation {
   slug: string;
   name: string;
+  /** The direct role and those held through user groups. */
   roles: { role: string; role_name: string | null }[];
   permissions: Permission[];
   preferred: boolean;
@@ -93,5 +94,6 @@ export const roleName = (role: string, custom?: string | null): string =>
     viewer: t("Lecteur", "Viewer"),
   }[role] ?? role);
 
-export const organisationRoleNames = (organisation: MyOrganisation): string =>
-  organisation.roles.map(({ role, role_name }) => roleName(role, role_name)).join(", ");
+/** Every role an account holds in an organisation, each named once. */
+export const roleNames = ({ roles }: MyOrganisation): string =>
+  [...new Set(roles.map(({ role, role_name }) => roleName(role, role_name)))].join(", ");

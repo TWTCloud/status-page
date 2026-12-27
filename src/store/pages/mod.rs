@@ -8,6 +8,7 @@ use crate::error::Result;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use url::Url;
 
 pub use branding::{Branding, BrandingImage, BrandingKind};
 pub use repo::PageRepo;
@@ -220,13 +221,23 @@ pub struct Component {
     pub fields: ComponentFields,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentOverride {
     pub component_id: i64,
     /// An explicit null clears the operator override.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub status: Option<ComponentStatus>,
+    /// The private note beside a forced status. Every write replaces it: none means no note.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// The path-based public address of a page, on the origin that serves public pages.
+pub(crate) fn page_address(origin: &Url, slug: &str) -> Url {
+    let mut url = origin.clone();
+    url.set_path(&format!("/p/{slug}/"));
+    url
 }
 
 /// Maximum length of a private operator reason in characters.

@@ -67,10 +67,10 @@ export async function request<T = void>(
   const init: RequestInit = { method, headers };
   if (method !== "GET") {
     headers["X-CSRF-Token"] = options.csrf ?? csrf ?? (await sessionCsrf());
-    // The server expects JSON on every write but a plain removal.
+    // The server expects JSON on every write but a plain removal and a file sent as it is.
     if (body !== undefined || method !== "DELETE") {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body ?? {});
+      headers["Content-Type"] = body instanceof Blob ? body.type || "application/octet-stream" : "application/json";
+      init.body = body instanceof Blob ? body : JSON.stringify(body ?? {});
     }
   }
   const response = await fetch(path, init);
@@ -89,7 +89,8 @@ export async function request<T = void>(
     csrf = null;
     return request(method, path, body, options, { ...retried, identity: true });
   }
-  if (response.status === 401 && error.code !== "invalid_credentials") signedOut();
+  // A 401 without a code comes from a proxy in front of the server: the session is still open.
+  if (response.status === 401 && problem.code && problem.code !== "invalid_credentials") signedOut();
   throw error;
 }
 

@@ -54,6 +54,12 @@ const ACCOUNT: &[(&str, &[&str])] = &[
     ("/account/totp/start", &["post"]),
     ("/account/totp/confirm", &["post"]),
     ("/account/totp/disable", &["post"]),
+    ("/auth/sign-in/oidc/{provider}", &["post"]),
+    ("/auth/invitations/accept/oidc/{provider}", &["post"]),
+    ("/account/identities", &["get"]),
+    ("/account/identities/oidc/{provider}", &["post"]),
+    ("/account/identities/unlink", &["post"]),
+    ("/account/reauthenticate/oidc/{provider}", &["post"]),
 ];
 
 const ORG_WEB: &[(&str, &[&str])] = &[
@@ -149,7 +155,7 @@ async fn every_route_enforces_scope_and_permission() {
             document["paths"][path][method].is_object(),
             "OpenAPI is missing {method} {path}"
         );
-        let concrete = path.replace("{id}", "1");
+        let concrete = path.replace("{id}", "1").replace("{provider}", "sso");
         let probe = send(&app, request(Method::OPTIONS, &concrete), json!({})).await;
         assert!(
             probe.headers()[header::ALLOW]
@@ -474,7 +480,7 @@ async fn all_cookie_mutations_require_csrf() {
         } else {
             1
         };
-        let path = path.replace("{id}", &id.to_string());
+        let path = path.replace("{id}", &id.to_string()).replace("{provider}", "sso");
         let pre_auth = (path.starts_with("/api/v1/auth/") && !path.ends_with("/sign-out"))
             || PRE_FORMS.iter().any(|suffix| path.strip_prefix("/app") == Some(suffix));
         let (cookie_name, cookie, other_cookie) = if pre_auth {

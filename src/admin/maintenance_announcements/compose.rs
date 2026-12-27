@@ -192,6 +192,38 @@ impl Composer {
         })
     }
 
+    /// The upcoming windows, led by the selected one when it lies beyond them.
+    pub fn windows(&self, now: i64) -> Vec<Window> {
+        let mut windows = self.calendar.upcoming.clone();
+        if let Some(window) = self.window.filter(|window| window.starts_at > now) {
+            if !windows.contains(&window) {
+                windows.insert(0, window);
+            }
+        }
+        windows
+    }
+
+    pub fn future(&self, now: i64) -> bool {
+        self.window.is_some_and(|window| window.starts_at > now)
+    }
+
+    /// The message key saying why nothing can be announced or changed.
+    pub fn blocker(&self, now: i64) -> Option<&'static str> {
+        if !self.future(now) && (self.calendar.upcoming.is_empty() || self.notice.is_some()) {
+            Some(if self.notice.is_some() {
+                "maintenance_announcements.edit_unavailable"
+            } else {
+                "maintenance_announcements.no_occurrences"
+            })
+        } else if self.pages.is_empty() {
+            Some("maintenance_announcements.no_pages")
+        } else if self.components.is_empty() {
+            Some("maintenance_announcements.no_components")
+        } else {
+            None
+        }
+    }
+
     pub async fn review(
         &self,
         state: &AdminState,

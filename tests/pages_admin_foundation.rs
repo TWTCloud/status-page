@@ -662,11 +662,15 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/pages/{page}/components", vec!["get", "post"]),
                 ("/api/v1/pages/{page}/components/reorder", vec!["put"]),
                 ("/api/v1/pages/{page}/components/overrides", vec!["put"]),
+                ("/api/v1/pages/{page}/components/override-reasons", vec!["get"]),
+                ("/api/v1/pages/{page}/branding", vec!["get"]),
+                ("/api/v1/pages/{page}/branding/{kind}", vec!["delete", "put"]),
                 (
                     "/api/v1/pages/{page}/components/{component}",
                     vec!["delete", "get", "put"]
                 ),
                 ("/api/v1/incidents", vec!["get", "post"]),
+                ("/api/v1/incidents/scheduled", vec!["get"]),
                 ("/api/v1/incidents/{id}", vec!["get", "patch"]),
                 ("/api/v1/incidents/{id}/updates", vec!["get", "post"]),
                 ("/api/v1/incidents/{id}/publish", vec!["post"]),
@@ -675,6 +679,9 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/incident-templates/{id}", vec!["put"]),
                 ("/api/v1/maintenances/{id}/announcements", vec!["post"]),
                 ("/api/v1/maintenances/{rule}/announcements/{id}", vec!["delete", "get"]),
+                ("/api/v1/maintenances/{id}/announcements/composer", vec!["get"]),
+                ("/api/v1/maintenances/{id}/announcements/history", vec!["get"]),
+                ("/api/v1/maintenances/{id}/announcements/preview", vec!["post"]),
             ])
         );
         assert!(!operations.keys().any(|path| path.starts_with("/app/")));

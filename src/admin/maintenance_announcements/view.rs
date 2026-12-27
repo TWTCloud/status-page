@@ -4,7 +4,9 @@ use crate::http::admin::access::random_secret;
 use crate::http::admin::maintenance::announcement_rule;
 use crate::http::admin::status_admin::{DisplayDate, StatusNavigation, StatusSection};
 use crate::http::admin::{minute_offset, Zone, AppShell, Locale, NavigationLink, PageSize, Permission, Shell, REGISTERED_FEATURES};
-use crate::store::incidents::{preview_text, AdminPagination, AnnouncementFilter};
+use crate::store::incidents::{
+    preview_text, AdminPagination, AnnouncementFilter, AnnouncementSummary, Window as AnnouncedWindow,
+};
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
@@ -195,30 +197,12 @@ pub(super) fn editor(
     let window = composer
         .window
         .and_then(|window| WindowDates::new(ws.locale, zone, window.starts_at, window.ends_at));
-    let future = composer.window.is_some_and(|window| window.starts_at > now);
     let show_selection =
         ws.can_edit() && composer.notice.is_none() && !upcoming.is_empty() && !composer.pages.is_empty();
-    let editable = ws.can_edit() && future && !composer.components.is_empty();
-    let empty = if !future && (upcoming.is_empty() || composer.notice.is_some()) {
-        Some(if composer.notice.is_some() {
-            "maintenance_announcements.edit_unavailable"
-        } else {
-            "maintenance_announcements.no_occurrences"
-        })
-    } else if composer.pages.is_empty() {
-        Some("maintenance_announcements.no_pages")
-    } else if composer.components.is_empty() {
-        Some("maintenance_announcements.no_components")
-    } else {
-        None
-    };
-    let mut windows = upcoming.clone();
-    if let Some(window) = composer.window.filter(|window| window.starts_at > now) {
-        if !windows.contains(&window) {
-            windows.insert(0, window);
-        }
-    }
-    let occurrences = windows
+    let editable = ws.can_edit() && composer.future(now) && !composer.components.is_empty();
+    let empty = composer.blocker(now);
+    let occurrences = composer
+        .windows(now)
         .into_iter()
         .map(|window| Occurrence {
             key: window.starts_at.to_string(),
@@ -312,17 +296,26 @@ struct HistoryRow {
     detail_href: String,
 }
 
-pub(super) async fn history(
+/// The announcements of one rule, one cursor page at a time.
+pub(super) struct Records {
+    pub name: String,
+    pub zone: Zone,
+    pub items: Vec<AnnouncementSummary>,
+    pub next_cursor: Option<String>,
+    /// Page titles by identifier.
+    pub pages: HashMap<i64, String>,
+}
+
+pub(super) async fn records(
     state: &AdminState,
     actor: &StatusActor,
     rule: i64,
-    query: HistoryQuery,
-) -> Result<Response> {
-    let ws = Workspace::new(state, actor, rule);
+    cursor: Option<&str>,
+    size: PageSize,
+) -> Result<Records> {
     let scope = actor.scope();
     let repos = state.status_admin()?;
     let (name, zone) = announcement_rule(&state.store, scope, rule).await?;
-    let now = state.now();
     let announcements = repos
         .incidents
         .admin_announcements(
@@ -331,10 +324,10 @@ pub(super) async fn history(
             AnnouncementFilter::Maintenance(rule),
             AdminPagination {
                 codec: &state.cursor_codec()?,
-                size: PageSize::default(),
-                cursor: query.cursor.as_deref(),
+                size,
+                cursor,
             },
-            now,
+            state.now(),
         )
         .await?;
     let pages = repos
@@ -344,8 +337,41 @@ pub(super) async fn history(
         .into_iter()
         .map(|page| (page.id, page.fields.title))
         .collect::<HashMap<_, _>>();
-    let rows = announcements
-        .items
+    Ok(Records {
+        name,
+        zone,
+        items: announcements.items,
+        next_cursor: announcements.next_cursor,
+        pages,
+    })
+}
+
+/// The message key of where an announced window stands.
+pub(super) fn standing(window: Option<AnnouncedWindow>, now: i64) -> &'static str {
+    match window {
+        None => "maintenance_announcements.unavailable",
+        Some(window) if window.starts_at > now => "maintenance_announcements.scheduled",
+        Some(window) if window.ends_at <= now => "maintenance_announcements.completed",
+        Some(_) => "maintenance_announcements.in_progress",
+    }
+}
+
+pub(super) async fn history(
+    state: &AdminState,
+    actor: &StatusActor,
+    rule: i64,
+    query: HistoryQuery,
+) -> Result<Response> {
+    let ws = Workspace::new(state, actor, rule);
+    let Records {
+        name,
+        zone,
+        items,
+        next_cursor,
+        pages,
+    } = records(state, actor, rule, query.cursor.as_deref(), PageSize::default()).await?;
+    let now = state.now();
+    let rows = items
         .into_iter()
         .map(|record| HistoryRow {
             title: record.name,
@@ -353,18 +379,11 @@ pub(super) async fn history(
             window: record
                 .window
                 .and_then(|window| WindowDates::new(ws.locale, zone, window.starts_at, Some(window.ends_at))),
-            status: match record.window {
-                None => "maintenance_announcements.unavailable",
-                Some(window) if window.starts_at > now => "maintenance_announcements.scheduled",
-                Some(window) if window.ends_at <= now => "maintenance_announcements.completed",
-                Some(_) => "maintenance_announcements.in_progress",
-            },
+            status: standing(record.window, now),
             detail_href: format!("{}/{}", ws.base, record.id),
         })
         .collect();
-    let next_href = announcements
-        .next_cursor
-        .map(|cursor| format!("{}/history?cursor={cursor}", ws.base));
+    let next_href = next_cursor.map(|cursor| format!("{}/history?cursor={cursor}", ws.base));
     ws.render("maintenance_announcements.history", |shell| {
         html(
             StatusCode::OK,

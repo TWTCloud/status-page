@@ -1,12 +1,13 @@
 //! Session-backed administration screens for incidents and their templates.
 
+mod api;
 mod create;
 mod detail;
 mod forms;
 mod list;
 mod templates;
 
-pub use super::status_admin::openapi;
+pub use api::openapi;
 use super::status_admin::{paths, DisplayDate, StatusActor, StatusNavigation, StatusSection};
 use crate::http::admin::{time_iso, Zone, embedded_asset, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Permission, Shell};
 use axum::http::StatusCode;
@@ -17,6 +18,7 @@ use crate::store::pages::Page;
 
 pub fn routes() -> Router<AdminState> {
     Router::new()
+        .merge(api::routes())
         .route(paths::INCIDENTS, get(list::show))
         .route("/app/o/{slug}/incidents/new", get(create::show).post(create::save))
         .route("/app/o/{slug}/incidents/new/preview", post(create::preview))

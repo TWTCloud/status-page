@@ -3,18 +3,54 @@ mod view;
 use super::status_admin::{paths, resource_problem, StatusActor, StatusForm};
 use super::AdminState;
 use crate::error::invalid;
-use crate::http::admin::{embedded_asset, ApiProblem};
+use crate::http::admin::{embedded_asset, ApiProblem, OpenApiOperation};
 use crate::store::pages::{ComponentFields, ComponentOverride, ComponentStatus, GroupFields, PageRepo, STALE_LAYOUT};
 use axum::extract::{Path, RawQuery, State};
+use axum::http::Method;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Json, Router};
 use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeMap;
 
-pub use super::status_admin::openapi;
+const OVERRIDE_REASONS: &str = "/api/v1/pages/{page}/components/override-reasons";
+
+pub fn openapi() -> Vec<OpenApiOperation> {
+    vec![OpenApiOperation {
+        method: Method::GET,
+        path: OVERRIDE_REASONS,
+        operation: json!({
+            "operationId": "listOverrideReasons",
+            "summary": "Read the private notes beside forced component statuses (browser session only)",
+            "tags": ["Status pages"],
+            "parameters": [
+                {"$ref": "#/components/parameters/Organisation"},
+                {"name": "page", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}}
+            ],
+            "responses": {
+                "200": {"description": "Reasons by component ID"},
+                "401": {"description": "Authentication required"},
+                "403": {"description": "Not a browser session"},
+                "404": {"description": "Page unavailable in the selected organisation"}
+            }
+        }),
+    }]
+}
+
+/// The note beside each forced status. As on the HTML screen, signed-in members only.
+async fn override_reasons(
+    State(state): State<AdminState>,
+    actor: StatusActor,
+    Path(path): Path<LayoutPath>,
+) -> Result<Json<BTreeMap<i64, String>>, ApiProblem> {
+    let layout = repo(&state)?.admin_layout(&actor.scope(), path.page()?).await.map_err(resource_problem)?;
+    Ok(Json(layout.override_reasons))
+}
 
 pub fn routes() -> Router<AdminState> {
     Router::new()
+        .route(OVERRIDE_REASONS, get(override_reasons))
         .route(paths::PAGE_COMPONENTS, get(index).post(save_component))
         .route(&format!("{}/groups", paths::PAGE_COMPONENTS), post(save_group))
         .route(&format!("{}/groups/{{id}}", paths::PAGE_COMPONENTS), post(save_group))
@@ -345,8 +381,8 @@ async fn set_override(
     } else {
         return view::reject(&state, &actor, page, invalid("status"), view::Draft::Override(id, form)).await;
     };
-    let change = ComponentOverride { component_id: id, status };
-    match repo.override_component_with_reason(&scope, audit, page, change, form.reason.clone()).await {
+    let change = ComponentOverride { component_id: id, status, reason: Some(form.reason.clone()) };
+    match repo.override_components(&scope, audit, page, vec![change]).await {
         Ok(()) => Ok(saved(&actor, page, if status.is_some() { Notice::OverrideSaved } else { Notice::OverrideCleared })),
         Err(error) => view::reject(&state, &actor, page, error, view::Draft::Override(id, form)).await,
     }
