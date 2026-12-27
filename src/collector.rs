@@ -53,7 +53,7 @@ pub async fn pair_only(directory: &Path, server: &str) -> Result<()> {
 }
 
 fn pairing_code() -> Option<Secret> {
-    crate::former_name::var(PAIRING_CODE_ENV).ok().map(Secret::new)
+    twt_status::former_name::var(PAIRING_CODE_ENV).ok().map(Secret::new)
 }
 
 pub fn start_worker(

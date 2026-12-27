@@ -63,7 +63,7 @@ pub(super) fn client_tls() -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    if let Some(path) = crate::former_name::var_os("TWT_STATUS_AGENT_CA_FILE") {
+    if let Some(path) = twt_status::former_name::var_os("TWT_STATUS_AGENT_CA_FILE") {
         let invalid_ca = Error::Code("cannot load agent CA certificates");
         let certs = CertificateDer::pem_file_iter(path).map_err(|_| invalid_ca.clone())?;
         let mut added = false;

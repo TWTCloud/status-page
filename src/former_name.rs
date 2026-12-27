@@ -9,14 +9,14 @@ pub const DATA_DIR: &str = "/var/lib/twt-status";
 pub(crate) const FORMER_DATA_DIR: &str = "/var/lib/status-page";
 
 /// A `TWT_STATUS_*` variable, or else the `STATUS_PAGE_*` one it replaces.
-pub(crate) fn var(name: &str) -> Result<String, VarError> {
+pub fn var(name: &str) -> Result<String, VarError> {
     match env::var(name) {
         Err(VarError::NotPresent) => env::var(former_variable(name)),
         value => value,
     }
 }
 
-pub(crate) fn var_os(name: &str) -> Option<OsString> {
+pub fn var_os(name: &str) -> Option<OsString> {
     env::var_os(name).or_else(|| env::var_os(former_variable(name)))
 }
 
