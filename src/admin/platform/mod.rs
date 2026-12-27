@@ -27,6 +27,7 @@ use url::Url;
 use view::{Draft, Feedback};
 
 const WEB: &str = "/platform/settings";
+const TELEGRAM_API: &str = "https://api.telegram.org";
 
 pub fn routes() -> Router<AdminState> {
     Router::new()
@@ -168,9 +169,14 @@ impl ConnectionForm {
             candidate.trusted_proxies = Some(proxies);
         }
         if let Some(value) = self.telegram_api.as_deref().filter(|_| writable(sources.telegram_api)) {
-            candidate.telegram_api = nonempty(value)
+            let address = nonempty(value)
                 .map(|value| parse_url(value, "telegram_api"))
                 .transpose()?;
+            // The organisations' bot tokens follow this address. Another server is chosen on the machine itself.
+            if address.is_some() && address != candidate.telegram_api && address != Url::parse(TELEGRAM_API).ok() {
+                return Err(invalid("telegram_api"));
+            }
+            candidate.telegram_api = address;
         }
         Ok(candidate)
     }
@@ -203,6 +209,15 @@ impl SmtpForm {
     fn apply(&self, editor: &Editor) -> Result<PlatformSettings> {
         let mut candidate = editor.candidate(self.revision)?;
         require_writable(editor.effective.sources.smtp)?;
+        let host = self.host.trim();
+        let port = nonempty(&self.port)
+            .map(|port| {
+                port.parse::<u16>()
+                    .ok()
+                    .filter(|port| *port > 0)
+                    .ok_or_else(|| invalid("smtp.port"))
+            })
+            .transpose()?;
         let username = nonempty(&self.username).map(str::to_owned);
         let password = self
             .password
@@ -213,23 +228,17 @@ impl SmtpForm {
             candidate
                 .smtp
                 .as_ref()
-                .filter(|smtp| smtp.username == username)
+                .filter(|smtp| {
+                    // A saved password belongs to the relay it was entered for.
+                    smtp.host == host && smtp.port == port && smtp.tls == self.tls && smtp.username == username
+                })
                 .and_then(|smtp| smtp.password.clone())
         });
         if username.is_some() != password.is_some() {
             return Err(invalid("smtp.password"));
         }
-
-        let port = nonempty(&self.port)
-            .map(|port| {
-                port.parse::<u16>()
-                    .ok()
-                    .filter(|port| *port > 0)
-                    .ok_or_else(|| invalid("smtp.port"))
-            })
-            .transpose()?;
         candidate.smtp = Some(PlatformSmtp {
-            host: self.host.trim().into(),
+            host: host.into(),
             port,
             tls: self.tls,
             from: self.from.trim().into(),

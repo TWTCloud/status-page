@@ -114,11 +114,10 @@ const fieldMessage = (field: string): string =>
   ({
     public_url: t("Une adresse complète qui commence par https://, sans chemin.", "A full address starting with https://, without a path."),
     trusted_proxies: t("Des plages comme 192.0.2.0/24, séparées par des virgules.", "Ranges such as 192.0.2.0/24, separated by commas."),
-    telegram_api: t("Une adresse qui commence par https://.", "An address starting with https://."),
     "smtp.host": t("Indiquez le serveur d’envoi.", "Enter the mail server."),
     "smtp.port": t("Un numéro de port.", "A port number."),
     "smtp.from": t("Une adresse e-mail complète.", "A full email address."),
-    "smtp.password": t("Renseignez le nom d’utilisateur et le mot de passe ensemble.", "Enter the user name and the password together."),
+    "smtp.password": t("Renseignez le nom d’utilisateur et le mot de passe ensemble. Saisissez de nouveau le mot de passe si le serveur, le port ou le chiffrement change.", "Enter the user name and the password together. Enter the password again if the server, the port or the encryption changes."),
     "smtp.recipient": t("Une adresse e-mail complète.", "A full email address."),
     "oidc.name": t("32 lettres minuscules, chiffres ou tirets au plus.", "Up to 32 lowercase letters, digits or hyphens."),
     "oidc.issuer": t("Une adresse qui commence par https://.", "An address starting with https://."),
@@ -159,9 +158,8 @@ function Address(props: Tab) {
   const [url, setUrl] = useState(data.public_url.value);
   const [proxies, setProxies] = useState(data.trusted_proxies.value);
   const [telegramOn, setTelegramOn] = useState(data.telegram_api.value !== "");
-  const [telegram, setTelegram] = useState(data.telegram_api.value || TELEGRAM);
   const { busy, save, problem } = useSave(props);
-  const addresses = telegramOn ? telegram.trim() || TELEGRAM : "";
+  const telegram = telegramOn ? data.telegram_api.value || TELEGRAM : "";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -172,7 +170,7 @@ function Address(props: Tab) {
           revision: data.revision,
           ...(url !== data.public_url.value ? { public_url: url } : {}),
           ...(proxies !== data.trusted_proxies.value ? { trusted_proxies: proxies } : {}),
-          ...(addresses !== data.telegram_api.value ? { telegram_api: addresses } : {}),
+          ...(telegram !== data.telegram_api.value ? { telegram_api: telegram } : {}),
         }),
       t("Réglages enregistrés", "Settings saved"),
     );
@@ -180,7 +178,6 @@ function Address(props: Tab) {
     setUrl(next.public_url.value);
     setProxies(next.trusted_proxies.value);
     setTelegramOn(next.telegram_api.value !== "");
-    setTelegram(next.telegram_api.value || TELEGRAM);
   };
 
   const urlLocked = locked(data.public_url.source);
@@ -232,18 +229,8 @@ function Address(props: Tab) {
           <Switch label={t("Permettre les notifications Telegram", "Allow Telegram notifications")} checked={telegramOn} disabled={telegramLocked} onCheckedChange={(on) => setTelegramOn(Boolean(on))} />
           {telegramLocked && <p className="m-0 text-sm text-pretty text-kumo-subtle">{lockedText(data.telegram_api.source)}</p>}
           <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Les jetons et les destinataires se règlent dans les notifications de chaque organisation.", "Bot tokens and recipients are set in the notifications of each organisation.")}</p>
-          {telegramOn && (
-            <Expandable key={problem("telegram_api") ?? ""} open={Boolean(problem("telegram_api"))} title={t("Adresse de l’API", "API address")} summary={telegram}>
-              <Input
-                label={t("Adresse de l’API Bot Telegram", "Telegram Bot API address")}
-                className="font-mono"
-                spellCheck={false}
-                disabled={telegramLocked}
-                value={telegram}
-                onChange={(event) => setTelegram(event.target.value)}
-                {...(problem("telegram_api") ? fieldError(problem("telegram_api")) : { description: t("À changer seulement si vous hébergez votre propre serveur Telegram Bot API.", "Change it only if you host your own Telegram Bot API server.") })}
-              />
-            </Expandable>
+          {!telegramLocked && (
+            <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Les envois passent par", "Messages go through")} <span className="font-mono">{telegram || TELEGRAM}</span>. {t("Pour passer par votre propre serveur Telegram Bot API, renseignez telegram_api dans settings.json.", "To use your own Telegram Bot API server, set telegram_api in settings.json.")}</p>
           )}
         </div>
       </Card>
@@ -330,7 +317,7 @@ function Relay(props: Tab) {
                 value={form.password}
                 onValueChange={(password) => change({ password })}
                 error={problem("smtp.password")}
-                {...(data.smtp.password_set ? { placeholder: t("Enregistré", "Saved"), description: t("Laissez vide pour le garder.", "Leave empty to keep it.") } : {})}
+                {...(data.smtp.password_set ? { placeholder: t("Enregistré", "Saved"), description: t("Laissez vide pour le garder. À saisir de nouveau si le serveur, le port ou le chiffrement change.", "Leave empty to keep it. Enter it again if the server, the port or the encryption changes.") } : {})}
               />
             )}
           </div>

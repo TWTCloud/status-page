@@ -5206,6 +5206,7 @@ dependencies = [
  "radius-tokio",
  "rcgen",
  "redis",
+ "regex-automata",
  "reqwest",
  "rsipstack",
  "rumqttc",

@@ -8,13 +8,14 @@ them after that plan, one pull request each, in this order. Nothing is started.
 | --- | --- |
 | 1 | Automatic messages (the other plan) |
 | 2 | Email subscriptions |
-| 3 | SMS for people added by the organisation |
-| 4 | Reminder before a maintenance |
-| 5 | Report after an incident |
-| 6 | Public charts |
-| 7 | Supplier status |
-| 8 | Private pages |
-| 9 | Domain monitoring |
+| 3 | Browser notifications |
+| 4 | SMS for people added by the organisation |
+| 5 | Reminder before a maintenance |
+| 6 | Report after an incident |
+| 7 | Public charts |
+| 8 | Supplier status |
+| 9 | Private pages |
+| 10 | Domain monitoring |
 
 RSS and Atom stay as they are. They carry the same content in two formats read by
 the same applications, and cost almost nothing to keep.
@@ -37,7 +38,62 @@ the instance's mail settings.
 - Sending goes through a queue: a large page must not delay the team's alerts.
 - Addresses are encrypted at rest and never logged.
 
-## 3. SMS
+## 3. Browser notifications
+
+Open to every visitor of a page, off until the page owner turns it on. The
+visitor presses a button and receives the alert on the phone or computer, with no
+address to give. The browser makers' push services carry the messages: there is
+no provider account to open and no price per message.
+
+- The browser asks for permission only after a press on the button. After a
+  refusal, the page explains how to change it and does not ask again.
+- Same choices and defaults as email: the whole page or some services, one message
+  at the start of an incident and one at the end. The same button stops them.
+- A later message replaces the previous one of the same incident, waiting
+  (`Topic`) or displayed (`tag`). A phone that was off shows the current state,
+  not every step. `Topic` is readable by the push service: use a random value.
+- A press on the notification opens the incident.
+- Same queue as email. A push service that answers 404 or 410 ends the
+  subscription, which is deleted at once.
+- The button is hidden where it cannot work: page over HTTP, embedded widget,
+  frozen copy, browser without support.
+
+**iPhone and iPad.** Notifications only work once the page is added to the Home
+Screen. The button explains how. This needs a web app manifest for each page, and
+`manifest-src 'self'` in the page's security policy, which blocks it today.
+
+**Page address.** A subscription belongs to the address of the page. Changing the
+address or the domain loses the subscribers: the console says so before the
+change. One service worker per page, which only receives messages and presses: no
+cache and no interception of requests. For a page [hosted
+elsewhere](2026-12-16-external-status-shell.md), `export-shell` adds the worker
+and the manifest, and the subscription route accepts that address only.
+
+**Security.**
+
+- The browser supplies the address the server will call, so a stranger could give
+  any address. Accept HTTPS addresses of the known push services only (Google,
+  Mozilla, Microsoft, Apple), follow no redirect, and apply the outbound address
+  policy.
+- Content is encrypted for the browser ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)):
+  the push service sees when a message leaves, not what it says. 3,993 bytes at
+  most.
+- The instance signs its messages with its own key
+  ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)), created on first use,
+  encrypted at rest and included in backups. Losing it loses every subscriber.
+- Subscription addresses and keys are encrypted at rest and never logged: whoever
+  has them can reach the visitor's browser.
+- Limits per network and per page. Deleting a page deletes its subscribers.
+- `aws-lc-rs`, already used, has the algorithms needed. No new cryptography
+  library.
+
+Checked on 2026-12-27:
+[Push API](https://developer.mozilla.org/en-US/docs/Web/API/Push_API),
+[iPhone and iPad](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/),
+[RFC 8030](https://www.rfc-editor.org/rfc/rfc8030). Try it on a real iPhone and a
+real Android phone before the release.
+
+## 4. SMS
 
 Only for people the organisation adds. There is no SMS field on the public page:
 open forms attract robots that make a service send paid messages to premium
@@ -66,27 +122,27 @@ as separate modules. A test button sends one message to a number confirmed by th
 person testing. A retry uses the same idempotency key, so a timeout never sends
 the message twice.
 
-## 4. Reminder before a maintenance
+## 5. Reminder before a maintenance
 
 One optional reminder per announced maintenance, 24 hours before by default, to
 the same subscribers. Moving the maintenance moves the reminder. Cancelling it
 sends a cancellation only if the announcement or the reminder was already sent.
 
-## 5. Report after an incident
+## 6. Report after an incident
 
 Written by a person after the resolution: what happened, the impact, the cause,
 what changes. Draft, then published below the incident and in the feeds. Sending
 it to subscribers is a choice made when publishing. The tool fills in the dates,
 the duration and the services, and never guesses a cause.
 
-## 6. Public charts
+## 7. Public charts
 
 Response time of a service over a day, a week or 90 days. The averages are already
 stored (`stat_hourly`, `stat_daily`), so nothing new is measured. Off by default,
 chosen service by service: response times can reveal how a system is built. Charts
 come as cacheable JSON, with a text equivalent for screen readers.
 
-## 7. Supplier status
+## 8. Supplier status
 
 A service can follow a supplier's own page instead of a monitor. Many suppliers
 publish `/api/v2/summary.json`, checked on two of them on 2026-12-27, and our
@@ -99,7 +155,7 @@ publish `/api/v2/summary.json`, checked on two of them on 2026-12-27, and our
   are shared between pages that follow the same supplier.
 - In automatic modes, the message names the supplier as the source.
 
-## 8. Private pages
+## 9. Private pages
 
 An organisation can already create one page per customer and publish the same
 service on several pages. What is missing is access control: "unlisted" only
@@ -112,8 +168,10 @@ hides the address.
   page must not leave a readable copy there.
 - An incident belongs to one page today. Publishing it on several customers' pages
   at once is part of this step.
+- A browser notification can appear on a locked screen: for a private page, it only
+  says that an update is available.
 
-## 9. Domain monitoring
+## 10. Domain monitoring
 
 For the team, not for visitors: a domain lost by mistake takes the website and
 the mail down together. Today the tool warns before a certificate expires, not
@@ -127,7 +185,7 @@ list of servers published by IANA.
   registry ends them.
 - Warnings use the team's channels. The team can also name a contact for each
   domain, such as the customer who pays for it, reached by email or by SMS with
-  the confirmation and limits of steps 2 and 3.
+  the confirmation and limits of steps 2 and 4.
 - A domain on hold, in redemption or pending deletion raises an alert at once.
 - A registry that cannot be read gives "unknown", never "up" or "down".
 - Checked on 2026-12-27: `.fr`, `.com` and `.org` publish the date. `.eu`, `.de`,
@@ -152,5 +210,5 @@ transfers or edits a domain.
 - Server first, then the console screen, in French and English, with a formal
   address in French.
 - Off for existing pages. The migration changes nothing that visitors see.
-- An independent review of steps 2, 3 and 8, which handle personal data and access.
+- An independent review of steps 2, 3, 4 and 9, which handle personal data and access.
 - No Stable release without the maintainer's agreement.

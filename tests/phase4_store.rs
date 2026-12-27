@@ -606,6 +606,69 @@ async fn replay_marker_retry_has_one_summary() {
 }
 
 #[tokio::test]
+async fn a_collector_keeps_a_bounded_history() {
+    let (_dir, store) = fixture().await;
+    let repo = adapter(&store);
+    let grant = repo.authorize(PRIVATE, NOW).await.unwrap();
+    let generation = generation(&store, 1).await;
+
+    let mut input = batch(NOW, 1, generation, NOW);
+    let first = serde_json::to_value(&input.beats[0]).unwrap();
+    input.beats = [NOW; 12]
+        .into_iter()
+        .chain([NOW - 60, NOW - 120])
+        .map(|observed_at| {
+            let mut beat = first.clone();
+            beat["uuid"] = Uuid::new_v4().to_string().into();
+            beat["observed_at"] = observed_at.into();
+            serde_json::from_value(beat).unwrap()
+        })
+        .collect();
+    let ack = repo.ingest(&grant, receive(NOW, input)).await.unwrap();
+    let outcomes: Vec<_> = ack.results.iter().map(|result| result.outcome).collect();
+    assert_eq!(outcomes[..10], [AckOutcome::Accepted; 10]);
+    assert_eq!(outcomes[10..12], [AckOutcome::Refused; 2]);
+    assert_eq!(outcomes[12..], [AckOutcome::Accepted; 2]);
+
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+                 INSERT INTO collector_replay (collector_id, replay_id) SELECT 10, 'replay-' || i FROM n;
+                 INSERT INTO collector_replay (collector_id, replay_id) VALUES (20, 'other');
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+                 INSERT INTO collector_event (collector_id, org_id, kind, episode, occurred_at, payload)
+                 SELECT 10, 1, 'collector_offline', i, i, '{}' FROM n;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let replay_id = Uuid::new_v4();
+    let mut late = batch(NOW, 1, generation, NOW - 3_600);
+    late.replay_id = Some(replay_id);
+    let ack = repo.ingest(&grant, receive(NOW, late.clone())).await.unwrap();
+    assert_eq!(ack.results[0].outcome, AckOutcome::Accepted);
+    late.beats.clear();
+    late.replay_complete = Some(ReplayCompletion { id: replay_id });
+    repo.ingest(&grant, receive(NOW, late)).await.unwrap();
+    let kept = store
+        .read(|conn| {
+            Ok(conn.query_row(
+                "SELECT (SELECT count(*) FROM collector_replay WHERE collector_id = 10),
+                        (SELECT count(*) FROM collector_replay WHERE collector_id = 20),
+                        (SELECT count(*) FROM collector_event WHERE collector_id = 10),
+                        (SELECT max(kind = 'collector_replay') FROM collector_event)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept, (1_000, 1, 1_000, true));
+}
+
+#[tokio::test]
 async fn rotation_and_removal_recheck_held_grant() {
     let (_dir, store) = fixture().await;
     let repo = adapter(&store);

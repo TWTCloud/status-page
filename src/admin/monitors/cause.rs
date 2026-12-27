@@ -24,6 +24,7 @@ pub(crate) enum Cause {
     TextFound,
     InvalidJson,
     ValueMismatch,
+    QueryTooCostly,
     UnexpectedReply,
     AuthenticationFailed,
     InvalidConfiguration,
@@ -79,6 +80,7 @@ impl Cause {
             "keyword found" => Self::TextFound,
             "invalid JSON response" => Self::InvalidJson,
             "JSON query did not match" | "DNS condition did not match" => Self::ValueMismatch,
+            "JSON query takes too many steps" => Self::QueryTooCostly,
             "HTTP request failed" => Self::UnexpectedReply,
             "invalid HTTP target"
             | "invalid HTTP request"
@@ -170,6 +172,7 @@ mod tests {
             ("JSON query did not match", "value_mismatch"),
             ("DNS condition did not match", "value_mismatch"),
             ("condition mismatch", "value_mismatch"),
+            ("JSON query takes too many steps", "query_too_costly"),
             ("HTTP request failed", "unexpected_reply"),
             ("unexpected reply", "unexpected_reply"),
             ("authentication failed", "authentication_failed"),

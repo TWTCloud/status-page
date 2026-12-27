@@ -25,7 +25,9 @@ use crate::store::collectors::CollectorEvent;
 use crate::store::{quotas, OrgScope, OutboxEvent, PendingDelivery, Store};
 use crate::target_policy::{is_refused, Targets};
 use channel::{Credentials, Field, Kind};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{header, HeaderMap, StatusCode};
+use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::{sync::watch, time};
 use tracing::instrument::WithSubscriber;
@@ -34,10 +36,15 @@ use uuid::Uuid;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+/// Organisations served at the same time, each with one delivery in progress.
+const PARALLEL_TURNS: usize = 16;
+/// After this time an organisation leaves its place to the next one.
+const TURN: Duration = Duration::from_secs(10);
 const TEST_TEXT: &str = "This is a test notification.";
 const TEST_NAME: &str = "Notification test";
 
-/// A single consumer for the server's durable outbox. The writer is free
+/// A single consumer for the server's durable outbox. Each organisation has its
+/// own turn, so that slow destinations only delay their owner. The writer is free
 /// during network I/O. A cancelled send leaves its row ready for the next run.
 pub struct Worker {
     store: Store,
@@ -104,64 +111,94 @@ impl Worker {
     }
 
     async fn poll(&self) {
+        let mut turns = FuturesUnordered::new();
+        let mut busy = BTreeSet::new();
+        let mut last = 0;
+        let mut ticks = time::interval(POLL_INTERVAL);
+        ticks.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
         loop {
-            if self.deliver_due(clock::now).await.is_err() {
+            let outcome = tokio::select! {
+                Some((organization, outcome)) = turns.next() => {
+                    busy.remove(&organization);
+                    outcome
+                }
+                _ = ticks.tick() => match self.store.organizations_with_due_deliveries(clock::now()).await {
+                    Ok(due) => {
+                        for scope in next_turns(due, &busy, last) {
+                            last = scope.org_id;
+                            busy.insert(last);
+                            turns.push(async move { (scope.org_id, self.deliver(scope, clock::now).await) });
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                },
+            };
+            if outcome.is_err() {
                 tracing::warn!(outcome = "outbox_error", "notification outbox poll failed");
             }
-            time::sleep(POLL_INTERVAL).await;
         }
     }
 
     async fn deliver_due(&self, now: impl Fn() -> i64) -> Result<()> {
         for scope in self.store.organizations_with_due_deliveries(now()).await? {
-            for id in self.store.due_delivery_ids(&scope, now()).await? {
-                let job = match self.store.load_delivery(&scope, id, now()).await {
-                    Ok(job) => job,
-                    // A concurrent edit can remove a channel or monitor and cascade to its jobs.
-                    Err(Error::NotFound) => continue,
-                    Err(error) => return Err(error),
-                };
-                let expires_at = job.created_at.saturating_add(clock::DAY);
-                let started_at = now();
-                let remaining = expires_at.saturating_sub(started_at);
-                let is_email = job.kind == Kind::Email.code();
-                let outcome = if remaining <= 0 {
-                    Outcome::Dropped("expired")
-                } else if !job.enabled {
-                    Outcome::Dropped("disabled")
-                } else if is_email
-                    && !self
-                        .store
-                        .read(move |conn| quotas::has_room_for_email(conn, scope, started_at))
-                        .await?
-                {
-                    Outcome::Dropped("mail_limit_reached")
-                } else {
-                    let deadline = SEND_TIMEOUT.min(Duration::from_secs(remaining as u64));
-                    time::timeout(
-                        deadline,
-                        self.send(&scope, &job).with_subscriber(tracing::Dispatch::none()),
-                    )
-                    .await
-                    .unwrap_or(Outcome::Transport("timeout"))
-                };
-                let attempted_at = now();
-                let next_attempt = outcome.retry_at(attempted_at, job.attempts);
-                let (code, next_attempt) = match next_attempt {
-                    Some(_) if attempted_at >= expires_at => ("expired".into(), None),
-                    Some(next) => (outcome.code(), Some(next.min(expires_at))),
-                    None => (outcome.code(), None),
-                };
-                tracing::debug!(outcome = %code, "notification delivery attempt");
-                let sent_email = is_email && matches!(outcome, Outcome::Sent);
+            self.deliver(scope, &now).await?;
+        }
+        Ok(())
+    }
+
+    async fn deliver(&self, scope: OrgScope, now: impl Fn() -> i64) -> Result<()> {
+        let started = time::Instant::now();
+        for id in self.store.due_delivery_ids(&scope, now()).await? {
+            if started.elapsed() >= TURN {
+                break;
+            }
+            let job = match self.store.load_delivery(&scope, id, now()).await {
+                Ok(job) => job,
+                // A concurrent edit can remove a channel or monitor and cascade to its jobs.
+                Err(Error::NotFound) => continue,
+                Err(error) => return Err(error),
+            };
+            let expires_at = job.created_at.saturating_add(clock::DAY);
+            let started_at = now();
+            let remaining = expires_at.saturating_sub(started_at);
+            let is_email = job.kind == Kind::Email.code();
+            let outcome = if remaining <= 0 {
+                Outcome::Dropped("expired")
+            } else if !job.enabled {
+                Outcome::Dropped("disabled")
+            } else if is_email
+                && !self
+                    .store
+                    .read(move |conn| quotas::has_room_for_email(conn, scope, started_at))
+                    .await?
+            {
+                Outcome::Dropped("mail_limit_reached")
+            } else {
+                let deadline = SEND_TIMEOUT.min(Duration::from_secs(remaining as u64));
+                time::timeout(
+                    deadline,
+                    self.send(&scope, &job).with_subscriber(tracing::Dispatch::none()),
+                )
+                .await
+                .unwrap_or(Outcome::Transport("timeout"))
+            };
+            let attempted_at = now();
+            let next_attempt = outcome.retry_at(attempted_at, job.attempts);
+            let (code, next_attempt) = match next_attempt {
+                Some(_) if attempted_at >= expires_at => ("expired".into(), None),
+                Some(next) => (outcome.code(), Some(next.min(expires_at))),
+                None => (outcome.code(), None),
+            };
+            tracing::debug!(outcome = %code, "notification delivery attempt");
+            let sent_email = is_email && matches!(outcome, Outcome::Sent);
+            self.store
+                .finish_delivery(&scope, job, attempted_at, code, next_attempt)
+                .await?;
+            if sent_email {
                 self.store
-                    .finish_delivery(&scope, job, attempted_at, code, next_attempt)
+                    .write(move |tx| quotas::count_email(tx, scope, attempted_at))
                     .await?;
-                if sent_email {
-                    self.store
-                        .write(move |tx| quotas::count_email(tx, scope, attempted_at))
-                        .await?;
-                }
             }
         }
         Ok(())
@@ -219,6 +256,14 @@ impl Worker {
             Err(_) => Outcome::Transport("network_error"),
         }
     }
+}
+
+/// The organisations to start with, following the last one served so that none is left out.
+fn next_turns(mut due: Vec<OrgScope>, busy: &BTreeSet<i64>, last: i64) -> Vec<OrgScope> {
+    due.retain(|scope| !busy.contains(&scope.org_id));
+    due.sort_unstable_by_key(|scope| (scope.org_id <= last, scope.org_id));
+    due.truncate(PARALLEL_TURNS.saturating_sub(busy.len()));
+    due
 }
 
 fn webhook_request(

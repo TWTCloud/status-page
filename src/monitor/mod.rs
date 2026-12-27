@@ -1,5 +1,6 @@
 use crate::crypto::Secret;
 pub use crate::error::FieldError;
+use crate::json_path::JsonPath;
 use http::{HeaderName, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -345,7 +346,7 @@ pub fn validate(m: &Monitor) -> Result<(), Vec<FieldError>> {
         }
         Kind::JsonQuery(http, json) => {
             validate_http(http, &mut check);
-            check(serde_json_path::JsonPath::parse(&json.path).is_ok(), "json_path");
+            check(JsonPath::parse(&json.path).is_ok(), "json_path");
         }
         Kind::Dns(dns) => {
             check(valid_host(&dns.host), "host");
@@ -391,7 +392,11 @@ fn validate_http(spec: &HttpSpec, check: &mut impl FnMut(bool, &'static str)) {
         phase5::validate_proxy(proxy, check);
     }
     check(valid_web_url(&spec.url) && spec.url.query().is_none(), "url");
-    check(Method::from_bytes(spec.method.as_bytes()).is_ok(), "method");
+    // The answer to TRACE repeats the headers of the request. It says nothing about a service.
+    check(
+        Method::from_bytes(spec.method.as_bytes()).is_ok() && !spec.method.eq_ignore_ascii_case("TRACE"),
+        "method",
+    );
     let mut header_names = HashSet::new();
     check(
         spec.headers.iter().all(|(name, value)| {

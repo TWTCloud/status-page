@@ -1,6 +1,6 @@
 use super::{
     authorization::{recheck, Authorized},
-    episodes::{complete_replay, prune_receipts_in, record_contact_in},
+    episodes::{complete_replay, prune_receipts_in, prune_replays_in, record_contact_in},
     protocol_error, CollectorStore,
 };
 use crate::collector_contract::{
@@ -18,6 +18,9 @@ use crate::store::{
 use async_trait::async_trait;
 use aws_lc_rs::digest::{digest, SHA256};
 use rusqlite::{params, OptionalExtension, Transaction};
+
+/// For one monitor. A check runs every 20 seconds at most, and again when its settings change.
+const MAX_RESULTS_PER_MINUTE: i64 = 10;
 
 #[async_trait]
 impl HeartbeatIngestion for CollectorStore {
@@ -61,6 +64,7 @@ impl HeartbeatIngestion for CollectorStore {
                         "INSERT INTO collector_replay (collector_id, replay_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
                         (collector, replay),
                     )?;
+                    prune_replays_in(tx, collector)?;
                     tx.query_row(
                     "SELECT completed_at IS NOT NULL FROM collector_replay WHERE collector_id = ?1 AND replay_id = ?2",
                     (collector, replay), |r| r.get(0),
@@ -162,6 +166,15 @@ fn ingest_beat(
         )
         .is_err()
     {
+        return Ok(AckOutcome::Refused);
+    }
+    let results: i64 = tx.query_row(
+        "SELECT count(*) FROM (SELECT 1 FROM heartbeat
+         WHERE org_id = ?1 AND monitor_id = ?2 AND time BETWEEN ?3 - 30 AND ?3 + 30 LIMIT ?4)",
+        params![scope.org_id, item.monitor_id, item.observed_at, MAX_RESULTS_PER_MINUTE],
+        |r| r.get(0),
+    )?;
+    if results >= MAX_RESULTS_PER_MINUTE {
         return Ok(AckOutcome::Refused);
     }
     // A UUID already used by another collector or by the local engine is

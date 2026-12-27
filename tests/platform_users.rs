@@ -95,7 +95,15 @@ impl Fixture {
                 get(|_: OrgRequest| async { StatusCode::NO_CONTENT }),
             )
             .with_state(state.clone());
-        let (platform, _changes) = PlatformControl::new(SettingsSource::default(), store.clone(), settings_key);
+        let (platform, mut changes) =
+            PlatformControl::new(SettingsSource::default(), store.clone(), settings_key.clone());
+        let settings_store = store.clone();
+        tokio::spawn(async move {
+            while let Some(mut change) = changes.recv().await {
+                let saved = change.commit(&settings_store, &settings_key).await;
+                let _ = change.reply.send(saved);
+            }
+        });
         Self {
             _directory: directory,
             store,
@@ -218,6 +226,77 @@ async fn an_administrator_chooses_what_sensitive_actions_ask_for() {
             .request(Method::PUT, OTHER, id, Some(rights(false, false)))
             .await;
         assert_eq!(body(refused).await["code"], "reauthentication_required");
+    }
+}
+
+#[tokio::test]
+async fn a_saved_relay_password_stays_with_its_relay() {
+    const SMTP: &str = "/api/v1/platform/settings/smtp";
+    const TEST: &str = "/api/v1/platform/settings/smtp/test";
+    let fixture = Fixture::new(false).await;
+    let relay = |revision: &Value, changes: Value| {
+        let mut form = json!({
+            "revision": revision, "host": "127.0.0.1", "port": "2525", "tls": "starttls",
+            "from": "status@example.org", "username": "relay", "recipient": "owner@example.org"
+        });
+        form.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        Some(form)
+    };
+    let read = body(fixture.request(Method::GET, "/api/v1/platform/settings", 1, None).await).await;
+    let first = relay(&read["revision"], json!({"password": "fixture-password"}));
+    let saved = fixture.request(Method::PUT, SMTP, 1, first).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let revision = body(saved).await["revision"].clone();
+
+    for change in [
+        json!({"host": "127.0.0.2"}),
+        json!({"port": "2526"}),
+        json!({"tls": "implicit"}),
+        json!({"username": "other"}),
+    ] {
+        for (method, path) in [(Method::PUT, SMTP), (Method::POST, TEST)] {
+            let refused = fixture.request(method, path, 1, relay(&revision, change.clone())).await;
+            assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path} {change}");
+        }
+    }
+    let kept = fixture
+        .request(
+            Method::PUT,
+            SMTP,
+            1,
+            relay(&revision, json!({"from": "alerts@example.org"})),
+        )
+        .await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    let kept = body(kept).await;
+    assert_eq!(kept["smtp"]["password_set"], true);
+    let moved = json!({"host": "127.0.0.2", "password": "fixture-other"});
+    let moved = fixture
+        .request(Method::PUT, SMTP, 1, relay(&kept["revision"], moved))
+        .await;
+    assert_eq!(moved.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_console_only_offers_the_telegram_service() {
+    const CONNECTION: &str = "/api/v1/platform/settings/connection";
+    let fixture = Fixture::new(false).await;
+    let mut revision =
+        body(fixture.request(Method::GET, "/api/v1/platform/settings", 1, None).await).await["revision"].clone();
+    for (address, status) in [
+        ("https://telegram.example.org", StatusCode::UNPROCESSABLE_ENTITY),
+        ("https://api.telegram.org", StatusCode::OK),
+        ("https://api.telegram.org.example.org", StatusCode::UNPROCESSABLE_ENTITY),
+        ("", StatusCode::OK),
+    ] {
+        let form = json!({"revision": revision, "telegram_api": address});
+        let response = fixture.request(Method::PUT, CONNECTION, 1, Some(form)).await;
+        assert_eq!(response.status(), status, "{address}");
+        if status == StatusCode::OK {
+            revision = body(response).await["revision"].clone();
+        }
     }
 }
 

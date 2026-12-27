@@ -14,6 +14,9 @@ use crate::store::OrgScope;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
+/// Replays kept for a collector, and events for each organisation it serves.
+const HISTORY: i64 = 1_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum CollectorEventKind {
@@ -211,6 +214,16 @@ pub(super) fn prune_receipts_in(tx: &Transaction<'_>, now: i64) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn prune_replays_in(tx: &Transaction<'_>, collector_id: i64) -> Result<()> {
+    tx.execute(
+        "DELETE FROM collector_replay WHERE collector_id = ?1 AND rowid <= (
+             SELECT rowid FROM collector_replay WHERE collector_id = ?1 ORDER BY rowid DESC LIMIT 1 OFFSET ?2
+         )",
+        [collector_id, HISTORY],
+    )?;
+    Ok(())
+}
+
 pub(super) fn record_contact_in(
     tx: &Transaction<'_>,
     key: &Key,
@@ -401,6 +414,12 @@ fn emit(
         )
         .optional()?;
     let Some(id) = id else { return Ok(()) };
+    tx.execute(
+        "DELETE FROM collector_event WHERE collector_id = ?1 AND org_id IS ?2 AND id <= (
+             SELECT id FROM collector_event WHERE collector_id = ?1 AND org_id IS ?2 ORDER BY id DESC LIMIT 1 OFFSET ?3
+         )",
+        params![collector_id, org, HISTORY],
+    )?;
     if let Some(org) = org {
         tx.execute(
             "INSERT INTO notification_outbox(org_id, notification_id, collector_event_id, payload, created_at, next_attempt_at)

@@ -199,7 +199,8 @@ notification channel from the organisation's notification settings. For
 file-based deployments, set `smtp` with `host`, `from`, and, for an authenticated
 relay, `username` and `password_file`. The default is required STARTTLS on
 port 587. Use `tls: "implicit"` for implicit TLS on port 465. Set `telegram_api`
-to the instance's Bot API base URL. Settings files default to `mode: "self-hosted"`.
+to the instance's Bot API base URL. This is the only place to choose a server
+other than `https://api.telegram.org`. Settings files default to `mode: "self-hosted"`.
 
 ### New console (preview)
 
