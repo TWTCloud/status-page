@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  changeType, clearSecret, copyOf, editDraft, inputOf, locationBlock, needsSecrets, newDraft, restoreSecret, secretState,
+  changeType, clearSecret, copyOf, editDraft, inputOf, locationBlock, locationReason, needsSecrets, newDraft, restoreSecret, secretState,
   serverErrors, setText, text, toggleHeader, toRequest, validate, type Draft, type Json,
 } from "./monitor-spec.ts";
 import { setLocale } from "../i18n.ts";
@@ -78,7 +78,7 @@ function unchanged(server: Json): Json {
 }
 
 function open(type: TypeId, extra: Json = {}): Draft {
-  const draft = editDraft(saved(type, extra), LOCAL);
+  const draft = editDraft(saved(type, extra));
   assert.ok(draft);
   return draft;
 }
@@ -98,7 +98,7 @@ const specOf = (draft: Draft): any => (toRequest(draft)["kind"] as Json)["spec"]
 test("saving an untouched monitor changes nothing, whatever its type", () => {
   for (const id of TYPE_IDS) {
     const server = saved(id);
-    const draft = editDraft(server, LOCAL);
+    const draft = editDraft(server);
     assert.ok(draft, id);
     assert.deepEqual(validate(draft), {}, id);
     assert.deepEqual(toRequest(draft), unchanged(server), id);
@@ -108,7 +108,7 @@ test("saving an untouched monitor changes nothing, whatever its type", () => {
 test("settings the form does not know are sent back", () => {
   const server = saved("port");
   ((server["kind"] as Json)["spec"] as Json)["added_later"] = { kept: true };
-  const draft = editDraft(server, LOCAL);
+  const draft = editDraft(server);
   assert.ok(draft);
   assert.deepEqual(specOf(setText(draft, "host", "192.0.2.21")).added_later, { kept: true });
 });
@@ -264,9 +264,9 @@ test("changing between web types keeps the request and its secrets", () => {
   assert.deepEqual(toRequest(changeType(draft, "http")), unchanged(saved("http")));
 });
 
-test("changing to a local type moves the monitor to the built-in location", () => {
+test("changing type keeps the chosen location, even one that cannot run the new type", () => {
   const body = toRequest(changeType(fill(open("port", { location_id: 9 }), { location_id: "8" }), "push"));
-  assert.equal(body["location_id"], LOCAL);
+  assert.equal(body["location_id"], 8);
   assert.deepEqual(body["kind"], { type: "push" });
   assert.equal(body["expiry_notification"], false);
 });
@@ -292,12 +292,25 @@ test("types that cannot be saved without credentials cannot be cloned by the ser
   for (const id of TYPE_IDS) assert.equal(needsSecrets(saved(id)), refused.includes(id), id);
 });
 
-test("collectors are offered according to what they may run", () => {
-  assert.equal(locationBlock("push", false, "private"), "location_local_only");
-  assert.equal(locationBlock("postgres", false, "shared"), "location_policy");
-  assert.equal(locationBlock("http", true, "shared"), "location_policy");
-  assert.equal(locationBlock("http", false, "shared"), null);
-  assert.equal(locationBlock("postgres", false, "private"), null);
+test("a location is refused for the reason the server gives, by type and transport", () => {
+  const unavailable = {
+    direct: { push: "location_local_only", redis: "location_unsupported_kind" },
+    proxy: { push: "location_local_only", redis: "location_unsupported_kind", http: "location_unsupported_transport" },
+  };
+  const web = newDraft("http", { local: LOCAL, location: 9, notifications: [] });
+  assert.equal(locationBlock(web, unavailable), null);
+  assert.equal(locationBlock(setText(web, "proxy_scheme", "http"), unavailable), "location_unsupported_transport");
+  assert.equal(locationBlock(changeType(web, "redis"), unavailable), "location_unsupported_kind");
+  assert.equal(locationBlock(changeType(web, "push"), unavailable), "location_local_only");
+});
+
+test("every reason to refuse a location has its own sentence, in both languages", () => {
+  const codes = ["location_local_only", "location_policy", "location_unsupported_kind", "location_unsupported_transport", "location_suspended", "location_invalid_configuration"];
+  const sentences = (["fr", "en"] as const).flatMap((language) => {
+    setLocale(language);
+    return codes.map(locationReason);
+  });
+  assert.equal(new Set(sentences).size, codes.length * 2);
 });
 
 test("a limit of the platform is explained, on its field when it has one", () => {

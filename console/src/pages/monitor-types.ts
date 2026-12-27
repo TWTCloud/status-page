@@ -16,8 +16,6 @@ export const isTypeId = (value: unknown): value is TypeId => (TYPE_IDS as readon
 export const HTTP_TYPES: readonly TypeId[] = ["http", "keyword", "json-query"];
 /** Watched by the server itself, never by a collector. */
 export const LOCAL_TYPES: readonly TypeId[] = ["push", "group"];
-/** What a shared collector may run (`collector_contract::eligibility`). */
-export const SHARED_TYPES: readonly TypeId[] = ["http", "keyword", "json-query", "dns", "port", "ping"];
 
 /** How the text of an input becomes the JSON value the server expects. */
 export type Codec =

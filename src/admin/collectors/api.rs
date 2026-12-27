@@ -66,6 +66,13 @@ async fn list(State(state): State<AdminState>, caller: Caller) -> Result<Json<Va
         locations.push(json!({"id": id, "kind": "local", "state": "available", "assignment_count": count}));
     }
     locations.extend(summaries.iter().map(|summary| projection(&caller, summary, now)));
+    if let Some(scope) = caller.scope() {
+        let mut unavailable = repo::unavailable(&state.store, scope).await?;
+        for location in &mut locations {
+            let id = location["id"].as_i64().unwrap_or_default();
+            location["unavailable"] = json!(unavailable.remove(&id).unwrap_or_default());
+        }
+    }
     // The page that shows them needs a session: an API token sees no more than before.
     let events = match caller.identity() {
         Ok(_) => repo::recent_events(&state.store, caller.scope()).await?,

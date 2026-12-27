@@ -346,6 +346,47 @@ async fn collectors_are_readable_but_roles_and_organisations_are_isolated() {
 }
 
 #[tokio::test]
+async fn collector_list_says_which_monitors_each_location_refuses() {
+    let f = Fixture::new().await;
+    f.store
+        .write(|tx| {
+            tx.execute_batch(
+                r#"INSERT INTO collector_contact (collector_id, last_contact_at, capabilities_json)
+                   VALUES (10, 1, '{"binary_version":"1.2.3","kinds":["http"],"options":[]}');
+                   UPDATE location SET suspended_at = 1 WHERE id = 20;"#,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let list = json_body(f.get(VIEWER, "default", API).await).await;
+    let locations = list["locations"].as_array().unwrap();
+    let ids: Vec<_> = locations.iter().map(|row| row["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids.len(), 3);
+    assert!(!ids.contains(&11));
+    let local = ids[0];
+    for (id, transport, kind, expected) in [
+        (local, "direct", "http", Value::Null),
+        (local, "direct", "push", Value::Null),
+        (10, "direct", "http", Value::Null),
+        (10, "proxy", "http", json!("location_unsupported_transport")),
+        (10, "direct", "dns", json!("location_unsupported_kind")),
+        (10, "direct", "push", json!("location_local_only")),
+        (20, "direct", "http", json!("location_suspended")),
+        (20, "direct", "redis", json!("location_policy")),
+    ] {
+        let location = locations.iter().find(|location| location["id"] == id).unwrap();
+        let unavailable = &location["unavailable"][transport];
+        assert!(unavailable.is_object());
+        assert_eq!(unavailable[kind], expected, "{id} {transport} {kind}");
+    }
+
+    let platform = json_body(f.get(OPERATOR, "default", PLATFORM).await).await;
+    assert!(platform["locations"][0].get("unavailable").is_none());
+}
+
+#[tokio::test]
 async fn collector_pairing_supersedes_unused_codes_and_exchanges_once() {
     let f = Fixture::new().await;
     f.store

@@ -1,12 +1,14 @@
 use crate::collector_contract::{eligibility, Capabilities, Location, LocationKind, Transport, UnavailableReason};
 use crate::engine::Status;
 use crate::error::{Context, Error, Result};
+use crate::http::admin::monitors::model::MonitorType;
 use crate::store::{
     collectors::{decode_location, CollectorEvent},
     OrgScope, Store,
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 pub(crate) struct Placement {
@@ -14,6 +16,13 @@ pub(crate) struct Placement {
     name: String,
     suspended: bool,
     capabilities: Option<String>,
+}
+
+/// Why a location cannot run a monitor, by monitor type. A type it can run is left out.
+#[derive(Default, Serialize)]
+pub(super) struct Unavailable {
+    direct: BTreeMap<&'static str, &'static str>,
+    proxy: BTreeMap<&'static str, &'static str>,
 }
 
 impl Placement {
@@ -39,7 +48,26 @@ impl Placement {
     }
 
     pub fn check(&self, kind: &str, transport: Transport) -> Result<Option<&'static str>> {
-        let caps: Capabilities = self.capabilities.as_ref().map_or_else(
+        Ok(self.refusal(&self.known_capabilities()?, kind, transport))
+    }
+
+    fn unavailable(&self) -> Result<Unavailable> {
+        let caps = self.known_capabilities()?;
+        let refusals = |transport| {
+            MonitorType::ALL
+                .into_iter()
+                .map(MonitorType::code)
+                .filter_map(|kind| Some((kind, self.refusal(&caps, kind, transport)?)))
+                .collect()
+        };
+        Ok(Unavailable {
+            direct: refusals(Transport::Direct),
+            proxy: refusals(Transport::Proxy),
+        })
+    }
+
+    fn known_capabilities(&self) -> Result<Capabilities> {
+        self.capabilities.as_ref().map_or_else(
             || {
                 let mut caps = Capabilities::compiled();
                 if !self.is_local() {
@@ -52,8 +80,11 @@ impl Placement {
                 Ok(caps)
             },
             |json| serde_json::from_str(json).or_code("invalid stored collector capabilities"),
-        )?;
-        let reason = match eligibility(&self.location.kind, &caps, kind, transport) {
+        )
+    }
+
+    fn refusal(&self, caps: &Capabilities, kind: &str, transport: Transport) -> Option<&'static str> {
+        match eligibility(&self.location.kind, caps, kind, transport) {
             Err(UnavailableReason::LocalOnly) => Some("location_local_only"),
             Err(UnavailableReason::LocationPolicy) => Some("location_policy"),
             Err(UnavailableReason::UnsupportedKind) => Some("location_unsupported_kind"),
@@ -61,8 +92,7 @@ impl Placement {
             Err(UnavailableReason::InvalidConfiguration) => Some("location_invalid_configuration"),
             Ok(()) if self.suspended => Some("location_suspended"),
             Ok(()) => None,
-        };
-        Ok(reason)
+        }
     }
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -95,6 +125,15 @@ pub(crate) fn placement(conn: &Connection, scope: OrgScope, id: i64) -> Result<P
         .query_row((scope.org_id, id), Placement::from_row)
         .optional()?
         .ok_or(Error::NotFound)
+}
+
+/// For every location the organisation may use.
+pub(super) async fn unavailable(store: &Store, scope: OrgScope) -> Result<HashMap<i64, Unavailable>> {
+    let choices = store.read(move |conn| placements(conn, scope)).await?;
+    choices
+        .iter()
+        .map(|choice| Ok((choice.location.id, choice.unavailable()?)))
+        .collect()
 }
 
 pub(super) async fn local(store: &Store, scope: OrgScope) -> Result<(i64, u64)> {
