@@ -1290,7 +1290,7 @@ async fn binary_serves_the_rendered_status_page() {
                 "document.title.includes('Example Services') && document.querySelectorAll('.day-bar').length === {bars}"
             )).await;
             browser.until("document.fonts.check('16px \"Hanken Grotesk\"') && document.fonts.size > 0").await;
-            assert_eq!(browser.eval("return document.querySelector('#powered-by').innerText;").await, "Powered by TWT Status · TWT Cloud");
+            assert_eq!(browser.eval("return document.querySelector('#powered-by').innerText;").await, "TWT Status · Powered by TWT Cloud");
             assert_eq!(browser.eval("return document.documentElement.scrollWidth <= innerWidth;").await, true);
             let capture = browser.cdp("Page.captureScreenshot", json!({"format":"png","fromSurface":true})).await;
             let bytes = STANDARD.decode(capture["data"].as_str().unwrap()).unwrap();

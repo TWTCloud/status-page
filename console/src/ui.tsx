@@ -188,7 +188,7 @@ export function Signature({ to }: { to?: string | undefined }) {
   return (
     <span className="chiffres">
       {to ? <a className={cn(link, "no-underline hover:underline")} href={to}>{name}</a> : name}
-      {t(" · Édité par ", " · Published by ")}
+      {t(" · Propulsé par ", " · Powered by ")}
       <a className={cn(link, "underline underline-offset-2")} href="https://www.twtcloud.com" target="_blank" rel="noopener noreferrer">TWT Cloud<span className="sr-only">{t(" (nouvel onglet)", " (new tab)")}</span></a>
     </span>
   );
