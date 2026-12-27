@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.532",
-  "revision": "055fa775d08f09f075ff35b156f2b71b082fe102",
+  "version": "1.4.0-test.536",
+  "revision": "c60be0053124cd0a3129ce1f67021366c2fd2600",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:28e3d0074f68694a48be247962d56b2d9e11ef872bc733ef88a7615b02ca8fd9",
-  "notes": "Console React : nom à saisir copiable avant une suppression (#185)\n\nDans la console, un clic sur le nom demandé le copie, comme dans l'administration actuelle."
+  "digest": "sha256:65d80ae454fcc35f47955dd70313c7c4a31036967c12dc6aaf40d40981564f7d",
+  "notes": "Prévenir aussi par Gotify, Pushover, Matrix, Google Chat et Mattermost (#177)\n\nCinq canaux d'alerte de plus. La base ne fige plus la liste des types de canaux."
 }

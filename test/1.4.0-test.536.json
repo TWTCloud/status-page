@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.536",
+  "revision": "c60be0053124cd0a3129ce1f67021366c2fd2600",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:65d80ae454fcc35f47955dd70313c7c4a31036967c12dc6aaf40d40981564f7d",
+  "notes": "Prévenir aussi par Gotify, Pushover, Matrix, Google Chat et Mattermost (#177)\n\nCinq canaux d'alerte de plus. La base ne fige plus la liste des types de canaux."
+}
