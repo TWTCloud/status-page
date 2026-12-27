@@ -346,7 +346,7 @@ fn checked(document: Value) -> std::result::Result<MonitorInput, String> {
     let parse =
         || serde_json::from_value::<MonitorInput>(document.clone()).map_err(|_| "unsupported settings".to_owned());
     let monitor = parse()?
-        .into_monitor(&OrgScope { org_id: 0 }, None, 0, Vec::new())
+        .into_monitor(&OrgScope { org_id: 0 }, None, 0, 0, Vec::new())
         .and_then(|monitor| validate(&monitor).map_err(Error::Validation));
     match monitor {
         Ok(_) => parse(),

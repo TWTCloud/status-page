@@ -367,6 +367,19 @@ impl<S> HttpSpec<S> {
             && (prior.ignore_tls || !self.ignore_tls)
     }
 
+    /// A shared front end picks the site by this header, whatever the address says.
+    pub(crate) fn same_host_header(&self, prior: &HttpSpec, entered: impl Fn(&S) -> Option<&Secret>) -> bool {
+        let next = self.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host"));
+        match (
+            next.map(|(_, value)| entered(value)),
+            prior.secret(HttpField::Header("host")),
+        ) {
+            (None, None) | (Some(None), Some(_)) => true,
+            (Some(Some(next)), Some(prior)) => next == prior,
+            _ => false,
+        }
+    }
+
     pub(crate) fn same_proxy(&self, prior: &HttpSpec) -> bool {
         self.proxy
             .as_ref()

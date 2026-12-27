@@ -143,6 +143,13 @@ impl SecretInput {
     pub fn retains_existing(&self) -> bool {
         matches!(self, Self::Marker(SecretMarker { set: true }))
     }
+
+    fn entered(&self) -> Option<&Secret> {
+        match self {
+            Self::Plain(value) => Some(value),
+            Self::Marker(_) => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -180,17 +187,20 @@ impl MonitorInput {
         scope: &OrgScope,
         previous: Option<&Monitor>,
         location_id: i64,
+        local: i64,
         notifications: Vec<i64>,
     ) -> Result<Monitor> {
-        let prior_http = previous.and_then(|m| match &m.kind {
+        // As in the console, a saved value stays with the location and destination it was entered for.
+        let prior_kind = previous
+            .filter(|monitor| location_id == local || location_id == monitor.location_id)
+            .map(|monitor| &monitor.kind);
+        let prior_http = prior_kind.and_then(|kind| match kind {
             Kind::Http(spec) | Kind::Keyword(spec, _) | Kind::JsonQuery(spec, _) => Some(spec),
             _ => None,
         });
         self.kind
             .split_websocket_query(|query| SecretInput::Plain(Secret::new(query)))?;
-        let prior_phase5 = previous
-            .map(|monitor| &monitor.kind)
-            .filter(|kind| self.kind.is_same_phase5_target(kind));
+        let prior_phase5 = prior_kind.filter(|kind| self.kind.is_same_phase5_target(kind));
         let kind = self
             .kind
             .map_secrets(
@@ -231,9 +241,11 @@ fn resolve_http(mut input: HttpSpec<SecretInput>, previous: Option<&HttpSpec>) -
         input.query = Some(SecretInput::Plain(Secret::new(query)));
         input.url.set_query(None);
     }
+    let route_matches =
+        previous.is_some_and(|prior| input.same_route(prior) && input.same_host_header(prior, SecretInput::entered));
     let proxy_matches = previous.is_some_and(|prior| input.same_proxy(prior));
     let mut resolved = input.map_secrets(|field, value| {
-        let prior = previous.filter(|_| !field.is_proxy() || proxy_matches);
+        let prior = previous.filter(|_| if field.is_proxy() { proxy_matches } else { route_matches });
         value.resolve(prior.and_then(|spec| spec.secret(field)), field.name())
     })?;
     let mut headers = std::collections::BTreeMap::new();
@@ -244,4 +256,52 @@ fn resolve_http(mut input: HttpSpec<SecretInput>, previous: Option<&HttpSpec>) -
     }
     resolved.headers = headers;
     Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const LOCAL: i64 = 1;
+
+    fn monitor(location_id: i64, spec: &Value, previous: Option<&Monitor>) -> Result<Monitor> {
+        let document = json!({"name": "Website", "kind": {"type": "http", "spec": spec}});
+        let input: MonitorInput = serde_json::from_value(document).unwrap();
+        input.into_monitor(&OrgScope { org_id: 1 }, previous, location_id, LOCAL, Vec::new())
+    }
+
+    #[test]
+    fn saved_values_stay_with_their_destination() {
+        let spec = |changes: Value, value: Value| {
+            let mut spec = json!({
+                "url": "https://example.com/",
+                "headers": {"authorization": value, "host": "site.example.com"},
+                "proxy": {"scheme": "http", "host": "proxy.example.com", "port": 3128},
+            });
+            spec.as_object_mut()
+                .unwrap()
+                .extend(changes.as_object().unwrap().clone());
+            spec
+        };
+        let other_host = json!({"headers": {"authorization": {"set": true}, "host": "other.example.com"}});
+        let other_proxy = json!({"proxy": {"scheme": "http", "host": "other.example.com", "port": 3128}});
+        let same = json!({});
+        for (from, to, changes, kept) in [
+            (LOCAL, LOCAL, &same, true),
+            (LOCAL, LOCAL, &json!({"url": "https://example.com/health"}), true),
+            (LOCAL, LOCAL, &json!({"url": "https://other.example.com/"}), false),
+            (LOCAL, LOCAL, &json!({"ignore_tls": true}), false),
+            (LOCAL, LOCAL, &other_proxy, false),
+            (LOCAL, LOCAL, &other_host, false),
+            (10, 10, &same, true),
+            (10, LOCAL, &same, true),
+            (LOCAL, 10, &same, false),
+            (10, 11, &same, false),
+        ] {
+            let previous = monitor(from, &spec(json!({}), json!("fixture-secret")), None).unwrap();
+            let updated = monitor(to, &spec(changes.clone(), json!({"set": true})), Some(&previous));
+            assert_eq!(updated.is_ok(), kept, "{from} -> {to}: {changes}");
+        }
+    }
 }

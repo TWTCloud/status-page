@@ -2,7 +2,7 @@ use crate::clock::DAY;
 use crate::crypto::Secret;
 use crate::engine::stats::{Bucket, Stats};
 use crate::error::{invalid, Context, Error, Result};
-use crate::monitor::wire::{HttpField, WireKind};
+use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::OrgScope;
 use serde::{Deserialize, Serialize};
@@ -323,7 +323,7 @@ fn resolve_http(mut input: HttpSpec<SecretWrite>, previous: Option<&HttpSpec>) -
         input.query = Some(SecretWrite::Plain(Secret::new(query)));
         input.url.set_query(None);
     }
-    let route_matches = previous.is_some_and(|prior| input.same_route(prior) && same_host_header(&input, prior));
+    let route_matches = previous.is_some_and(|prior| input.same_route(prior) && input.same_host_header(prior, SecretWrite::entered));
     let proxy_matches = previous.is_some_and(|prior| input.same_proxy(prior));
     input.map_secrets(|field, input| {
         let prior = previous.filter(|_| if field.is_proxy() { proxy_matches } else { route_matches });
@@ -331,17 +331,14 @@ fn resolve_http(mut input: HttpSpec<SecretWrite>, previous: Option<&HttpSpec>) -
     })
 }
 
-/// A shared front end picks the site by this header, whatever the address says.
-fn same_host_header(input: &HttpSpec<SecretWrite>, prior: &HttpSpec) -> bool {
-    let next = input.headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, value)| value);
-    match (next, prior.secret(HttpField::Header("host"))) {
-        (None, None) | (Some(SecretWrite::Keep(_)), Some(_)) => true,
-        (Some(SecretWrite::Plain(next)), Some(prior)) => next == prior,
-        _ => false,
-    }
-}
-
 impl SecretWrite {
+    fn entered(&self) -> Option<&Secret> {
+        match self {
+            Self::Plain(secret) => Some(secret),
+            Self::Keep(_) => None,
+        }
+    }
+
     fn resolve(self, previous: Option<&Secret>, field: &'static str) -> Result<Secret> {
         match self {
             Self::Plain(secret) => Ok(secret),
