@@ -1,0 +1,42 @@
+{% extends "admin/base.html" %}
+{% import "admin/components.html" as ui %}
+{% block content %}
+{% call ui::page_header() %}
+  <h1>{{ organisation.name }}</h1>
+{% endcall %}
+<div class="stack-lg">
+  {% call ui::notice(notice) %}{% endcall %}
+  {% if let Some(message) = error %}<p class="callout" role="alert">{{ message }}</p>{% endif %}
+  {% if organisation.suspended %}<p class="callout">{{ shell.page.text("platform.organisations.suspended_note") }}</p>{% endif %}
+  {% if !fresh %}
+  <div class="cluster">
+    <p>{{ shell.page.text("platform.organisations.reauthenticate_help") }}</p>
+    {% call ui::link_button(reauth, shell.page.text("access.reauthenticate"), "", true) %}{% endcall %}
+  </div>
+  {% endif %}
+  {% call ui::section("panel pad stack content-narrow", "organisation-quota-heading", "organisation-quota") %}
+    <h2 id="organisation-quota-heading">{{ shell.page.text("platform.organisations.limits") }}</h2>
+    <p class="small muted">{{ shell.page.text("platform.organisations.limits_help") }}</p>
+    <form class="stack" method="post" action="{{ root }}/quota">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% include "admin/platform/limits.html" %}
+      {% if fresh %}<div>{% call ui::button(shell.page.text("access.save"), "primary") %}{% endcall %}</div>{% endif %}
+    </form>
+  {% endcall %}
+  {% if fresh %}
+  {% call ui::section("panel pad stack content-narrow", "organisation-status-heading", "organisation-status") %}
+    <h2 id="organisation-status-heading">{{ shell.page.text("platform.organisations.suspension") }}</h2>
+    {% if organisation.suspended %}
+    <form method="post" action="{{ root }}/resume">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::button(shell.page.text("platform.organisations.resume")) %}{% endcall %}
+    </form>
+    {% else %}
+    <div>
+      {% call ui::confirmation(shell.page, (root ~ "/suspend"), organisation.name, shell.page.text("platform.organisations.suspend"), shell.page.text("platform.organisations.suspend_help"), shell.page.text("platform.organisations.suspend")) %}{% endcall %}
+    </div>
+    {% endif %}
+  {% endcall %}
+  {% endif %}
+</div>
+{% endblock %}

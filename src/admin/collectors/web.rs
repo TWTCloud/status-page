@@ -8,6 +8,7 @@ use crate::http::admin::{
     Permission, SessionRequest, Shell, Zone, REGISTERED_FEATURES,
 };
 use crate::store::collectors::{CollectorEvent, CollectorEventKind};
+use crate::store::quotas;
 use askama::Template;
 use axum::extract::{FromRequest, OriginalUri, Request, State};
 use axum::http::StatusCode;
@@ -509,16 +510,24 @@ struct Create<'a> {
     request_key: Uuid,
     name: &'a str,
     region: &'a str,
-    invalid: bool,
+    error: Option<&'a str>,
 }
 
-fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Result<Response, ApiProblem> {
+fn render_create(page: &Page, now: i64, form: &Form, problem: Option<&ApiProblem>) -> Result<Response, ApiProblem> {
     let platform = page.caller.scope().is_none();
     let title = page.text(if platform {
         "collectors.create_shared"
     } else {
         "collectors.create_private"
     });
+    let error = problem.map(|problem| {
+        page.text(if problem.field() == Some(quotas::FIELD) {
+            "collectors.error.quota"
+        } else {
+            "collectors.error.create"
+        })
+    });
+    let status = problem.map_or(StatusCode::OK, ApiProblem::status);
     page.render(title, false, status, |shell| {
         Create {
             shell,
@@ -528,7 +537,7 @@ fn render_create(page: &Page, now: i64, form: &Form, status: StatusCode) -> Resu
             request_key: Uuid::new_v4(),
             name: &form.name,
             region: &form.region,
-            invalid: status == StatusCode::UNPROCESSABLE_ENTITY,
+            error,
         }
         .render()
     })
@@ -539,7 +548,7 @@ async fn create_form(State(state): State<AdminState>, caller: Caller) -> Result<
     if !page.can_create_and_pair() {
         return Err(ApiProblem::forbidden());
     }
-    render_create(&page, state.now(), &Form::default(), StatusCode::OK)
+    render_create(&page, state.now(), &Form::default(), None)
 }
 
 async fn create(
@@ -569,7 +578,7 @@ async fn create(
     }
     .await;
     match result {
-        Err(err) if err.code() == "validation_failed" => render_create(&page, now, &form, err.status()),
+        Err(err) if err.code() == "validation_failed" => render_create(&page, now, &form, Some(&err)),
         Err(err) => feedback(&page, &page.base, err),
         Ok(response) => Ok(response),
     }
