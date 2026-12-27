@@ -16,6 +16,8 @@ use tokio::sync::Notify;
 pub mod admin;
 pub mod agents;
 mod console;
+mod custom_domains;
+mod manage_domains;
 pub mod manage_incidents;
 pub mod manage_pages;
 mod manage_status;
@@ -42,7 +44,8 @@ pub fn router_with_admin(state: AppState, admin: admin::AdminState) -> Router {
 
 /// Mount Phase 3 on the same HTTP service and administration guards.
 pub fn router_with_phase3(state: AppState, admin: admin::AdminState, phase3: &crate::phase3::Phase3) -> Router {
-    phase3_router(state, admin, phase3, Vec::new())
+    let store = state.store.clone();
+    custom_domains::sort_by_host(phase3_router(state, admin, phase3, Vec::new()), store, phase3)
 }
 
 pub(crate) fn router_with_collectors(
@@ -70,9 +73,11 @@ pub(crate) fn router_with_collectors(
             reply
         }
     }));
-    Ok(phase3_router(state, admin, phase3, agents::openapi())
+    let store = state.store.clone();
+    let instance = phase3_router(state, admin, phase3, agents::openapi())
         .merge(agent_routes)
-        .layer(middleware::from_fn(server_home)))
+        .layer(middleware::from_fn(server_home));
+    Ok(custom_domains::sort_by_host(instance, store, phase3))
 }
 
 async fn server_home(request: Request, next: Next) -> Response {
@@ -95,6 +100,7 @@ fn phase3_router(
         phase3.pages.clone(),
         phase3.incidents.clone(),
         phase3.public.page_origin().clone(),
+        phase3.domains.clone(),
     );
     let public = public_pages::router(
         phase3.public.clone(),
