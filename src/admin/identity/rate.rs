@@ -10,6 +10,9 @@ const WINDOW: i64 = 15 * 60;
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 const ADDRESS_ATTEMPTS: i64 = 30;
+/// One subscriber usually holds a whole IPv6 /64, but a provider may hand out up to a /48.
+const SUBSCRIBER: u32 = 64;
+const SITE: u32 = 48;
 const MAX_PROXY_HOPS: usize = 16;
 const FAILURE_THRESHOLD: usize = 5;
 const MAX_BACKOFF_EXPONENT: u32 = 8;
@@ -56,7 +59,8 @@ pub(super) fn admit_mail(tx: &Transaction<'_>, purpose: &str, email: &str, now: 
 /// up what the whole instance may send.
 pub(super) fn admit_sign_up_code(tx: &Transaction<'_>, ip: IpAddr, email: &str, now: i64) -> Result<bool> {
     let limits = [
-        ("address", format!("sign-up/code/{}", network(ip)), HOUR, 5),
+        ("address", format!("sign-up/code/{}", network(ip, SUBSCRIBER)), HOUR, 5),
+        ("address", format!("sign-up/code/site/{}", network(ip, SITE)), HOUR, 20),
         ("account", format!("sign-up/minute/{email}"), 60, 1),
         ("account", format!("sign-up/day/{email}"), DAY, 5),
         ("address", "sign-up/instance".to_owned(), HOUR, 100),
@@ -70,14 +74,23 @@ pub(super) fn admit_sign_up_code(tx: &Transaction<'_>, ip: IpAddr, email: &str, 
 }
 
 pub(super) fn admit_sign_up(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Result<Option<i64>> {
-    bucket(tx, "address", &format!("sign-up/account/{}", network(ip)), now, DAY, 3)
+    let limits = [
+        (format!("sign-up/account/{}", network(ip, SUBSCRIBER)), 3),
+        (format!("sign-up/account/site/{}", network(ip, SITE)), 12),
+    ];
+    for (subject, quota) in limits {
+        if let Some(wait) = bucket(tx, "address", &subject, now, DAY, quota)? {
+            return Ok(Some(wait));
+        }
+    }
+    Ok(None)
 }
 
-/// One subscriber usually holds a whole IPv6 /64.
-fn network(ip: IpAddr) -> IpAddr {
+/// The network of an IPv6 address. An IPv4 address stands for itself.
+fn network(ip: IpAddr, prefix: u32) -> IpAddr {
     match ip {
         IpAddr::V4(_) => ip,
-        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & !u128::from(u64::MAX))),
+        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << (128 - prefix)))),
     }
 }
 
