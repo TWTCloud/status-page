@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.537",
+  "revision": "90e142fd7c507f2123bf1e7fc4295e2c230438d7",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:d53ee9cced2bb955880bf4cb46512931d559578014748aa5be05f7f8742353a9",
+  "notes": "Importer une base Uptime Kuma (#179)\n\nLa commande import-kuma lit une base SQLite d'Uptime Kuma 1 ou 2 et crée les moniteurs, les groupes et les canaux. Elle liste ce qu'elle laisse de côté et ce qu'il faut relire."
+}
