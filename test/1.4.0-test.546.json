@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.546",
+  "revision": "e0394cf4df4dabf06567cdd9ff79edb64cd9209d",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:d14a05866f44ffebc205babbd5040b9767d7b536d1a338aa650f6d391bdae52b",
+  "notes": "Console React : bouton GitHub d'une page de statut (#193)\n\nLe bouton GitHub d'une page de statut se règle aussi dans la console."
+}
