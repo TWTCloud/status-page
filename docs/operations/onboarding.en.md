@@ -4,7 +4,7 @@
 
 ## Start the image
 
-On the Docker host, start the `main` image with a new named volume.
+On the Docker host, start the `stable` image with a new named volume.
 
 ```bash
 docker run -d --pull always --name twt-status --restart unless-stopped \
@@ -12,7 +12,7 @@ docker run -d --pull always --name twt-status --restart unless-stopped \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
   --publish 8787:8788 \
   --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
-  ghcr.io/twtcloud/twt-status:main
+  ghcr.io/twtcloud/twt-status:stable
 ```
 
 This command publishes HTTPS on all interfaces. For access from the Docker
@@ -184,13 +184,14 @@ in the browser. See [settings and storage](../../README.md#settings-and-storage)
 ## Docker updates
 
 Open **Platform → Updates** as a platform administrator to see the running
-build, the latest version for its channel and the release notes. The `:main`
-and `:test` tags follow Test, which publishes a build such as `1.4.0-test.42`
-after each merge. The `:stable` tag becomes available after the first manual
-promotion. Stable keeps the promoted Test image's layers and displays a
-release version such as `1.3.0`. To switch channels, recreate the container
-with the other image tag and keep its volume and settings. With Compose, set
-`TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:stable` to follow Stable.
+build, the latest version for its channel and the release notes. The `:stable`
+tag follows Stable, for normal use, with a release version such as `1.4.0`. The
+`:main` and `:test` tags follow Test, which publishes a build such as
+`1.4.0-test.42` after each merge. Stable keeps the layers of the Test image it
+comes from. To switch channels, recreate the container with the other image tag
+and keep its volume and settings. Stable cannot open a database upgraded by a
+newer Test build. With Compose, set
+`TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:main` to follow Test.
 
 The server checks the public channel feed at startup and once a day, with no
 account, token or instance ID. Use **Check now** for an on-demand check.
@@ -227,7 +228,7 @@ socket_gid=$(stat -Lc '%g' /var/run/docker.sock) && \
     --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
     --group-add "$socket_gid" \
     --env TWT_STATUS_DOCKER_UPDATES=1 \
-    ghcr.io/twtcloud/twt-status:main
+    ghcr.io/twtcloud/twt-status:stable
 ```
 
 For Compose, add `TWT_STATUS_DOCKER_UPDATES: "1"` under the service's
