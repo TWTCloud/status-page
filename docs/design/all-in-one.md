@@ -349,7 +349,9 @@ An organisation serves its page on its own name, for example
    unregisters the host name at once, so a forgotten `CNAME` never serves
    anything (no dangling-domain takeover).
 
-Domain providers (one per instance, an interface in the code):
+Domain providers (one per instance). `reverse-proxy` is built, by the
+[custom domains plan](../plans/2026-12-25-custom-domains.md); `cloudflare-saas`
+is not:
 
 - **`cloudflare-saas`** (hosted mode): Cloudflare for SaaS custom
   hostnames, created and deleted through the Cloudflare API with a token

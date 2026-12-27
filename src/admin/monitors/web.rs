@@ -760,6 +760,7 @@ struct EditForm<'a> {
     parents: Vec<ChoiceView>,
     children: Vec<ChoiceView>,
     channels: Vec<ChoiceView>,
+    min_interval: Option<u32>,
     draft: Draft,
     errors: Vec<String>,
     variant: &'static str,
@@ -832,11 +833,15 @@ async fn initial_form(
         Some(code) => parse_kind(code)?,
         None => MonitorType::Http,
     };
+    let options = repo::form_options(&state.store, ws.actor().scope()).await?;
     let mut draft = match data {
         Some((monitor, tags, children)) => Draft::from_monitor(kind, Some(&monitor), &tags, children),
-        None => Draft::from_monitor(kind, None, &[], Vec::new()),
+        None => {
+            let mut draft = Draft::from_monitor(kind, None, &[], Vec::new());
+            draft.slow_down(options.min_interval);
+            draft
+        }
     };
-    let options = repo::form_options(&state.store, ws.actor().scope()).await?;
     if let Some(id) = query.location_id.filter(|_| matches!(mode, FormMode::New)) {
         if !options.placements.iter().any(|choice| choice.location.id == id) {
             return Err(ApiProblem::not_found());
@@ -903,6 +908,7 @@ fn render_form(
         test = None;
     }
     let phase_fields = phase5_form::fields(draft.kind);
+    let min_interval = options.min_interval.filter(|_| draft.kind != MonitorType::Group);
     let id = mode.id();
     let parents = options.monitors.iter().filter(|choice| Some(choice.id) != id && choice.group).map(|choice| {
         ChoiceView { value: choice.id, label: choice.label.clone(), checked: draft.value("parent") == choice.id.to_string() }
@@ -930,7 +936,7 @@ fn render_form(
         test, remote, remote_source, collectors: &ws.collectors, locations, location_reason, phase_fields,
         title,
         submit: if is_new { ws.text("monitors.create") } else { ws.text("monitors.save") },
-        type_focus, kinds: kinds(ws), parents, children, channels, draft, errors, variant, http,
+        type_focus, kinds: kinds(ws), parents, children, channels, min_interval, draft, errors, variant, http,
         tls: http || matches!(variant, "port" | "smtp" | "grpc-keyword" | "mqtt" | "rabbitmq" | "sip-options" | "websocket-upgrade"), push_path,
     }, status)
 }

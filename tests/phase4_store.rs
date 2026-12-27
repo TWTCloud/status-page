@@ -638,6 +638,38 @@ async fn rotation_and_removal_recheck_held_grant() {
     assert!(repo.authorize(SHARED, NOW).await.is_ok());
 }
 
+/// A collector stops for good once it is refused, so a suspension must leave it connected.
+#[tokio::test]
+async fn a_private_collector_outlives_the_suspension_of_its_organisation() {
+    let (_dir, store) = fixture().await;
+    let repo = adapter(&store);
+    let grant = repo.authorize(PRIVATE, NOW).await.unwrap();
+    let caps = Capabilities::compiled();
+    let checks = |read: &status_page::collector_contract::ConfigRead| {
+        read.snapshot.assignments.len() + read.snapshot.unavailable.len()
+    };
+    assert_eq!(checks(&repo.read(&grant, &caps, NOW).await.unwrap()), 1);
+    for (suspended_at, expected) in [(Some(NOW), 0), (None, 1)] {
+        store
+            .write(move |tx| {
+                tx.execute("UPDATE organization SET suspended_at = ?1 WHERE id = 1", [suspended_at])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(repo.authorize(PRIVATE, NOW).await.is_ok());
+        let read = repo.read(&grant, &caps, NOW).await.unwrap();
+        assert_eq!(checks(&read), expected);
+        assert!(repo.record_contact(&grant, read.snapshot.revision, NOW).await.unwrap());
+        let sent = batch(NOW, 1, generation(&store, 1).await, NOW);
+        let outcome = repo.ingest(&grant, receive(NOW, sent)).await.unwrap();
+        assert_eq!(
+            outcome.results[0].outcome == AckOutcome::Refused,
+            suspended_at.is_some()
+        );
+    }
+}
+
 #[tokio::test]
 async fn poll_releases_only_current_snapshot_and_commits_contact_once() {
     use status_page::collector_contract::AgentGrant;
