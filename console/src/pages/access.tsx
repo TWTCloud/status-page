@@ -1,6 +1,6 @@
 /** Who may enter the organisation and do what: members, invitations, roles and API tokens. */
-import { Badge, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Radio, Select, cn } from "@cloudflare/kumo";
-import { CopyIcon, DotsThreeIcon, KeyIcon, LockSimpleIcon, PencilSimpleIcon, PlusIcon, TrashIcon, UserMinusIcon } from "@phosphor-icons/react";
+import { Badge, Banner, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Radio, Select, cn } from "@cloudflare/kumo";
+import { CopyIcon, DotsThreeIcon, KeyIcon, LockSimpleIcon, PencilSimpleIcon, PlusIcon, TrashIcon, UserMinusIcon, WarningIcon } from "@phosphor-icons/react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, get, getAll, patch, post, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
@@ -145,6 +145,11 @@ interface Invitation {
   revoked_at: number | null;
 }
 
+/** Whether the server can send an invitation. */
+interface Delivery {
+  email: boolean;
+}
+
 interface RoleChoice {
   key: string;
   name: string;
@@ -155,14 +160,15 @@ export function Members() {
   const manage = useCan("manage_members");
   const manageRoles = useCan("manage_roles");
   const data = useCombined(manage ? "members" : null, async () => {
-    const [members, invitations, groups, assignable, roles] = await Promise.all([
+    const [members, invitations, delivery, groups, assignable, roles] = await Promise.all([
       getAll<Member>("/api/v1/members"),
       getAll<Invitation>("/api/v1/invitations"),
+      get<Delivery>("/api/v1/invitations/delivery"),
       get<OrganisationGroup[]>("/api/v1/groups"),
       get<RoleChoice[]>("/api/v1/roles/assignable"),
       manageRoles ? get<RoleRecord[]>("/api/v1/roles") : Promise.resolve<RoleRecord[]>([]),
     ]);
-    return { members, invitations: invitations.filter((i) => i.accepted_at === null && i.revoked_at === null), groups, assignable, roles };
+    return { members, invitations: invitations.filter((i) => i.accepted_at === null && i.revoked_at === null), delivers: delivery.email, groups, assignable, roles };
   });
   const [inviting, setInviting] = useState(false);
   const change = useAsked<{ member: Member; role: string; label: string; description: string }>();
@@ -185,7 +191,7 @@ export function Members() {
     <Page>
       <AccessHeader actions={<Button variant="primary" icon={PlusIcon} disabled={!data.data} onClick={() => setInviting(true)}>{t("Inviter quelqu’un", "Invite someone")}</Button>} />
       <Read resource={data} what={t("les membres", "the members")} rows={4}>
-        {({ members, invitations, groups }) => {
+        {({ members, invitations, delivers, groups }) => {
           const owners = members.filter((member) => member.role === "owner" && member.active).length;
           return (
             <div className="flex flex-col gap-6">
@@ -244,13 +250,16 @@ export function Members() {
                   })}
                 </Card>
               )}
+              {invitations.length > 0 && !delivers && <EmailOff />}
               {invitations.length > 0 && (
                 <Card title="Invitations" bodyClassName="p-0">
                   {invitations.map((invitation) => {
                     const expired = invitation.expires_at * 1000 <= Date.now();
                     const when = expired
                       ? t(`expirée le ${date(invitation.expires_at)}`, `expired on ${date(invitation.expires_at)}`)
-                      : t(`envoyée ${ago(invitation.created_at)}, valable jusqu’au ${date(invitation.expires_at)}`, `sent ${ago(invitation.created_at)}, valid until ${date(invitation.expires_at)}`);
+                      : delivers
+                        ? t(`envoyée ${ago(invitation.created_at)}, valable jusqu’au ${date(invitation.expires_at)}`, `sent ${ago(invitation.created_at)}, valid until ${date(invitation.expires_at)}`)
+                        : t(`créée ${ago(invitation.created_at)}, valable jusqu’au ${date(invitation.expires_at)}`, `created ${ago(invitation.created_at)}, valid until ${date(invitation.expires_at)}`);
                     return (
                       <Row key={invitation.id} title={<span className="break-all">{invitation.email}</span>} text={`${roleName(invitation.role, invitation.role_name)}, ${when}`}>
                         {expired ? <Badge variant="outline">{t("Expirée", "Expired")}</Badge> : <StatusBadge tone="warning">{t("En attente", "Pending")}</StatusBadge>}
@@ -268,7 +277,7 @@ export function Members() {
                             }}
                           />
                         )}
-                        <Button size="sm" variant="secondary" disabled={busy} aria-label={t(`Renvoyer l’invitation à ${invitation.email}`, `Send the invitation to ${invitation.email} again`)} onClick={() => void write(() => post(`/api/v1/invitations/${invitation.id}/resend`), t("Invitation renvoyée", "Invitation sent again"))}>{t("Renvoyer", "Resend")}</Button>
+                        <Button size="sm" variant="secondary" disabled={busy} aria-label={t(`Renvoyer l’invitation à ${invitation.email}`, `Send the invitation to ${invitation.email} again`)} onClick={() => void write(() => post(`/api/v1/invitations/${invitation.id}/resend`, null), delivers ? t("Invitation renvoyée", "Invitation sent again") : t("Invitation renouvelée, en attente d’envoi", "Invitation renewed, waiting to be sent"))}>{t("Renvoyer", "Resend")}</Button>
                         <Button size="sm" variant="ghost" disabled={busy} aria-label={t(`Annuler l’invitation de ${invitation.email}`, `Cancel the invitation of ${invitation.email}`)} onClick={() => cancellation.ask(invitation)}>{t("Annuler", "Cancel")}</Button>
                       </Row>
                     );
@@ -279,7 +288,7 @@ export function Members() {
           );
         }}
       </Read>
-      <Invite open={inviting} close={() => setInviting(false)} choices={choices} describe={descriptionOf} done={data.reload} />
+      <Invite open={inviting} close={() => setInviting(false)} choices={choices} delivers={data.data?.delivers ?? true} describe={descriptionOf} done={data.reload} />
       <ConfirmDialog
         open={change.open}
         close={change.close}
@@ -331,7 +340,22 @@ export function Members() {
   );
 }
 
-function Invite({ open, close, choices, describe, done }: { open: boolean; close: () => void; choices: RoleChoice[]; describe: (key: string) => string; done: () => void }) {
+/** Said before an invitation is made or renewed: its code exists only in the email. */
+function EmailOff() {
+  const { me } = useSession();
+  const waits = t("Une invitation n’est transmise que par e-mail. Elle restera en attente, et partira si l’envoi est configuré avant son expiration.", "An invitation is only given by email. It will wait, and leave if email is set up before it expires.");
+  return (
+    <Banner
+      variant="alert"
+      icon={<WarningIcon size={18} weight="fill" />}
+      title={t("Ce serveur ne peut pas envoyer d’e-mails", "This server cannot send email")}
+      description={me.platform_admin ? waits : `${waits} ${t("Demandez ce réglage à un administrateur de la plateforme.", "Ask a platform administrator to set it up.")}`}
+      {...(me.platform_admin ? { action: <LinkButton href={href("/platform/settings/email")} variant="secondary">{t("Configurer l’envoi", "Set up email")}</LinkButton> } : {})}
+    />
+  );
+}
+
+function Invite({ open, close, choices, delivers, describe, done }: { open: boolean; close: () => void; choices: RoleChoice[]; delivers: boolean; describe: (key: string) => string; done: () => void }) {
   const [email, setEmail] = useState("");
   const [picked, setPicked] = useState("viewer");
   const [tried, setTried] = useState(false);
@@ -356,8 +380,8 @@ function Invite({ open, close, choices, describe, done }: { open: boolean; close
       open={open}
       close={() => { reset(); close(); }}
       title={t("Inviter quelqu’un", "Invite someone")}
-      text={t("La personne reçoit un code par e-mail. Il est valable 7 jours.", "They receive a code by email. It is valid for 7 days.")}
-      action={t("Envoyer l’invitation", "Send the invitation")}
+      text={delivers ? t("La personne reçoit un code par e-mail. Il est valable 7 jours.", "They receive a code by email. It is valid for 7 days.") : t("L’invitation est valable 7 jours.", "The invitation is valid for 7 days.")}
+      action={delivers ? t("Envoyer l’invitation", "Send the invitation") : t("Créer l’invitation", "Create the invitation")}
       busy={busy}
       submit={async () => {
         setTried(true);
@@ -365,7 +389,7 @@ function Invite({ open, close, choices, describe, done }: { open: boolean; close
         if (incomplete) return false;
         const sent = await run(
           () => onField(() => post("/api/v1/invitations", { email: email.trim(), role }), { already_a_member: "email", invitation_pending: "email" }),
-          t("Invitation envoyée", "Invitation sent"),
+          delivers ? t("Invitation envoyée", "Invitation sent") : t("Invitation créée, en attente d’envoi", "Invitation created, waiting to be sent"),
           (error) => setRefused(refusedFields(error)),
         );
         if (sent) {
@@ -375,6 +399,7 @@ function Invite({ open, close, choices, describe, done }: { open: boolean; close
         return sent;
       }}
     >
+      {!delivers && <EmailOff />}
       <Input type="email" label={t("Adresse e-mail", "Email address")} placeholder="prenom@example.com" value={email} onChange={(event) => { setEmail(event.target.value); setRefused({}); }} {...fieldError(problem)} />
       <Select label={t("Rôle", "Role")} className="w-full" value={role} onValueChange={(value) => setPicked(String(value))} items={Object.fromEntries(choices.map((choice) => [choice.key, labelOf(choice)]))} description={describe(role)} />
     </FormDialog>

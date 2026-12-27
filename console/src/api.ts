@@ -68,7 +68,8 @@ export async function request<T = void>(
   if (method !== "GET") {
     headers["X-CSRF-Token"] = options.csrf ?? csrf ?? (await sessionCsrf());
     // The server expects JSON on every write but a plain removal and a file sent as it is.
-    if (body !== undefined || method !== "DELETE") {
+    // null: nothing at all, for the writes that refuse even an empty object (422).
+    if (body !== null && (body !== undefined || method !== "DELETE")) {
       headers["Content-Type"] = body instanceof Blob ? body.type || "application/octet-stream" : "application/json";
       init.body = body instanceof Blob ? body : JSON.stringify(body ?? {});
     }
