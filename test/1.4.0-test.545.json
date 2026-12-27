@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.545",
+  "revision": "8677a1dd28c6fc4cb059aa194c15860273b5ef24",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:cc771f7f8b6759d521a23c3de073d5219b62c0d030a21d79474494b3e771d897",
+  "notes": "Console React : groupes de la plateforme (#192)\n\nLa console gère les groupes d'utilisateurs et leurs rôles dans les organisations."
+}
