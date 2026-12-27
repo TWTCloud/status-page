@@ -29,16 +29,18 @@ No build step is needed on the host. Choose a tag:
 
 | Tag | Follows |
 | --- | --- |
+| `stable`, `latest`, `1` | Stable channel, for normal use (`1` stays on 1.x) |
+| `1.4.0` | a specific Stable release |
 | `main`, `test` | Test channel, published after each merge to `main` |
 | `1.4.0-test.N`, `sha-<commit>` | a specific Test build |
-| `stable`, `latest`, `1` | Stable channel after each manual promotion (`1` stays on 1.x) |
-| `1.3.0` | a specific promoted Stable release |
-| `1.2`, `1.2.0` | previously published release aliases |
 
-Use the `main` image and an empty volume for the browser setup.
+Releases up to `1.3.0` are only available under the former image name,
+`status-page`.
+
+Use the `stable` image and an empty volume for the browser setup.
 
 ```bash
-image=ghcr.io/twtcloud/twt-status:main
+image=ghcr.io/twtcloud/twt-status:stable
 docker run -d --pull always --name twt-status --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
@@ -75,8 +77,10 @@ docker compose -f examples/compose.yaml up -d --wait --pull always
 docker compose -f examples/compose.yaml logs twt-status
 ```
 
-Compose defaults to `ghcr.io/twtcloud/twt-status:main` and publishes HTTPS on
-`127.0.0.1:8787`. Set `TWT_STATUS_IMAGE` to choose another registry or tag.
+Compose defaults to `ghcr.io/twtcloud/twt-status:stable` and publishes HTTPS on
+`127.0.0.1:8787`. Set `TWT_STATUS_IMAGE` to choose another registry or tag. An
+installation that follows Test keeps `ghcr.io/twtcloud/twt-status:main` there:
+Stable cannot open a database upgraded by a newer Test build.
 Deployments that use a mounted settings file or an earlier release use the
 HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 

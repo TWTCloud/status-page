@@ -2,7 +2,7 @@ name: twt-status
 
 services:
   twt-status:
-    image: "${TWT_STATUS_IMAGE:-ghcr.io/twtcloud/twt-status:main}"
+    image: "${TWT_STATUS_IMAGE:-ghcr.io/twtcloud/twt-status:stable}"
     environment:
       TWT_STATUS_CONTAINER_NAME: "${COMPOSE_PROJECT_NAME:-twt-status}-twt-status-1"
       TWT_STATUS_UPDATE_CHECK: "${TWT_STATUS_UPDATE_CHECK:-1}"

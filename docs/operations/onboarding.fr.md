@@ -4,7 +4,7 @@
 
 ## Démarrer l’image
 
-Sur l’hôte Docker, lancez l’image `main` avec un volume nommé neuf.
+Sur l’hôte Docker, lancez l’image `stable` avec un volume nommé neuf.
 
 ```bash
 docker run -d --pull always --name twt-status --restart unless-stopped \
@@ -12,7 +12,7 @@ docker run -d --pull always --name twt-status --restart unless-stopped \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
   --publish 8787:8788 \
   --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
-  ghcr.io/twtcloud/twt-status:main
+  ghcr.io/twtcloud/twt-status:stable
 ```
 
 Cette commande publie HTTPS sur toutes les interfaces. Pour limiter l’accès
@@ -195,13 +195,14 @@ stockage dans le README](../../README.md#settings-and-storage).
 
 Ouvrez **Plateforme → Mises à jour** avec un compte administrateur de la
 plateforme pour voir la version installée, la dernière version de son canal
-et les nouveautés. Les étiquettes `:main` et `:test` suivent Test, qui publie
-une version telle que `1.4.0-test.42` après chaque fusion. L’étiquette `:stable`
-devient disponible après la première promotion manuelle. Stable conserve les
-couches de l’image Test promue et affiche une version telle que `1.3.0`. Pour
-changer de canal, recréez le conteneur avec l’autre étiquette en conservant
-son volume et ses réglages. Avec Compose, définissez
-`TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:stable` pour suivre Stable.
+et les nouveautés. L’étiquette `:stable` suit Stable, pour un usage normal, avec
+une version telle que `1.4.0`. Les étiquettes `:main` et `:test` suivent Test,
+qui publie une version telle que `1.4.0-test.42` après chaque fusion. Stable
+conserve les couches de l’image Test dont elle vient. Pour changer de canal,
+recréez le conteneur avec l’autre étiquette en conservant son volume et ses
+réglages. Stable ne peut pas ouvrir une base mise à jour par une version Test
+plus récente. Avec Compose, définissez
+`TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:main` pour suivre Test.
 
 Le serveur consulte la source publique de son canal au démarrage puis une
 fois par jour, sans compte, jeton ni identifiant d’instance. **Vérifier
@@ -240,7 +241,7 @@ socket_gid=$(stat -Lc '%g' /var/run/docker.sock) && \
     --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
     --group-add "$socket_gid" \
     --env TWT_STATUS_DOCKER_UPDATES=1 \
-    ghcr.io/twtcloud/twt-status:main
+    ghcr.io/twtcloud/twt-status:stable
 ```
 
 Pour Compose, ajoutez `TWT_STATUS_DOCKER_UPDATES: "1"` sous `environment`,
