@@ -90,6 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAMES: ${{ steps.registries.outputs.names }}
           OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
+          FORMER_IMAGE: ${{ steps.registries.outputs.former }}
           TEST_VERSION: ${{ inputs.test_version }}
           RELEASE_NOTES: ${{ inputs.notes }}
         run: bash .github/scripts/promote-image.sh

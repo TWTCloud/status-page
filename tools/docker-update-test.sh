@@ -168,7 +168,7 @@ if [ "$1" = docker-update-helper ] && [ -f "$2/abort-preparation" ]; then
 fi
 exec /usr/local/bin/twt-status.real "$@"
 WRAPPER
-RUN chmod 755 /usr/local/bin/twt-status
+RUN chmod 755 /usr/local/bin/twt-status && ln -s twt-status /usr/local/bin/status-page
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/twt-status"]
 CMD ["server"]
@@ -346,7 +346,7 @@ if mode == "binds":
         assert sorted(item["HostConfig"]["Binds"]) == sorted(expected_binds + settings_binds)
 for key in ("Cmd", "Entrypoint", "Hostname", "User"):
     assert before["Config"][key] == after["Config"][key], key
-identity_keys = {"TWT_STATUS_CHANNEL", "TWT_STATUS_RELEASE_VERSION"}
+identity_keys = {f"{prefix}_{key}" for prefix in ("TWT_STATUS", "STATUS_PAGE") for key in ("CHANNEL", "RELEASE_VERSION")}
 image_labels = {"org.opencontainers.image.version", "org.opencontainers.image.revision"}
 def env(item):
     return dict(variable.split("=", 1) for variable in item["Config"]["Env"])
@@ -368,7 +368,9 @@ for name in before_networks:
     if before_networks[name]["IPAMConfig"]:
         assert before_networks[name]["IPAddress"] == after_networks[name]["IPAddress"], name
 before_mounts, after_mounts = ({mount["Destination"]: mount for mount in item["Mounts"]} for item in (before, after))
-assert before_mounts.keys() == after_mounts.keys()
+# The replacement also gets the volume its image declares under the current name.
+declared = {"/var/lib/twt-status"} if mode == "legacy" else set()
+assert before_mounts.keys() | declared == after_mounts.keys()
 for path, original in before_mounts.items():
     replacement = after_mounts[path]
     if path == "/fixture-data":
@@ -386,8 +388,11 @@ for mode in mixed binds legacy; do
   volume="$container-data"
   docker volume create "$volume" >/dev/null
   image="$launcher"
+  name=twt-status
   if [[ "$mode" == legacy ]]; then
+    # That image only knows the former names.
     image="$baseline"
+    name='status-page'
   else
     create_fixture_admin
   fi
@@ -404,19 +409,20 @@ for mode in mixed binds legacy; do
     # Docker can omit HostConfig.Mounts when all mounts use -v.
     deployment_args=(
       --network "$primary"
-      -v "$volume:/var/lib/twt-status"
+      -v "$volume:/var/lib/$name"
       -v /var/run/docker.sock:/var/run/docker.sock
-      -v "$work/settings.json:/etc/twt-status/fixture.json:ro"
+      -v "$work/settings.json:/etc/$name/fixture.json:ro"
     )
   fi
+  variables="$(tr 'a-z-' 'A-Z_' <<< "$name")"
   docker run -d --name "$container" --hostname docker-update-fixture \
     --restart unless-stopped --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --sysctl 'net.ipv4.ping_group_range=65532 65532' \
     --group-add 45678 --group-add "$socket_group" --label "$fixture_label" --label 'com.docker.compose.project=status-test' \
     --label 'com.docker.compose.service=status' --env 'FIXTURE_VALUE=fictitious' \
-    --env TWT_STATUS_DOCKER_UPDATES=1 --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
-    --env TWT_STATUS_CHANNEL=test --env TWT_STATUS_RELEASE_VERSION=9.9.9 \
-    "${deployment_args[@]}" -p 127.0.0.1::8787 "$image" server --settings /etc/twt-status/fixture.json >/dev/null
+    --env "${variables}_DOCKER_UPDATES=1" --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
+    --env "${variables}_CHANNEL=test" --env "${variables}_RELEASE_VERSION=9.9.9" \
+    "${deployment_args[@]}" -p 127.0.0.1::8787 "$image" server --settings "/etc/$name/fixture.json" >/dev/null
   if [[ "$mode" == mixed ]]; then
     docker network connect --alias status-fixture-secondary "$secondary" "$container"
   fi
@@ -510,9 +516,10 @@ PY
       --label "io.twtcloud.status-page.update-target=$old_id" \
       --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
       --group-add "$socket_group" \
-      --mount "type=volume,source=$volume,target=/var/lib/twt-status" \
+      --mount "type=volume,source=$volume,target=/var/lib/status-page" \
       --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
-      "$target" docker-update-helper /var/lib/twt-status "$job_id"
+      --entrypoint /usr/local/bin/status-page \
+      "$target" docker-update-helper /var/lib/status-page "$job_id"
   else
     update_request "$target"
   fi

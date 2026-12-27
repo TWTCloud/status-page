@@ -405,4 +405,5 @@ jobs:
           NAMES: ${{ steps.registries.outputs.names }}
           DIGESTS: ${{ runner.temp }}/digests
           OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
+          FORMER_IMAGE: ${{ steps.registries.outputs.former }}
         run: bash .github/scripts/manifest.sh

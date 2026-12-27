@@ -5,7 +5,9 @@
 set -euo pipefail
 
 ghcr="ghcr.io/${OWNER,,}/twt-status"
-names=("$ghcr")
+# Releases up to 1.3.0 only read, and only update to, the name they were published under.
+former="ghcr.io/${OWNER,,}/status-page"
+names=("$ghcr" "$former")
 dockerhub=false
 if [[ -n "${DOCKERHUB_NAMESPACE:-}" && -n "${DOCKERHUB_USERNAME:-}" && -n "${DOCKERHUB_TOKEN:-}" ]]; then
   namespace="${DOCKERHUB_NAMESPACE,,}"
@@ -22,6 +24,7 @@ fi
 {
   echo "dockerhub=$dockerhub"
   echo "ghcr=$ghcr"
+  echo "former=$former"
   echo "names=$(IFS=,; echo "${names[*]}")"
   echo "images<<EOF_IMAGES"
   printf '%s\n' "${names[@]}"

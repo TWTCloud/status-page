@@ -2,7 +2,7 @@
 set -euo pipefail
 # shellcheck source=.github/scripts/image-channels.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/image-channels.sh"
-: "${NAMES:?}" "${DIGESTS:?}" "${OFFICIAL_IMAGE:?}" "${TEST_VERSION:?}" "${GITHUB_SHA:?}"
+: "${NAMES:?}" "${DIGESTS:?}" "${OFFICIAL_IMAGE:?}" "${FORMER_IMAGE:?}" "${TEST_VERSION:?}" "${GITHUB_SHA:?}"
 valid_test_version "$TEST_VERSION" || fail "Invalid Test version."
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid Test revision."
 
@@ -46,14 +46,16 @@ for image in "${images[@]}"; do
 done
 
 digest="${image_digests[$OFFICIAL_IMAGE]:?}"
+[[ "${image_digests[$FORMER_IMAGE]:?}" == "$digest" ]] || fail "The former image name has another digest."
 [[ "$(docker run --rm "$OFFICIAL_IMAGE@$digest" --version)" == "$TEST_VERSION" ]] ||
   fail "The published binary does not report $TEST_VERSION."
 TWT_STATUS_EXPECTED_VERSION="$TEST_VERSION" bash .github/scripts/test-image.sh \
   "$OFFICIAL_IMAGE@$digest" amd64 --onboarding-only
 
 notes="$(git show -s --format=%B "$GITHUB_SHA" | python3 -c 'import sys; print(sys.stdin.read()[:4000])')"
+# The feed names the image as every release accepts it.
 jq -n --arg version "$TEST_VERSION" --arg revision "$GITHUB_SHA" \
-  --arg image "$OFFICIAL_IMAGE" --arg digest "$digest" --arg notes "$notes" \
+  --arg image "$FORMER_IMAGE" --arg digest "$digest" --arg notes "$notes" \
   '{version: $version, revision: $revision, image: $image, digest: $digest, notes: $notes}' > "$work/$version_path"
 previous="$(read_channel_file "$version_path")"
 if [[ -n "$previous" ]]; then
