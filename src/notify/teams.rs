@@ -1,14 +1,9 @@
+use super::escape_markdown;
 use serde_json::{json, Value};
 
 pub(super) fn payload(text: &str) -> Value {
-    // Adaptive Card text supports Markdown. Escape user-controlled monitor names.
-    let mut plain_text = String::new();
-    for letter in text.chars() {
-        if matches!(letter, '\\' | '*' | '_' | '[' | ']' | '`' | '<' | '>' | '~') {
-            plain_text.push('\\');
-        }
-        plain_text.push(letter);
-    }
+    // Adaptive Card text supports Markdown.
+    let plain_text = escape_markdown(text);
     json!({
         "type": "message",
         "attachments": [{

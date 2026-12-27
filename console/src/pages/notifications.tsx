@@ -15,8 +15,8 @@ import { useCan } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
 import { Card, ConfirmDialog, EmptyState, Header, IconFrame, NoAccess, NotFound, Page, Read, SecretField, StatusBadge, fieldError, type Tone } from "../ui.tsx";
 
-type Kind = "email" | "slack" | "teams" | "discord" | "telegram" | "ntfy" | "webhook";
-type FieldName = "recipient" | "url" | "bot_token" | "chat_id" | "server" | "topic" | "token";
+type Kind = "email" | "slack" | "teams" | "discord" | "telegram" | "ntfy" | "gotify" | "pushover" | "matrix" | "google_chat" | "mattermost" | "webhook";
+type FieldName = "recipient" | "url" | "bot_token" | "chat_id" | "server" | "topic" | "token" | "app_token" | "user_key" | "access_token" | "room_id";
 
 interface Channel {
   id: number;
@@ -54,10 +54,13 @@ interface Provider {
   fields: ProviderField[];
 }
 
-const KINDS: Kind[] = ["email", "slack", "teams", "discord", "telegram", "ntfy", "webhook"];
+const KINDS: Kind[] = ["email", "slack", "teams", "discord", "google_chat", "mattermost", "matrix", "telegram", "ntfy", "gotify", "pushover", "webhook"];
 
 const providers = (): Record<Kind, Provider> => {
   const url: ProviderField = { name: "url", label: t("URL de notification", "Notification URL"), placeholder: "https://…", masked: true };
+  const channel = t("Un message dans un salon.", "A message in a channel.");
+  const phone = t("Une notification sur téléphone.", "A notification on your phone.");
+  const appToken: ProviderField = { name: "app_token", label: t("Jeton d’application", "Application token"), masked: true };
   return {
     email: { label: t("E-mail", "Email"), help: t("Un message à une adresse.", "A message to an address."), icon: EnvelopeSimpleIcon, fields: [{ name: "recipient", label: t("Destinataire", "Recipient"), placeholder: "astreinte@example.com" }] },
     slack: { label: "Slack", help: t("Un message dans un salon.", "A message in a channel."), icon: ChatCircleTextIcon, fields: [url] },
@@ -74,7 +77,7 @@ const providers = (): Record<Kind, Provider> => {
     },
     ntfy: {
       label: "ntfy",
-      help: t("Une notification sur téléphone.", "A notification on your phone."),
+      help: phone,
       icon: DeviceMobileIcon,
       fields: [
         { name: "server", label: t("Serveur", "Server"), placeholder: "https://ntfy.example.com" },
@@ -82,6 +85,20 @@ const providers = (): Record<Kind, Provider> => {
         { name: "token", label: t("Jeton", "Token"), optional: true, masked: true },
       ],
     },
+    gotify: { label: "Gotify", help: phone, icon: DeviceMobileIcon, fields: [{ name: "server", label: t("Serveur", "Server"), placeholder: "https://gotify.example.com" }, appToken] },
+    pushover: { label: "Pushover", help: phone, icon: DeviceMobileIcon, fields: [appToken, { name: "user_key", label: t("Clé d’utilisateur ou de groupe", "User or group key"), masked: true }] },
+    matrix: {
+      label: "Matrix",
+      help: channel,
+      icon: ChatCircleTextIcon,
+      fields: [
+        { name: "server", label: t("Serveur d’accueil", "Homeserver"), placeholder: "https://matrix.example.com" },
+        { name: "access_token", label: t("Jeton d’accès", "Access token"), masked: true, hint: t("Celui d’un compte déjà membre du salon.", "From an account that already joined the room.") },
+        { name: "room_id", label: t("Identifiant du salon", "Room ID"), placeholder: "!abc123:example.com", hint: t("Dans les paramètres avancés du salon. Le salon ne doit pas être chiffré.", "In the room’s advanced settings. The room must not be encrypted.") },
+      ],
+    },
+    google_chat: { label: "Google Chat", help: t("Un message dans un espace.", "A message in a space."), icon: ChatCircleTextIcon, fields: [url] },
+    mattermost: { label: "Mattermost", help: channel, icon: ChatCircleTextIcon, fields: [url] },
     webhook: { label: "Webhook", help: t("Une requête vers votre logiciel.", "A request to your software."), icon: PlugIcon, fields: [url] },
   };
 };
@@ -101,7 +118,12 @@ function formatProblem(field: FieldName, value: string): string | undefined {
       return /^(@[A-Za-z0-9_-]{1,64}|-?\d*[1-9]\d*)$/.test(value) ? undefined : t("Un identifiant numérique, ou @ suivi du nom.", "A numeric identifier, or @ followed by the name.");
     case "topic":
       return /^[A-Za-z0-9_-]{1,64}$/.test(value) ? undefined : t("64 caractères au plus : lettres, chiffres, tirets.", "Up to 64 letters, digits, hyphens or underscores.");
+    case "room_id":
+      return /^![!-~]+$/.test(value) ? undefined : t("L’identifiant commence par ! (et non le nom, qui commence par #).", "The ID starts with ! (not the name, which starts with #).");
     case "token":
+    case "app_token":
+    case "user_key":
+    case "access_token":
       return /^[!-~]+$/.test(value) ? undefined : t("Sans espace ni accent.", "No spaces or accented letters.");
   }
 }

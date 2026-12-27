@@ -1,7 +1,11 @@
 pub(crate) mod channel;
 mod discord;
 mod email;
+mod gotify;
+mod matrix;
+mod mattermost;
 mod ntfy;
+mod pushover;
 mod slack;
 mod teams;
 mod telegram;
@@ -40,6 +44,7 @@ pub struct Worker {
     client: reqwest::Client,
     smtp: Option<SmtpTransport>,
     telegram_api: Option<Url>,
+    pushover_api: Url,
 }
 
 impl Worker {
@@ -51,6 +56,7 @@ impl Worker {
             client,
             smtp: None,
             telegram_api: None,
+            pushover_api: Url::parse(pushover::API).or_code("invalid Pushover API base URL")?,
         })
     }
 
@@ -66,6 +72,13 @@ impl Worker {
         }
         self.telegram_api = Some(base);
         Ok(self)
+    }
+
+    /// Point the fixed Pushover service at a synthetic peer.
+    #[doc(hidden)]
+    pub fn with_pushover_api(mut self, base: Url) -> Self {
+        self.pushover_api = base;
+        self
     }
 
     /// Process one batch of due work using the supplied UTC Unix time.
@@ -143,6 +156,9 @@ impl Worker {
         let request = match kind {
             Kind::Ntfy => ntfy::request(&self.client, &credentials, &message.text),
             Kind::Telegram => telegram::request(&self.client, self.telegram_api.as_ref(), &credentials, &message.text),
+            Kind::Gotify => gotify::request(&self.client, &credentials, &message.text),
+            Kind::Pushover => pushover::request(&self.client, &self.pushover_api, &credentials, &message.text),
+            Kind::Matrix => matrix::request(&self.client, &credentials, job, &message.text),
             Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text).await,
             _ => self.webhook_request(kind, &credentials, &event, &message),
         };
@@ -187,6 +203,8 @@ impl Worker {
             Kind::Discord => discord::body(&message.text),
             Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
             Kind::Teams => Ok(teams::payload(&message.text).to_string().into_bytes()),
+            Kind::GoogleChat => Ok(serde_json::json!({"text": message.text}).to_string().into_bytes()),
+            Kind::Mattermost => Ok(mattermost::payload(&message.text).to_string().into_bytes()),
             _ => return Err(Outcome::Dropped("invalid_channel")),
         }
         .map_err(|_| Outcome::Dropped("invalid_event"))?;
@@ -200,6 +218,27 @@ fn destination(credentials: &Credentials, field: Field) -> std::result::Result<U
         .and_then(|value| Url::parse(value.expose()).ok())
         .filter(valid_web_url)
         .ok_or(Outcome::Dropped("invalid_channel"))
+}
+
+/// Add path segments to a configured server that may live under a sub-path.
+fn endpoint(mut base: Url, segments: &[&str]) -> std::result::Result<Url, Outcome> {
+    base.path_segments_mut()
+        .map_err(|_| Outcome::Dropped("invalid_channel"))?
+        .pop_if_empty()
+        .extend(segments);
+    Ok(base)
+}
+
+/// Monitor names are written by people. Keep their punctuation out of the Markdown.
+fn escape_markdown(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    for letter in text.chars() {
+        if matches!(letter, '\\' | '*' | '_' | '[' | ']' | '`' | '<' | '>' | '~') {
+            plain.push('\\');
+        }
+        plain.push(letter);
+    }
+    plain
 }
 
 /// A monitorless job uses the same event envelope and provider message formats.

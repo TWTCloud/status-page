@@ -32,7 +32,7 @@ export const menu = (): Group[] => [
   ] },
   { title: "Organisation", entries: [
     { id: "collectors", title: t("Collecteurs", "Collectors"), path: "/collectors", icon: HardDrivesIcon, words: "docker pairing appairage" },
-    { id: "notifications", title: "Notifications", path: "/notifications", icon: BellRingingIcon, words: "e-mail slack telegram" },
+    { id: "notifications", title: "Notifications", path: "/notifications", icon: BellRingingIcon, words: "e-mail slack telegram gotify pushover matrix mattermost" },
     { id: "members", title: t("Membres et rôles", "Members and roles"), path: "/members", icon: UsersIcon, rights: ["manage_members", "manage_roles"] },
     { id: "tokens", title: t("Jetons d’API", "API tokens"), path: "/tokens", icon: KeyIcon, rights: ["read_tokens", "issue_tokens"] },
     { id: "audit", title: t("Journal", "Audit log"), path: "/audit", icon: ClockCounterClockwiseIcon, rights: ["read_audit"] },
