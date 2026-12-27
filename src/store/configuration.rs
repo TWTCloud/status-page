@@ -106,7 +106,7 @@ fn apply_in(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, doc: ImportDocume
             }
             None => local,
         };
-        let monitor = row.into_monitor(scope, existing.as_ref(), assigned_location, notifications)?;
+        let monitor = row.into_monitor(scope, existing.as_ref(), assigned_location, local, notifications)?;
         validate_location(tx, *scope, &monitor, remote)?;
         let saved = monitors::save(scope, tx, key, monitor, existing.is_some())?;
         apply_push_token(scope, tx, &saved, token)?;
@@ -261,12 +261,21 @@ fn save_notification(scope: &OrgScope, tx: &Transaction<'_>, key: &Key, input: N
         _ => Credentials::default(),
     };
     let mut credentials = Credentials::default();
+    let mut kept = Vec::new();
     for (field, value) in secrets {
+        if value.retains_existing() {
+            kept.push(field);
+        }
         let value = value.resolve(previous.get(field), field.code())?;
         if !kind.fields().contains(&field) || !field.valid(&value) {
             return Err(invalid(field.code()));
         }
         credentials.0.insert(field, value);
+    }
+    if !credentials.same_server(&previous) {
+        if let Some(field) = kept.iter().find(|field| **field != Field::Server) {
+            return Err(invalid(field.code()));
+        }
     }
     let mut required = kind.fields().iter().filter(|field| field.required());
     if let Some(field) = required.find(|field| credentials.get(**field).is_none()) {

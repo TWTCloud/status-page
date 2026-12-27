@@ -579,7 +579,9 @@ JSON file. See the [migration guide](docs/migrating-from-uptime-kuma.md) for the
 steps, field mappings and JSONPath examples.
 
 Export writes monitor and notification configuration as JSON. Secret values
-appear as `{"set":true}` markers. Remote monitors export a document-local
+appear as `{"set":true}` markers. An import keeps a marked value only if its
+destination is unchanged, as in the console. Otherwise, write the value in the
+file. Remote monitors export a document-local
 `location` reference such as `collector-1`. Before importing, add a top-level
 `"locations": {"collector-1": 42}` mapping to the target collector IDs visible
 in the target organisation. Every remote reference needs a mapping to a

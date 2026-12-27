@@ -365,6 +365,22 @@ async fn page_appearance_moves_between_instances_by_slug() {
 }
 
 #[tokio::test]
+async fn an_imported_channel_keeps_its_saved_values_on_the_same_server_only() {
+    let f = Fixture::new().await;
+    let channel = |server: &str, topic: Value| {
+        json!({"organization": "default", "notifications": [
+            {"name": "Phone", "type": "ntfy", "secrets": {"server": server, "topic": topic}},
+        ]})
+    };
+    let first = "https://ntfy.example.com";
+    let second = "https://other.example.com";
+    f.apply(channel(first, json!("fixture-topic"))).await.unwrap();
+    f.apply(channel(first, json!({"set": true}))).await.unwrap();
+    assert!(f.apply(channel(second, json!({"set": true}))).await.is_err());
+    f.apply(channel(second, json!("fixture-topic"))).await.unwrap();
+}
+
+#[tokio::test]
 async fn export_never_contains_secrets() {
     let f = Fixture::new().await;
     let push_value = format!("sp_{}", "w".repeat(43));
