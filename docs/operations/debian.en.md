@@ -50,7 +50,7 @@ The service starts right away and listens on every interface: HTTP on port
 8787, HTTPS on port 8788. Filter those ports to suit your network.
 
 Read the setup code and the certificate fingerprint, then open
-`https://server-address:8788/setup` and follow
+`https://server-address:8788/` and follow
 [the setup](onboarding.en.md#open-the-assistant).
 
 ```bash
@@ -158,6 +158,11 @@ workflow, since nothing then proves that no repository is published.
    Test version. Tick `first_publication` the first time.
 2. **Stable**: run *Promote Stable* (Docker images), then *Publish APT* with
    `channel: stable` and the same number. Stable receives the very files of Test.
+
+The 1.3.0 looks for its updates under the former name of the GitHub repository,
+which GitHub still answers. Never create another repository named `status-page` in
+the organisation: it would take that name over, and those servers would no longer
+see any update.
 
 Each publication starts from what is online, verified with the key, and keeps the
 last five versions of each channel. Changing the signing key means republishing

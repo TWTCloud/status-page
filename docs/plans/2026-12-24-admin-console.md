@@ -13,6 +13,8 @@ published. Screen texts are French first, English second.
 - It runs **beside** the server-rendered administration, at `/console/`, and only when the server
   starts with `STATUS_PAGE_CONSOLE=1`. Nothing is removed, so no function can be lost by merging.
   Moving `/app` to the console is a later decision, taken once the parity list below is complete.
+  Since 2026-12-27 the console is on by default: `/`, the first start and account emails lead to it.
+  `TWT_STATUS_CONSOLE=0` turns it off. `/app` keeps the previous administration.
 - The image still ships no JavaScript runtime: the console is built by Node in the Docker build and
   CI, then embedded in the binary. This replaces "no JavaScript build chain" in
   `docs/design/all-in-one.md`.
@@ -83,8 +85,8 @@ existing screen; the existing screen keeps working in every case.
 | Updates | check, apply, progress, command, collectors | console |
 | Sign in | email and password, second factor, providers and proxy, recovery, email code, invitation | console |
 | Open sign-up | code by email, then account and organisation | old screen; the console links to it while sign-up is open |
-| Setup assistant | first configuration | console, reached at `/console/` when `STATUS_PAGE_CONSOLE` is set; `/` still leads to `/setup` |
-| Collector status page | server, last contact, assigned monitors, error | console, reached at `/console/` on a collector; `/` and `/collector` still show the existing page |
+| Setup assistant | first configuration | console; `/setup` keeps the previous pages |
+| Collector status page | server, last contact, assigned monitors, error | console; `/collector` keeps the previous page |
 
 ## Left to do
 

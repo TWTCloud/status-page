@@ -1,5 +1,6 @@
 //! The React administration console, embedded from `console/dist` and served under `/console/`.
-//! It runs beside the server-rendered administration, only when `TWT_STATUS_CONSOLE` asks for it.
+//! It is where `/`, the first start and account mail lead. `TWT_STATUS_CONSOLE=0` leaves only the
+//! server-rendered administration, which stays under `/app` either way.
 
 use super::admin::embedded_asset;
 use axum::extract::Path;
@@ -12,9 +13,15 @@ include!(concat!(env!("OUT_DIR"), "/console_files.rs"));
 
 const ENABLE_ENV: &str = "TWT_STATUS_CONSOLE";
 const VERSION_SLOT: &str = "__TWT_STATUS_VERSION__";
+pub(crate) const HOME: &str = "/console/";
 
-pub(super) fn enabled() -> bool {
-    crate::former_name::var(ENABLE_ENV).is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
+/// Whether this build has the console and the operator kept it.
+pub(crate) fn enabled() -> bool {
+    !FILES.is_empty() && !turned_off(crate::former_name::var(ENABLE_ENV).ok().as_deref())
+}
+
+fn turned_off(value: Option<&str>) -> bool {
+    matches!(value, Some("0" | "false"))
 }
 
 /// No routes at all unless enabled and built.
@@ -26,8 +33,8 @@ where
         return Router::new();
     }
     Router::new()
-        .route("/console", get(|| async { Redirect::permanent("/console/") }))
-        .route("/console/", get(move || async move { file(files, "index.html") }))
+        .route("/console", get(|| async { Redirect::permanent(HOME) }))
+        .route(HOME, get(move || async move { file(files, "index.html") }))
         .route(
             "/console/{*path}",
             get(move |Path(path): Path<String>| async move { file(files, &path) }),
@@ -70,6 +77,18 @@ mod tests {
             .oneshot(Request::get(path).body(Body::empty()).unwrap())
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn only_the_operator_turns_it_off() {
+        for (value, off) in [
+            (None, false),
+            (Some("1"), false),
+            (Some("0"), true),
+            (Some("false"), true),
+        ] {
+            assert_eq!(turned_off(value), off, "{value:?}");
+        }
     }
 
     #[tokio::test]

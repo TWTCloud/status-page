@@ -53,7 +53,8 @@ test_onboarding() {
   local port="${TWT_STATUS_ONBOARDING_TEST_PORT:-8787}"
   local -a options=("${hardening[@]}")
   if [[ -n "$trusted_proxies" ]]; then
-    options+=(--env "TWT_STATUS_TRUSTED_PROXIES=$trusted_proxies")
+    # Also an installation of 1.3.0 that keeps the previous administration.
+    options+=(--env "TWT_STATUS_TRUSTED_PROXIES=$trusted_proxies" --env STATUS_PAGE_CONSOLE=0)
   fi
   docker run -d --name "$target" "${options[@]}" \
     --sysctl 'net.ipv4.ping_group_range=65532 65532' --health-interval 1s \

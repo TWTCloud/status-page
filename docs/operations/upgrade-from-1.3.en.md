@@ -69,6 +69,12 @@ TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:stable \
 Do not add `--volumes` to `down`: that option deletes the data. If you keep your
 own file, only change the image.
 
+## The new console
+
+The home page and the links in account emails now open the console, at
+`/console/`, with the same accounts. The previous administration stays at `/app`.
+To keep it on the home page, start the server with `TWT_STATUS_CONSOLE=0`.
+
 ## Collectors
 
 1.3.0 collectors keep working with the new server. Update them afterwards, with

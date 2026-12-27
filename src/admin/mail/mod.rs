@@ -10,6 +10,7 @@ use super::{AdminState, Locale};
 use crate::crypto::Key;
 use crate::error::{Error, Result};
 use crate::http::admin::OpenApiOperation;
+use crate::http::console;
 use crate::store::Store;
 use axum::Router;
 use queue::{ClaimedJob, Completion};
@@ -19,7 +20,8 @@ use tokio::{sync::watch, time};
 use url::Url;
 use zeroize::Zeroizing;
 
-// These point to the identity forms that submit the code by POST.
+// These point to the identity forms that submit the code by POST. With the console, its own screens
+// take their place, except for sign-up, which it does not have.
 pub const VERIFY_EMAIL_PATH: &str = "/app/account";
 pub const RESET_PASSWORD_PATH: &str = "/app/recover";
 pub const EMAIL_SIGN_IN_PATH: &str = "/app/email-sign-in";
@@ -41,6 +43,7 @@ pub struct MailWorker {
     key: Key,
     public_url: Url,
     smtp: Option<SmtpTransport>,
+    console: bool,
     now: Box<dyn Fn() -> Duration + Send + Sync>,
 }
 
@@ -65,12 +68,19 @@ impl MailWorker {
             key,
             public_url,
             smtp,
+            console: console::enabled(),
             now: Box::new(|| SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()),
         })
     }
 
     pub fn with_clock(mut self, now: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
         self.now = Box::new(move || Duration::from_secs(now().max(0) as u64));
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn with_console(mut self, console: bool) -> Self {
+        self.console = console;
         self
     }
 
@@ -131,18 +141,19 @@ impl MailWorker {
         let (subject, body) = if kind == MailKind::CollectorNotice {
             (locale.text("mail.collector_notice.subject").to_owned(), Zeroizing::new(code.expose().to_owned()))
         } else {
-            let path = match kind {
-                MailKind::VerifyEmail if job.sign_up() => SIGN_UP_PATH,
-                MailKind::VerifyEmail => VERIFY_EMAIL_PATH,
-                MailKind::ResetPassword => RESET_PASSWORD_PATH,
-                MailKind::EmailSignIn => EMAIL_SIGN_IN_PATH,
-                MailKind::Invitation => ACCEPT_INVITATION_PATH,
+            let (path, screen) = match kind {
+                MailKind::VerifyEmail if job.sign_up() => (SIGN_UP_PATH, None),
+                MailKind::VerifyEmail => (VERIFY_EMAIL_PATH, Some("/account")),
+                MailKind::ResetPassword => (RESET_PASSWORD_PATH, Some("/recover?step=code")),
+                MailKind::EmailSignIn => (EMAIL_SIGN_IN_PATH, Some("/email-sign-in?step=code")),
+                MailKind::Invitation => (ACCEPT_INVITATION_PATH, Some("/invitation")),
                 MailKind::CollectorNotice => unreachable!(),
             };
+            let screen = screen.filter(|_| self.console);
             let mut link = self.public_url.clone();
-            link.set_path(path);
+            link.set_path(if screen.is_some() { console::HOME } else { path });
             link.set_query(None);
-            link.set_fragment(None);
+            link.set_fragment(screen);
             let message = if job.sign_up() { "sign_up" } else { kind.as_str() };
             let subject_key = format!("mail.{message}.subject");
             let instruction_key = if job.platform_invitation() {

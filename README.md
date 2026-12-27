@@ -48,10 +48,10 @@ docker run -d --pull always --name twt-status --restart unless-stopped \
 ```
 
 Run `docker logs twt-status` and find the setup code on the line starting with
-`Code de démarrage :` (setup code). Open `https://192.0.2.10:8787/setup` using the Docker host's actual IP
+`Code de démarrage :` (setup code). Open `https://192.0.2.10:8787/` using the Docker host's actual IP
 address or DNS name. To publish only on the Docker host, use
 `--publish 127.0.0.1:8787:8788` and open
-[https://127.0.0.1:8787/setup](https://127.0.0.1:8787/setup). Compare the
+[https://127.0.0.1:8787/](https://127.0.0.1:8787/). Compare the
 browser's certificate fingerprint with the SHA-256 fingerprint in the
 `setup_certificate` event before accepting the exception. Enter the code and
 choose **Server** to create the account and organisation. The address you
@@ -144,7 +144,7 @@ server's startup and storage.
 For a reverse proxy, forward to the container's HTTP port `8787` and terminate
 TLS at the proxy. Preserve the browser's `Host` and set `X-Forwarded-Proto` to
 `https` on HTTPS requests. The HTTP port can be published to host loopback, for
-example with `--publish 127.0.0.1:8786:8787`. Open `/setup` through the proxy to
+example with `--publish 127.0.0.1:8786:8787`. Open its address in a browser to
 configure a fresh instance. During **Review**, you can confirm or edit the
 proposed trusted proxy address or leave it unset. After setup, use
 **Platform → Settings** to change the public HTTPS address or trusted proxies.
@@ -193,8 +193,8 @@ twt-status create-admin --email admin@example.com --password-file ./admin-passwo
 
 The password file must be private and owned by the service user. The password
 must have at least 12 characters, which also applies to passwords set through
-an invitation or a password reset. Sign in at `/app/sign-in` and open the
-default organisation. Sensitive actions, such as creating a token or deleting
+an invitation or a password reset. Sign in at the address of the server
+and open the default organisation. Sensitive actions, such as creating a token or deleting
 an organisation, ask for the account's password again; see
 [Sensitive actions](#sensitive-actions).
 
@@ -206,14 +206,18 @@ port 587. Use `tls: "implicit"` for implicit TLS on port 465. Set `telegram_api`
 to the instance's Bot API base URL. This is the only place to choose a server
 other than `https://api.telegram.org`. Settings files default to `mode: "self-hosted"`.
 
-### New console (preview)
+### Console and previous administration
 
-A React console is being built beside the administration. Start the server with
-`TWT_STATUS_CONSOLE=1` and open `/console/`. It uses the same accounts and
-sessions, and links to the current screens for what it does not do yet. On a
-collector, `/console/` shows what `/collector` shows. Without the variable
-nothing changes. Its [plan](docs/plans/2026-12-24-admin-console.md) lists what
-each area covers.
+The home page, the first start and the links in account emails open the console,
+at `/console/`. It needs JavaScript. The previous administration stays at `/app`,
+with the same accounts and sessions, and each links to the other. Open sign-up
+still uses its screens. On a collector, `/console/` shows what `/collector`
+shows.
+
+To keep only the previous administration, start the server with
+`TWT_STATUS_CONSOLE=0`: `/` then leads to `/app`, the first start to `/setup`,
+and nothing answers at `/console/`. The [plan](docs/plans/2026-12-24-admin-console.md)
+of the console lists what each area covers.
 
 ### Monitor addresses and check results
 

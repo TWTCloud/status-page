@@ -9,6 +9,7 @@ use crate::collector_contract::{CollectorAdminActor, CollectorChange, CollectorC
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::ApiProblem;
+use crate::http::console;
 use crate::phase3::Phase3;
 use crate::store::{OrgScope, Store};
 use crate::target_policy::Targets;
@@ -523,6 +524,10 @@ impl Shell<'_> {
     /// Shown in the signature under every administration screen.
     pub fn version(&self) -> &'static str {
         crate::updates::installed_version()
+    }
+
+    pub fn console(&self) -> Option<&'static str> {
+        console::enabled().then_some(console::HOME)
     }
 }
 

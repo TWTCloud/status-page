@@ -17,6 +17,7 @@ use crate::http::admin::{
     credential_digest, credentials, csrf_token, AdminState, ApiJson, ApiProblem, BrowserForm, Credential, Locale,
     PreSessionRequest, SessionRequest, PRE_SESSION_COOKIE, SESSION_COOKIE,
 };
+use crate::http::console;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
@@ -55,6 +56,7 @@ const SIGN_OUT: Paths = Paths { web: "/app/sign-out", api: "/api/v1/auth/sign-ou
 const INVITE: Paths = Paths { web: "/app/invitations/accept", api: "/api/v1/auth/invitations/accept" };
 const INVITE_EXISTING: Paths = Paths { web: "/app/invitations/accept-existing", api: "/api/v1/account/invitations/accept" };
 const SIGN_UP: Paths = Paths { web: "/app/sign-up", api: "/api/v1/auth/sign-up" };
+const CONSOLE_SIGNED_UP: &str = "/console/#/sign-in?notice=account_created";
 const SIGN_UP_CONFIRM: Paths = Paths { web: "/app/sign-up/confirm", api: "/api/v1/auth/sign-up/confirm" };
 const ACCOUNT: Paths = Paths { web: "/app/account", api: "/api/v1/account" };
 const PREFERENCES: Paths = Paths { web: "/app/account/preferences", api: "/api/v1/account/preferences" };
@@ -678,7 +680,8 @@ async fn sign_up(
     };
     match outcome {
         Ok(Ok(())) => {
-            let mut response = ctx.status(StatusCode::NO_CONTENT, SIGN_IN.web);
+            let sign_in = if console::enabled() { CONSOLE_SIGNED_UP } else { SIGN_IN.web };
+            let mut response = ctx.status(StatusCode::NO_CONTENT, sign_in);
             clear_cookie(&mut response, PRE_SESSION_COOKIE);
             Ok(response)
         }
