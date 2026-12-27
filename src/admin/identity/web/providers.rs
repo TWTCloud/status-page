@@ -34,13 +34,13 @@ pub(super) fn routes() -> Router<AdminState> {
     let router = Router::new()
         .route(OIDC_SIGN_IN.web, get(start_sign_in))
         .route(OIDC_SIGN_IN.api, post(start_sign_in_api))
+        .route(PROXY_SIGN_IN, post(proxy_sign_in))
+        .route(PROXY_INVITE, post(proxy_invitation))
+        .route(PROXY_LINK, post(proxy_link))
         .route(CALLBACK, get(callback));
-    let routes: [(Paths, MethodRouter<AdminState>); 7] = [
-        (PROXY_SIGN_IN, post(proxy_sign_in)),
+    let routes: [(Paths, MethodRouter<AdminState>); 4] = [
         (OIDC_INVITE, post(start_invitation)),
-        (PROXY_INVITE, post(proxy_invitation)),
         (OIDC_LINK, post(start_link)),
-        (PROXY_LINK, post(proxy_link)),
         (UNLINK, post(unlink)),
         (OIDC_REAUTH, post(start_reauthentication)),
     ];

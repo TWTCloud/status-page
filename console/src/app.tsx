@@ -1,12 +1,13 @@
 import { Button, KumoLocaleProvider, Toasty, TooltipProvider } from "@cloudflare/kumo";
 import { CloudSlashIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { ApiError, onSignedOut, setOrganisation } from "./api.ts";
+import { ApiError, get, onSignedOut, setOrganisation } from "./api.ts";
 import { describe } from "./errors.ts";
 import { locale, t } from "./i18n.ts";
 import { IdentityDialog } from "./identity.tsx";
 import { NewRole, RoleDetail, Members, Roles, Tokens } from "./pages/access.tsx";
 import { AccountPage } from "./pages/account.tsx";
+import { COLLECTOR_PATH, CollectorStatus } from "./pages/collector-status.tsx";
 import { CollectorDetail, Collectors, NewCollector } from "./pages/collectors.tsx";
 import { Home } from "./pages/home.tsx";
 import { IncidentDetail, Incidents, NewIncident, TemplateForm, Templates } from "./pages/incidents.tsx";
@@ -34,6 +35,8 @@ type State =
   | { step: "failed"; error: unknown }
   // A server not configured yet answers nothing but its setup.
   | { step: "setup" }
+  // A collector has no accounts: it only tells about itself.
+  | { step: "collector" }
   | { step: "ready"; me: Me; account: Account; slug: string | null };
 
 function Screen() {
@@ -91,6 +94,7 @@ export function App() {
       setState((old) => ({ step: "ready", me, account, slug: old.step === "ready" && me.organisations.some((o) => o.slug === old.slug) ? old.slug : slug }));
     } catch (error) {
       if (error instanceof ApiError && error.code === "setup_required") return setState({ step: "setup" });
+      if (error instanceof ApiError && error.status === 404 && (await get(COLLECTOR_PATH).then(() => true, () => false))) return setState({ step: "collector" });
       setState(error instanceof ApiError && error.status === 401 ? { step: "signed-out" } : { step: "failed", error });
     }
   };
@@ -105,6 +109,7 @@ export function App() {
   if (state.step === "loading") return <Page><Loading /></Page>;
   if (state.step === "signed-out") return <SignIn done={() => { setState({ step: "loading" }); setTurn((value) => value + 1); }} />;
   if (state.step === "setup") return <Setup done={() => { setState({ step: "loading" }); setTurn((value) => value + 1); }} />;
+  if (state.step === "collector") return <CollectorStatus />;
   if (state.step === "failed")
     return (
       <Page narrow>

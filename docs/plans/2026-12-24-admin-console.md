@@ -72,6 +72,7 @@ existing screen; the existing screen keeps working in every case.
 | Updates | check, apply, progress, command, collectors | console |
 | Sign in | email and password, second factor, providers and proxy, recovery, email code, invitation | console |
 | Setup assistant | first configuration | console, reached at `/console/` when `STATUS_PAGE_CONSOLE` is set; `/` still leads to `/setup` |
+| Collector status page | server, last contact, assigned monitors, error | console, reached at `/console/` on a collector; `/` and `/collector` still show the existing page |
 
 ## Left to do
 

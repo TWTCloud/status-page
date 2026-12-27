@@ -236,7 +236,7 @@ function LinkedAccounts({ identities, reload }: { identities: Identities; reload
 
   const link = async (target: Provider | "proxy", body: unknown) => {
     if (target === "proxy") {
-      const { result } = await post<{ result: "linked" | "already_linked" }>("/api/v1/account/identities/proxy", body);
+      const { result } = await post<{ result: "linked" | "already_linked" }>("/app/account/identities/proxy", body);
       announce(result === "linked" ? t("Compte relié", "Account linked") : t("Ce compte est déjà relié", "This account is already linked"));
       reload();
       return;

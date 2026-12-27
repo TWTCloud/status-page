@@ -233,7 +233,7 @@ function Password({ options, email, setEmail, signedIn }: Typed & { options: Opt
           variant={!options.local && options.providers.length === 0 ? "primary" : "secondary"}
           className="w-full justify-center"
           disabled={busy}
-          onClick={() => void submit(async () => signedIn(await anonymous<Answer>("/api/v1/auth/sign-in/proxy")))}
+          onClick={() => void submit(async () => signedIn(await anonymous<Answer>("/app/sign-in/proxy")))}
         >
           {t("Continuer avec mon identité du proxy", "Continue with my proxy identity")}
         </Button>
@@ -395,7 +395,7 @@ function Invitation({ options, email, setEmail, enter }: Typed & { options: Opti
           </Button>
         ))}
         {options.proxy && (
-          <Button type="button" variant="secondary" className="w-full justify-center" disabled={busy} onClick={() => through(async () => { await anonymous("/api/v1/auth/invitations/accept/proxy", invited); enter(); })}>
+          <Button type="button" variant="secondary" className="w-full justify-center" disabled={busy} onClick={() => through(async () => { await anonymous("/app/invitations/accept/proxy", invited); enter(); })}>
             {t("Accepter avec mon identité du proxy", "Accept with my proxy identity")}
           </Button>
         )}
