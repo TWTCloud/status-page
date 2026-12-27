@@ -21,7 +21,7 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 const REAUTH: &str = "/app/account/reauthenticate";
-const COLLECTOR_IMAGE: Option<&str> = option_env!("STATUS_PAGE_COLLECTOR_IMAGE");
+const COLLECTOR_IMAGE: Option<&str> = option_env!("TWT_STATUS_COLLECTOR_IMAGE");
 
 pub(super) fn routes() -> Router<AdminState> {
     [
@@ -693,7 +693,7 @@ pub(in super::super) fn shell_arg(value: &str) -> String {
 }
 
 pub(in super::super) fn collector_container_name(id: i64) -> String {
-    format!("status-page-collector-{id}")
+    format!("twt-status-collector-{id}")
 }
 
 /// What the collector machine runs. Every command but the last holds the one-time code.
@@ -714,7 +714,7 @@ pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingC
             crate::updates::OFFICIAL_IMAGE,
             crate::updates::installed_version()
         ),
-        crate::updates::Channel::Test => COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/status-page:main").into(),
+        crate::updates::Channel::Test => COLLECTOR_IMAGE.unwrap_or("ghcr.io/twtcloud/twt-status:main").into(),
     };
     let run = |options: &[&str]| {
         let mut lines = vec![
@@ -722,16 +722,16 @@ pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingC
             format!("  --name {name}"),
             "  --read-only --cap-drop ALL --security-opt no-new-privileges:true".into(),
             "  --sysctl 'net.ipv4.ping_group_range=65532 65532'".into(),
-            format!("  -p 127.0.0.1::8788 -v {name}:/var/lib/status-page"),
+            format!("  -p 127.0.0.1::8788 -v {name}:/var/lib/twt-status"),
         ];
         lines.extend(options.iter().map(|option| format!("  {option}")));
         lines.extend([
             format!(
                 "  -e {}",
-                shell_arg(&format!("STATUS_PAGE_AGENT_PAIRING_CODE={}", code.expose()))
+                shell_arg(&format!("TWT_STATUS_AGENT_PAIRING_CODE={}", code.expose()))
             ),
             format!("  {} agent", shell_arg(&image)),
-            format!("  --server-url {} --data-dir /var/lib/status-page", shell_arg(origin)),
+            format!("  --server-url {} --data-dir /var/lib/twt-status", shell_arg(origin)),
         ]);
         Secret::new(lines.join(" \\\n"))
     };
@@ -740,12 +740,12 @@ pub(super) fn pairing_commands(id: i64, code: &Secret, origin: &str) -> PairingC
         updates_command: run(&[
             "--mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
             "--group-add \"$(stat -Lc '%g' /var/run/docker.sock)\"",
-            "-e STATUS_PAGE_DOCKER_UPDATES=1",
+            "-e TWT_STATUS_DOCKER_UPDATES=1",
         ]),
         package_command: crate::apt::installed_package().map(|_| {
             Secret::new(format!(
-                "sudo apt-get update &&\nsudo apt-get install -y status-page-collector &&\n\
-                 sudo STATUS_PAGE_AGENT_PAIRING_CODE={} status-page-collector-pair {}",
+                "sudo apt-get update &&\nsudo apt-get install -y twt-status-collector &&\n\
+                 sudo TWT_STATUS_AGENT_PAIRING_CODE={} twt-status-collector-pair {}",
                 shell_arg(code.expose()),
                 shell_arg(origin)
             ))

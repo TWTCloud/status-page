@@ -9,6 +9,7 @@ pub mod crypto;
 pub mod engine;
 pub mod error;
 pub(crate) mod files;
+pub mod former_name;
 pub mod http;
 pub mod import;
 pub mod monitor;

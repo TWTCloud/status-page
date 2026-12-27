@@ -20,24 +20,24 @@ trap 'rm -rf "$work"' EXIT
 umask 022
 mkdir -p "$output"
 
-for package in status-page status-page-collector; do
+for package in twt-status twt-status-collector; do
   root="$work/$package"
-  install -d "$root/DEBIAN" "$root/usr/bin" "$root/usr/lib/status-page" \
+  install -d "$root/DEBIAN" "$root/usr/bin" "$root/usr/lib/twt-status" \
     "$root/usr/lib/systemd/system" "$root/usr/lib/sysusers.d" "$root/usr/share/doc/$package"
-  install -m 0755 "$binary" "$root/usr/bin/status-page"
-  printf '%s\n' "$package" > "$root/usr/lib/status-page/apt-package"
-  install -m 0644 "$packaging/systemd/$package.service" "$packaging/systemd/status-page-update.service" \
-    "$packaging/systemd/status-page-update.path" "$root/usr/lib/systemd/system/"
-  install -m 0644 "$packaging/systemd/sysusers.conf" "$root/usr/lib/sysusers.d/status-page.conf"
+  install -m 0755 "$binary" "$root/usr/bin/twt-status"
+  printf '%s\n' "$package" > "$root/usr/lib/twt-status/apt-package"
+  install -m 0644 "$packaging/systemd/$package.service" "$packaging/systemd/twt-status-update.service" \
+    "$packaging/systemd/twt-status-update.path" "$root/usr/lib/systemd/system/"
+  install -m 0644 "$packaging/systemd/sysusers.conf" "$root/usr/lib/sysusers.d/twt-status.conf"
   cat "$packaging/../LICENSE-MIT" "$packaging/../LICENSE-APACHE" > "$root/usr/share/doc/$package/copyright"
-  if [[ "$package" == status-page ]]; then
-    other=status-page-collector
+  if [[ "$package" == twt-status ]]; then
+    other=twt-status-collector
     summary="monitoring service and status pages"
     install -m 0644 "$packaging/../examples/settings.example.json" "$root/usr/share/doc/$package/"
   else
-    other=status-page
-    summary="collector running checks for a remote status-page server"
-    install -m 0755 "$packaging/debian/status-page-collector-pair" "$root/usr/bin/"
+    other=twt-status
+    summary="collector running checks for a remote twt-status server"
+    install -m 0755 "$packaging/debian/twt-status-collector-pair" "$root/usr/bin/"
   fi
   # Both packages ship the same program: a machine is a server or a collector.
   cat > "$root/DEBIAN/control" <<CONTROL
@@ -50,8 +50,8 @@ Depends: ca-certificates, systemd
 Conflicts: $other
 Section: net
 Priority: optional
-Homepage: https://github.com/TWTCloud/status-page
-Description: status-page $summary
+Homepage: https://github.com/TWTCloud/twt-status
+Description: twt-status $summary
 CONTROL
   for script in postinst prerm postrm; do
     sed "s/@PACKAGE@/$package/g" "$packaging/debian/$script" > "$root/DEBIAN/$script"

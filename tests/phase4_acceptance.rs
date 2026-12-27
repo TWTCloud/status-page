@@ -4,19 +4,6 @@ use axum::http::{header, HeaderValue, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use serde_json::{json, Value};
-use status_page::collector_contract::{
-    eligibility, fixtures, LocationKind, ProtocolOffer, Transport, UnavailableReason, HEARTBEATS_PATH, KINDS_HEADER,
-    MONITORS_PATH, OFFLINE_AFTER_S, OPTIONS_HEADER, PROTOCOL_HEADER, PUBLIC_UNKNOWN_AFTER_S, VERSION_HEADER,
-};
-use status_page::crypto::Key;
-use status_page::engine::Status;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{credential_digest, csrf_token, SESSION_COOKIE};
-use status_page::import;
-use status_page::monitor::{repo as monitors, Kind, Monitor, Timing};
-use status_page::phase3::Phase3;
-use status_page::settings::Settings;
-use status_page::store::{OrgScope, Store};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -25,6 +12,19 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout, Instant};
 use tower::ServiceExt;
+use twt_status::collector_contract::{
+    eligibility, fixtures, LocationKind, ProtocolOffer, Transport, UnavailableReason, HEARTBEATS_PATH, KINDS_HEADER,
+    MONITORS_PATH, OFFLINE_AFTER_S, OPTIONS_HEADER, PROTOCOL_HEADER, PUBLIC_UNKNOWN_AFTER_S, VERSION_HEADER,
+};
+use twt_status::crypto::Key;
+use twt_status::engine::Status;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{credential_digest, csrf_token, SESSION_COOKIE};
+use twt_status::import;
+use twt_status::monitor::{repo as monitors, Kind, Monitor, Timing};
+use twt_status::phase3::Phase3;
+use twt_status::settings::Settings;
+use twt_status::store::{OrgScope, Store};
 use uuid::Uuid;
 
 const NOW: i64 = fixtures::NOW;
@@ -43,7 +43,7 @@ struct Fixture {
     session: String,
     app: Router,
     stop: watch::Sender<bool>,
-    registry: Arc<status_page::engine::Registry<status_page::store::StoreSink>>,
+    registry: Arc<twt_status::engine::Registry<twt_status::store::StoreSink>>,
     workers: tokio::task::JoinHandle<()>,
 }
 
@@ -75,7 +75,7 @@ impl Fixture {
         }))
         .unwrap();
         let now = Arc::new(AtomicI64::new(NOW));
-        let time: status_page::public_snapshot::Clock = {
+        let time: twt_status::public_snapshot::Clock = {
             let now = now.clone();
             Arc::new(move || now.load(Ordering::Relaxed))
         };
@@ -496,13 +496,13 @@ async fn local_remote_local_converges_and_exports_require_scoped_mapping() {
     save(&mut file, &export);
     assert!(matches!(
         import::import(&f.store, &f.key, file.path()).await,
-        Err(status_page::error::Error::Validation(_))
+        Err(twt_status::error::Error::Validation(_))
     ));
     export["locations"] = json!({(&reference): foreign});
     save(&mut file, &export);
     assert!(matches!(
         import::import(&f.store, &f.key, file.path()).await,
-        Err(status_page::error::Error::Validation(_))
+        Err(twt_status::error::Error::Validation(_))
     ));
     export["locations"] = json!({(&reference): private});
     save(&mut file, &export);

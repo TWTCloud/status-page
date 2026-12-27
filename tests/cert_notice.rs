@@ -1,12 +1,12 @@
 use serde_json::json;
-use status_page::clock::DAY;
-use status_page::crypto::Key;
-use status_page::engine::{Beat, Notify, Sink, Status};
-use status_page::import::import;
-use status_page::monitor::repo;
-use status_page::probe::TlsInfo;
-use status_page::store::{OrgScope, OutboxEvent, Store, StoreSink};
 use std::io::Write;
+use twt_status::clock::DAY;
+use twt_status::crypto::Key;
+use twt_status::engine::{Beat, Notify, Sink, Status};
+use twt_status::import::import;
+use twt_status::monitor::repo;
+use twt_status::probe::TlsInfo;
+use twt_status::store::{OrgScope, OutboxEvent, Store, StoreSink};
 use uuid::Uuid;
 
 const NOW: i64 = 1_767_268_800;

@@ -1,11 +1,11 @@
-name: status-page
+name: twt-status
 
 services:
-  status-page:
-    image: "${STATUS_PAGE_IMAGE:-ghcr.io/twtcloud/status-page:main}"
+  twt-status:
+    image: "${TWT_STATUS_IMAGE:-ghcr.io/twtcloud/twt-status:main}"
     environment:
-      STATUS_PAGE_CONTAINER_NAME: "${COMPOSE_PROJECT_NAME:-status-page}-status-page-1"
-      STATUS_PAGE_UPDATE_CHECK: "${STATUS_PAGE_UPDATE_CHECK:-1}"
+      TWT_STATUS_CONTAINER_NAME: "${COMPOSE_PROJECT_NAME:-twt-status}-twt-status-1"
+      TWT_STATUS_UPDATE_CHECK: "${TWT_STATUS_UPDATE_CHECK:-1}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -15,9 +15,9 @@ services:
     ports:
       - "127.0.0.1:8787:8788"
     volumes:
-      - status-data:/var/lib/status-page
+      - status-data:/var/lib/twt-status
     healthcheck:
-      test: ["CMD", "/usr/local/bin/status-page", "healthcheck"]
+      test: ["CMD", "/usr/local/bin/twt-status", "healthcheck"]
 
 volumes:
   status-data:

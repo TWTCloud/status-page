@@ -8,26 +8,26 @@ use axum::{Json, Router};
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::http::admin::contract::{
-    AccessLookup, AdapterFuture, IdentityLookup, Membership, Organisation, Role, SessionIdentity, TokenIdentity,
-    TokenScope,
-};
-use status_page::http::admin::status_admin::{StatusNavigation, StatusSection};
-use status_page::http::admin::{
-    self, append_audit, list_audit, write_once, AdminState, ApiProblem, AppShell, AuditAction, AuditFilter,
-    AuditResource, BrowserForm, CursorCodec, IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest,
-    PageSize, Shell, CSRF_HEADER, ORGANISATION_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
-};
-use status_page::http::{router, AppState};
-use status_page::import::{export, import};
-use status_page::store::{OrgScope, Store};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
+use twt_status::crypto::Key;
+use twt_status::http::admin::contract::{
+    AccessLookup, AdapterFuture, IdentityLookup, Membership, Organisation, Role, SessionIdentity, TokenIdentity,
+    TokenScope,
+};
+use twt_status::http::admin::status_admin::{StatusNavigation, StatusSection};
+use twt_status::http::admin::{
+    self, append_audit, list_audit, write_once, AdminState, ApiProblem, AppShell, AuditAction, AuditFilter,
+    AuditResource, BrowserForm, CursorCodec, IdempotencyRequest, Locale, MutationResponse, NavigationLink, OrgRequest,
+    PageSize, Shell, CSRF_HEADER, ORGANISATION_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE,
+};
+use twt_status::http::{router, AppState};
+use twt_status::import::{export, import};
+use twt_status::store::{OrgScope, Store};
 use url::Url;
 
 const DEFAULT: OrgScope = OrgScope { org_id: 1 };
@@ -373,7 +373,7 @@ async fn mutate_fixture(
     let actor = request.actor().clone();
     let outcome = write_once(&state.store, Some(key), state.now(), move |tx| {
         tx.execute("INSERT INTO setting VALUES ('fixture-mutation', 'yes')", [])
-            .map_err(status_page::error::Error::from)?;
+            .map_err(twt_status::error::Error::from)?;
         append_audit(tx, &actor, AuditResource::Monitor, Some(1), AuditAction::Paused, 42)?;
         Ok(MutationResponse::json(StatusCode::CREATED, json!({"accepted": true})))
     })

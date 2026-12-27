@@ -1,8 +1,8 @@
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{MongoEquality, MongoRead, MongodbSpec, Scalar, TlsMode};
-use status_page::probe::{mongodb, Failure, ProbeCtx, Verdict};
 use std::time::Duration;
 use tokio::{net::TcpListener, time::timeout};
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{MongoEquality, MongoRead, MongodbSpec, Scalar, TlsMode};
+use twt_status::probe::{mongodb, Failure, ProbeCtx, Verdict};
 
 const USER: &str = "probe_reader";
 const DATABASE: &str = "fixture";
@@ -92,7 +92,6 @@ mod enabled {
     };
     use aws_lc_rs::{hmac, pbkdf2};
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use status_page::probe::ProbeResult;
     use std::{io::ErrorKind as IoError, num::NonZeroU32, sync::Arc};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -100,6 +99,7 @@ mod enabled {
         time::{timeout_at, Instant},
     };
     use tokio_rustls::{server::TlsStream, TlsAcceptor};
+    use twt_status::probe::ProbeResult;
 
     type PeerStream = TlsStream<TcpStream>;
 
@@ -425,7 +425,7 @@ mod enabled {
     async fn reports_only_a_verified_leaf_and_rejects_expired_tls() {
         let (result, leaf) = exchange(Scenario::Success).await;
         assert_up(result.clone());
-        let expected = status_page::probe::tls::info_from_der(leaf.as_ref()).expect("valid fake leaf");
+        let expected = twt_status::probe::tls::info_from_der(leaf.as_ref()).expect("valid fake leaf");
         assert_eq!(result.tls, Some(expected));
 
         let (ca, _, accept) = certificate(true);
@@ -459,7 +459,7 @@ mod enabled {
         let result = mongodb::check(&input, BUDGET, &ctx()).await;
         assert_up(result.clone());
         let leaf = std::fs::read(std::env::var_os("MONGO_FIXTURE_LEAF").unwrap()).unwrap();
-        let expected = status_page::probe::tls::info_from_der(&leaf).expect("valid fixture leaf");
+        let expected = twt_status::probe::tls::info_from_der(&leaf).expect("valid fixture leaf");
         assert_eq!(result.tls, Some(expected));
     }
 

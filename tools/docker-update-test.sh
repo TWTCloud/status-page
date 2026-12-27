@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-candidate="${1:-status-page/docker-update-ci:candidate}"
+candidate="${1:-twt-status/docker-update-ci:candidate}"
 # The release the candidate says it is. It must be newer than the launcher's 1.3.0-test.1.
 candidate_version="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$candidate")"
 baseline='ghcr.io/twtcloud/status-page@sha256:08976288079b4f28e7fa3bf17dbc541a9c7d64ca456ae872d1d823628334da24'
 registry='registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a'
 work="$(mktemp -d)"
 suffix="$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')"
-prefix="status-page-upd-$suffix"
+prefix="twt-status-upd-$suffix"
 registry_name="$prefix-registry"
 repository=
 container=
@@ -22,7 +22,7 @@ secondary="$prefix-secondary"
 unhealthy="$prefix:unhealthy"
 launcher="$prefix:launcher"
 feed_name="$prefix-feed"
-fixture_label="status-page.docker-update-test=$prefix"
+fixture_label="twt-status.docker-update-test=$prefix"
 origin=https://example.test
 fixture_email=owner@example.test
 fixture_password='A fictitious Docker fixture password'
@@ -107,7 +107,7 @@ import sys
 root, repository, feed = sys.argv[1:]
 docker = Path(root) / "src/update_docker.rs"
 source = docker.read_text()
-official = 'pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/status-page";'
+official = 'pub const OFFICIAL_IMAGE: &str = "ghcr.io/twtcloud/twt-status";'
 replacement = 'fn replacement_config(container: &Value, pinned: &str, id: &str) -> Result<Value> {'
 assert source.count(official) == source.count(replacement) == 1
 source = source.replace(official, f'pub const OFFICIAL_IMAGE: &str = "{repository}";')
@@ -118,7 +118,7 @@ source = source.replace(replacement, replacement + """
 docker.write_text(source)
 updates = Path(root) / "src/updates.rs"
 source = updates.read_text()
-endpoint = "https://raw.githubusercontent.com/TWTCloud/status-page/refs/heads/update-channels"
+endpoint = "https://raw.githubusercontent.com/TWTCloud/twt-status/refs/heads/update-channels"
 assert source.count(endpoint) == 1
 updates.write_text(source.replace(endpoint, f"http://{feed}:8080"))
 # The launcher never ships. Without fat LTO its own crate compiles in a fraction of the time.
@@ -141,17 +141,17 @@ fi
 # requests a separate failure during preparation, before any server teardown.
 docker build --build-arg "CANDIDATE=$launcher" -t "$unhealthy" -f - "$work" <<'DOCKERFILE'
 # syntax=docker/dockerfile:1
-ARG CANDIDATE=status-page/docker-update-ci:candidate
+ARG CANDIDATE=twt-status/docker-update-ci:candidate
 FROM ${CANDIDATE} AS candidate
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache sqlite busybox-extras
-COPY --from=candidate /usr/local/bin/status-page /usr/local/bin/status-page.real
-COPY <<'WRAPPER' /usr/local/bin/status-page
+COPY --from=candidate /usr/local/bin/twt-status /usr/local/bin/twt-status.real
+COPY <<'WRAPPER' /usr/local/bin/twt-status
 #!/bin/sh
 set -eu
 if [ "$1" = server ]; then
-    sqlite3 /var/lib/status-page/status-page.sqlite3 "UPDATE docker_update_fixture SET value = 'failed replacement'"
-    touch /var/lib/status-page/failed-health-wrote-data
+    sqlite3 /var/lib/twt-status/status-page.sqlite3 "UPDATE docker_update_fixture SET value = 'failed replacement'"
+    touch /var/lib/twt-status/failed-health-wrote-data
     exec sleep 120
 fi
 if [ "$1" = docker-update-helper ] && [ -f "$2/abort-preparation" ]; then
@@ -160,17 +160,17 @@ if [ "$1" = docker-update-helper ] && [ -f "$2/abort-preparation" ]; then
         if [ -f "$2/finish-preparation" ]; then
             ulimit -c 0
             export DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1
-            exec /usr/local/bin/status-page.real "$@"
+            exec /usr/local/bin/twt-status.real "$@"
         fi
         sleep 0.1
     done
     exit 1
 fi
-exec /usr/local/bin/status-page.real "$@"
+exec /usr/local/bin/twt-status.real "$@"
 WRAPPER
-RUN chmod 755 /usr/local/bin/status-page
+RUN chmod 755 /usr/local/bin/twt-status
 USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/status-page"]
+ENTRYPOINT ["/usr/local/bin/twt-status"]
 CMD ["server"]
 DOCKERFILE
 
@@ -213,26 +213,26 @@ wait_health() {
 }
 fixture_data() {
   docker run --rm -i --entrypoint "$1" --user 65532:65532 \
-    --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+    --mount "type=volume,source=$volume,target=/var/lib/twt-status" \
     "$unhealthy" "${@:2}"
 }
 
 query() {
-  fixture_data sqlite3 /var/lib/status-page/status-page.sqlite3 "$1"
+  fixture_data sqlite3 /var/lib/twt-status/status-page.sqlite3 "$1"
 }
 
 create_fixture_admin() {
   local -a mounts=(
-    --mount "type=volume,source=$volume,target=/var/lib/status-page"
-    --mount "type=bind,source=$work/settings.json,target=/etc/status-page/fixture.json,readonly"
+    --mount "type=volume,source=$volume,target=/var/lib/twt-status"
+    --mount "type=bind,source=$work/settings.json,target=/etc/twt-status/fixture.json,readonly"
   )
-  docker run --rm "${mounts[@]}" "$launcher" migrate --settings /etc/status-page/fixture.json
+  docker run --rm "${mounts[@]}" "$launcher" migrate --settings /etc/twt-status/fixture.json
   printf '%s\n' "$fixture_password" |
-    fixture_data sh -c 'umask 077; cat > /var/lib/status-page/fixture-password'
+    fixture_data sh -c 'umask 077; cat > /var/lib/twt-status/fixture-password'
   docker run --rm "${mounts[@]}" "$launcher" \
-    create-admin --settings /etc/status-page/fixture.json --email "$fixture_email" \
-    --password-file /var/lib/status-page/fixture-password
-  fixture_data rm /var/lib/status-page/fixture-password
+    create-admin --settings /etc/twt-status/fixture.json --email "$fixture_email" \
+    --password-file /var/lib/twt-status/fixture-password
+  fixture_data rm /var/lib/twt-status/fixture-password
 }
 
 sign_in() {
@@ -302,7 +302,7 @@ PY
 }
 
 read_progress() {
-  fixture_data cat /var/lib/status-page/.docker-update/progress.json |
+  fixture_data cat /var/lib/twt-status/.docker-update/progress.json |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["stage"])'
 }
 
@@ -336,17 +336,17 @@ before, after, target = map(load, sys.argv[1:4])
 mode, volume = sys.argv[4:]
 if mode == "binds":
     expected_binds = [
-        f"{volume}:/var/lib/status-page",
+        f"{volume}:/var/lib/twt-status",
         "/var/run/docker.sock:/var/run/docker.sock",
     ]
     for item in (before, after):
         assert not item["HostConfig"].get("Mounts"), item["HostConfig"]["Mounts"]
-        settings_binds = [bind for bind in item["HostConfig"]["Binds"] if bind.endswith(":/etc/status-page/fixture.json:ro")]
+        settings_binds = [bind for bind in item["HostConfig"]["Binds"] if bind.endswith(":/etc/twt-status/fixture.json:ro")]
         assert len(settings_binds) == 1
         assert sorted(item["HostConfig"]["Binds"]) == sorted(expected_binds + settings_binds)
 for key in ("Cmd", "Entrypoint", "Hostname", "User"):
     assert before["Config"][key] == after["Config"][key], key
-identity_keys = {"STATUS_PAGE_CHANNEL", "STATUS_PAGE_RELEASE_VERSION"}
+identity_keys = {"TWT_STATUS_CHANNEL", "TWT_STATUS_RELEASE_VERSION"}
 image_labels = {"org.opencontainers.image.version", "org.opencontainers.image.revision"}
 def env(item):
     return dict(variable.split("=", 1) for variable in item["Config"]["Env"])
@@ -395,8 +395,8 @@ for mode in mixed binds legacy; do
     # Also exercise a static IP, an inherited anonymous volume and multiple network aliases.
     deployment_args=(
       --network "$primary" --network-alias status-fixture-primary --ip "$static_ip"
-      --mount "type=volume,source=$volume,target=/var/lib/status-page"
-      --mount "type=bind,source=$work/settings.json,target=/etc/status-page/fixture.json,readonly"
+      --mount "type=volume,source=$volume,target=/var/lib/twt-status"
+      --mount "type=bind,source=$work/settings.json,target=/etc/twt-status/fixture.json,readonly"
       --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
       --volume /fixture-data
     )
@@ -404,9 +404,9 @@ for mode in mixed binds legacy; do
     # Docker can omit HostConfig.Mounts when all mounts use -v.
     deployment_args=(
       --network "$primary"
-      -v "$volume:/var/lib/status-page"
+      -v "$volume:/var/lib/twt-status"
       -v /var/run/docker.sock:/var/run/docker.sock
-      -v "$work/settings.json:/etc/status-page/fixture.json:ro"
+      -v "$work/settings.json:/etc/twt-status/fixture.json:ro"
     )
   fi
   docker run -d --name "$container" --hostname docker-update-fixture \
@@ -414,9 +414,9 @@ for mode in mixed binds legacy; do
     --security-opt no-new-privileges:true --sysctl 'net.ipv4.ping_group_range=65532 65532' \
     --group-add 45678 --group-add "$socket_group" --label "$fixture_label" --label 'com.docker.compose.project=status-test' \
     --label 'com.docker.compose.service=status' --env 'FIXTURE_VALUE=fictitious' \
-    --env STATUS_PAGE_DOCKER_UPDATES=1 --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
-    --env STATUS_PAGE_CHANNEL=test --env STATUS_PAGE_RELEASE_VERSION=9.9.9 \
-    "${deployment_args[@]}" -p 127.0.0.1::8787 "$image" server --settings /etc/status-page/fixture.json >/dev/null
+    --env TWT_STATUS_DOCKER_UPDATES=1 --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
+    --env TWT_STATUS_CHANNEL=test --env TWT_STATUS_RELEASE_VERSION=9.9.9 \
+    "${deployment_args[@]}" -p 127.0.0.1::8787 "$image" server --settings /etc/twt-status/fixture.json >/dev/null
   if [[ "$mode" == mixed ]]; then
     docker network connect --alias status-fixture-secondary "$secondary" "$container"
   fi
@@ -434,7 +434,7 @@ for mode in mixed binds legacy; do
     old_image="$(docker inspect --format '{{.Image}}' "$container")"
     if docker run --rm --user 0:0 --env DOCKER_UPDATE_FIXTURE_FORBID_PREPARATION=1 \
       --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
-      "$bad_target" docker-update-container "$container" "$bad_target" /var/lib/status-page; then
+      "$bad_target" docker-update-container "$container" "$bad_target" /var/lib/twt-status; then
       echo "The terminal update returned success for the unhealthy replacement." >&2
       exit 1
     fi
@@ -446,10 +446,10 @@ for mode in mixed binds legacy; do
     [[ "$rollback_id" != "$old_id" ]]
     [[ "$(docker port "$container" 8787/tcp)" == "$host_port" ]]
     docker run --rm --entrypoint test --user 65532:65532 \
-      --mount "type=volume,source=$volume,target=/var/lib/status-page" \
-      "$unhealthy" -f /var/lib/status-page/failed-health-wrote-data
+      --mount "type=volume,source=$volume,target=/var/lib/twt-status" \
+      "$unhealthy" -f /var/lib/twt-status/failed-health-wrote-data
     [[ "$(query 'SELECT value FROM docker_update_fixture;')" == 'original fixture' ]]
-    fixture_data cat /var/lib/status-page/.docker-update/progress.json | python3 -c \
+    fixture_data cat /var/lib/twt-status/.docker-update/progress.json | python3 -c \
       'import json,sys; assert json.load(sys.stdin)["reason"] == "timeout"'
     curl --fail --silent --show-error --max-time 10 -b "$session" \
       "http://$host_port/app/platform/updates" > "$work/updates.html"
@@ -457,22 +457,22 @@ for mode in mixed binds legacy; do
     old_id="$rollback_id"
     echo "Docker restored the original database after a failed health check."
   elif [[ "$mode" == binds ]]; then
-    fixture_data touch /var/lib/status-page/abort-preparation
+    fixture_data touch /var/lib/twt-status/abort-preparation
     health
     update_request "$bad_target"
     for ((attempt = 0; attempt < 30; attempt++)); do
       health
-      if fixture_data test -f /var/lib/status-page/preparation-started; then
+      if fixture_data test -f /var/lib/twt-status/preparation-started; then
         break
       fi
       sleep 1
     done
-    fixture_data test -f /var/lib/status-page/preparation-started
+    fixture_data test -f /var/lib/twt-status/preparation-started
     [[ "$(read_progress)" == preparing ]]
-    fixture_data cat /var/lib/status-page/.docker-update/job.json | python3 -c \
+    fixture_data cat /var/lib/twt-status/.docker-update/job.json | python3 -c \
       'import json,sys; assert set(json.load(sys.stdin)) == {"id", "name", "target"}'
     health
-    fixture_data touch /var/lib/status-page/finish-preparation
+    fixture_data touch /var/lib/twt-status/finish-preparation
     for ((attempt = 0; attempt < 30; attempt++)); do
       health
       if [[ "$(read_progress)" == failed ]]; then
@@ -488,7 +488,7 @@ for mode in mixed binds legacy; do
       "http://$host_port/app/platform/updates" > "$work/updates.html"
     grep -Fq 'The update failed. Check the update helper logs on the host.' "$work/updates.html"
     docker logs "$container" 2>&1 | grep -F 'Docker helper exited during update preparation'
-    fixture_data rm /var/lib/status-page/{abort-preparation,preparation-started,finish-preparation}
+    fixture_data rm /var/lib/twt-status/{abort-preparation,preparation-started,finish-preparation}
     echo "The update helper aborted during preparation. /healthz stayed healthy and the updates page reported failure."
   fi
 
@@ -505,14 +505,14 @@ print(json.dumps({
     "settings_args": ["--settings", "/obsolete.json"], "collector": True,
 }))
 PY
-      fixture_data sh -c 'umask 077; mkdir /var/lib/status-page/.docker-update; cat > /var/lib/status-page/.docker-update/job.json'
+      fixture_data sh -c 'umask 077; mkdir /var/lib/twt-status/.docker-update; cat > /var/lib/twt-status/.docker-update/job.json'
     docker run --rm --name "status-page-update-$job_id" \
       --label "io.twtcloud.status-page.update-target=$old_id" \
       --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
       --group-add "$socket_group" \
-      --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+      --mount "type=volume,source=$volume,target=/var/lib/twt-status" \
       --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
-      "$target" docker-update-helper /var/lib/status-page "$job_id"
+      "$target" docker-update-helper /var/lib/twt-status "$job_id"
   else
     update_request "$target"
   fi
@@ -606,14 +606,14 @@ docker create --name "$container" --hostname docker-update-fixture --restart unl
   --security-opt no-new-privileges:true --sysctl 'net.ipv4.ping_group_range=65532 65532' \
   --group-add "$socket_group" --label "$fixture_label" --network "$primary" \
   --add-host collector-server:host-gateway \
-  --mount "type=volume,source=$volume,target=/var/lib/status-page" \
+  --mount "type=volume,source=$volume,target=/var/lib/twt-status" \
   --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
-  --mount "type=bind,source=$work/authority.pem,target=/etc/status-page/authority.pem,readonly" \
-  --env STATUS_PAGE_DOCKER_UPDATES=1 --env STATUS_PAGE_AGENT_CA_FILE=/etc/status-page/authority.pem \
+  --mount "type=bind,source=$work/authority.pem,target=/etc/twt-status/authority.pem,readonly" \
+  --env TWT_STATUS_DOCKER_UPDATES=1 --env TWT_STATUS_AGENT_CA_FILE=/etc/twt-status/authority.pem \
   "$launcher" agent --server-url "https://collector-server:$(<"$work/port")" \
-  --data-dir /var/lib/status-page --token-file /var/lib/status-page/collector.key >/dev/null
+  --data-dir /var/lib/twt-status --token-file /var/lib/twt-status/collector.key >/dev/null
 python3 -c 'import uuid; print(uuid.uuid4())' |
-  fixture_data sh -c 'umask 077; cat > /var/lib/status-page/collector.key'
+  fixture_data sh -c 'umask 077; cat > /var/lib/twt-status/collector.key'
 docker start "$container" >/dev/null
 docker inspect "$container" > "$work/before.json"
 old_id="$(docker inspect --format '{{.Id}}' "$container")"

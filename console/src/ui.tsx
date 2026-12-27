@@ -176,14 +176,14 @@ export function RouteTabs({ base, tabs }: { base: string; tabs: { id: string; ti
 }
 
 const installedVersion = (): string => {
-  const written = document.querySelector<HTMLMetaElement>('meta[name="status-page-version"]')?.content ?? "";
+  const written = document.querySelector<HTMLMetaElement>('meta[name="twt-status-version"]')?.content ?? "";
   return written.startsWith("__") ? "" : written;
 };
 
 /** The tool, its version and its publisher, under every administration screen. */
 export function Signature({ to }: { to?: string | undefined }) {
   const version = installedVersion();
-  const name = version ? `Status Page ${version}` : "Status Page";
+  const name = version ? `TWT Status ${version}` : "TWT Status";
   const link = "rounded text-kumo-subtle hover:text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none";
   return (
     <span className="chiffres">
@@ -419,7 +419,7 @@ export function FormDialog({ open, close, title, text, action, submit, children,
 /** An error under a field, spread on a Kumo input. */
 export const fieldError = (message: string | undefined | false) => (message ? { error: message, "aria-invalid": true as const } : {});
 
-/** The Status Page mark: the three bars of `assets/admin/admin.css`. */
+/** The TWT Status mark: the three bars of `assets/admin/admin.css`. */
 export function Brand({ size = 26 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 27 27" aria-hidden="true" className="shrink-0 text-kumo-default">

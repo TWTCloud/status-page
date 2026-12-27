@@ -8,9 +8,9 @@ use identity_fixture::*;
 use one_auth::AuthSettings;
 use reqwest::header::{CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
 use reqwest::redirect::Policy;
-use status_page::http::admin::SESSION_COOKIE;
 use std::collections::HashMap;
 use std::sync::Arc;
+use twt_status::http::admin::SESSION_COOKIE;
 
 const INVITEE: (&str, &str) = ("invitee", "invitee@example.test");
 const STRANGER: &str = "stranger";
@@ -36,7 +36,7 @@ impl Keycloak {
         let variables = HashMap::from([
             ("AUTH_OIDC_PROVIDERS", "keycloak"),
             ("AUTH_OIDC_KEYCLOAK_ISSUER", self.issuer.as_str()),
-            ("AUTH_OIDC_KEYCLOAK_CLIENT_ID", "status-page"),
+            ("AUTH_OIDC_KEYCLOAK_CLIENT_ID", "twt-status"),
             ("AUTH_OIDC_KEYCLOAK_CLIENT_SECRET", self.client_secret.as_str()),
             ("AUTH_OIDC_KEYCLOAK_LABEL", "Keycloak"),
         ]);

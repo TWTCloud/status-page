@@ -7,7 +7,7 @@ mode="${3:-full}"
 [[ "$mode" == full || "$mode" == --onboarding-only ]]
 scripts="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
-container="status-page-test-$arch-${work##*.}"
+container="twt-status-test-$arch-${work##*.}"
 volume="$container"
 onboarding="$container-setup"
 onboarding_env="$container-setup-env"
@@ -50,17 +50,17 @@ hardening=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
 test_onboarding() {
   local target="$1"
   local trusted_proxies="$2"
-  local port="${STATUS_PAGE_ONBOARDING_TEST_PORT:-8787}"
+  local port="${TWT_STATUS_ONBOARDING_TEST_PORT:-8787}"
   local -a options=("${hardening[@]}")
   if [[ -n "$trusted_proxies" ]]; then
-    options+=(--env "STATUS_PAGE_TRUSTED_PROXIES=$trusted_proxies")
+    options+=(--env "TWT_STATUS_TRUSTED_PROXIES=$trusted_proxies")
   fi
   docker run -d --name "$target" "${options[@]}" \
     --sysctl 'net.ipv4.ping_group_range=65532 65532' --health-interval 1s \
-    --env STATUS_PAGE_UPDATE_CHECK=0 \
+    --env TWT_STATUS_UPDATE_CHECK=0 \
     --publish "127.0.0.1:$port:8788" \
     --publish "127.0.0.1::8787" \
-    --mount "type=volume,source=$target,target=/var/lib/status-page" \
+    --mount "type=volume,source=$target,target=/var/lib/twt-status" \
     "$image" >/dev/null
   python3 "$scripts/test-image-onboarding.py" "$target" "$trusted_proxies"
   docker stop --time 10 "$target" >/dev/null
@@ -101,17 +101,17 @@ with tarfile.open(sys.argv[1]) as archive:
             write_bit = 0o020
         if member.mode & write_bit:
             writable.append(member.name)
-    assert writable == ["var/lib/status-page"], writable
-    data = archive.getmember("var/lib/status-page")
+    assert writable == ["var/lib/twt-status"], writable
+    data = archive.getmember("var/lib/twt-status")
     assert (data.uid, data.gid, data.mode) == (65532, 65532, 0o700)
-    config_dir = archive.getmember("etc/status-page")
+    config_dir = archive.getmember("etc/twt-status")
     assert (config_dir.uid, config_dir.gid, config_dir.mode) == (0, 0, 0o755), config_dir.mode
-    assert "etc/status-page/settings.json" not in archive.getnames()
+    assert "etc/twt-status/settings.json" not in archive.getnames()
 print(f"Uncompressed image filesystem ({sys.argv[2]}): {os.path.getsize(sys.argv[1])} bytes")
 PY
 
-data_mount=(--mount "type=volume,source=$volume,target=/var/lib/status-page")
-settings_mount=(--mount "type=bind,source=$scripts/../../examples/settings.example.json,target=/etc/status-page/settings.json,readonly")
+data_mount=(--mount "type=volume,source=$volume,target=/var/lib/twt-status")
+settings_mount=(--mount "type=bind,source=$scripts/../../examples/settings.example.json,target=/etc/twt-status/settings.json,readonly")
 docker run --rm "${hardening[@]}" "$image" check-settings
 test_onboarding_variants
 
@@ -189,7 +189,7 @@ volume_path="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
 # live WAL database in place so the check sees committed heartbeats.
 sudo -n install -o 65532 -g 65532 -m 0600 "$work/monitors.json" "$volume_path/monitors.json"
 docker run --rm "${hardening[@]}" "${data_mount[@]}" "${settings_mount[@]}" \
-  "$image" import /var/lib/status-page/monitors.json
+  "$image" import /var/lib/twt-status/monitors.json
 docker start "$container" >/dev/null
 wait_for_health
 
@@ -323,12 +323,12 @@ done
 read -r edge_port < "$work/edge-port"
 docker run -d --name "$agent" "${hardening[@]}" --no-healthcheck --memory 128m --pids-limit 128 \
   --add-host "fixture.example.com:$gateway" \
-  --mount "type=volume,source=$agent,target=/var/lib/status-page" \
+  --mount "type=volume,source=$agent,target=/var/lib/twt-status" \
   --mount "type=bind,source=$work/agent-token,target=/run/secrets/agent-token,readonly" \
   --mount "type=bind,source=$work/ca.pem,target=/run/secrets/agent-ca,readonly" \
-  --env STATUS_PAGE_AGENT_CA_FILE=/run/secrets/agent-ca \
+  --env TWT_STATUS_AGENT_CA_FILE=/run/secrets/agent-ca \
   "$image" agent --server-url "https://fixture.example.com:$edge_port" \
-  --token-file /run/secrets/agent-token --data-dir /var/lib/status-page >/dev/null
+  --token-file /run/secrets/agent-token --data-dir /var/lib/twt-status >/dev/null
 [[ -z "$(docker port "$agent")" ]]
 sudo -n python3 - "$volume_path/status-page.sqlite3" <<'PY'
 from contextlib import closing

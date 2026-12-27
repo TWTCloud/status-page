@@ -3,16 +3,16 @@ use axum::http::{header, Method, Request, StatusCode};
 use axum::Extension;
 use rusqlite::{params, Transaction};
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::error::{Error, Result};
-use status_page::http::manage_pages::{self, PageActor};
-use status_page::monitor::{repo as monitors, Kind, Monitor, Timing};
-use status_page::store::pages::{AuditActor, PageAudit, PageAuditEvent, PageRepo, PublishedLayout};
-use status_page::store::{OrgScope, Store};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
+use twt_status::crypto::Key;
+use twt_status::error::{Error, Result};
+use twt_status::http::manage_pages::{self, PageActor};
+use twt_status::monitor::{repo as monitors, Kind, Monitor, Timing};
+use twt_status::store::pages::{AuditActor, PageAudit, PageAuditEvent, PageRepo, PublishedLayout};
+use twt_status::store::{OrgScope, Store};
 
 const PAGES: &str = "/api/v1/pages";
 

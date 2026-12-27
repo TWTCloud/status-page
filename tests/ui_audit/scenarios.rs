@@ -2,11 +2,11 @@ use super::{appearance, Cookie, Fixture, Screen, ADMIN, FROZEN_PUBLIC, NOW, OWNE
 use axum::http::StatusCode;
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::engine::{Beat, Sink, Status};
-use status_page::http::admin::credential_digest;
-use status_page::monitor::{repo, Kind, Monitor, Timing};
-use status_page::store::{OrgScope, Store, StoreSink};
+use twt_status::crypto::Key;
+use twt_status::engine::{Beat, Sink, Status};
+use twt_status::http::admin::credential_digest;
+use twt_status::monitor::{repo, Kind, Monitor, Timing};
+use twt_status::store::{OrgScope, Store, StoreSink};
 use uuid::Uuid;
 
 const SCOPE: OrgScope = OrgScope { org_id: 1 };
@@ -624,7 +624,7 @@ async fn prepare_forms(fixture: &mut Fixture, store: &Store, fresh: &Cookie, pas
     // Stage a pending challenge for the actual second-factor form, leaving the
     // regular account ready for the browser's password sign-in journey.
     let mfa = fixture.open_pre_session().await;
-    let pre = status_page::http::admin::credential_digest(&mfa.value);
+    let pre = twt_status::http::admin::credential_digest(&mfa.value);
     store
         .write(move |tx| {
             tx.execute(

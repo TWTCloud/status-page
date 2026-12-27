@@ -3,8 +3,8 @@ use axum::body::Body;
 use axum::http::{header, Method, StatusCode};
 use axum::response::Response;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use status_page::http::admin::csrf_token;
 use tower::ServiceExt;
+use twt_status::http::admin::csrf_token;
 
 // Generated 48 × 48 blue circle with three white bars. No external artwork.
 const LOGO: &str = concat!(

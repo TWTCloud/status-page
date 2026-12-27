@@ -1,13 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
-use status_page::collector_contract::{eligibility, Capabilities, LocationKind, Transport, UnavailableReason};
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{BasicAuth, HttpSpec, JsonOperator, JsonSpec, KeywordSpec, ProxyScheme, ProxySpec};
-use status_page::probe::{
-    proxy::{self, CheckSpec},
-    tls::info_from_der,
-    Failure, HttpCheck, ProbeCtx, ProbeResult, TlsInfo, Verdict,
-};
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::process::Command;
@@ -18,6 +10,14 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
+use twt_status::collector_contract::{eligibility, Capabilities, LocationKind, Transport, UnavailableReason};
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{BasicAuth, HttpSpec, JsonOperator, JsonSpec, KeywordSpec, ProxyScheme, ProxySpec};
+use twt_status::probe::{
+    proxy::{self, CheckSpec},
+    tls::info_from_der,
+    Failure, HttpCheck, ProbeCtx, ProbeResult, TlsInfo, Verdict,
+};
 
 const BUDGET: Duration = Duration::from_secs(5);
 const V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -248,7 +248,7 @@ async fn http_keyword_and_json_use_forward_proxy() {
 async fn rejected_http_status_matches_direct_and_survives_sanitization() {
     let origin = http_peer(V4, "503 fixture reply", "").await;
     let forward = http_peer(V4, "503 fixture reply", "").await;
-    let direct = status_page::probe::http(&http(origin.addr), HttpCheck::Status, BUDGET, &context(1)).await;
+    let direct = twt_status::probe::http(&http(origin.addr), HttpCheck::Status, BUDGET, &context(1)).await;
     let proxied = probe(
         &target("http://origin.example.com/"),
         &spec(ProxyScheme::Http, forward.addr),

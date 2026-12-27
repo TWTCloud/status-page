@@ -3,22 +3,22 @@ use async_trait::async_trait;
 use reqwest::header::{self, HeaderValue};
 use reqwest::{Response, StatusCode};
 use serde::{de::DeserializeOwned, Serialize};
-use status_page::collector_contract::{
-    BatchAck, ExecutionSnapshot, HeartbeatBatch, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolResult,
-    ProtocolVersion, AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
-    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, TARGETS_HEADER,
-    UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
-};
-use status_page::collector_update::CollectorUpdate;
-use status_page::error::{Error, Result};
-use status_page::http::setup::{Contact, ContactIssue};
-use status_page::store::OrgScope;
-use status_page::target_policy::TargetRules;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
+use twt_status::collector_contract::{
+    BatchAck, ExecutionSnapshot, HeartbeatBatch, HeartbeatDelivery, ProtocolError, ProtocolOffer, ProtocolResult,
+    ProtocolVersion, AGENT_ORGANISATION_HEADER, AGENT_PAIR_PATH, HEARTBEATS_PATH, KINDS_HEADER, MAX_BATCH_BYTES,
+    MAX_CAPABILITY_HEADER_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, TARGETS_HEADER,
+    UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
+};
+use twt_status::collector_update::CollectorUpdate;
+use twt_status::error::{Error, Result};
+use twt_status::http::setup::{Contact, ContactIssue};
+use twt_status::store::OrgScope;
+use twt_status::target_policy::TargetRules;
 use url::Url;
 use zeroize::Zeroizing;
 

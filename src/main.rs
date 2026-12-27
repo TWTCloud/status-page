@@ -3,19 +3,6 @@ mod collector;
 mod local_tls;
 mod server;
 
-use status_page::apt;
-use status_page::backup::{self, RestoreSource, S3Storage};
-use status_page::clock;
-use status_page::crypto::Key;
-use status_page::error::{Error, Result};
-use status_page::http::admin::runtime::{identity_providers, instance_identity};
-use status_page::http::{healthcheck, snapshot_gateway};
-use status_page::import;
-use status_page::page_domains::{CustomDomains, SystemDns};
-use status_page::phase3::Phase3;
-use status_page::public_snapshot::SnapshotStorage;
-use status_page::settings::{Mode, Settings, SettingsSource};
-use status_page::store::Store;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::net::SocketAddr;
@@ -24,8 +11,21 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
+use twt_status::apt;
+use twt_status::backup::{self, RestoreSource, S3Storage};
+use twt_status::clock;
+use twt_status::crypto::Key;
+use twt_status::error::{Error, Result};
+use twt_status::http::admin::runtime::{identity_providers, instance_identity};
+use twt_status::http::{healthcheck, snapshot_gateway};
+use twt_status::import;
+use twt_status::page_domains::{CustomDomains, SystemDns};
+use twt_status::phase3::Phase3;
+use twt_status::public_snapshot::SnapshotStorage;
+use twt_status::settings::{Mode, Settings, SettingsSource};
+use twt_status::store::Store;
 
-const USAGE: &str = "Usage: status-page [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|import-kuma FILE [--organization SLUG]|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       status-page agent [--server-url URL] [--token-file PATH] --data-dir DIR [--listen ADDRESS]\n       status-page pair --server-url URL --data-dir DIR\n       status-page export-shell --api URL [--page SLUG] --out DIR\n       status-page --version";
+const USAGE: &str = "Usage: twt-status [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|import-kuma FILE [--organization SLUG]|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       twt-status agent [--server-url URL] [--token-file PATH] --data-dir DIR [--listen ADDRESS]\n       twt-status pair --server-url URL --data-dir DIR\n       twt-status export-shell --api URL [--page SLUG] --out DIR\n       twt-status --version";
 
 enum Command {
     Server,
@@ -66,7 +66,7 @@ enum Args {
         server_url: String,
         data_dir: PathBuf,
     },
-    /// What `status-page-update.service` runs, as root; not for a person to type.
+    /// What `twt-status-update.service` runs, as root; not for a person to type.
     AptUpdateHelper {
         recover: bool,
     },
@@ -155,7 +155,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
             let image = args.next()?.into_string().ok()?;
             let data_dir = args
                 .next()
-                .map_or_else(|| PathBuf::from("/var/lib/status-page"), PathBuf::from);
+                .map_or_else(|| PathBuf::from(twt_status::former_name::DATA_DIR), PathBuf::from);
             return args
                 .next()
                 .is_none()
@@ -234,10 +234,11 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
 fn main() -> ExitCode {
     #[cfg(feature = "probe-kafka-producer")]
     if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(status_page::probe::kafka_producer::WORKER_ARG))
+        == Some(std::ffi::OsStr::new(twt_status::probe::kafka_producer::WORKER_ARG))
     {
-        return status_page::probe::kafka_producer::run_worker();
+        return twt_status::probe::kafka_producer::run_worker();
     }
+    twt_status::former_name::settle_temporary_files();
     run_main()
 }
 
@@ -259,16 +260,16 @@ async fn run_main() -> ExitCode {
 async fn run(args: Args) -> Result<()> {
     match args {
         Args::Version => {
-            println!("{}", status_page::updates::installed_version());
+            println!("{}", twt_status::updates::installed_version());
             Ok(())
         }
         Args::DockerUpdateHelper { data_dir, job_id } => {
             init_tracing("info");
-            status_page::update_docker::run_helper(&data_dir, &job_id).await
+            twt_status::update_docker::run_helper(&data_dir, &job_id).await
         }
         Args::DockerUpdateContainer { name, image, data_dir } => {
             init_tracing("info");
-            status_page::update_docker::run_manual(&name, &image, &data_dir).await
+            twt_status::update_docker::run_manual(&name, &image, &data_dir).await
         }
         Args::Agent {
             server_url,
@@ -302,7 +303,7 @@ async fn run(args: Args) -> Result<()> {
         }
         Args::ExportShell { api, page, out } => {
             init_tracing("info");
-            status_page::page_files::export(&api, page.as_deref(), &out)
+            twt_status::page_files::export(&api, page.as_deref(), &out)
         }
         Args::Server { command, settings } => {
             let source = SettingsSource::load(settings.as_deref()).inspect_err(|_| init_tracing("info"))?;
@@ -327,7 +328,7 @@ fn init_tracing(level: &str) {
     let level = level.parse::<tracing::Level>().expect("validated log level");
     // HTTP and TLS libraries can trace destinations and peer data.
     tracing_subscriber::registry()
-        .with(Targets::new().with_target("status_page", level))
+        .with(Targets::new().with_target("twt_status", level))
         .with(tracing_subscriber::fmt::layer().json().with_writer(std::io::stderr))
         .init();
 }
@@ -366,7 +367,7 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
     match command {
         Command::Server => {
             let signal = shutdown_signal()?;
-            if !source.file_present() && status_page::platform_settings::setup_available(&store).await? {
+            if !source.file_present() && twt_status::platform_settings::setup_available(&store).await? {
                 if let Some(installation) =
                     agent::installation::Installation::resume(&settings.data_dir, true, agent::client_tls).await?
                 {
@@ -374,7 +375,7 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
                     return collector::serve(settings, Ok(installation), agent::client_tls()?, signal).await;
                 }
             }
-            status_page::probe::ping::warn_if_icmp_not_permitted();
+            twt_status::probe::ping::warn_if_icmp_not_permitted();
             let key = engine_key(&store, &settings.secret_key_file).await?;
             server::run(store, key, source, signal).await
         }
@@ -450,7 +451,7 @@ fn configure_phase3(store: Store, key: &Key, settings: &Settings) -> Result<Phas
         settings.shell_origin.clone(),
         settings.trusted_proxies.clone(),
         storage,
-        Arc::new(status_page::clock::now),
+        Arc::new(twt_status::clock::now),
     )?;
     let Some(custom) = &settings.custom_domains else {
         return Ok(phase3);

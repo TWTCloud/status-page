@@ -88,7 +88,7 @@ async function platformUpdates(page, fixture, width) {
     await page.waitFor(`Boolean(document.querySelector(${quoted(`${copyButton}:not([hidden]):enabled`)}))`,
       'Copy button available after the update panel swap');
     await activate(page, copyButton);
-    await page.waitFor(`window.uiAuditCopiedUpdate?.includes('status-page-demo') &&
+    await page.waitFor(`window.uiAuditCopiedUpdate?.includes('twt-status-demo') &&
       window.uiAuditCopiedUpdate === document.querySelector('#server-update-command').textContent`);
     await page.send('Network.setBlockedURLs', { urls: [new URL(`${updates}/check`, fixture.origin).href] });
     try {
@@ -302,7 +302,7 @@ async function collectorPairing(page, fixture, width) {
       command: window.uiAuditCopiedCommand,
       visible: document.querySelector('#pairing-docker').textContent,
     })`).then(({ command, visible }) =>
-      command === visible && command.includes('STATUS_PAGE_AGENT_PAIRING_CODE=fixture-collector-pairing-code')
+      command === visible && command.includes('TWT_STATUS_AGENT_PAIRING_CODE=fixture-collector-pairing-code')
     ), 'Copy uses the complete Docker command displayed on the pairing screen');
     const navigation = await page.evaluate('performance.timeOrigin');
     await page.evaluate('window.uiAuditCollectorConnected = true');

@@ -31,7 +31,7 @@ Missing, expired and revoked data share an empty 404 response.
 
 ## Configure the publisher and gateway
 
-Set `public_origin` to the canonical status-page origin. Existing settings
+Set `public_origin` to the canonical status page origin. Existing settings
 use the origin of `public_url`. The latter also configures administration
 links and browser session checks. The browser requests live and frozen JSON
 from the same origin as the shell.
@@ -47,7 +47,7 @@ Add this optional block to the server's settings to publish frozen copies.
       "bucket": "example-public-snapshots",
       "region": "example-1",
       "instance": "example-instance",
-      "credentials_file": "/etc/status-page/snapshot-publisher.json"
+      "credentials_file": "/etc/twt-status/snapshot-publisher.json"
     }
   }
 }
@@ -61,7 +61,7 @@ the default and current-month incident archives, and detail JSON for
 components and events in those documents.
 
 To keep the frozen endpoint reachable during a live server process outage,
-run `status-page snapshot-gateway --settings PATH` on a separate listener.
+run `twt-status snapshot-gateway --settings PATH` on a separate listener.
 Give that process the same authoritative database, public origin, bucket
 and instance label, and use an S3 identity with object GET only. Route
 `/p/{slug}/snapshot/*` to that listener at the public edge and forward the

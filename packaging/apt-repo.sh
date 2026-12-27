@@ -39,7 +39,7 @@ index() {
   release="$(mktemp)"
   apt-ftparchive \
     -o APT::FTPArchive::Release::Origin="TWT Cloud" \
-    -o APT::FTPArchive::Release::Label=status-page \
+    -o APT::FTPArchive::Release::Label=twt-status \
     -o APT::FTPArchive::Release::Suite="$suite" \
     -o APT::FTPArchive::Release::Codename="$suite" \
     -o APT::FTPArchive::Release::Components=main \
@@ -71,7 +71,7 @@ add() {
   # Keep the last few versions, so that one of them can still be promoted.
   for arch in "${architectures[@]}"; do
     mkdir -p "$repository/pool/$suite/$arch"
-    for name in status-page status-page-collector; do
+    for name in twt-status twt-status-collector; do
       find "$repository/pool/$suite/$arch" -name "${name}_*.deb" |
         sort --version-sort --reverse | tail -n +$((keep + 1)) |
         while read -r package; do rm "$package"; done
@@ -114,7 +114,7 @@ fetch() {
       download "$url/dists/$suite/$name" "$work/Packages"
       sha256sum --check --quiet <<<"$sum  $work/Packages" || fail "$suite/$name does not match its signed index."
       while read -r sum file; do
-        [[ "$file" =~ ^pool/$suite/$arch/status-page(-collector)?_[0-9]+\.[0-9]+\.[0-9]+~test\.[0-9]+_$arch\.deb$ ]] ||
+        [[ "$file" =~ ^pool/$suite/$arch/twt-status(-collector)?_[0-9]+\.[0-9]+\.[0-9]+~test\.[0-9]+_$arch\.deb$ ]] ||
           fail "Unexpected file in $suite: $file"
         mkdir -p "$repository/pool/$suite/$arch"
         download "$url/$file" "$repository/$file"

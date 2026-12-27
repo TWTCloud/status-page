@@ -12,7 +12,7 @@ const words = (): [string, string][] => [
 
 export function FirstSteps({ open, close }: { open: boolean; close: () => void }) {
   return (
-    <FormDialog open={open} close={close} title={t("Comprendre Status Page", "How Status Page works")} text={t("Cinq mots suffisent.", "Five words are enough.")}>
+    <FormDialog open={open} close={close} title={t("Comprendre TWT Status", "How TWT Status works")} text={t("Cinq mots suffisent.", "Five words are enough.")}>
       <dl className="m-0 flex flex-col gap-4 text-base">
         {words().map(([word, meaning]) => (
           <div key={word}>

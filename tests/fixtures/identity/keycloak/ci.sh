@@ -5,7 +5,7 @@ set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 fixture_dir=$(mktemp -d)
-container="status-page-keycloak-${fixture_dir##*.}"
+container="twt-status-keycloak-${fixture_dir##*.}"
 cleanup() {
   local status=$?
   if ((status != 0)); then
@@ -24,8 +24,8 @@ export KEYCLOAK_CLIENT_SECRET KEYCLOAK_USER_PASSWORD
 mkdir "$fixture_dir/import"
 chmod 0755 "$fixture_dir" "$fixture_dir/import"
 sed -e "s/__CLIENT_SECRET__/$KEYCLOAK_CLIENT_SECRET/" -e "s/__USER_PASSWORD__/$KEYCLOAK_USER_PASSWORD/g" \
-  "$script_dir/realm.json" > "$fixture_dir/import/status-page-realm.json"
-chmod 0644 "$fixture_dir/import/status-page-realm.json"
+  "$script_dir/realm.json" > "$fixture_dir/import/twt-status-realm.json"
+chmod 0644 "$fixture_dir/import/twt-status-realm.json"
 
 image='quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222'
 docker run --detach --name "$container" --publish 127.0.0.1::8080 \
@@ -33,7 +33,7 @@ docker run --detach --name "$container" --publish 127.0.0.1::8080 \
   "$image" start-dev --import-realm >/dev/null
 
 address=$(docker port "$container" 8080/tcp)
-export KEYCLOAK_ISSUER="http://127.0.0.1:${address##*:}/realms/status-page"
+export KEYCLOAK_ISSUER="http://127.0.0.1:${address##*:}/realms/twt-status"
 
 cargo test --locked --test oidc_keycloak --no-run
 

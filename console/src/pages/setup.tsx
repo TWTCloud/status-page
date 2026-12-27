@@ -153,14 +153,14 @@ export function Setup({ done }: { done: () => void }) {
       <header className="relative z-1 flex h-[58px] shrink-0 items-center justify-between px-4 md:px-7">
         <span className="flex items-center gap-2.5 text-kumo-default">
           <Brand size={24} />
-          <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">Status Page</span>
+          <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">TWT Status</span>
         </span>
         {underway?.step === "code" && !underway.resume && <Language value={chosen} onChange={setChosen} />}
       </header>
       <main className="relative mx-auto grid w-full max-w-[1440px] flex-1 content-start gap-x-14 px-4 pt-4 pb-10 lg:grid-cols-[1fr_540px_1fr] lg:px-7 lg:pt-[58px]">
         <Guides />
         <div className="relative pb-5 lg:pt-7 lg:pb-0 lg:text-right">
-          <h1 className="m-0 text-base font-medium text-kumo-default">{underway?.step === "collector" ? t("Installer un collecteur", "Set up a collector") : t("Installer Status Page", "Set up Status Page")}</h1>
+          <h1 className="m-0 text-base font-medium text-kumo-default">{underway?.step === "collector" ? t("Installer un collecteur", "Set up a collector") : t("Installer TWT Status", "Set up TWT Status")}</h1>
           <div className="mt-0.5 text-sm text-kumo-subtle">{t("Première configuration", "First configuration")}</div>
         </div>
         <div className="relative min-w-0 lg:pt-7">
@@ -307,7 +307,7 @@ function CodeStep({ state, busy, failure, send, lang }: StepProps & { lang: Loca
         <div className="flex flex-col gap-5">
           <div>
             <div className="mb-1.5 text-base font-medium">{t("1. Lancez cette commande sur la machine", "1. Run this command on the machine")}</div>
-            <CommandBlock text="docker logs status-page" />
+            <CommandBlock text="docker logs twt-status" />
             <p className="mt-2 mb-0 text-sm text-pretty text-kumo-subtle">{t("Ou ouvrez les journaux du conteneur dans Docker Desktop.", "Or open the container logs in Docker Desktop.")}</p>
           </div>
           <div>
@@ -479,7 +479,7 @@ function ReviewStep({ state, busy, failure, send }: StepProps) {
 
 function Ready({ leave }: { leave: () => void }) {
   return (
-    <StepCard title={t("Status Page est prêt", "Status Page is ready")} text={t("Connectez-vous avec votre compte administrateur.", "Sign in with your administrator account.")}>
+    <StepCard title={t("TWT Status est prêt", "TWT Status is ready")} text={t("Connectez-vous avec votre compte administrateur.", "Sign in with your administrator account.")}>
       <Button variant="primary" onClick={leave}>{t("Se connecter", "Sign in")}</Button>
     </StepCard>
   );
@@ -489,8 +489,8 @@ function Expired() {
   return (
     <StepCard title={t("Ce code a expiré", "This code has expired")}>
       <div className="flex flex-col gap-5">
-        <Banner variant="error" icon={<WarningIcon size={18} weight="fill" />} title={t("La session de configuration est fermée", "The setup session is closed")} description={t("Redémarrez Status Page pour obtenir un nouveau code, puis relisez les journaux.", "Restart Status Page to get a new code, then read the logs again.")} />
-        <CommandBlock text="docker restart status-page" />
+        <Banner variant="error" icon={<WarningIcon size={18} weight="fill" />} title={t("La session de configuration est fermée", "The setup session is closed")} description={t("Redémarrez TWT Status pour obtenir un nouveau code, puis relisez les journaux.", "Restart TWT Status to get a new code, then read the logs again.")} />
+        <CommandBlock text="docker restart twt-status" />
         <Button variant="primary" className="w-fit" onClick={() => window.location.reload()}>{t("J’ai redémarré", "I have restarted")}</Button>
       </div>
     </StepCard>

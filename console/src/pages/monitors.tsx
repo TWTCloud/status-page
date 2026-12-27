@@ -389,7 +389,7 @@ export function Monitors() {
                 icon={<PulseIcon size={40} className="text-kumo-subtle" />}
                 title={t("Aucun moniteur", "No monitors")}
                 text={manage
-                  ? t("Commencez par l’adresse de votre site : Status Page la vérifie chaque minute et vous prévient si elle ne répond plus.", "Start with your website’s address: Status Page checks it every minute and tells you when it stops answering.")
+                  ? t("Commencez par l’adresse de votre site : TWT Status la vérifie chaque minute et vous prévient si elle ne répond plus.", "Start with your website’s address: TWT Status checks it every minute and tells you when it stops answering.")
                   : t("Personne n’a encore ajouté de moniteur dans cette organisation.", "Nobody has added a monitor in this organisation yet.")}
               >
                 {manage && <LinkButton href={href("/monitors/new")} variant="primary">{t("Ajouter un moniteur", "Add a monitor")}</LinkButton>}
@@ -784,8 +784,8 @@ function Situation({ monitor, cause, pages }: { monitor: Detail; cause: Cause | 
         <div className="text-base font-medium break-words text-kumo-default">{reason !== null ? locationReason(reason) : cause ? causeText(cause) : t("Aucune réponse", "No answer")}</div>
         <div className="mt-0.5 text-sm text-pretty text-kumo-subtle">
           {reason !== null ? t("L’état réel n’est pas connu.", "The real state is unknown.")
-            : monitor.notifications.length ? t("Status Page continue de vérifier et vous préviendra au retour.", "Status Page keeps checking and will tell you when it is back.")
-              : t("Status Page continue de vérifier. Aucun canal n’est prévenu.", "Status Page keeps checking. No channel is notified.")}
+            : monitor.notifications.length ? t("TWT Status continue de vérifier et vous préviendra au retour.", "TWT Status keeps checking and will tell you when it is back.")
+              : t("TWT Status continue de vérifier. Aucun canal n’est prévenu.", "TWT Status keeps checking. No channel is notified.")}
           {reason === null && shown && t(` La page « ${shown.title} » montre la panne.`, ` The page “${shown.title}” shows the outage.`)}
         </div>
       </div>

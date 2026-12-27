@@ -52,19 +52,19 @@ container runs and is neither paused, restarting nor `unhealthy`. A health
 check that is still starting counts as UP.
 
 The preferred setup is a proxy that only allows reading containers, on a
-network shared with Status Page. Give its address in the monitor, for example
+network shared with TWT Status. Give its address in the monitor, for example
 `http://docker-proxy:2375`. The probe only sends `GET /containers/NAME/json`.
 
-Status Page can also read a local socket. Access to the Docker socket amounts to
+TWT Status can also read a local socket. Access to the Docker socket amounts to
 root access on the host, so a monitor cannot name one: the operator declares it
 on the server, or on the collector that runs the check. Mount it, give the
 container the group that owns it, and set the variable.
 
 ```yaml
 services:
-  status-page:
+  twt-status:
     environment:
-      STATUS_PAGE_DOCKER_SOCKET: /var/run/docker.sock
+      TWT_STATUS_DOCKER_SOCKET: /var/run/docker.sock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     group_add:
@@ -97,16 +97,16 @@ the container:
 
 ```yaml
 services:
-  status-page:
+  twt-status:
     environment:
-      STATUS_PAGE_TAILSCALE_SOCKET: /var/run/tailscale/tailscaled.sock
+      TWT_STATUS_TAILSCALE_SOCKET: /var/run/tailscale/tailscaled.sock
     volumes:
       - /var/run/tailscale:/var/run/tailscale:ro
 ```
 
 Mount the directory, because `tailscaled` creates a new socket when it restarts.
 Only addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48` are accepted. A name
-must resolve to one of them from Status Page: give the address, or the full
+must resolve to one of them from TWT Status: give the address, or the full
 MagicDNS name if the container uses the DNS of the host. Without the variable,
 the check reports `invalid probe configuration`.
 
@@ -160,9 +160,9 @@ verified origin.
 
 ## Non-root image with a read-only root filesystem
 
-Mount a writable volume at `/var/lib/status-page` for each server and
+Mount a writable volume at `/var/lib/twt-status` for each server and
 agent. The image uses UID/GID 65532 and sets
-`TMPDIR=/var/lib/status-page`. MongoDB creates a private directory and
+`TMPDIR=/var/lib/twt-status`. MongoDB creates a private directory and
 Unix socket under that path for each attempt. If that path is unwritable
 or cannot host the socket, the check reports the fixed
 `connection failed` result. For source builds keep the temporary path
@@ -173,4 +173,4 @@ requires permission to execute its entrypoint again. Kafka reports UP
 after the broker acknowledges the record with an offset. Use a dedicated
 topic with short retention and a narrowly scoped producer account.
 The SQL Server Developer image is a CI fixture and is separate from the
-status-page image.
+twt-status image.

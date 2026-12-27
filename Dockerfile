@@ -26,37 +26,40 @@ COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
 COPY web/fonts ./web/fonts
 COPY --from=console /src/console/dist ./console/dist
-ARG STATUS_PAGE_COLLECTOR_IMAGE=ghcr.io/twtcloud/status-page:main
+ARG TWT_STATUS_COLLECTOR_IMAGE=ghcr.io/twtcloud/twt-status:main
 ARG VERSION
-RUN if [ -n "$VERSION" ]; then export STATUS_PAGE_BUILD_VERSION="$VERSION"; fi \
+RUN if [ -n "$VERSION" ]; then export TWT_STATUS_BUILD_VERSION="$VERSION"; fi \
     && touch src/main.rs src/lib.rs \
     && cargo build --release --locked --no-default-features --features "$PROBE_FEATURES" \
-    && test -x ./target/release/status-page
+    && test -x ./target/release/twt-status
 # The data directory must exist in the image, private to the runtime
 # account, so that a new named volume inherits its owner and mode.
+# Containers created up to 1.3.0 start the program and mount their volume by the former name.
 # Restrict the directories distroless otherwise makes writable.
 RUN install -d -m 0755 /rootfs/home/nonroot /rootfs/tmp /rootfs/var/lib /rootfs/var/lock /rootfs/var/tmp \
-        /rootfs/etc/status-page \
-    && install -d -m 0700 -o 65532 -g 65532 /rootfs/var/lib/status-page
+        /rootfs/etc/twt-status \
+    && install -d -m 0700 -o 65532 -g 65532 /rootfs/var/lib/twt-status /rootfs/var/lib/status-page \
+    && install -d -m 0755 /rootfs/usr/local/bin \
+    && ln -s twt-status /rootfs/usr/local/bin/status-page
 
 # gcr.io/distroless/static-debian13:nonroot (uid and gid 65532), no shell.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG SOURCE=
-LABEL org.opencontainers.image.title="status-page" \
+LABEL org.opencontainers.image.title="twt-status" \
       org.opencontainers.image.description="Multi-organisation monitoring and status pages" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.source="${SOURCE}"
-COPY --from=build /src/target/release/status-page /usr/local/bin/status-page
-COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/status-page/
+COPY --from=build /src/target/release/twt-status /usr/local/bin/twt-status
+COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/twt-status/
 COPY --from=build /rootfs/ /
 USER 65532:65532
-ENV TMPDIR=/var/lib/status-page STATUS_PAGE_CHANNEL=test
-VOLUME ["/var/lib/status-page"]
+ENV TMPDIR=/var/lib/twt-status TWT_STATUS_CHANNEL=test
+VOLUME ["/var/lib/twt-status"]
 EXPOSE 8787 8788
-HEALTHCHECK --interval=10s --timeout=5s CMD ["/usr/local/bin/status-page", "healthcheck"]
-ENTRYPOINT ["/usr/local/bin/status-page"]
+HEALTHCHECK --interval=10s --timeout=5s CMD ["/usr/local/bin/twt-status", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/twt-status"]
 CMD ["server"]

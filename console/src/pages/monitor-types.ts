@@ -322,7 +322,7 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
   }),
   push: () => ({
     name: t("Signal reçu (Push)", "Signal received (Push)"),
-    text: t("Votre script prévient Status Page. S’il se tait, c’est une panne.", "Your script tells Status Page. Silence means an outage."),
+    text: t("Votre script prévient TWT Status. S’il se tait, c’est une panne.", "Your script tells TWT Status. Silence means an outage."),
     common: true,
     essentials: [],
     advanced: [],
@@ -509,8 +509,8 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
     text: t("Le conteneur tourne et n’est pas en mauvaise santé.", "The container runs and is not unhealthy."),
     common: true,
     note: t(
-      "Sans adresse, Status Page lit le socket Docker déclaré dans STATUS_PAGE_DOCKER_SOCKET sur le serveur ou le collecteur choisi.",
-      "Without an address, Status Page reads the Docker socket declared in STATUS_PAGE_DOCKER_SOCKET on the chosen server or collector.",
+      "Sans adresse, TWT Status lit le socket Docker déclaré dans TWT_STATUS_DOCKER_SOCKET sur le serveur ou le collecteur choisi.",
+      "Without an address, TWT Status reads the Docker socket declared in TWT_STATUS_DOCKER_SOCKET on the chosen server or collector.",
     ),
     essentials: [field("container", spec("container"), "text", t("Nom ou identifiant du conteneur", "Container name or ID"), { required: true, code: true, example: "web-1" })],
     advanced: [{
@@ -533,8 +533,8 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
     name: t("Machine Tailscale", "Tailscale machine"),
     text: t("Une machine de votre réseau Tailscale répond.", "A machine of your Tailscale network answers."),
     note: t(
-      "Le serveur ou le collecteur choisi doit être dans ce réseau Tailscale, et déclarer le socket de tailscaled dans STATUS_PAGE_TAILSCALE_SOCKET.",
-      "The chosen server or collector must be in this Tailscale network, and declare the tailscaled socket in STATUS_PAGE_TAILSCALE_SOCKET.",
+      "Le serveur ou le collecteur choisi doit être dans ce réseau Tailscale, et déclarer le socket de tailscaled dans TWT_STATUS_TAILSCALE_SOCKET.",
+      "The chosen server or collector must be in this Tailscale network, and declare the tailscaled socket in TWT_STATUS_TAILSCALE_SOCKET.",
     ),
     essentials: [
       field("host", spec("host"), "host", t("Machine", "Machine"), { required: true, code: true, example: "100.100.10.20", help: t("Son adresse Tailscale, ou son nom MagicDNS complet.", "Its Tailscale address, or its full MagicDNS name.") }),

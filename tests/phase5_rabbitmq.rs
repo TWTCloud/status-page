@@ -1,7 +1,7 @@
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{RabbitMqSpec, TlsMode};
-use status_page::probe::{rabbitmq, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::time::Duration;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{RabbitMqSpec, TlsMode};
+use twt_status::probe::{rabbitmq, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 const VHOST: &str = "/fixture vhost#1";
@@ -67,12 +67,12 @@ mod enabled {
     use super::*;
     use base64::{engine::general_purpose::STANDARD, Engine};
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
-    use status_page::probe::{tls, TlsInfo};
     use std::{future::Future, io::ErrorKind, sync::Arc};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{timeout, timeout_at, Instant};
     use tokio_rustls::{server::TlsStream, TlsAcceptor};
+    use twt_status::probe::{tls, TlsInfo};
 
     const TUNE: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0];
     const STALL_BUDGET: Duration = Duration::from_millis(350);
@@ -459,7 +459,7 @@ mod enabled {
 
 #[test]
 fn monitor_and_probe_require_credentials_and_verified_tls() {
-    use status_page::monitor::{validate, Kind, Monitor, Timing};
+    use twt_status::monitor::{validate, Kind, Monitor, Timing};
 
     let config = spec(5671);
     let mut monitor = Monitor {

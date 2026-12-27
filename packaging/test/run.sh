@@ -7,8 +7,8 @@ set -euo pipefail
 debs="$(cd -- "$1" && pwd)"
 version=$2
 repository="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-image="status-page-deb-test"
-machine="status-page-deb-$$"
+image="twt-status-deb-test"
+machine="twt-status-deb-$$"
 
 cleanup() {
   local status=$?

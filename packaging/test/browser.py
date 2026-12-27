@@ -8,7 +8,7 @@ import sys
 from urllib.request import HTTPSHandler
 
 onboarding = runpy.run_path("/source/.github/scripts/test-image-onboarding.py")
-DATA = Path("/var/lib/status-page")
+DATA = Path("/var/lib/twt-status")
 ORIGIN = "https://localhost:8788"
 
 

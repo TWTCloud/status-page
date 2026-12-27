@@ -7,23 +7,6 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::params;
 use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig};
 use serde_json::{json, Value};
-use status_page::crypto::Key;
-use status_page::engine::{Beat, Notify, Sink, Status};
-use status_page::http::admin::{
-    self,
-    channels::OutboxDelivery,
-    contract::{
-        AccessLookup, AdapterFuture, IdentityLookup, Membership, Organisation, Role, SessionIdentity, TokenIdentity,
-        TokenScope,
-    },
-    credential_digest, csrf_token,
-    mail::{SmtpSettings, SmtpTransport},
-    AdminState, Locale, SESSION_COOKIE,
-};
-use status_page::import::{export, import};
-use status_page::notify::Worker;
-use status_page::store::{OrgScope, Store, StoreSink};
-use status_page::target_policy::{TargetRules, Targets};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -37,6 +20,23 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
+use twt_status::crypto::Key;
+use twt_status::engine::{Beat, Notify, Sink, Status};
+use twt_status::http::admin::{
+    self,
+    channels::OutboxDelivery,
+    contract::{
+        AccessLookup, AdapterFuture, IdentityLookup, Membership, Organisation, Role, SessionIdentity, TokenIdentity,
+        TokenScope,
+    },
+    credential_digest, csrf_token,
+    mail::{SmtpSettings, SmtpTransport},
+    AdminState, Locale, SESSION_COOKIE,
+};
+use twt_status::import::{export, import};
+use twt_status::notify::Worker;
+use twt_status::store::{OrgScope, Store, StoreSink};
+use twt_status::target_policy::{TargetRules, Targets};
 use url::Url;
 
 const API: &str = "/api/v1/notifications";
@@ -236,7 +236,7 @@ async fn self_hosted_and_push_providers_map_payloads() {
     let matrix = sent("/_matrix");
     assert_eq!(matrix.method, Method::PUT);
     assert!(matrix.target.starts_with(&format!(
-        "/_matrix/client/v3/rooms/{ROOM}/send/m.room.message/status-page-{NOW}-"
+        "/_matrix/client/v3/rooms/{ROOM}/send/m.room.message/twt-status-{NOW}-"
     )));
     assert_eq!(matrix.headers[header::AUTHORIZATION], "Bearer fixture-matrix");
     assert_eq!(matrix.body, json!({"msgtype": "m.text", "body": text}));

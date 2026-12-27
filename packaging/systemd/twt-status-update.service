@@ -1,6 +1,6 @@
 [Unit]
-Description=Check or apply a Status Page update with APT
-Documentation=https://github.com/TWTCloud/status-page
+Description=Check or apply a TWT Status update with APT
+Documentation=https://github.com/TWTCloud/twt-status
 Wants=network-online.target
 After=network-online.target
 # Every request is answered, however close to the previous one.
@@ -9,10 +9,10 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 # The health check after an update must find the address the service listens on.
-EnvironmentFile=-/etc/default/status-page
+EnvironmentFile=-/etc/default/twt-status
 TimeoutStartSec=20min
-StateDirectory=status-page-update
+StateDirectory=twt-status-update
 StateDirectoryMode=0755
-ExecStart=/usr/bin/status-page apt-update-helper
-ExecStopPost=/usr/bin/status-page apt-update-helper --recover
+ExecStart=/usr/bin/twt-status apt-update-helper
+ExecStopPost=/usr/bin/twt-status apt-update-helper --recover
 PrivateTmp=yes

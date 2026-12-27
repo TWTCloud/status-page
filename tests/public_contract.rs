@@ -1,7 +1,7 @@
 use jsonschema::{draft202012, Validator};
 use serde_json::{json, Value};
-use status_page::clock;
 use std::collections::{BTreeSet, HashMap};
+use twt_status::clock;
 
 fn schema() -> Value {
     serde_json::from_str(include_str!("../docs/mockups/status/data/status.schema.json"))

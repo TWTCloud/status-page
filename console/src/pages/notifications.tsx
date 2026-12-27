@@ -182,7 +182,7 @@ export function Notifications() {
     <Page>
       <Header
         title="Notifications"
-        text={t("Où Status Page vous prévient quand un moniteur tombe en panne, puis quand il revient.", "Where Status Page tells you that a monitor went down, then that it is back.")}
+        text={t("Où TWT Status vous prévient quand un moniteur tombe en panne, puis quand il revient.", "Where TWT Status tells you that a monitor went down, then that it is back.")}
         actions={canManage && (channels.data?.length ?? 0) > 0 ? <LinkButton href={href("/notifications/new")} variant="primary" icon={PlusIcon}>{t("Ajouter un canal", "Add a channel")}</LinkButton> : undefined}
       />
       <Read resource={channels} what={t("les canaux de notification", "the notification channels")} rows={4}>

@@ -19,12 +19,12 @@ Rust and shipped as one container image and as Debian packages.
 - **Operations:** import from an Uptime Kuma export, scheduled backups to
   S3-compatible storage and a frozen copy of public pages for outages.
 
-The repository, the packages, the image and the program are named `status-page`.
+The repository, the packages, the image and the program are named `twt-status`.
 
 ## Start with Docker
 
 The image is available for Linux amd64 and arm64
-on Docker Hub (`twtcloud/status-page`) and GHCR (`ghcr.io/twtcloud/status-page`).
+on Docker Hub (`twtcloud/twt-status`) and GHCR (`ghcr.io/twtcloud/twt-status`).
 No build step is needed on the host. Choose a tag:
 
 | Tag | Follows |
@@ -38,16 +38,16 @@ No build step is needed on the host. Choose a tag:
 Use the `main` image and an empty volume for the browser setup.
 
 ```bash
-image=ghcr.io/twtcloud/status-page:main
-docker run -d --pull always --name status-page --restart unless-stopped \
+image=ghcr.io/twtcloud/twt-status:main
+docker run -d --pull always --name twt-status --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
   --publish 8787:8788 \
-  --mount type=volume,source=status-page-data,target=/var/lib/status-page \
+  --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
   "$image"
 ```
 
-Run `docker logs status-page` and find the setup code on the line starting with
+Run `docker logs twt-status` and find the setup code on the line starting with
 `Code de démarrage :` (setup code). Open `https://192.0.2.10:8787/setup` using the Docker host's actual IP
 address or DNS name. To publish only on the Docker host, use
 `--publish 127.0.0.1:8787:8788` and open
@@ -72,11 +72,11 @@ From the repository checkout, start the service defined in
 
 ```bash
 docker compose -f examples/compose.yaml up -d --wait --pull always
-docker compose -f examples/compose.yaml logs status-page
+docker compose -f examples/compose.yaml logs twt-status
 ```
 
-Compose defaults to `ghcr.io/twtcloud/status-page:main` and publishes HTTPS on
-`127.0.0.1:8787`. Set `STATUS_PAGE_IMAGE` to choose another registry or tag.
+Compose defaults to `ghcr.io/twtcloud/twt-status:main` and publishes HTTPS on
+`127.0.0.1:8787`. Set `TWT_STATUS_IMAGE` to choose another registry or tag.
 Deployments that use a mounted settings file or an earlier release use the
 HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 
@@ -92,12 +92,12 @@ its configuration and data volume. `:main` installations continue to follow Test
 
 The server checks the public channel feed at startup and once a day. It sends
 no account, token or instance ID. Use **Check now** for a manual check, disable
-checks on the page, or set `STATUS_PAGE_UPDATE_CHECK=0` to disable them at
+checks on the page, or set `TWT_STATUS_UPDATE_CHECK=0` to disable them at
 startup. The page supplies a command to run on the Docker host. For a container
 named differently from the Docker quickstart or Compose example, set
-`STATUS_PAGE_CONTAINER_NAME` to its actual name.
+`TWT_STATUS_CONTAINER_NAME` to its actual name.
 
-To enable **Update** in the browser, set `STATUS_PAGE_DOCKER_UPDATES=1`, bind
+To enable **Update** in the browser, set `TWT_STATUS_DOCKER_UPDATES=1`, bind
 `/var/run/docker.sock` into the container read-write, and add the socket's
 numeric group ID to the container's supplemental groups. **The container then
 controls Docker and therefore the entire host.** Grant this access only to a
@@ -116,7 +116,7 @@ that version itself and restores its previous container if the new one stops.
 
 ## Install on Debian 13
 
-The `status-page` and `status-page-collector` packages install the same program
+The `twt-status` and `twt-status-collector` packages install the same program
 as systemd services, without Docker. Installing, pairing and uninstalling are
 described in [Install on Debian 13](docs/operations/debian.en.md)
 ([en français](docs/operations/debian.fr.md)). No APT repository is published
@@ -125,7 +125,7 @@ yet: CI builds the packages of every pull request.
 ## Settings and storage
 
 The container runs as UID and GID `65532`. Its read-only root filesystem uses
-`/var/lib/status-page` for writable data. A fresh named volume inherits the
+`/var/lib/twt-status` for writable data. A fresh named volume inherits the
 correct ownership and mode `0700`. Preserve the volume across upgrades. It
 contains `status-page.sqlite3` and the `instance.key` that the server generates
 on first startup to encrypt configuration secrets. Back up the database and
@@ -146,7 +146,7 @@ proposed trusted proxy address or leave it unset. After setup, use
 **Platform → Settings** to change the public HTTPS address or trusted proxies.
 When starting from a file, copy [settings.example.json](examples/settings.example.json), set
 `public_url` to the external URL, and mount it at
-`/etc/status-page/settings.json` in read-only mode. This keeps the existing
+`/etc/twt-status/settings.json` in read-only mode. This keeps the existing
 HTTP entry point and skips the assistant. Keep `listen` at `0.0.0.0:8787`
 when publishing that port from the container.
 
@@ -155,7 +155,7 @@ address ranges of the proxies that connect to the server. Use
 `["127.0.0.1/32"]` when the proxy and the server binary run on the same host.
 In a container, a proxy on the Docker host usually connects from the gateway
 address of the container's network, which `docker network inspect` shows.
-To configure the ranges at launch, set `STATUS_PAGE_TRUSTED_PROXIES` to a
+To configure the ranges at launch, set `TWT_STATUS_TRUSTED_PROXIES` to a
 comma-separated list of CIDRs such as `192.0.2.20/32,192.0.2.21/32`. The
 variable applies during setup and appears as the source of the read-only
 value in **Platform → Settings**.
@@ -184,7 +184,7 @@ For a self-hosted deployment using a settings file, `create-admin` uses the
 same settings, data directory and user as the server.
 
 ```bash
-status-page create-admin --email admin@example.com --password-file ./admin-password --settings ./settings.json
+twt-status create-admin --email admin@example.com --password-file ./admin-password --settings ./settings.json
 ```
 
 The password file must be private and owned by the service user. The password
@@ -204,7 +204,7 @@ to the instance's Bot API base URL. Settings files default to `mode: "self-hoste
 ### New console (preview)
 
 A React console is being built beside the administration. Start the server with
-`STATUS_PAGE_CONSOLE=1` and open `/console/`. It uses the same accounts and
+`TWT_STATUS_CONSOLE=1` and open `/console/`. It uses the same accounts and
 sessions, and links to the current screens for what it does not do yet. On a
 collector, `/console/` shows what `/collector` shows. Without the variable
 nothing changes. Its [plan](docs/plans/2026-12-24-admin-console.md) lists what
@@ -302,7 +302,7 @@ Keycloak, in a settings file:
     "providers": [{
       "name": "keycloak",
       "issuer": "https://sso.example.com/realms/main",
-      "client_id": "status-page",
+      "client_id": "twt-status",
       "client_secret_file": "/run/secrets/keycloak-client-secret",
       "label": "Keycloak"
     }]
@@ -315,7 +315,7 @@ The same with environment variables:
 ```bash
 AUTH_OIDC_PROVIDERS=keycloak
 AUTH_OIDC_KEYCLOAK_ISSUER=https://sso.example.com/realms/main
-AUTH_OIDC_KEYCLOAK_CLIENT_ID=status-page
+AUTH_OIDC_KEYCLOAK_CLIENT_ID=twt-status
 AUTH_OIDC_KEYCLOAK_CLIENT_SECRET_FILE=/run/secrets/keycloak-client-secret
 AUTH_OIDC_KEYCLOAK_LABEL=Keycloak
 ```
@@ -326,8 +326,8 @@ its default mapping sends `false`, which stops every invitation):
 
 ```bash
 AUTH_OIDC_PROVIDERS=authentik
-AUTH_OIDC_AUTHENTIK_ISSUER=https://auth.example.com/application/o/status-page/
-AUTH_OIDC_AUTHENTIK_CLIENT_ID=status-page
+AUTH_OIDC_AUTHENTIK_ISSUER=https://auth.example.com/application/o/twt-status/
+AUTH_OIDC_AUTHENTIK_CLIENT_ID=twt-status
 AUTH_OIDC_AUTHENTIK_CLIENT_SECRET_FILE=/run/secrets/authentik-client-secret
 AUTH_OIDC_AUTHENTIK_LABEL=Authentik
 ```
@@ -339,7 +339,7 @@ invitation relies on the address entered when inviting:
 ```bash
 AUTH_OIDC_PROVIDERS=authelia
 AUTH_OIDC_AUTHELIA_ISSUER=https://auth.example.com
-AUTH_OIDC_AUTHELIA_CLIENT_ID=status-page
+AUTH_OIDC_AUTHELIA_CLIENT_ID=twt-status
 AUTH_OIDC_AUTHELIA_CLIENT_SECRET_FILE=/run/secrets/authelia-client-secret
 AUTH_OIDC_AUTHELIA_LABEL=Authelia
 ```
@@ -429,7 +429,7 @@ publisher described in [frozen public snapshots](src/public_snapshot/README.md).
 ### Custom domains
 
 Organisations can serve their pages on their own host names, with a `CNAME` and
-a `TXT` record. Set `STATUS_PAGE_CUSTOM_DOMAINS_TARGET`, or `custom_domains` in
+a `TXT` record. Set `TWT_STATUS_CUSTOM_DOMAINS_TARGET`, or `custom_domains` in
 the settings file, and let the reverse proxy obtain certificates on demand:
 [custom domains guide](docs/operations/custom-domains.md).
 
@@ -444,7 +444,7 @@ the server answers its own page addresses with a permanent redirect there.
 Public JSON responses allow reads from any origin and expose `X-Robots-Tag`,
 so the page can keep unlisted pages out of search indexes.
 
-`status-page export-shell` writes the page files for that static host. It
+`twt-status export-shell` writes the page files for that static host. It
 needs no settings, database or network access, so a CI job can run it from
 the same image as the server and deploy pages that always match the server's
 version. The files hold no page setting: a change of title, theme or layout
@@ -467,7 +467,7 @@ The directory holds `index.html`, the files under `public-status/`, and a
 
 ```jsonc
 {
-  "name": "status-page",
+  "name": "twt-status",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
@@ -491,7 +491,7 @@ chose otherwise.
 
 Open the pairing screen, then copy and run its complete Docker command on
 the remote machine. It uses the configured HTTPS address and the published
-server build, supplies the pairing code through `STATUS_PAGE_AGENT_PAIRING_CODE`
+server build, supplies the pairing code through `TWT_STATUS_AGENT_PAIRING_CODE`
 and mounts a private named volume. The code can be used once within one hour.
 Generating a new code invalidates any unused code. The collector stores the
 key it uses for subsequent requests and its queue in the volume. Keep the
@@ -508,17 +508,17 @@ loopback-only HTTPS port. On the collector machine, find the port with the
 `docker port` command shown on the pairing screen.
 
 Previously paired collectors can continue to use
-`status-page agent --server-url https://status.example.com --token-file ./agent-token --data-dir ./agent-data`.
+`twt-status agent --server-url https://status.example.com --token-file ./agent-token --data-dir ./agent-data`.
 If running this legacy command in Docker, mount the token file read-only for
 UID `65532` and use `--no-healthcheck` as before. Collectors initiate outbound
 HTTPS connections to the server.
 
-For a custom Docker build, set the build argument `STATUS_PAGE_COLLECTOR_IMAGE`
+For a custom Docker build, set the build argument `TWT_STATUS_COLLECTOR_IMAGE`
 to the published image reference collectors should use.
 
 For a private CA or local qualification, terminate HTTPS at a reverse proxy
 using a certificate whose subject alternative name matches the agent's URL.
-Set `STATUS_PAGE_AGENT_CA_FILE` to the PEM CA certificate bundle when starting
+Set `TWT_STATUS_AGENT_CA_FILE` to the PEM CA certificate bundle when starting
 the agent. In Docker, mount the bundle read-only and use its container path.
 The bundle extends the default trust roots and the agent verifies the
 certificate chain and hostname.
@@ -540,19 +540,19 @@ restart the server to load the monitors.
 
 ```bash
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --mount type=volume,source=status-page-data,target=/var/lib/status-page \
-  --mount "type=bind,source=$PWD/monitors.json,target=/etc/status-page/monitors.json,readonly" \
-  "$image" import /etc/status-page/monitors.json
-docker restart status-page
+  --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
+  --mount "type=bind,source=$PWD/monitors.json,target=/etc/twt-status/monitors.json,readonly" \
+  "$image" import /etc/twt-status/monitors.json
+docker restart twt-status
 ```
 
 With Compose, use its service and volume.
 
 ```bash
 docker compose -f examples/compose.yaml run --rm --no-deps \
-  -v "$PWD/monitors.json:/etc/status-page/monitors.json:ro" \
-  status-page import /etc/status-page/monitors.json
-docker compose -f examples/compose.yaml restart status-page
+  -v "$PWD/monitors.json:/etc/twt-status/monitors.json:ro" \
+  twt-status import /etc/twt-status/monitors.json
+docker compose -f examples/compose.yaml restart twt-status
 ```
 
 If you added a settings mount to `docker run`, pass it to the import container
@@ -584,15 +584,15 @@ new path. Keep a copy off the volume and store the original instance key
 separately so encrypted settings can be recovered.
 
 ```bash
-(umask 077 && docker exec status-page /usr/local/bin/status-page \
+(umask 077 && docker exec twt-status /usr/local/bin/twt-status \
   export --organization default > monitors-export.json)
-docker exec status-page /usr/local/bin/status-page \
-  backup /var/lib/status-page/status-page-backup.sqlite3
-docker cp status-page:/var/lib/status-page/status-page-backup.sqlite3 ./status-page-backup.sqlite3
+docker exec twt-status /usr/local/bin/twt-status \
+  backup /var/lib/twt-status/twt-status-backup.sqlite3
+docker cp twt-status:/var/lib/twt-status/twt-status-backup.sqlite3 ./twt-status-backup.sqlite3
 ```
 
-With Compose, use `docker compose -f examples/compose.yaml exec -T status-page`
-in place of `docker exec status-page`, and `docker compose -f examples/compose.yaml cp`
+With Compose, use `docker compose -f examples/compose.yaml exec -T twt-status`
+in place of `docker exec twt-status`, and `docker compose -f examples/compose.yaml cp`
 in place of `docker cp`.
 
 ### Scheduled backups and restore
@@ -611,28 +611,28 @@ prints that path. Restore with the instance key that was in use when the copy
 was taken.
 
 For a raw backup made with `backup`, record its SHA-256 digest when you copy it
-out, for example with `sha256sum status-page-backup.sqlite3`. The file given to
+out, for example with `sha256sum twt-status-backup.sqlite3`. The file given to
 `restore` must have mode `0600` and belong to UID `65532`.
 
 ```bash
-chmod 0600 status-page-backup.sqlite3
-sudo chown 65532:65532 status-page-backup.sqlite3
-docker stop status-page
+chmod 0600 twt-status-backup.sqlite3
+sudo chown 65532:65532 twt-status-backup.sqlite3
+docker stop twt-status
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --mount type=volume,source=status-page-data,target=/var/lib/status-page \
-  --mount "type=bind,source=$PWD/status-page-backup.sqlite3,target=/restore/backup.sqlite3,readonly" \
+  --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
+  --mount "type=bind,source=$PWD/twt-status-backup.sqlite3,target=/restore/backup.sqlite3,readonly" \
   "$image" restore /restore/backup.sqlite3 --sha256 "$backup_sha256"
-docker start status-page
+docker start twt-status
 ```
 
 With Compose:
 
 ```bash
-docker compose -f examples/compose.yaml stop status-page
+docker compose -f examples/compose.yaml stop twt-status
 docker compose -f examples/compose.yaml run --rm --no-deps \
-  -v "$PWD/status-page-backup.sqlite3:/restore/backup.sqlite3:ro" \
-  status-page restore /restore/backup.sqlite3 --sha256 "$backup_sha256"
-docker compose -f examples/compose.yaml start status-page
+  -v "$PWD/twt-status-backup.sqlite3:/restore/backup.sqlite3:ro" \
+  twt-status restore /restore/backup.sqlite3 --sha256 "$backup_sha256"
+docker compose -f examples/compose.yaml start twt-status
 ```
 
 To restore a copy from the bucket, mount the settings file that holds the
@@ -657,7 +657,7 @@ Use stable Rust and a C compiler for the bundled libraries.
 
 ```bash
 cargo build --release --locked
-./target/release/status-page check-settings --settings examples/settings.example.json
+./target/release/twt-status check-settings --settings examples/settings.example.json
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked

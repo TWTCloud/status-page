@@ -2,7 +2,7 @@ use super::{Fixture, Screen, NOW};
 use axum::http::StatusCode;
 use rusqlite::params;
 use serde_json::json;
-use status_page::store::Store;
+use twt_status::store::Store;
 
 // An account without a session: joining a group signs members out.
 const MEMBER: &str = "group-member@example.test";

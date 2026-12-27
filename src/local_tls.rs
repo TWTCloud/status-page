@@ -2,7 +2,6 @@ use axum::serve::Listener;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
-use status_page::error::{Error, Result};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr};
@@ -13,6 +12,7 @@ use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio_rustls::{server::TlsStream, TlsAcceptor};
+use twt_status::error::{Error, Result};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_HANDSHAKES: usize = 32;

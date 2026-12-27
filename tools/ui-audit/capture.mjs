@@ -55,7 +55,7 @@ async function loadFixture(path, child) {
 
 export async function withFixture(binary, useFixture, fixtureTest = "serve_ui_audit") {
   const executable = binary ? resolve(binary) : await buildFixture();
-  const root = await mkdtemp(join(tmpdir(), "status-page-ui-audit-"));
+  const root = await mkdtemp(join(tmpdir(), "twt-status-ui-audit-"));
   const endpoint = join(root, "endpoint.json");
   const child = spawn(executable, ["--ignored", "--exact", fixtureTest, "--nocapture"], {
     cwd: root,

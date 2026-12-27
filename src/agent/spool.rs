@@ -3,16 +3,16 @@
 //! from the checkpoint even if power is lost before its files are unlinked.
 use aws_lc_rs::digest::{digest, SHA256};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use status_page::collector_contract::{
-    AckOutcome, BatchAck, BeatEnvelope, HeartbeatBatch, QueueTelemetry, ReplayCompletion, MAX_BATCH_BEATS,
-    MAX_BATCH_BYTES, MAX_QUEUE_BYTES, REPLAY_HORIZON_S,
-};
-use status_page::error::{Error, Result};
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use twt_status::collector_contract::{
+    AckOutcome, BatchAck, BeatEnvelope, HeartbeatBatch, QueueTelemetry, ReplayCompletion, MAX_BATCH_BEATS,
+    MAX_BATCH_BYTES, MAX_QUEUE_BYTES, REPLAY_HORIZON_S,
+};
+use twt_status::error::{Error, Result};
 use uuid::Uuid;
 
 const STORAGE: Error = Error::Code("agent spool I/O failed");

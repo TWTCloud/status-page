@@ -1,5 +1,6 @@
 use crate::backup::{self, BackupSettings, S3Settings};
 use crate::error::{invalid, Context, Error, Result};
+use crate::former_name;
 use crate::http::admin::mail::{SmtpSettings, SmtpTransport};
 use crate::monitor::valid_web_url;
 use crate::page_domains;
@@ -53,13 +54,13 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             listen: ([0, 0, 0, 0], 8787).into(),
-            data_dir: PathBuf::from("/var/lib/status-page"),
+            data_dir: PathBuf::from(former_name::DATA_DIR),
             public_url: "https://127.0.0.1:8787".parse().expect("local public origin"),
             public_origin: None,
             shell_origin: None,
             snapshot: None,
             backup: None,
-            secret_key_file: PathBuf::from("/var/lib/status-page/instance.key"),
+            secret_key_file: Path::new(former_name::DATA_DIR).join("instance.key"),
             trusted_proxies: Vec::new(),
             log_level: "info".into(),
             mode: Mode::SelfHosted,
@@ -122,12 +123,13 @@ fn configured_auth_environment(names: impl IntoIterator<Item = String>) -> bool 
     })
 }
 
-const DEFAULT_FILE: &str = "/etc/status-page/settings.json";
-const TRUSTED_PROXIES_ENV: &str = "STATUS_PAGE_TRUSTED_PROXIES";
-const CUSTOM_DOMAINS_TARGET_ENV: &str = "STATUS_PAGE_CUSTOM_DOMAINS_TARGET";
+const DEFAULT_FILE: &str = "/etc/twt-status/settings.json";
+const FORMER_DEFAULT_FILE: &str = "/etc/status-page/settings.json";
+const TRUSTED_PROXIES_ENV: &str = "TWT_STATUS_TRUSTED_PROXIES";
+const CUSTOM_DOMAINS_TARGET_ENV: &str = "TWT_STATUS_CUSTOM_DOMAINS_TARGET";
 const INVALID_CUSTOM_DOMAINS: Error = Error::Code("invalid custom domain target (expected a host name)");
 const INVALID_TRUSTED_PROXIES_ENV: Error =
-    Error::Code("invalid STATUS_PAGE_TRUSTED_PROXIES (expected comma-separated CIDR ranges)");
+    Error::Code("invalid TWT_STATUS_TRUSTED_PROXIES (expected comma-separated CIDR ranges)");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingSource {
@@ -173,12 +175,18 @@ impl SettingsSource {
             explicit_path.unwrap_or(Path::new(DEFAULT_FILE)),
             explicit_path.is_some(),
         )?;
-        match std::env::var(TRUSTED_PROXIES_ENV) {
+        if explicit_path.is_none() && !source.file_present() {
+            source = Self::load_path(Path::new(FORMER_DEFAULT_FILE), false)?;
+        }
+        let settings = &mut source.settings;
+        settings.data_dir = former_name::settle(&settings.data_dir);
+        settings.secret_key_file = former_name::settle(&settings.secret_key_file);
+        match former_name::var(TRUSTED_PROXIES_ENV) {
             Ok(value) => source.set_environment_trusted_proxies(&value)?,
             Err(std::env::VarError::NotPresent) => {}
             Err(std::env::VarError::NotUnicode(_)) => return Err(INVALID_TRUSTED_PROXIES_ENV),
         }
-        match std::env::var(CUSTOM_DOMAINS_TARGET_ENV) {
+        match former_name::var(CUSTOM_DOMAINS_TARGET_ENV) {
             Ok(target) => source.set_environment_custom_domains(&target)?,
             Err(std::env::VarError::NotPresent) => {}
             Err(std::env::VarError::NotUnicode(_)) => return Err(INVALID_CUSTOM_DOMAINS),
@@ -568,7 +576,7 @@ mod tests {
             oidc: Some(PlatformOidc {
                 name: "example".into(),
                 issuer: "https://auth.example.com/realm".parse().unwrap(),
-                client_id: "status-page".into(),
+                client_id: "twt-status".into(),
                 client_secret: Secret::new("example-client-secret"),
                 label: None,
             }),

@@ -1,9 +1,9 @@
-use status_page::crypto::Key;
-use status_page::monitor::{GameProtocol, GameServerSpec};
-use status_page::probe::{game_server, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
+use twt_status::crypto::Key;
+use twt_status::monitor::{GameProtocol, GameServerSpec};
+use twt_status::probe::{game_server, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 const SHORT: Duration = Duration::from_millis(150);

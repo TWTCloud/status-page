@@ -1,8 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rcgen::{date_time_ymd, CertificateParams, DnType, IsCa, KeyPair};
-use status_page::crypto::Key;
-use status_page::monitor::{SipOptionsSpec, SipTransport};
-use status_page::probe::{sip_options, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 use std::future::Future;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -12,6 +9,9 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Instant};
 use tokio_rustls::TlsAcceptor;
+use twt_status::crypto::Key;
+use twt_status::monitor::{SipOptionsSpec, SipTransport};
+use twt_status::probe::{sip_options, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 const TEST_URI: &str = "sip:probe@example.com";
@@ -118,7 +118,7 @@ impl<'a> Transaction<'a> {
         assert!(!header("Call-ID").is_empty());
         assert!(header("CSeq") == "1 OPTIONS");
         assert!(header("Max-Forwards") == "70");
-        assert!(header("User-Agent") == "status-page");
+        assert!(header("User-Agent") == "twt-status");
         assert!(header("Content-Length") == "0");
         Self {
             via: header("Via"),

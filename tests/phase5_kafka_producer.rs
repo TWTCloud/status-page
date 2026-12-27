@@ -1,8 +1,8 @@
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{Endpoint, KafkaProducerSpec, TlsMode};
-use status_page::probe::{kafka_producer, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::net::Ipv4Addr;
 use std::time::Duration;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{Endpoint, KafkaProducerSpec, TlsMode};
+use twt_status::probe::{kafka_producer, Failure, ProbeCtx, ProbeResult, Verdict};
 
 fn spec(port: u16) -> KafkaProducerSpec {
     KafkaProducerSpec {
@@ -67,8 +67,8 @@ mod enabled {
     use tokio::time::{sleep_until, timeout, Instant};
 
     async fn check(spec: &KafkaProducerSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
-        let executable = std::path::Path::new(env!("CARGO_BIN_EXE_status-page"));
-        kafka_producer::check_with_executable(spec, status_page::probe::Deadline::new(timeout), executable).await
+        let executable = std::path::Path::new(env!("CARGO_BIN_EXE_twt-status"));
+        kafka_producer::check_with_executable(spec, twt_status::probe::Deadline::new(timeout), executable).await
     }
 
     const PRODUCE: i16 = 0;
@@ -565,7 +565,7 @@ mod enabled {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].partition, 0);
         assert_eq!(records[0].offset, 0);
-        assert!(records[0].value.as_deref() == Some(b"status-page probe"));
+        assert!(records[0].value.as_deref() == Some(b"twt-status probe"));
         assert!(consumer.close().await.is_ok());
     }
 

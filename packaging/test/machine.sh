@@ -5,9 +5,9 @@ set -euo pipefail
 : "${VERSION:?}"
 arch="$(dpkg --print-architecture)"
 debian_version=${VERSION/-test./\~test.}
-server_deb="/debs/status-page_${debian_version}_$arch.deb"
-collector_deb="/debs/status-page-collector_${debian_version}_$arch.deb"
-database=/var/lib/status-page/status-page.sqlite3
+server_deb="/debs/twt-status_${debian_version}_$arch.deb"
+collector_deb="/debs/twt-status-collector_${debian_version}_$arch.deb"
+database=/var/lib/twt-status/status-page.sqlite3
 export DEBIAN_FRONTEND=noninteractive
 # The distribution indexes give apt the dependencies of the packages.
 apt-get update -qq
@@ -24,12 +24,12 @@ wait_healthy() {
 
 step "Install the server package"
 apt-get install -y "$server_deb"
-systemctl is-enabled status-page.service
+systemctl is-enabled twt-status.service
 wait_healthy
-[[ "$(status-page --version)" == "$VERSION" ]] || fail "unexpected binary version"
-[[ "$(systemctl show -p User --value status-page.service)" == status-page ]] || fail "the server does not run as status-page"
-[[ "$(stat -c '%U %a' /var/lib/status-page)" == "status-page 700" ]] || fail "unexpected data directory"
-if journalctl -u status-page.service | grep -qi 'icmp.*not permitted'; then
+[[ "$(twt-status --version)" == "$VERSION" ]] || fail "unexpected binary version"
+[[ "$(systemctl show -p User --value twt-status.service)" == twt-status ]] || fail "the server does not run as twt-status"
+[[ "$(stat -c '%U %a' /var/lib/twt-status)" == "twt-status 700" ]] || fail "unexpected data directory"
+if journalctl -u twt-status.service | grep -qi 'icmp.*not permitted'; then
   fail "ping monitors would not work"
 fi
 
@@ -37,11 +37,11 @@ step "First-time setup and sign-in in the browser"
 python3 /source/packaging/test/browser.py setup
 
 step "Removing and purging the package keeps the data"
-apt-get remove -y status-page
-! systemctl is-active --quiet status-page.service || fail "the service still runs"
-[[ -s "$database" && -s /var/lib/status-page/instance.key ]] || fail "removal deleted data"
-apt-get purge -y status-page
-[[ -s "$database" && -s /var/lib/status-page/instance.key ]] || fail "purge deleted data"
+apt-get remove -y twt-status
+! systemctl is-active --quiet twt-status.service || fail "the service still runs"
+[[ -s "$database" && -s /var/lib/twt-status/instance.key ]] || fail "removal deleted data"
+apt-get purge -y twt-status
+[[ -s "$database" && -s /var/lib/twt-status/instance.key ]] || fail "purge deleted data"
 
 step "Reinstalling resumes the same instance"
 apt-get install -y "$server_deb"
@@ -57,43 +57,43 @@ install -d -m 0700 "$GNUPGHOME"
 gpg --batch --quiet --passphrase '' --quick-generate-key 'Package test <packages@example.invalid>' ed25519 sign 1d
 key="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" && !found { print $10; found = 1 }')"
 install -d -m 0755 /etc/apt/keyrings
-gpg --export "$key" > /etc/apt/keyrings/status-page.gpg
-bash /source/packaging/build-deb.sh /usr/bin/status-page "$next" "$arch" /tmp/next
+gpg --export "$key" > /etc/apt/keyrings/twt-status.gpg
+bash /source/packaging/build-deb.sh /usr/bin/twt-status "$next" "$arch" /tmp/next
 APT_SIGNING_KEY_ID="$key" bash /source/packaging/apt-repo.sh add /srv/apt test \
-  "/tmp/next/status-page_${next_debian}_$arch.deb"
-cat > /etc/apt/sources.list.d/status-page.sources <<'SOURCE'
+  "/tmp/next/twt-status_${next_debian}_$arch.deb"
+cat > /etc/apt/sources.list.d/twt-status.sources <<'SOURCE'
 Types: deb
 URIs: file:/srv/apt
 Suites: test
 Components: main
-Signed-By: /etc/apt/keyrings/status-page.gpg
+Signed-By: /etc/apt/keyrings/twt-status.gpg
 SOURCE
 # The channel is read when the service starts.
-systemctl restart status-page.service
+systemctl restart twt-status.service
 wait_healthy
 python3 /source/packaging/test/browser.py update "$next_debian"
 for ((attempt = 0; attempt < 120; attempt++)); do
-  report="$(cat /var/lib/status-page-update/install.json 2>/dev/null || true)"
+  report="$(cat /var/lib/twt-status-update/install.json 2>/dev/null || true)"
   [[ "$report" != *'"stage":"failed"'* ]] || fail "the update failed: $report"
   [[ "$report" == *'"stage":"succeeded"'* ]] && break
   sleep 1
 done
 [[ "$report" == *'"stage":"succeeded"'* ]] || fail "the update did not finish: $report"
-[[ "$(dpkg-query -W -f='${Version}' status-page)" == "$next_debian" ]] || fail "the package was not updated"
-[[ -s /var/lib/status-page/before-update.sqlite3 ]] || fail "no backup was taken before the update"
+[[ "$(dpkg-query -W -f='${Version}' twt-status)" == "$next_debian" ]] || fail "the package was not updated"
+[[ -s /var/lib/twt-status/before-update.sqlite3 ]] || fail "no backup was taken before the update"
 wait_healthy
 python3 /source/packaging/test/browser.py updated
 
 step "Promotion serves Stable the same package"
 APT_SIGNING_KEY_ID="$key" bash /source/packaging/apt-repo.sh promote /srv/apt "$next"
-cmp /srv/apt/pool/{test,stable}/"$arch/status-page_${next_debian}_$arch.deb" || fail "promotion changed the package"
-sed -i 's/^Suites: test$/Suites: stable/' /etc/apt/sources.list.d/status-page.sources
-systemctl restart status-page.service
+cmp /srv/apt/pool/{test,stable}/"$arch/twt-status_${next_debian}_$arch.deb" || fail "promotion changed the package"
+sed -i 's/^Suites: test$/Suites: stable/' /etc/apt/sources.list.d/twt-status.sources
+systemctl restart twt-status.service
 wait_healthy
 python3 /source/packaging/test/browser.py signed-in "${VERSION%-test.*}"
 
 step "A later publication starts from what is published"
-bash /source/packaging/apt-repo.sh fetch /tmp/published file:///srv/apt /etc/apt/keyrings/status-page.gpg
+bash /source/packaging/apt-repo.sh fetch /tmp/published file:///srv/apt /etc/apt/keyrings/twt-status.gpg
 pool() { (cd "$1" && find pool -type f -exec sha256sum {} + | sort); }
 [[ "$(pool /tmp/published)" == "$(pool /srv/apt)" ]] || fail "the fetched repository differs"
 
@@ -127,18 +127,18 @@ kill "$server"
 
 step "The collector package replaces the server package and waits for its pairing"
 apt-get install -y "$collector_deb"
-[[ "$(dpkg-query -W -f='${db:Status-Status}' status-page 2>/dev/null)" != installed ]] ||
+[[ "$(dpkg-query -W -f='${db:Status-Status}' twt-status 2>/dev/null)" != installed ]] ||
   fail "both packages are installed"
 [[ -s "$database" ]] || fail "switching packages deleted the server data"
-systemctl is-enabled status-page-collector.service
-! systemctl is-active --quiet status-page-collector.service || fail "an unpaired collector runs"
-[[ "$(stat -c '%U %a' /var/lib/status-page-collector)" == "status-page 700" ]] ||
+systemctl is-enabled twt-status-collector.service
+! systemctl is-active --quiet twt-status-collector.service || fail "an unpaired collector runs"
+[[ "$(stat -c '%U %a' /var/lib/twt-status-collector)" == "twt-status 700" ]] ||
   fail "unexpected collector data directory"
-if STATUS_PAGE_AGENT_PAIRING_CODE=unused status-page-collector-pair https://127.0.0.1:1; then
+if TWT_STATUS_AGENT_PAIRING_CODE=unused twt-status-collector-pair https://127.0.0.1:1; then
   fail "pairing with an unreachable server succeeded"
 fi
-[[ ! -e /var/lib/status-page-collector/collector.json ]] || fail "a failed pairing was saved"
-apt-get purge -y status-page-collector
-[[ -d /var/lib/status-page-collector ]] || fail "purge deleted the collector data"
+[[ ! -e /var/lib/twt-status-collector/collector.json ]] || fail "a failed pairing was saved"
+apt-get purge -y twt-status-collector
+[[ -d /var/lib/twt-status-collector ]] || fail "purge deleted the collector data"
 
 echo "The Debian packages passed."

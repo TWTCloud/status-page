@@ -169,7 +169,7 @@ impl Wizard {
         })))
     }
 
-    /// Offer setup to the React console too. `STATUS_PAGE_CONSOLE` decides it by default.
+    /// Offer setup to the React console too. `TWT_STATUS_CONSOLE` decides it by default.
     #[doc(hidden)]
     pub fn with_console(mut self, console: bool) -> Self {
         Arc::get_mut(&mut self.0)

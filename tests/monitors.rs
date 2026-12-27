@@ -1,12 +1,12 @@
 use serde_json::{json, Value};
-use status_page::crypto::{open, seal, Key, Secret};
-use status_page::error::Error;
-use status_page::import::{export, import};
-use status_page::monitor::{repo, validate, HttpSpec, JsonOperator, JsonSpec, Kind, Monitor, Timing};
-use status_page::store::{OrgScope, Store};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::{NamedTempFile, TempDir};
+use twt_status::crypto::{open, seal, Key, Secret};
+use twt_status::error::Error;
+use twt_status::import::{export, import};
+use twt_status::monitor::{repo, validate, HttpSpec, JsonOperator, JsonSpec, Kind, Monitor, Timing};
+use twt_status::store::{OrgScope, Store};
 
 struct Fixture {
     _dir: TempDir,
@@ -25,7 +25,7 @@ impl Fixture {
         }
     }
 
-    async fn apply(&self, document: Value) -> status_page::error::Result<status_page::import::ImportCounts> {
+    async fn apply(&self, document: Value) -> twt_status::error::Result<twt_status::import::ImportCounts> {
         let file = input(document);
         import(&self.store, &self.key, file.path()).await
     }

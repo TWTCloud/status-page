@@ -6,21 +6,21 @@ use axum::{Extension, Router};
 use futures_util::stream;
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::collector_contract::AgentAuthorization;
-use status_page::crypto::Key;
-use status_page::http::admin::access::Access;
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::{
-    self, credential_digest, csrf_token, AdminState, OrgRequest, SessionRequest, SESSION_COOKIE,
-};
-use status_page::platform_control::PlatformControl;
-use status_page::settings::SettingsSource;
-use status_page::store::collectors::CollectorStore;
-use status_page::store::Store;
 use std::convert::Infallible;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tower::ServiceExt;
+use twt_status::collector_contract::AgentAuthorization;
+use twt_status::crypto::Key;
+use twt_status::http::admin::access::Access;
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::{
+    self, credential_digest, csrf_token, AdminState, OrgRequest, SessionRequest, SESSION_COOKIE,
+};
+use twt_status::platform_control::PlatformControl;
+use twt_status::settings::SettingsSource;
+use twt_status::store::collectors::CollectorStore;
+use twt_status::store::Store;
 
 const NOW: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.test";

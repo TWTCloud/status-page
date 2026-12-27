@@ -4,12 +4,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use status_page::crypto::{Key, Secret};
-use status_page::monitor::{validate, GlobalpingMeasurement, GlobalpingSpec, Kind, Monitor, Timing};
-use status_page::probe::{globalping, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
+use twt_status::crypto::{Key, Secret};
+use twt_status::monitor::{validate, GlobalpingMeasurement, GlobalpingSpec, Kind, Monitor, Timing};
+use twt_status::probe::{globalping, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(10);
 const TOKEN: &str = "fixture-token";

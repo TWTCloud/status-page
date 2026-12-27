@@ -6,23 +6,23 @@ use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::Router;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use status_page::backup::{restore, RestoreSource};
-use status_page::clock;
-use status_page::crypto::Key;
-use status_page::engine::{Beat, Sink, Status};
-use status_page::error::Result;
-use status_page::http::admin::{credential_digest, csrf_token, AdminState, SESSION_COOKIE};
-use status_page::http::{router_with_phase3, AppState};
-use status_page::monitor::{repo as monitors, Kind, Monitor, Timing};
-use status_page::phase3::Phase3;
-use status_page::public_snapshot::{Publication, SnapshotStorage, MAX_AGE_SECONDS};
-use status_page::store::{OrgScope, Store, StoreSink};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
+use twt_status::backup::{restore, RestoreSource};
+use twt_status::clock;
+use twt_status::crypto::Key;
+use twt_status::engine::{Beat, Sink, Status};
+use twt_status::error::Result;
+use twt_status::http::admin::{credential_digest, csrf_token, AdminState, SESSION_COOKIE};
+use twt_status::http::{router_with_phase3, AppState};
+use twt_status::monitor::{repo as monitors, Kind, Monitor, Timing};
+use twt_status::phase3::Phase3;
+use twt_status::public_snapshot::{Publication, SnapshotStorage, MAX_AGE_SECONDS};
+use twt_status::store::{OrgScope, Store, StoreSink};
 use url::Url;
 use uuid::Uuid;
 
@@ -151,8 +151,8 @@ impl Fixture {
         )
         .unwrap();
         let mut admin = AdminState::new(store.clone()).with_security(key.clone(), url);
-        admin.access = Arc::new(status_page::http::admin::access::Access::new(store.clone()));
-        let identity = Arc::new(status_page::http::admin::identity::Identity::new(
+        admin.access = Arc::new(twt_status::http::admin::access::Access::new(store.clone()));
+        let identity = Arc::new(twt_status::http::admin::identity::Identity::new(
             store.clone(),
             key,
             vec![],
@@ -752,7 +752,7 @@ async fn full_frozen_copy_and_restore_drill() {
     request
         .extensions_mut()
         .insert(ConnectInfo("192.0.2.10:12345".parse::<SocketAddr>().unwrap()));
-    let response = status_page::http::snapshot_gateway(&recovered_projection)
+    let response = twt_status::http::snapshot_gateway(&recovered_projection)
         .unwrap()
         .oneshot(request)
         .await

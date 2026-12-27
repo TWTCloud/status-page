@@ -4,19 +4,19 @@ use axum::response::Response;
 use axum::Router;
 use rusqlite::{params, Transaction};
 use serde_json::{json, Value};
-use status_page::crypto::{Key, Secret};
-use status_page::error::Result;
-use status_page::http::admin::access::{accept_invitation, Access};
-use status_page::http::admin::contract::{AccountMail, MailKind, MailQueue};
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::{
-    credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
-};
-use status_page::http::{router_with_phase3, AppState};
-use status_page::phase3::Phase3;
-use status_page::store::Store;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
+use twt_status::crypto::{Key, Secret};
+use twt_status::error::Result;
+use twt_status::http::admin::access::{accept_invitation, Access};
+use twt_status::http::admin::contract::{AccountMail, MailKind, MailQueue};
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::{
+    credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
+};
+use twt_status::http::{router_with_phase3, AppState};
+use twt_status::phase3::Phase3;
+use twt_status::store::Store;
 
 const NOW: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.test";

@@ -1,9 +1,9 @@
-use status_page::crypto::Key;
-use status_page::monitor::{MysqlSpec, SqlRead, TlsMode};
-use status_page::probe::{mysql, Failure, ProbeCtx, Verdict};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
+use twt_status::crypto::Key;
+use twt_status::monitor::{MysqlSpec, SqlRead, TlsMode};
+use twt_status::probe::{mysql, Failure, ProbeCtx, Verdict};
 
 fn ctx() -> ProbeCtx {
     ProbeCtx::new(Key::from_bytes(&[7; 32])).unwrap()
@@ -61,12 +61,12 @@ async fn disabled_probe_is_unavailable() {
 mod enabled {
     use super::*;
     use mysql_async::{prelude::Queryable, Conn, Error, OptsBuilder, SslOpts};
-    use status_page::crypto::Secret;
-    use status_page::monitor::{Equality, Scalar};
-    use status_page::probe::ProbeResult;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::time::Instant;
+    use twt_status::crypto::Secret;
+    use twt_status::monitor::{Equality, Scalar};
+    use twt_status::probe::ProbeResult;
 
     const BUDGET: Duration = Duration::from_secs(3);
     const STALL: Duration = Duration::from_millis(300);

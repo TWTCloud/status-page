@@ -89,7 +89,7 @@ jobs:
         run: cargo build --release --locked --target x86_64-unknown-linux-musl
       - name: Check the binary is static and runs
         run: |
-          binary=target/x86_64-unknown-linux-musl/release/status-page
+          binary=target/x86_64-unknown-linux-musl/release/twt-status
           file "$binary"
           file "$binary" | grep -Eq 'static(-pie)? linked|statically linked'
           "$binary" check-settings --settings examples/settings.example.json

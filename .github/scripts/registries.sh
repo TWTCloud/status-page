@@ -4,7 +4,7 @@
 # and no failure.
 set -euo pipefail
 
-ghcr="ghcr.io/${OWNER,,}/status-page"
+ghcr="ghcr.io/${OWNER,,}/twt-status"
 names=("$ghcr")
 dockerhub=false
 if [[ -n "${DOCKERHUB_NAMESPACE:-}" && -n "${DOCKERHUB_USERNAME:-}" && -n "${DOCKERHUB_TOKEN:-}" ]]; then
@@ -13,7 +13,7 @@ if [[ -n "${DOCKERHUB_NAMESPACE:-}" && -n "${DOCKERHUB_USERNAME:-}" && -n "${DOC
     echo "::error::DOCKERHUB_NAMESPACE is not a valid Docker Hub namespace."
     exit 1
   fi
-  names+=("docker.io/$namespace/status-page")
+  names+=("docker.io/$namespace/twt-status")
   dockerhub=true
 else
   echo "::warning title=Docker Hub skipped::Set the DOCKERHUB_NAMESPACE and DOCKERHUB_USERNAME variables and the DOCKERHUB_TOKEN secret to publish to Docker Hub. Publishing to GHCR only."

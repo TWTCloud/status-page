@@ -16,7 +16,7 @@ import { chooseTheme, useTheme, type Theme } from "./theme.ts";
 import { announceError } from "./toast.ts";
 import { Brand, Signature } from "./ui.tsx";
 
-const DOCUMENTATION = "https://github.com/TWTCloud/status-page#readme";
+const DOCUMENTATION = "https://github.com/TWTCloud/twt-status#readme";
 
 const initial = (name: string) => name.trim().charAt(0).toUpperCase();
 
@@ -83,9 +83,9 @@ function SideMenu({ search }: { search: () => void }) {
   return (
     <Sidebar aria-label={t("Menu principal", "Main menu")}>
       <Sidebar.Header>
-        <a href={href("/")} aria-label={t("Status Page, accueil", "Status Page, home")} className="flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-kumo-default no-underline focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none">
+        <a href={href("/")} aria-label={t("TWT Status, accueil", "TWT Status, home")} className="flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-kumo-default no-underline focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none">
           <Brand size={24} />
-          <span className="truncate text-[15px] font-semibold tracking-[-0.01em] transition-opacity duration-(--sidebar-animation-duration) group-data-[state=collapsed]/sidebar:opacity-0">Status Page</span>
+          <span className="truncate text-[15px] font-semibold tracking-[-0.01em] transition-opacity duration-(--sidebar-animation-duration) group-data-[state=collapsed]/sidebar:opacity-0">TWT Status</span>
         </a>
         {isMobile && <Sidebar.Close aria-label={t("Fermer le menu", "Close the menu")} className="ml-auto" />}
       </Sidebar.Header>
@@ -213,7 +213,7 @@ function HelpMenu() {
       <DropdownMenu>
         <DropdownMenu.Trigger render={<Button variant="ghost" aria-label={t("Aide", "Help")} className="max-sm:px-2.5"><LifebuoyIcon size={18} /><span className="max-sm:hidden">{t("Aide", "Help")}</span></Button>} />
         <DropdownMenu.Content align="end" className="min-w-64">
-          <DropdownMenu.Item icon={RocketLaunchIcon} onClick={() => setDialog("steps")}>{t("Comprendre Status Page", "How Status Page works")}</DropdownMenu.Item>
+          <DropdownMenu.Item icon={RocketLaunchIcon} onClick={() => setDialog("steps")}>{t("Comprendre TWT Status", "How TWT Status works")}</DropdownMenu.Item>
           <DropdownMenu.LinkItem href={DOCUMENTATION} target="_blank" rel="noopener noreferrer" icon={BookOpenIcon}>Documentation</DropdownMenu.LinkItem>
           <DropdownMenu.Item icon={KeyboardIcon} onClick={() => setDialog("shortcuts")}>{t("Raccourcis clavier", "Keyboard shortcuts")}</DropdownMenu.Item>
         </DropdownMenu.Content>

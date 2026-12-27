@@ -477,7 +477,7 @@ fn convert(row: &Row, related: &Related) -> Conversions<Converted> {
         "tailscale-ping" => {
             let mut converted = Converted::new("tailscale-ping", json!({"host": host()}));
             converted.remarks.push(
-                "declare the tailscaled socket in STATUS_PAGE_TAILSCALE_SOCKET, and prefer an address to a short name",
+                "declare the tailscaled socket in TWT_STATUS_TAILSCALE_SOCKET, and prefer an address to a short name",
             );
             converted
         }
@@ -721,7 +721,7 @@ fn docker(row: &Row, related: &Related) -> Converted {
     let remark = if address.is_some() {
         "a Docker address that needs a client certificate is not supported"
     } else {
-        "declare the Docker socket in STATUS_PAGE_DOCKER_SOCKET, or give the address of a read-only proxy"
+        "declare the Docker socket in TWT_STATUS_DOCKER_SOCKET, or give the address of a read-only proxy"
     };
     let mut converted = Converted::new(
         "docker",

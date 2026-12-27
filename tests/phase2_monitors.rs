@@ -1,8 +1,8 @@
-use status_page::crypto::Key;
-use status_page::engine::{Beat, Sink, Status};
-use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
-use status_page::probe::TlsInfo;
-use status_page::store::{OrgScope, Store, StoreSink};
+use twt_status::crypto::Key;
+use twt_status::engine::{Beat, Sink, Status};
+use twt_status::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+use twt_status::probe::TlsInfo;
+use twt_status::store::{OrgScope, Store, StoreSink};
 use uuid::Uuid;
 
 const DEFAULT: OrgScope = OrgScope { org_id: 1 };
@@ -204,15 +204,15 @@ use axum::response::Response;
 use axum::Router;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use status_page::http::admin::contract::{
-    AccessLookup, AdapterFuture, IdentityLookup, Membership, MonitorRuntime, Organisation, Role, SessionIdentity,
-    TestProbe, TokenIdentity, TokenScope,
-};
-use status_page::http::admin::{self, AdminState, Locale, SESSION_COOKIE};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tower::ServiceExt;
+use twt_status::http::admin::contract::{
+    AccessLookup, AdapterFuture, IdentityLookup, Membership, MonitorRuntime, Organisation, Role, SessionIdentity,
+    TestProbe, TokenIdentity, TokenScope,
+};
+use twt_status::http::admin::{self, AdminState, Locale, SESSION_COOKIE};
 
 const API: &str = "/api/v1/monitors";
 const WEB: &str = "/app/o/default/monitors";
@@ -1035,7 +1035,7 @@ async fn detail_paginates_only_intervals_with_measurements() {
             .collect::<Vec<_>>()
     };
     let expected: Vec<_> = (0..52)
-        .map(|interval| status_page::clock::stamp(NOW - 120 * interval).replace('Z', "+00:00"))
+        .map(|interval| twt_status::clock::stamp(NOW - 120 * interval).replace('Z', "+00:00"))
         .collect();
     let first = body_text(fixture.page(&path).await).await;
     assert_eq!(times(&first), expected[..50]);

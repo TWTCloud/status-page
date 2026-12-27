@@ -1,0 +1,39 @@
+[Unit]
+Description=TWT Status collector
+Documentation=https://github.com/TWTCloud/twt-status
+Wants=network-online.target
+After=network-online.target
+# Written by twt-status-collector-pair: nothing to run before that.
+ConditionPathExists=/var/lib/twt-status-collector/collector.json
+
+[Service]
+User=twt-status
+Group=twt-status
+EnvironmentFile=-/etc/default/twt-status-collector
+Environment=TMPDIR=%S/twt-status-collector
+ExecStart=/usr/bin/twt-status agent --data-dir /var/lib/twt-status-collector --listen 127.0.0.1:8787
+StateDirectory=twt-status-collector
+StateDirectoryMode=0700
+# Where the collector asks twt-status-update.service for an update.
+RuntimeDirectory=twt-status
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=5
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

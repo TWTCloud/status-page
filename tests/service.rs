@@ -2,15 +2,15 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use status_page::http::{router, AppState};
-use status_page::settings::load_settings;
-use status_page::store::Store;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use tower::ServiceExt;
+use twt_status::http::{router, AppState};
+use twt_status::settings::load_settings;
+use twt_status::store::Store;
 
 fn settings(dir: &Path) -> Value {
     json!({
@@ -151,7 +151,7 @@ fn sigterm_stops_within_ten_seconds() {
     document["listen"] = json!(address);
     std::fs::write(&path, document.to_string()).unwrap();
     let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_status-page"))
+        Command::new(env!("CARGO_BIN_EXE_twt-status"))
             .arg("server")
             .arg("--settings")
             .arg(path)
@@ -218,13 +218,13 @@ async fn backup_produces_a_readable_copy() {
 #[tokio::test]
 async fn delivery_error_never_contains_the_url() {
     use axum::{routing::post, Router};
-    use status_page::crypto::Key;
-    use status_page::engine::{Beat, Notify, Sink, Status};
-    use status_page::import::import;
-    use status_page::monitor::repo;
-    use status_page::store::StoreSink;
     use std::os::unix::fs::OpenOptionsExt;
     use tokio::net::TcpListener;
+    use twt_status::crypto::Key;
+    use twt_status::engine::{Beat, Notify, Sink, Status};
+    use twt_status::import::import;
+    use twt_status::monitor::repo;
+    use twt_status::store::StoreSink;
 
     let response_marker = "fixture-response-body";
     let token_marker = "fixture-route-token";
@@ -284,7 +284,7 @@ async fn delivery_error_never_contains_the_url() {
                 uuid: uuid::Uuid::new_v4(),
                 org_id: scope.org_id,
                 monitor_id: 1,
-                time: status_page::clock::now(),
+                time: twt_status::clock::now(),
                 status: Status::Down,
                 msg: "check completed".into(),
                 ping_ms: None,
@@ -300,7 +300,7 @@ async fn delivery_error_never_contains_the_url() {
 
     let logs = tempfile::NamedTempFile::new().unwrap();
     let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_status-page"))
+        Command::new(env!("CARGO_BIN_EXE_twt-status"))
             .arg("server")
             .arg("--settings")
             .arg(path)

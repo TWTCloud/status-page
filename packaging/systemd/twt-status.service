@@ -1,19 +1,19 @@
 [Unit]
-Description=Status Page server
-Documentation=https://github.com/TWTCloud/status-page
+Description=TWT Status server
+Documentation=https://github.com/TWTCloud/twt-status
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-User=status-page
-Group=status-page
-EnvironmentFile=-/etc/default/status-page
-Environment=TMPDIR=%S/status-page
-ExecStart=/usr/bin/status-page server
-StateDirectory=status-page
+User=twt-status
+Group=twt-status
+EnvironmentFile=-/etc/default/twt-status
+Environment=TMPDIR=%S/twt-status
+ExecStart=/usr/bin/twt-status server
+StateDirectory=twt-status
 StateDirectoryMode=0700
-# Where the server asks status-page-update.service for a check or an update.
-RuntimeDirectory=status-page
+# Where the server asks twt-status-update.service for a check or an update.
+RuntimeDirectory=twt-status
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 Restart=on-failure

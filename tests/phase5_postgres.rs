@@ -1,9 +1,9 @@
-use status_page::crypto::Key;
-use status_page::monitor::{PostgresSpec, SqlRead, TlsMode};
-use status_page::probe::{postgres, Failure, ProbeCtx, ProbeResult, Verdict};
 use std::net::Ipv4Addr;
 use std::time::Duration;
 use tokio::net::TcpListener;
+use twt_status::crypto::Key;
+use twt_status::monitor::{PostgresSpec, SqlRead, TlsMode};
+use twt_status::probe::{postgres, Failure, ProbeCtx, ProbeResult, Verdict};
 
 const BUDGET: Duration = Duration::from_secs(3);
 
@@ -74,9 +74,6 @@ async fn unavailable_without_the_feature() {
 #[cfg(feature = "probe-postgres")]
 mod enabled {
     use super::*;
-    use status_page::crypto::Secret;
-    use status_page::monitor::{Equality, Scalar};
-    use status_page::probe::{tls, TlsInfo};
     use std::{future::Future, sync::Arc};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -87,6 +84,9 @@ mod enabled {
     use tokio_postgres::{Client, Config};
     use tokio_postgres_rustls::MakeRustlsConnect;
     use tokio_rustls::TlsAcceptor;
+    use twt_status::crypto::Secret;
+    use twt_status::monitor::{Equality, Scalar};
+    use twt_status::probe::{tls, TlsInfo};
 
     const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 4, 210, 22, 47];
 

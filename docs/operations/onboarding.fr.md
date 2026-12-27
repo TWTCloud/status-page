@@ -7,12 +7,12 @@
 Sur l’hôte Docker, lancez l’image `main` avec un volume nommé neuf.
 
 ```bash
-docker run -d --pull always --name status-page --restart unless-stopped \
+docker run -d --pull always --name twt-status --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --sysctl 'net.ipv4.ping_group_range=65532 65532' \
   --publish 8787:8788 \
-  --mount type=volume,source=status-page-data,target=/var/lib/status-page \
-  ghcr.io/twtcloud/status-page:main
+  --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
+  ghcr.io/twtcloud/twt-status:main
 ```
 
 Cette commande publie HTTPS sur toutes les interfaces. Pour limiter l’accès
@@ -22,7 +22,7 @@ sur la boucle locale.
 
 ```bash
 docker compose -f examples/compose.yaml up -d --wait --pull always
-docker compose -f examples/compose.yaml logs status-page
+docker compose -f examples/compose.yaml logs twt-status
 ```
 
 ## Ouvrir l’assistant
@@ -31,7 +31,7 @@ Sur une instance neuve, la page d’accueil et les autres pages ouvertes en
 HTTPS redirigent vers `/setup`. Une fois le serveur configuré, la page
 d’accueil redirige vers `/app`.
 
-1. Avec `docker run`, lisez `docker logs status-page`. Dans les journaux,
+1. Avec `docker run`, lisez `docker logs twt-status`. Dans les journaux,
    repérez la ligne « Code de démarrage : » et gardez ce code privé.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
@@ -68,9 +68,9 @@ ensuite d’une heure à compter de la première saisie réussie pour terminer l
 parcours, y compris si vous changez de navigateur ou effacez le brouillon.
 Les essais sont limités sur toute l’instance. Le code devient invalide à la
 fin de la configuration. Si l’assistant signale que le code a expiré,
-relancez le conteneur avec `docker restart status-page` et lisez la dernière
+relancez le conteneur avec `docker restart twt-status` et lisez la dernière
 ligne « Code de démarrage : ».
-Avec Compose, utilisez `docker compose -f examples/compose.yaml restart status-page`.
+Avec Compose, utilisez `docker compose -f examples/compose.yaml restart twt-status`.
 
 ### Vérifier le certificat depuis une autre machine
 
@@ -125,7 +125,7 @@ exemples, ouvrez `https://status.example.test/setup`.
 [Routes d’application](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application) · [Paramètres d’origine](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader) · [En-têtes HTTP Cloudflare](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-proto)
 
 Pour définir les proxys de confiance dès le lancement, ajoutez
-`--env STATUS_PAGE_TRUSTED_PROXIES=192.0.2.20/32,192.0.2.21/32` à `docker run`,
+`--env TWT_STATUS_TRUSTED_PROXIES=192.0.2.20/32,192.0.2.21/32` à `docker run`,
 avec les adresses sources des proxys qui se connectent au conteneur. Un proxy
 sur l’hôte Docker arrive généralement depuis la passerelle du réseau Docker.
 La variable s’applique pendant l’assistant et prévaut sur les réglages
@@ -180,7 +180,7 @@ les réglages SQLite. Gardez `instance.key` pour restaurer les secrets
 chiffrés. Voir la [sauvegarde et la restauration](phase3-backups.md).
 
 Si l’instance a déjà un administrateur ou un fichier monté dans
-`/etc/status-page/settings.json`, utilisez la connexion habituelle. Conservez
+`/etc/twt-status/settings.json`, utilisez la connexion habituelle. Conservez
 la publication de port existante lors d’une mise à jour avec ce fichier.
 Pour un nouveau déploiement par fichier, publiez `127.0.0.1:8787:8787` si un
 proxy HTTPS tourne sur l’hôte Docker, puis créez le premier compte avec
@@ -198,18 +198,18 @@ devient disponible après la première promotion manuelle. Stable conserve les
 couches de l’image Test promue et affiche une version telle que `1.3.0`. Pour
 changer de canal, recréez le conteneur avec l’autre étiquette en conservant
 son volume et ses réglages. Avec Compose, définissez
-`STATUS_PAGE_IMAGE=ghcr.io/twtcloud/status-page:stable` pour suivre Stable.
+`TWT_STATUS_IMAGE=ghcr.io/twtcloud/twt-status:stable` pour suivre Stable.
 
 Le serveur consulte la source publique de son canal au démarrage puis une
 fois par jour, sans compte, jeton ni identifiant d’instance. **Vérifier
 maintenant** lance une vérification à la demande. Pour désactiver toutes les
-vérifications, utilisez la page ou définissez `STATUS_PAGE_UPDATE_CHECK=0`
+vérifications, utilisez la page ou définissez `TWT_STATUS_UPDATE_CHECK=0`
 au lancement. Si une vérification échoue, le serveur continue de fonctionner
 et la page signale l’échec.
 
 Avec Docker Engine autonome, vous pouvez aussi exécuter la commande affichée
 sur l’hôte Docker. Elle lance l’image officielle par digest dans un conteneur
-temporaire qui accède au socket Docker. Définissez `STATUS_PAGE_CONTAINER_NAME`
+temporaire qui accède au socket Docker. Définissez `TWT_STATUS_CONTAINER_NAME`
 sur le serveur si vous avez changé le nom du conteneur. Pour un collecteur,
 exécutez sa commande sur son hôte et adaptez le nom du conteneur et le
 répertoire de données si vous les avez personnalisés.
@@ -229,18 +229,18 @@ uniquement sur une installation de confiance.
 
 ```bash
 socket_gid=$(stat -Lc '%g' /var/run/docker.sock) && \
-  docker run -d --pull always --name status-page --restart unless-stopped \
+  docker run -d --pull always --name twt-status --restart unless-stopped \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --sysctl 'net.ipv4.ping_group_range=65532 65532' \
     --publish 8787:8788 \
-    --mount type=volume,source=status-page-data,target=/var/lib/status-page \
+    --mount type=volume,source=twt-status-data,target=/var/lib/twt-status \
     --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
     --group-add "$socket_gid" \
-    --env STATUS_PAGE_DOCKER_UPDATES=1 \
-    ghcr.io/twtcloud/status-page:main
+    --env TWT_STATUS_DOCKER_UPDATES=1 \
+    ghcr.io/twtcloud/twt-status:main
 ```
 
-Pour Compose, ajoutez `STATUS_PAGE_DOCKER_UPDATES: "1"` sous `environment`,
+Pour Compose, ajoutez `TWT_STATUS_DOCKER_UPDATES: "1"` sous `environment`,
 `group_add: ["${DOCKER_SOCKET_GID}"]` et le montage
 `/var/run/docker.sock:/var/run/docker.sock` sous `volumes`. Renseignez le
 groupe dans `DOCKER_SOCKET_GID` sur l’hôte, puis recréez le service en gardant
@@ -267,7 +267,7 @@ arguments, en ajoutant avant le nom de l’image :
 ```text
 --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock
 --group-add "$(stat -Lc '%g' /var/run/docker.sock)"
---env STATUS_PAGE_DOCKER_UPDATES=1
+--env TWT_STATUS_DOCKER_UPDATES=1
 ```
 
 **Plateforme → Mises à jour** affiche alors **Mettre à jour** pour ce
@@ -285,7 +285,7 @@ proposé à la mise à jour ni ramené en arrière : la page le dit plus récent
 ### Si le bouton Mettre à jour est indisponible
 
 - **La mise à jour depuis le navigateur est désactivée.** Recréez le conteneur
-  avec `STATUS_PAGE_DOCKER_UPDATES=1` et l’accès à Docker décrit ci-dessus.
+  avec `TWT_STATUS_DOCKER_UPDATES=1` et l’accès à Docker décrit ci-dessus.
 - **Le socket n’est pas monté.** Recréez le conteneur en montant le socket
   Docker de l’hôte à l’emplacement `/var/run/docker.sock`.
 - **Le socket est monté en lecture seule.** Retirez `readonly` du montage
@@ -295,23 +295,23 @@ proposé à la mise à jour ni ramené en arrière : la page le dit plus récent
   groupe avec `--group-add` ou `group_add` dans Compose pour recréer le conteneur.
 - **TWT Status ne retrouve pas son conteneur.** Utilisez le socket du moteur
   Docker qui exécute le conteneur. Sur cet hôte, vérifiez que
-  `docker inspect status-page` le retrouve en indiquant son nom réel. Si le
+  `docker inspect twt-status` le retrouve en indiquant son nom réel. Si le
   problème persiste, utilisez la commande de mise à jour manuelle sur l’hôte.
 - **Le répertoire de données exige un montage accessible en écriture.**
   Sauvegardez la base SQLite et `instance.key`, puis déplacez le répertoire
   de données dans un volume Docker ou un montage accessible en écriture.
   Recréez le conteneur avec ce montage au chemin de données configuré
-  (`/var/lib/status-page` par défaut).
+  (`/var/lib/twt-status` par défaut).
 - **La configuration Docker est incompatible avec la mise à jour depuis le
   navigateur.** C’est le cas avec les options `--rm`, `--volumes-from` ou
   `--network container:…`. Utilisez votre configuration de déploiement pour
   mettre à jour le conteneur en gardant le montage des données.
 - **Swarm gère le conteneur.** Exécutez la commande `docker service update`
-  affichée depuis un nœud manager. Renseignez `STATUS_PAGE_SWARM_SERVICE` si
+  affichée depuis un nœud manager. Renseignez `TWT_STATUS_SWARM_SERVICE` si
   la page ne trouve pas le nom du service.
 - **Kubernetes gère le conteneur.** Utilisez `kubectl` ou votre outil de
-  déploiement. Pour la commande affichée, renseignez `STATUS_PAGE_KUBE_WORKLOAD`
-  avec une ressource comme `deployment/status-page` et utilisez le nom du
+  déploiement. Pour la commande affichée, renseignez `TWT_STATUS_KUBE_WORKLOAD`
+  avec une ressource comme `deployment/twt-status` et utilisez le nom du
   conteneur de cette ressource.
 - **Podman gère le conteneur.** Mettez-le à jour avec Podman. Indiquez son nom
   réel dans la commande affichée ou changez l’image dans la configuration qui

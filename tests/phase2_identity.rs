@@ -6,21 +6,21 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::{json, Value};
-use status_page::crypto::{open, seal, Key, Secret};
-use status_page::error::Result;
-use status_page::http::admin::contract::{
-    AccessLookup, AccountMail, AdapterFuture, MailKind, MailQueue, Membership, Organisation, Role, TokenIdentity,
-};
-use status_page::http::admin::identity::{Identity, InvitationAcceptance, InvitationClaim};
-use status_page::http::admin::{
-    self, credential_digest, csrf_token, AdminState, OrgRequest, PRE_SESSION_COOKIE, SESSION_COOKIE,
-};
-use status_page::store::Store;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
+use twt_status::crypto::{open, seal, Key, Secret};
+use twt_status::error::Result;
+use twt_status::http::admin::contract::{
+    AccessLookup, AccountMail, AdapterFuture, MailKind, MailQueue, Membership, Organisation, Role, TokenIdentity,
+};
+use twt_status::http::admin::identity::{Identity, InvitationAcceptance, InvitationClaim};
+use twt_status::http::admin::{
+    self, credential_digest, csrf_token, AdminState, OrgRequest, PRE_SESSION_COOKIE, SESSION_COOKIE,
+};
+use twt_status::store::Store;
 
 const START: i64 = 1_800_000_000;
 const ORIGIN: &str = "https://example.com";

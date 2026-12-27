@@ -18,7 +18,7 @@ Set the optional `backup` block in the operator settings file. This example uses
       "bucket": "example-private-backups",
       "region": "example-1",
       "instance": "example-instance",
-      "credentials_file": "/etc/status-page/backup-credentials.json"
+      "credentials_file": "/etc/twt-status/backup-credentials.json"
     },
     "interval_seconds": 3600,
     "retain": 48
@@ -86,17 +86,17 @@ For an S3 restore, supply the archive key in the configured private bucket.
 Use a copy whose `.verified` sibling exists.
 
 ```sh
-status-page restore database-backups/example-instance/00000000000000360000.sqlite3.gz
+twt-status restore database-backups/example-instance/00000000000000360000.sqlite3.gz
 ```
 
 For a local restore, supply a private file and its trusted SHA-256 digest. A raw
-SQLite file created by `status-page backup PATH` and a downloaded gzip archive
+SQLite file created by `twt-status backup PATH` and a downloaded gzip archive
 are both supported. Record the raw file's digest at backup time. For a gzip
 archive, obtain the digest from the corresponding `.verified` object over the
 same trusted private channel. Set mode `0600` on a downloaded file before use.
 
 ```sh
-status-page restore ./example.sqlite3 --sha256 "$backup_sha256"
+twt-status restore ./example.sqlite3 --sha256 "$backup_sha256"
 ```
 
 Restore takes an exclusive service lock, stages the input on the data

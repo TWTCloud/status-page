@@ -27,7 +27,7 @@ from urllib.request import (
 )
 
 
-DATA_DIR = "/var/lib/status-page"
+DATA_DIR = "/var/lib/twt-status"
 EMAIL = "admin@example.test"
 PASSWORD = "example-1234"
 ORGANISATION = "Example operations"
@@ -222,7 +222,7 @@ class Browser:
         for path in ("/monitors/new", "/pages", "/notifications", "/collectors"):
             assert any(link.startswith(f"/app/o/default{path}") for link in links), f"Missing checklist link to {path}"
 
-        version = os.environ.get("STATUS_PAGE_EXPECTED_VERSION")
+        version = os.environ.get("TWT_STATUS_EXPECTED_VERSION")
         if version:
             path = "/app/platform/updates"
             assert path in links
@@ -357,10 +357,10 @@ def check_environment(container, configured_proxies):
     browser.sign_in("/app/sign-in")
 
     settings = Forms(browser.request("/platform/settings")[1])
-    assert "STATUS_PAGE_TRUSTED_PROXIES" in settings.id_text["platform-trusted-proxies-source"]
+    assert "TWT_STATUS_TRUSTED_PROXIES" in settings.id_text["platform-trusted-proxies-source"]
     assert "platform-trusted-proxies" in settings.disabled
     assert settings.forms[CONNECTION_FORM]["trusted_proxies"].strip() == networks
-    print("The image applied STATUS_PAGE_TRUSTED_PROXIES during setup and reported its source in Platform settings.")
+    print("The image applied TWT_STATUS_TRUSTED_PROXIES during setup and reported its source in Platform settings.")
 
 
 if __name__ == "__main__":

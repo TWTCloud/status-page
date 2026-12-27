@@ -115,7 +115,7 @@ export function Updates() {
                 {status.checking_locked && <p className="m-0 text-sm text-pretty text-kumo-default">{t("La vérification est désactivée dans l’environnement de lancement.", "Update checks are disabled in the launch environment.")}</p>}
                 <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Le serveur consulte les informations de version publiques, sans transmettre d’informations d’authentification ni d’identifiant d’instance. Rien ne s’installe sans votre accord.", "The server reads the public release information without sending credentials or an instance identifier. Nothing is installed without your agreement.")}</p>
                 <Expandable title={t("Changer de canal", "Change channel")} summary={channelName(status.channel)}>
-                  <p className="m-0 text-sm text-pretty text-kumo-subtle">{status.packaged ? t("Le canal est la ligne Suites, test ou stable, de /etc/apt/sources.list.d/status-page.sources. Redémarrez le service après l’avoir changée.", "The channel is the Suites line, test or stable, of /etc/apt/sources.list.d/status-page.sources. Restart the service after changing it.") : t("Recréez le conteneur avec l’étiquette :test pour le canal Test ou :stable pour le canal Stable. Conservez ses volumes et sa configuration.", "Recreate the container with the :test image tag for Test or :stable for Stable. Keep its volumes and configuration.")}</p>
+                  <p className="m-0 text-sm text-pretty text-kumo-subtle">{status.packaged ? t("Le canal est la ligne Suites, test ou stable, de /etc/apt/sources.list.d/twt-status.sources. Redémarrez le service après l’avoir changée.", "The channel is the Suites line, test or stable, of /etc/apt/sources.list.d/twt-status.sources. Restart the service after changing it.") : t("Recréez le conteneur avec l’étiquette :test pour le canal Test ou :stable pour le canal Stable. Conservez ses volumes et sa configuration.", "Recreate the container with the :test image tag for Test or :stable for Stable. Keep its volumes and configuration.")}</p>
                 </Expandable>
               </div>
             </Card>
@@ -155,7 +155,7 @@ const checkFailure = (failure: Status["check"]["failure"]) => {
     case "invalid":
       return t("Le canal de mise à jour a renvoyé des informations invalides.", "The update channel returned invalid information.");
     case "source":
-      return t("La source APT de Status Page est absente ou refusée.", "The Status Page APT source is missing or not accepted.");
+      return t("La source APT de TWT Status est absente ou refusée.", "The TWT Status APT source is missing or not accepted.");
     case "held":
       return t("Le paquet est bloqué (apt-mark hold).", "The package is held back (apt-mark hold).");
     default:
@@ -165,7 +165,7 @@ const checkFailure = (failure: Status["check"]["failure"]) => {
 
 const serverCause = (cause: Cause | PackageCause) =>
   ({
-    source: t("Cause : la source APT de Status Page est absente ou refusée.", "Cause: the Status Page APT source is missing or not accepted."),
+    source: t("Cause : la source APT de TWT Status est absente ou refusée.", "Cause: the TWT Status APT source is missing or not accepted."),
     refresh: t("Cause : APT n’a pas pu lire la source.", "Cause: APT could not read the source."),
     held: t("Cause : le paquet est bloqué (apt-mark hold).", "Cause: the package is held back (apt-mark hold)."),
     changed: t("Cause : la version disponible a changé.", "Cause: the available version has changed."),
@@ -195,9 +195,9 @@ const blocked = (reason: string): { why: string; action?: string } => {
     case "recovery_needed":
       return { why: t("Terminez la restauration précédente sur l’hôte Docker avant de réessayer.", "Finish recovering the previous update on the Docker host before trying again.") };
     case "no_source":
-      return { why: t("La mise à jour depuis cette page demande la source APT de Status Page.", "Updates from this page need the Status Page APT source."), action: t("Ajoutez-la sur le serveur, redémarrez le service, puis vérifiez à nouveau.", "Add it to the server, restart the service, then check again.") };
+      return { why: t("La mise à jour depuis cette page demande la source APT de TWT Status.", "Updates from this page need the TWT Status APT source."), action: t("Ajoutez-la sur le serveur, redémarrez le service, puis vérifiez à nouveau.", "Add it to the server, restart the service, then check again.") };
     case "disabled":
-      return { why: t("Les mises à jour Docker ne sont pas activées au lancement du conteneur.", "Docker updates were not enabled when the container started."), action: t("Relancez le conteneur avec STATUS_PAGE_DOCKER_UPDATES=1 et l’accès à Docker.", "Relaunch the container with STATUS_PAGE_DOCKER_UPDATES=1 and access to Docker.") };
+      return { why: t("Les mises à jour Docker ne sont pas activées au lancement du conteneur.", "Docker updates were not enabled when the container started."), action: t("Relancez le conteneur avec TWT_STATUS_DOCKER_UPDATES=1 et l’accès à Docker.", "Relaunch the container with TWT_STATUS_DOCKER_UPDATES=1 and access to Docker.") };
     case "no_socket":
       return { why: t("Le socket Docker n’est pas monté dans le conteneur.", "The Docker socket is not mounted in the container."), action: t("Relancez le conteneur avec le socket Docker monté en écriture.", "Relaunch the container with the Docker socket mounted read-write.") };
     case "socket_read_only":
@@ -211,7 +211,7 @@ const blocked = (reason: string): { why: string; action?: string } => {
     case "not_docker":
       return { why: t("La mise à jour depuis l’interface est indisponible sur Podman.", "Updates from the interface are unavailable for Podman."), action: t("Mettez à jour le conteneur avec Podman.", "Update the container with Podman.") };
     case "container_unknown":
-      return { why: t("Impossible d’identifier le conteneur Status Page en cours d’exécution.", "Cannot identify the running Status Page container."), action: t("Montez le socket du moteur Docker qui exécute ce conteneur.", "Mount the socket of the Docker engine running this container.") };
+      return { why: t("Impossible d’identifier le conteneur TWT Status en cours d’exécution.", "Cannot identify the running TWT Status container."), action: t("Montez le socket du moteur Docker qui exécute ce conteneur.", "Mount the socket of the Docker engine running this container.") };
     case "data_not_mounted":
       return { why: t("Le répertoire de la base SQLite n’est pas sur un montage accessible en écriture.", "The SQLite database directory is not on a writable mount."), action: t("Placez les données dans un volume Docker ou un répertoire de l’hôte monté en écriture.", "Move the data to a Docker volume or a writable bind mount from the host.") };
     default:
@@ -221,12 +221,12 @@ const blocked = (reason: string): { why: string; action?: string } => {
 
 const guide = (packaged: boolean) =>
   packaged
-    ? t("https://github.com/TWTCloud/status-page/blob/main/docs/operations/debian.fr.md#mises-%C3%A0-jour", "https://github.com/TWTCloud/status-page/blob/main/docs/operations/debian.en.md#updates")
-    : t("https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker", "https://github.com/TWTCloud/status-page/blob/main/docs/operations/onboarding.en.md#docker-updates");
+    ? t("https://github.com/TWTCloud/twt-status/blob/main/docs/operations/debian.fr.md#mises-%C3%A0-jour", "https://github.com/TWTCloud/twt-status/blob/main/docs/operations/debian.en.md#updates")
+    : t("https://github.com/TWTCloud/twt-status/blob/main/docs/operations/onboarding.fr.md#mises-%C3%A0-jour-docker", "https://github.com/TWTCloud/twt-status/blob/main/docs/operations/onboarding.en.md#docker-updates");
 
 /** The version written into this console by the server that served it. */
 const consoleVersion = () => {
-  const written = document.querySelector<HTMLMetaElement>('meta[name="status-page-version"]')?.content ?? "";
+  const written = document.querySelector<HTMLMetaElement>('meta[name="twt-status-version"]')?.content ?? "";
   return written.startsWith("__") ? "" : written;
 };
 
@@ -239,7 +239,7 @@ function Outcome({ status }: { status: Status }) {
   const failures: Partial<Record<Stage, string>> = {
     rolled_back: t("La mise à jour a échoué. L’ancien conteneur et sa base ont été restaurés.", "The update failed. The previous container and its database were restored."),
     failed: status.packaged
-      ? t("La mise à jour a échoué. Lisez journalctl -u status-page-update sur le serveur.", "The update failed. Read journalctl -u status-page-update on the server.")
+      ? t("La mise à jour a échoué. Lisez journalctl -u twt-status-update sur le serveur.", "The update failed. Read journalctl -u twt-status-update on the server.")
       : t("La mise à jour a échoué. Consultez les journaux du conteneur auxiliaire sur l’hôte.", "The update failed. Check the update helper logs on the host."),
     rollback_failed: t("La restauration de l’ancien conteneur ou de sa base est incomplète. Consultez les journaux du conteneur auxiliaire sur l’hôte.", "The previous container or database could not be fully restored. Check the update helper logs on the host."),
   };

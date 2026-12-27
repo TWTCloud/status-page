@@ -5,19 +5,19 @@ use axum::response::Response;
 use axum::Router;
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::clock;
-use status_page::crypto::{Key, Secret};
-use status_page::http::admin::contract::Role;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{credential_digest, csrf_token, CSRF_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE};
-use status_page::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
-use status_page::settings::{load_settings, Settings};
-use status_page::store::{OrgScope, Store};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
+use twt_status::clock;
+use twt_status::crypto::{Key, Secret};
+use twt_status::http::admin::contract::Role;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{credential_digest, csrf_token, CSRF_HEADER, PRE_SESSION_COOKIE, SESSION_COOKIE};
+use twt_status::monitor::{repo, HttpSpec, Kind, Monitor, Timing};
+use twt_status::settings::{load_settings, Settings};
+use twt_status::store::{OrgScope, Store};
 
 #[path = "phase2_runtime/routes.rs"]
 mod routes;
@@ -48,7 +48,7 @@ fn create_admin_requires_at_least_twelve_characters() {
     let password_file = tempfile::NamedTempFile::new_in(&dir).unwrap();
     let create = |password: &str| {
         std::fs::write(password_file.path(), format!("{password}\n")).unwrap();
-        std::process::Command::new(env!("CARGO_BIN_EXE_status-page"))
+        std::process::Command::new(env!("CARGO_BIN_EXE_twt-status"))
             .args(["create-admin", "--email", EMAIL, "--password-file"])
             .arg(password_file.path())
             .arg("--settings")

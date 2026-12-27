@@ -2,23 +2,23 @@ use super::{accounts, body, Fixture, Screen, NOW, OWNER};
 use axum::http::{header, StatusCode};
 use rusqlite::params;
 use serde_json::json;
-use status_page::apt;
-use status_page::crypto::Key;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::Locale;
-use status_page::phase3::Phase3;
-use status_page::platform_control::PlatformControl;
-use status_page::settings::Settings;
-use status_page::store::Store;
-use status_page::update_docker::{DockerAvailability, FailureReason, UpdateProgress, UpdateStage, OFFICIAL_IMAGE};
-use status_page::updates::{installed_version, CheckFailure, CheckState, Release, UpdateService};
 use std::sync::Arc;
+use twt_status::apt;
+use twt_status::crypto::Key;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::Locale;
+use twt_status::phase3::Phase3;
+use twt_status::platform_control::PlatformControl;
+use twt_status::settings::Settings;
+use twt_status::store::Store;
+use twt_status::update_docker::{DockerAvailability, FailureReason, UpdateProgress, UpdateStage, OFFICIAL_IMAGE};
+use twt_status::updates::{installed_version, CheckFailure, CheckState, Release, UpdateService};
 
 const PATH: &str = "/app/platform/updates";
 const CHECK: &str = "/app/platform/updates/check";
 const TARGET: &str = "1.3.0-test.42";
-const NAME: &str = "status-page-demo";
-const DATA_DIR: &str = "/var/lib/status-page";
+const NAME: &str = "twt-status-demo";
+const DATA_DIR: &str = "/var/lib/twt-status";
 
 fn checked() -> CheckState {
     CheckState::Checked {
@@ -216,7 +216,7 @@ async fn renders_localized_docker_update_help() {
                     "{locale:?} {expected}: missing action"
                 );
                 let link = format!(
-                    r#"<a href="https://github.com/TWTCloud/status-page/blob/main/docs/operations/{guide_path}" target="_blank" rel="noopener">{guide_label}</a>"#
+                    r#"<a href="https://github.com/TWTCloud/twt-status/blob/main/docs/operations/{guide_path}" target="_blank" rel="noopener">{guide_label}</a>"#
                 );
                 assert!(description.contains(&link), "{locale:?} {expected}: missing guide link");
             } else {
@@ -261,8 +261,8 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
     fixture.sign_in("owner", OWNER, &password).await;
 
     let paths = apt::Paths {
-        source: temp.path().join("status-page.sources"),
-        keyring: "/etc/apt/keyrings/status-page.gpg".into(),
+        source: temp.path().join("twt-status.sources"),
+        keyring: "/etc/apt/keyrings/twt-status.gpg".into(),
         request: temp.path().join("update-request.json"),
         reports: temp.path().join("reports"),
     };
@@ -278,7 +278,7 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
             std::fs::write(
                 &paths.source,
                 "Types: deb\nURIs: https://packages.example.com/apt\nSuites: test\nComponents: main\n\
-                 Signed-By: /etc/apt/keyrings/status-page.gpg\n",
+                 Signed-By: /etc/apt/keyrings/twt-status.gpg\n",
             )
             .unwrap();
             std::fs::set_permissions(&paths.source, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -296,7 +296,7 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
         let response = fixture.get(PATH, Some(&fixture.sessions["owner"])).await;
         assert_eq!(response.status(), StatusCode::OK);
         let html = String::from_utf8(body(response).await.to_vec()).unwrap();
-        assert!(html.contains("apt-get install --only-upgrade status-page"));
+        assert!(html.contains("apt-get install --only-upgrade twt-status"));
         assert!(!html.contains("Docker"), "a package installation was told about Docker");
         if source {
             assert!(html.contains(r#"<input type="hidden" name="digest" value="1.3.0~test.42">"#));

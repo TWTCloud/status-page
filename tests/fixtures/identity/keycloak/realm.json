@@ -1,5 +1,5 @@
 {
-  "realm": "status-page",
+  "realm": "twt-status",
   "enabled": true,
   "sslRequired": "none",
   "users": [
@@ -24,8 +24,8 @@
   ],
   "clients": [
     {
-      "clientId": "status-page",
-      "name": "status-page end-to-end test",
+      "clientId": "twt-status",
+      "name": "twt-status end-to-end test",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,

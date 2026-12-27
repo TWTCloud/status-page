@@ -114,7 +114,7 @@ mod tests {
         for host in [
             "app.example.com",
             "localhost",
-            "status-page",
+            "twt-status",
             "192.0.2.1",
             "[2001:db8::1]",
             "[::1]",

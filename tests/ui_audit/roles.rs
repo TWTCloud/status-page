@@ -2,8 +2,8 @@ use super::{Fixture, Screen, ADMIN, NOW, OWNER};
 use axum::http::StatusCode;
 use rusqlite::params;
 use serde_json::json;
-use status_page::http::admin::credential_digest;
-use status_page::store::Store;
+use twt_status::http::admin::credential_digest;
+use twt_status::store::Store;
 
 const SUPPORT: &str = "support@example.test";
 

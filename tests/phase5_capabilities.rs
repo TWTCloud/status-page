@@ -3,18 +3,18 @@ use axum::extract::ConnectInfo;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
-use status_page::collector_contract::{
-    fixtures::NOW, Capabilities, KINDS_HEADER, MONITORS_PATH, OPTIONS_HEADER, PROTOCOL_HEADER, VERSION_HEADER,
-};
-use status_page::crypto::Key;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{credential_digest, csrf_token, SESSION_COOKIE};
-use status_page::probe;
-use status_page::settings::Settings;
-use status_page::store::Store;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
+use twt_status::collector_contract::{
+    fixtures::NOW, Capabilities, KINDS_HEADER, MONITORS_PATH, OPTIONS_HEADER, PROTOCOL_HEADER, VERSION_HEADER,
+};
+use twt_status::crypto::Key;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{credential_digest, csrf_token, SESSION_COOKIE};
+use twt_status::probe;
+use twt_status::settings::Settings;
+use twt_status::store::Store;
 use uuid::Uuid;
 
 const ORIGIN: &str = "https://status.example.com";
@@ -123,9 +123,9 @@ async fn api_placement_follows_the_selected_collector_build() {
     }))
     .unwrap();
     let key = Key::from_bytes(&[1; 32]);
-    let now: status_page::public_snapshot::Clock = Arc::new(|| NOW);
+    let now: twt_status::public_snapshot::Clock = Arc::new(|| NOW);
     let public =
-        status_page::phase3::Phase3::new(store.clone(), &key, ORIGIN.parse().unwrap(), vec![], None, now.clone())
+        twt_status::phase3::Phase3::new(store.clone(), &key, ORIGIN.parse().unwrap(), vec![], None, now.clone())
             .unwrap();
     let runtime = Runtime::new_with_clock(store, key, &settings, None, now).await.unwrap();
     let app = runtime.router_with_phase3(&public).unwrap();

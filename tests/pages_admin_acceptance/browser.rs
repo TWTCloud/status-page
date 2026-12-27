@@ -45,7 +45,7 @@ async fn viewport(browser: &Browser, width: u32, height: u32) {
 }
 
 async fn capture(browser: &Browser, name: &str) {
-    let output = std::env::var_os("STATUS_PAGE_SCREENSHOTS")
+    let output = std::env::var_os("TWT_STATUS_SCREENSHOTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/pages-admin-captures"));
     std::fs::create_dir_all(&output).unwrap();

@@ -5,24 +5,24 @@ use axum::response::Response;
 use axum::Router;
 use rusqlite::params;
 use serde_json::{json, Value};
-use status_page::collector_contract::{HEARTBEATS_PATH, MONITORS_PATH};
-use status_page::crypto::{Key, Secret};
-use status_page::engine::{Beat, Sink, Status};
-use status_page::http::admin::identity::Identity;
-use status_page::http::admin::runtime::Runtime;
-use status_page::http::admin::{credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE};
-use status_page::monitor::{repo, Kind, Monitor, Timing};
-use status_page::phase3::Phase3;
-use status_page::platform_control::PlatformControl;
-use status_page::public_snapshot::Clock;
-use status_page::settings::Settings;
-use status_page::settings::SettingsSource;
-use status_page::store::{OrgScope, Store, StoreSink};
-use status_page::updates::{installed_version, CheckState, Release, UpdateService};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
+use twt_status::collector_contract::{HEARTBEATS_PATH, MONITORS_PATH};
+use twt_status::crypto::{Key, Secret};
+use twt_status::engine::{Beat, Sink, Status};
+use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::runtime::Runtime;
+use twt_status::http::admin::{credential_digest, csrf_token, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE};
+use twt_status::monitor::{repo, Kind, Monitor, Timing};
+use twt_status::phase3::Phase3;
+use twt_status::platform_control::PlatformControl;
+use twt_status::public_snapshot::Clock;
+use twt_status::settings::Settings;
+use twt_status::settings::SettingsSource;
+use twt_status::store::{OrgScope, Store, StoreSink};
+use twt_status::updates::{installed_version, CheckState, Release, UpdateService};
 use uuid::Uuid;
 
 #[path = "pages_admin_acceptance/browser.rs"]
@@ -182,13 +182,13 @@ impl Fixture {
                 at: NOW,
                 release: Release {
                     version: "99.0.0-test.42".into(),
-                    image: status_page::update_docker::OFFICIAL_IMAGE.into(),
+                    image: twt_status::update_docker::OFFICIAL_IMAGE.into(),
                     digest: format!("sha256:{}", "a".repeat(64)),
                     notes: "Fictitious release notes".into(),
                     revision: None,
                 },
             },
-            status_page::update_docker::DockerAvailability::default(),
+            twt_status::update_docker::DockerAvailability::default(),
             None,
         );
         let runtime = runtime.with_platform_control(control).with_updates(updates);
@@ -453,13 +453,13 @@ async fn collectors_are_asked_to_update_after_a_confirmation() {
     assert!(html.contains("name=\"collector\" value=\"10\""));
     assert!(!html.contains("name=\"collector\" value=\"11\""), "no update access");
     assert!(
-        html.contains("status-page-collector-11"),
+        html.contains("twt-status-collector-11"),
         "the command stays for the others"
     );
-    assert!(!html.contains("status-page-collector-10"));
+    assert!(!html.contains("twt-status-collector-10"));
     // A newer collector is offered neither the button nor a command that would take it back.
     assert!(!html.contains("name=\"collector\" value=\"12\""));
-    assert!(!html.contains("status-page-collector-12"));
+    assert!(!html.contains("twt-status-collector-12"));
     assert!(html.contains("This collector is newer than the server"));
 
     let request = |data: &str| {

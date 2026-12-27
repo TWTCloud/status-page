@@ -62,7 +62,7 @@ write_channel_files() (
   fi
   revision="$(git -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-    commit-tree "$tree" "${parent[@]}" -m "Publish status-page update channel")"
+    commit-tree "$tree" "${parent[@]}" -m "Publish twt-status update channel")"
   git push origin "$revision:$channel_ref"
 )
 
@@ -117,7 +117,7 @@ runtime_config() {
 derive_stable_index() {
   local context="$1" source="$2" names="$3" version="$4" epoch="$5"
   mkdir "$context"
-  printf 'FROM %s\nENV STATUS_PAGE_CHANNEL=stable\nENV STATUS_PAGE_RELEASE_VERSION=%s\n' \
+  printf 'FROM %s\nENV TWT_STATUS_CHANNEL=stable\nENV TWT_STATUS_RELEASE_VERSION=%s\n' \
     "$source" "$version" > "$context/Dockerfile"
   # A previous attempt must produce the same index even after creating a tag.
   docker buildx build --platform linux/amd64,linux/arm64 \
@@ -140,9 +140,9 @@ verify_stable_derivative() {
     [[ "$before_layers" == "$after_layers" ]] ||
       fail "The Stable linux/$arch layer digests differ from Test in $image."
     expected_config="$(runtime_config "$arch" "$before" | jq -ecS --arg version "$version" '
-      .Env |= (map(select((startswith("STATUS_PAGE_CHANNEL=") or
-        startswith("STATUS_PAGE_RELEASE_VERSION=")) | not)) +
-      ["STATUS_PAGE_CHANNEL=stable", "STATUS_PAGE_RELEASE_VERSION=" + $version] | sort)
+      .Env |= (map(select((startswith("TWT_STATUS_CHANNEL=") or
+        startswith("TWT_STATUS_RELEASE_VERSION=")) | not)) +
+      ["TWT_STATUS_CHANNEL=stable", "TWT_STATUS_RELEASE_VERSION=" + $version] | sort)
     ')"
     actual_config="$(runtime_config "$arch" "$after" | jq -ecS '.Env |= sort')"
     [[ "$expected_config" == "$actual_config" ]] ||
