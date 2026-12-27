@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.582",
+  "revision": "647f80db4c9929067674eb333d163254ca2f39d2",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:d381b7321c922851900c8c6bc1e62dc139a8adf9e755bf02fa914eb162d0dfdc",
+  "notes": "Installer la version stable par défaut dans les guides (#213)\n\nLe guide de démarrage, le README et l'exemple Compose installaient le canal\nde test, qui change à chaque fusion."
+}

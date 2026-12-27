@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.580",
-  "revision": "53c850caa189d5249f8f4fdb1033509beb25a1b7",
+  "version": "1.4.0-test.582",
+  "revision": "647f80db4c9929067674eb333d163254ca2f39d2",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:57ad378e053d8f999922716668980660ff893a91752a04a7dbf8a8e726a27495",
-  "notes": "Dire où trouver la commande de mise à jour d'un collecteur (#212)\n\nLe guide renvoyait à la page du collecteur, qui ne la montre pas."
+  "digest": "sha256:d381b7321c922851900c8c6bc1e62dc139a8adf9e755bf02fa914eb162d0dfdc",
+  "notes": "Installer la version stable par défaut dans les guides (#213)\n\nLe guide de démarrage, le README et l'exemple Compose installaient le canal\nde test, qui change à chaque fusion."
 }
