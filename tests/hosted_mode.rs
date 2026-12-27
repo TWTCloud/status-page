@@ -28,6 +28,8 @@ const MONITORS: &str = "/api/v1/monitors";
 const PAGES: &str = "/api/v1/pages";
 const COLLECTORS: &str = "/api/v1/collectors";
 
+const TOKEN: &str = "sp_hosted-fixture-token";
+
 /// A platform administrator without any organisation.
 const ADMIN: i64 = 1;
 const OWNER: i64 = 2;
@@ -133,6 +135,14 @@ impl Fixture {
             .request(account, Method::GET, path, "text/plain", Body::empty())
             .await;
         (response.status(), text(response).await)
+    }
+
+    async fn token(&self, path: &str) -> StatusCode {
+        let request = Request::get(path)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        self.app.clone().oneshot(request).await.unwrap().status()
     }
 
     async fn form(&self, account: i64, path: &str, fields: &[(&str, &str)]) -> (StatusCode, String) {
@@ -303,7 +313,19 @@ async fn a_reached_limit_is_refused_by_the_api_and_explained_by_the_screens() {
 async fn a_suspended_organisation_is_closed_to_its_members_until_it_is_resumed() {
     let f = Fixture::new().await;
     let path = format!("{ORGANISATIONS}/1/status");
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO api_token (org_id, hash, name, scope, issued_by, created_at)
+                 VALUES (1, ?1, 'Read', 'read', ?2, ?3)",
+                params![credential_digest(TOKEN).as_slice(), OWNER, NOW],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     assert_eq!(f.page(OWNER, PAGES).await.0, StatusCode::OK);
+    assert_eq!(f.token(MONITORS).await, StatusCode::OK);
     for (suspended, expected) in [(true, StatusCode::NOT_FOUND), (false, StatusCode::OK)] {
         // Twice: the second request changes nothing and leaves no event.
         for _ in 0..2 {
@@ -312,6 +334,12 @@ async fn a_suspended_organisation_is_closed_to_its_members_until_it_is_resumed()
             assert_eq!(organisation["suspended"], suspended);
         }
         assert_eq!(f.page(OWNER, PAGES).await.0, expected);
+        let accepted = if suspended {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::OK
+        };
+        assert_eq!(f.token(MONITORS).await, accepted);
     }
     assert_eq!(
         f.events().await,

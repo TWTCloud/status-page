@@ -179,3 +179,78 @@ pub(super) fn purge(tx: &Transaction<'_>, now: i64) -> Result<()> {
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    const NOW: i64 = 1_800_000_000;
+
+    async fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).await.unwrap();
+        (dir, store)
+    }
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    fn person(index: usize) -> String {
+        format!("person{index}@example.test")
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_allocation_cannot_use_up_the_sign_ups_of_the_instance() {
+        let (_dir, store) = store().await;
+        let (codes, accounts, neighbour) = store.write(|tx| {
+            let (mut codes, mut accounts) = (0, 0);
+            for subnet in 0..30 {
+                let client = ip(&format!("2001:db8:1:{subnet:x}::1"));
+                codes += usize::from(admit_sign_up_code(tx, client, &person(subnet), NOW)?);
+                accounts += usize::from(admit_sign_up(tx, client, NOW)?.is_none());
+            }
+            let neighbour = admit_sign_up_code(tx, ip("2001:db8:2::1"), "neighbour@example.test", NOW)?;
+            Ok((codes, accounts, neighbour))
+        }).await.unwrap();
+        assert_eq!((codes, accounts), (20, 12));
+        assert!(neighbour);
+    }
+
+    #[tokio::test]
+    async fn one_subscriber_is_an_ipv4_address_or_an_ipv6_64() {
+        let (_dir, store) = store().await;
+        store.write(|tx| {
+            for (network, subscriber) in [("2001:db8:1:1::", "2001:db8:1:1:ffff::"), ("203.0.113.8", "203.0.113.8")] {
+                for index in 0..5 {
+                    assert!(admit_sign_up_code(tx, ip(network), &format!("{network}-{index}@example.test"), NOW)?);
+                }
+                assert!(!admit_sign_up_code(tx, ip(subscriber), &format!("{network}-last@example.test"), NOW)?);
+                for _ in 0..3 {
+                    assert_eq!(admit_sign_up(tx, ip(network), NOW)?, None);
+                }
+                assert_eq!(admit_sign_up(tx, ip(subscriber), NOW)?, Some(DAY));
+            }
+            assert_eq!(admit_sign_up(tx, ip("203.0.113.9"), NOW)?, None);
+            Ok(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_address_and_the_instance_have_their_own_limits() {
+        let (_dir, store) = store().await;
+        let client = |index: usize| ip(&format!("198.51.100.{index}"));
+        store.write(move |tx| {
+            for minute in 0..5 {
+                assert!(admit_sign_up_code(tx, client(minute), "one@example.test", NOW + 60 * minute as i64)?);
+            }
+            assert!(!admit_sign_up_code(tx, client(5), "one@example.test", NOW + 300)?, "five codes a day");
+            for index in 0..95 {
+                assert!(admit_sign_up_code(tx, client(100 + index), &person(index), NOW + 300)?);
+            }
+            assert!(!admit_sign_up_code(tx, client(200), "late@example.test", NOW + 300)?, "a hundred codes an hour");
+            Ok(())
+        }).await.unwrap();
+    }
+}
