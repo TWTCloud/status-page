@@ -645,3 +645,23 @@ reaping and MongoDB's Unix relay with a read-only root filesystem.
 
 The jiff migration removed chrono and chrono-tz and retired the exceptions
 for their maintenance notices (RUSTSEC-2026-0543 and RUSTSEC-2026-0555).
+
+### Binary size history
+
+CI no longer rebuilds the frozen revisions of phase 4 and of the built-in types,
+because their size cannot change. Their last measurement, on 27 December 2026,
+for a stripped `x86_64-unknown-linux-musl` release:
+
+| Build | Revision | Bytes | Difference |
+|---|---|---:|---:|
+| Phase 4 | `0cf846f` | 21357496 | |
+| Before the built-in types | `885ca98` | 23225400 | |
+| RADIUS | `f051bb3` | 23624504 | +399104 |
+| HTTP and SOCKS proxies | `6f0572e` | 23673656 | +49152 |
+| SMTP | `90e80a1` | 23735096 | +61440 |
+| WebSocket upgrade | `bcdee7f` | 23870264 | +135168 |
+| SIP OPTIONS | `0a7e564` | 24034104 | +163840 |
+| Before removing reqwest's own TLS provider | `01cfadf` | 24054584 | |
+
+On the same day, the build without optional features took 30088760 bytes and the
+published one 40582584. CI still measures both, and every optional feature.
