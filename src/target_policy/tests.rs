@@ -242,6 +242,20 @@ fn private_local_and_reserved_addresses_are_refused_and_their_neighbours_are_not
 }
 
 #[test]
+fn the_addresses_of_this_machine_are_not_outside() {
+    assert!(held_here(Ipv4Addr::LOCALHOST.into()));
+    assert!(!held_here(Ipv4Addr::new(1, 1, 1, 1).into()));
+    // The address this machine would use to go out, when it has a network.
+    let own = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|socket| {
+        socket.connect((Ipv4Addr::new(1, 1, 1, 1), 9))?;
+        socket.local_addr()
+    });
+    if let Ok(own) = own {
+        assert!(held_here(own.ip()), "{}", own.ip());
+    }
+}
+
+#[test]
 fn the_operator_can_refuse_other_networks() {
     let policy = TargetPolicy::parse(true, ["8.8.8.8", "2606:4700::1/32", "8.8.8.8/32"].into_iter()).unwrap();
     let networks: Vec<_> = policy.denied_networks.iter().map(ToString::to_string).collect();
@@ -468,24 +482,24 @@ async fn one_host_receives_no_more_checks_than_its_share() {
     targets.restrict(Some(rules(12))).unwrap();
     let start = Instant::now();
     for _ in 0..12 {
-        targets.wait("example.com").await;
+        targets.wait("example.com", 1).await;
     }
     assert_eq!(start.elapsed().as_secs(), 0);
     assert!(!targets.try_start("example.com"));
     assert!(targets.try_start("example.org"));
-    targets.wait("example.com").await;
+    targets.wait("example.com", 1).await;
     assert_eq!(start.elapsed().as_secs(), 60);
 
     // The checks already made count against a lower limit.
     assert!(targets.try_start("example.com"));
     targets.restrict(Some(rules(1))).unwrap();
     assert!(!targets.try_start("example.com"));
-    targets.wait("example.com").await;
+    targets.wait("example.com", 1).await;
     assert_eq!(start.elapsed().as_secs(), 120);
 
     targets.restrict(None).unwrap();
     for _ in 0..50 {
-        targets.wait("example.com").await;
+        targets.wait("example.com", 1).await;
         assert!(targets.try_start("example.com"));
     }
     assert_eq!(start.elapsed().as_secs(), 120);
@@ -499,10 +513,10 @@ async fn checks_of_every_monitor_on_a_host_share_its_limit() {
     let web = monitor(json!({"type": "http", "spec": {"url": "https://Example.com/a"}}));
     let port = monitor(json!({"type": "port", "spec": {"host": "example.com.", "port": 443}}));
     let ctx = context(&targets);
-    ctx.wait_for_hosts(&web.kind).await;
+    ctx.wait_for_hosts(&web).await;
     assert!(ctx.claim_hosts(&port.kind));
     assert!(!ctx.claim_hosts(&web.kind));
-    ctx.wait_for_hosts(&port.kind).await;
+    ctx.wait_for_hosts(&port).await;
     assert_eq!(start.elapsed().as_secs(), 60);
 }
 

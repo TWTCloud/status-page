@@ -568,7 +568,7 @@ pub(crate) async fn scheduled_check(
             return Ok(None);
         }
         // Before the permit, so that a busy host does not hold back the checks of the others.
-        ctx.wait_for_hosts(&monitor.kind).await;
+        ctx.wait_for_hosts(monitor).await;
     }
     let _permit = checks.acquire().await.expect("the probe semaphore stays open");
     if paused(monitor, rules, maintenance).await? {
