@@ -492,6 +492,7 @@ def main():
             "-CAcreateserial", "-days", "1", "-extfile", str(extensions), "-out", str(leaf))
         ca.chmod(0o444)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(leaf, key)
         cases = peers(fixtures, external)
         measurements = {}

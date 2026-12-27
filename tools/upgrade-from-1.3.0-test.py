@@ -241,6 +241,7 @@ def certificate(work):
             "-CA", "authority.pem", "-CAkey", "authority.key", "-CAcreateserial")
     (work / "authority.pem").chmod(0o644)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(work / "server.pem", work / "server.key")
     return context
 
