@@ -39,7 +39,8 @@ change of each monitor.
 ## Suspending an organisation
 
 A suspended organisation stops its checks, its pages answer 404 and its members
-cannot open it. Alerts and invitations waiting to be sent stay in the queue and expire at their
+cannot open it. Its private collectors stay connected with nothing to check.
+Alerts and invitations waiting to be sent stay in the queue and expire at their
 usual time. Nothing is deleted, and resuming it brings everything back.
 Copies already published to an external bucket are separate files: check them
 yourself when a page must disappear at once.
