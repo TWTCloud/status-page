@@ -1,0 +1,96 @@
+//! The React administration console, embedded from `console/dist` and served under `/console/`.
+//! It runs beside the server-rendered administration, only when `STATUS_PAGE_CONSOLE` asks for it.
+
+use super::admin::embedded_asset;
+use axum::extract::Path;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::get;
+use axum::Router;
+
+include!(concat!(env!("OUT_DIR"), "/console_files.rs"));
+
+const ENABLE_ENV: &str = "STATUS_PAGE_CONSOLE";
+const VERSION_SLOT: &str = "__STATUS_PAGE_VERSION__";
+
+pub(super) fn enabled() -> bool {
+    std::env::var(ENABLE_ENV).is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
+}
+
+/// No routes at all unless enabled and built.
+pub(super) fn routes<S>(enabled: bool, files: &'static [(&'static str, &'static [u8])]) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    if !enabled || files.is_empty() {
+        return Router::new();
+    }
+    Router::new()
+        .route("/console", get(|| async { Redirect::permanent("/console/") }))
+        .route("/console/", get(move || async move { file(files, "index.html") }))
+        .route(
+            "/console/{*path}",
+            get(move |Path(path): Path<String>| async move { file(files, &path) }),
+        )
+}
+
+fn file(files: &'static [(&'static str, &'static [u8])], path: &str) -> Response {
+    let Some((name, bytes)) = files.iter().copied().find(|(name, _)| *name == path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if name == "index.html" {
+        // The signature under the sign-in screen shows the version before there is a session.
+        let page = String::from_utf8_lossy(bytes).replace(VERSION_SLOT, crate::updates::installed_version());
+        return ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response();
+    }
+    let content_type = match name.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    embedded_asset(content_type, bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    const BUILT: &[(&str, &[u8])] = &[
+        ("assets/app.js", b"export {}"),
+        ("index.html", b"<meta content=\"__STATUS_PAGE_VERSION__\">"),
+    ];
+
+    async fn get(router: Router, path: &str) -> Response {
+        router
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn serves_nothing_until_enabled() {
+        for router in [routes(false, BUILT), routes(true, &[])] {
+            assert_eq!(get(router, "/console/").await.status(), StatusCode::NOT_FOUND);
+        }
+    }
+
+    #[tokio::test]
+    async fn serves_the_page_with_the_version_and_its_assets() {
+        let page = get(routes(true, BUILT), "/console/").await;
+        assert_eq!(page.status(), StatusCode::OK);
+        let body = to_bytes(page.into_body(), 4096).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains(crate::updates::installed_version()), "{body}");
+        assert!(!body.contains(VERSION_SLOT));
+
+        let script = get(routes(true, BUILT), "/console/assets/app.js").await;
+        assert_eq!(script.headers()[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
+        let missing = get(routes(true, BUILT), "/console/assets/other.js").await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+}

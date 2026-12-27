@@ -1127,6 +1127,7 @@ pub(super) fn router_with_operations(state: AdminState, additional: Vec<OpenApiO
         .route("/assets/admin/{*asset}", get(asset_handler))
         .route("/app", get(app_home))
         .route("/app/{*path}", any(|| async { ApiProblem::not_found() }))
+        .merge(super::console::routes(super::console::enabled(), super::console::FILES))
         .route_layer(middleware::from_fn(admin_headers))
         .with_state(state)
 }

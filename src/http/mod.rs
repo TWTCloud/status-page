@@ -15,6 +15,7 @@ use tokio::sync::Notify;
 
 pub mod admin;
 pub mod agents;
+mod console;
 pub mod manage_incidents;
 pub mod manage_pages;
 mod manage_status;

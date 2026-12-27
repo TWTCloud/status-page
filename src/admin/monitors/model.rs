@@ -1,7 +1,7 @@
 use crate::clock::DAY;
 use crate::crypto::Secret;
 use crate::engine::stats::{Bucket, Stats};
-use crate::error::{invalid, Error, Result};
+use crate::error::{invalid, Context, Error, Result};
 use crate::monitor::wire::WireKind;
 use crate::monitor::{timeout_limit, HttpSpec, Kind, Monitor, Timing};
 use crate::store::OrgScope;
@@ -381,6 +381,28 @@ pub(crate) fn configuration(monitor: Monitor, tags: Vec<String>, children: Vec<i
         "tags": tags,
         "children": children,
     })
+}
+
+/// What a monitor watches, as one short line for lists: an address or a host, never a secret.
+/// Push and group monitors watch nothing that fits on a line.
+pub(crate) fn target(kind: Kind) -> Result<String> {
+    let wire = serde_json::to_value(WireKind::from(kind)).or_code("cannot describe the monitor")?;
+    let spec = &wire["spec"];
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let host_port = |value: &Value| {
+        let host = value["host"].as_str()?;
+        Some(match value["port"].as_u64() {
+            Some(port) if wire["type"] != "dns" => format!("{host}:{port}"),
+            _ => host.to_owned(),
+        })
+    };
+    Ok(text(&spec["url"])
+        .or_else(|| text(&spec["http"]["url"]))
+        .or_else(|| text(&spec["uri"]))
+        .or_else(|| host_port(spec))
+        .or_else(|| host_port(&spec["address"]))
+        .or_else(|| host_port(&spec["bootstrap"][0]))
+        .unwrap_or_default())
 }
 
 pub(crate) fn normalize_tags(tags: Vec<String>) -> Result<Vec<String>> {

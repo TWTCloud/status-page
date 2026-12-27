@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
 
+# The React console is built here and embedded in the binary: the image ships no JavaScript runtime.
+FROM --platform=$BUILDPLATFORM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS console
+WORKDIR /src/console
+COPY console/package.json console/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY console ./
+COPY web/fonts ../web/fonts
+RUN npm run build
+
 # rust:1.99.1-alpine3.24: musl is the native target, so the binary is static.
 FROM rust:1.99.1-alpine3.24@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383 AS build
 RUN apk add --no-cache musl-dev cmake
@@ -16,6 +25,7 @@ COPY templates/admin ./templates/admin
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
 COPY web/fonts ./web/fonts
+COPY --from=console /src/console/dist ./console/dist
 ARG STATUS_PAGE_COLLECTOR_IMAGE=ghcr.io/twtcloud/status-page:main
 ARG VERSION
 RUN if [ -n "$VERSION" ]; then export STATUS_PAGE_BUILD_VERSION="$VERSION"; fi \

@@ -1,0 +1,1080 @@
+/** Status pages: the list, creation, and one page with its components, appearance and settings. */
+import { Badge, Banner, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Radio, Select, Switch } from "@cloudflare/kumo";
+import {
+  ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BroadcastIcon, CheckCircleIcon, DotsThreeIcon, EyeIcon, EyeSlashIcon, FolderPlusIcon, HandIcon, PencilSimpleIcon, PlusIcon, TrashIcon, WarningIcon, XIcon,
+} from "@phosphor-icons/react";
+import { useState, type FormEvent } from "react";
+import { ApiError, get, getAll, post, put, remove, type Paginated } from "../api.ts";
+import { useCrumb } from "../crumbs.ts";
+import { useCombined, useResource, type Resource } from "../data.ts";
+import { fieldErrors } from "../errors.ts";
+import { count, date } from "../format.ts";
+import { locale, t, type Locale } from "../i18n.ts";
+import { go, href, useRoute } from "../route.ts";
+import { useCan, useSession } from "../session.ts";
+import { useAction } from "../toast.ts";
+import {
+  Card, ClassicLink, ConfirmDialog, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, RouteTabs, StatusBadge, fieldError, type Tone,
+} from "../ui.tsx";
+
+type Visibility = "public" | "unlisted";
+type BarStyle = "solid" | "rounded" | "markers";
+type PageLayout = "legend" | "list" | "cards";
+type PageTheme = "auto" | "light" | "dark";
+type ComponentStatus = "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance" | "unknown";
+type IncidentStatus = "investigating" | "identified" | "monitoring" | "resolved";
+
+interface FooterLink {
+  label: string;
+  url: string;
+}
+
+/** Everything the update route accepts: it replaces the whole page. */
+interface PageFields {
+  slug: string;
+  title: string;
+  description: string;
+  visibility: Visibility;
+  locale: Locale;
+  logo_url: string | null;
+  favicon_url: string | null;
+  accent_color: string | null;
+  footer_links: FooterLink[];
+  bar_style: BarStyle;
+  layout: PageLayout;
+  theme: PageTheme;
+  powered_by: boolean;
+}
+
+interface StatusPage extends PageFields {
+  id: number;
+  public_id: string;
+  lifecycle: "draft" | "published";
+  revision: number;
+  updated_at: number;
+}
+
+interface PageGroup {
+  id: number;
+  name: string;
+  description: string;
+  position: number;
+}
+
+interface ComponentFields {
+  monitor_id: number;
+  group_id: number | null;
+  name: string;
+  description: string;
+  position: number;
+  published: boolean;
+  latency_threshold_ms: number | null;
+}
+
+interface PageComponent extends ComponentFields {
+  id: number;
+  operator_override: ComponentStatus | null;
+}
+
+interface MonitorSource {
+  id: number;
+  name: string;
+  kind: string;
+}
+
+interface Content {
+  components: PageComponent[];
+  groups: PageGroup[];
+  monitors: MonitorSource[];
+}
+
+interface LatestIncident {
+  id: number;
+  name: string;
+  status: IncidentStatus;
+  created_at: number;
+  published_at: number | null;
+}
+
+/* ------------------------------------------------------------------------ Words */
+
+const pageName = (page: StatusPage): string => page.title.trim() || page.slug;
+const publicPath = (slug: string): string => `/p/${slug}/`;
+const publicAddress = (slug: string): string => `${window.location.host}${publicPath(slug || "…")}`;
+
+const languages = () => ({ fr: t("Français", "French"), en: t("Anglais", "English") });
+const layouts = () => ({ legend: t("Légende sous les bâtons", "Legend below the bars"), list: t("Liste", "List"), cards: t("Cartes", "Cards") });
+const barStyles = () => ({ solid: t("Pleins", "Solid"), rounded: t("Arrondis", "Rounded"), markers: t("Avec repères aux jours d’incident", "With markers on incident days") });
+const themes = () => ({ auto: t("Automatique, avec bouton pour le visiteur", "Automatic, with a switch for visitors"), light: t("Toujours clair", "Always light"), dark: t("Toujours sombre", "Always dark") });
+const visibilityLabel = (visibility: Visibility): string => (visibility === "public" ? t("Publique", "Public") : t("Non répertoriée", "Unlisted"));
+
+const componentStatuses = (): Record<ComponentStatus, { label: string; tone: Tone }> => ({
+  operational: { label: t("Opérationnel", "Operational"), tone: "success" },
+  degraded_performance: { label: t("Performances dégradées", "Degraded performance"), tone: "warning" },
+  partial_outage: { label: t("Panne partielle", "Partial outage"), tone: "warning" },
+  major_outage: { label: t("Panne majeure", "Major outage"), tone: "error" },
+  under_maintenance: { label: t("En maintenance", "Under maintenance"), tone: "neutral" },
+  unknown: { label: t("Données manquantes", "Missing data"), tone: "neutral" },
+});
+
+const incidentStatus = (status: IncidentStatus): string =>
+  ({
+    investigating: t("En cours d’analyse", "Investigating"),
+    identified: t("Cause identifiée", "Identified"),
+    monitoring: t("Sous surveillance", "Monitoring"),
+    resolved: t("Résolu", "Resolved"),
+  })[status];
+
+const PageBadge = ({ published }: { published: boolean }) =>
+  published ? <StatusBadge tone="success">{t("Publiée", "Published")}</StatusBadge> : <Badge variant="outline">{t("Brouillon", "Draft")}</Badge>;
+
+/* ------------------------------------------------------------------- Validation */
+
+const SLUG = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+const slugMessage = () =>
+  t("Des lettres minuscules, des chiffres et des tirets, avec une lettre ou un chiffre au début et à la fin.", "Lowercase letters, digits and hyphens, starting and ending with a letter or a digit.");
+
+const takenMessage = () => t("Une page publiée utilise déjà cette adresse. Choisissez-en une autre.", "A published page already uses this address. Choose another.");
+
+const slugify = (title: string): string =>
+  title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 63).replace(/-+$/, "");
+
+/** The same rule as the server: http or https, a host, no credentials. */
+function validLink(url: string): boolean {
+  if (!/^https?:\/\//.test(url) || /[\s\\]/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.host !== "" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function pageErrors(error: unknown): Record<string, string> {
+  const errors = fieldErrors(error);
+  if (error instanceof ApiError) {
+    const slug = error.fields.find(({ field }) => field === "slug");
+    if (slug) errors["slug"] = slug.code === "taken" ? takenMessage() : slugMessage();
+  }
+  return errors;
+}
+
+function publicationRefusal(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const refused = error.fields[0];
+  if (!refused) return undefined;
+  if (refused.field === "title") return t("Donnez un titre à la page avant de la publier.", "Give the page a title before publishing it.");
+  if (refused.field === "slug") return t("Une autre page publiée utilise déjà cette adresse. Changez-la dans les réglages.", "Another published page already uses this address. Change it in the settings.");
+  if (refused.field === "component.name" || refused.field === "group.name")
+    return t("Nommez chaque composant affiché et son groupe avant de publier.", "Name every shown component and its group before publishing.");
+  return undefined;
+}
+
+/** The update replaces the whole page: read it again and change only what this form holds. */
+async function savePage(id: number, changes: Partial<PageFields>): Promise<void> {
+  const { id: _id, public_id: _publicId, lifecycle: _lifecycle, revision: _revision, updated_at: _updatedAt, ...current } = await get<StatusPage>(`/api/v1/pages/${id}`);
+  await put(`/api/v1/pages/${id}`, { ...current, ...changes });
+}
+
+/* ------------------------------------------------------------------------- List */
+
+/** The newest published incident of a page; `undefined` when it cannot be read. */
+const latestIncident = (page: number): Promise<LatestIncident | null | undefined> =>
+  get<Paginated<LatestIncident>>(`/api/v1/incidents?page_id=${page}&limit=100`).then(
+    (answer) => answer.items.filter((incident) => incident.published_at !== null).sort((a, b) => b.created_at - a.created_at)[0] ?? null,
+    () => undefined,
+  );
+
+export function StatusPages() {
+  const canManage = useCan("manage_pages");
+  const pages = useCombined("status-pages", async () => {
+    const list = await get<StatusPage[]>("/api/v1/pages");
+    return Promise.all(list.map(async (page) => ({ page, incident: await latestIncident(page.id) })));
+  });
+  return (
+    <Page>
+      <Header
+        title={t("Pages de statut", "Status pages")}
+        text={t("Ce que vos utilisateurs consultent pour savoir si vos services fonctionnent.", "What your users read to know whether your services work.")}
+        actions={canManage && (pages.data?.length ?? 0) > 0 ? <LinkButton href={href("/pages/new")} variant="primary" icon={PlusIcon}>{t("Créer une page", "Create a page")}</LinkButton> : undefined}
+      />
+      <Read resource={pages} what={t("les pages de statut", "the status pages")} rows={3}>
+        {(rows) =>
+          rows.length === 0 ? (
+            <EmptyState icon={<BroadcastIcon size={40} className="text-kumo-subtle" />} title={t("Aucune page de statut", "No status page")} text={t("Créez une page, choisissez les moniteurs à montrer, puis publiez-la. Elle reste invisible jusque-là.", "Create a page, choose the monitors to show, then publish it. It stays invisible until then.")}>
+              {canManage && <LinkButton href={href("/pages/new")} variant="primary">{t("Créer une page", "Create a page")}</LinkButton>}
+            </EmptyState>
+          ) : (
+            <Card title={count(rows.length, "page", "pages")} bodyClassName="p-0">
+              <ul className="m-0 list-none p-0">
+                {rows.map(({ page, incident }) => (
+                  <li key={page.id} className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-kumo-hairline px-4 py-4 first:border-t-0 hover:bg-kumo-tint">
+                    <IconFrame><BroadcastIcon size={18} /></IconFrame>
+                    <div className="min-w-0 flex-1 basis-60">
+                      <a href={href(`/pages/${page.id}`)} className="text-base font-medium break-words text-kumo-default no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-kumo-brand focus-visible:after:ring-inset">{pageName(page)}</a>
+                      <div className="mt-0.5 text-sm break-words text-kumo-subtle">
+                        {page.lifecycle === "published" ? <span className="donnee">{publicAddress(page.slug)}</span> : t("Adresse disponible à la publication", "Address available once published")}
+                      </div>
+                    </div>
+                    <div className="w-64 min-w-0 text-sm text-kumo-subtle max-lg:hidden">
+                      {incident === null && t("Aucun incident publié", "No published incident")}
+                      {incident && (
+                        <>
+                          {t("Dernier incident : ", "Latest incident: ")}
+                          <a className="relative text-kumo-link" href={href(`/incidents/${incident.id}`)}>{incident.name}</a>
+                          <span className="block">{incidentStatus(incident.status)}, {date(incident.created_at)}</span>
+                        </>
+                      )}
+                    </div>
+                    <span className="flex items-center gap-2">
+                      {page.visibility === "unlisted" && <Badge variant="outline">{t("Non répertoriée", "Unlisted")}</Badge>}
+                      <PageBadge published={page.lifecycle === "published"} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )
+        }
+      </Read>
+    </Page>
+  );
+}
+
+/* --------------------------------------------------------------------- Creation */
+
+export function NewStatusPage() {
+  const canManage = useCan("manage_pages");
+  const [busy, run] = useAction();
+  const [title, setTitle] = useState("");
+  const [slug, setSlug] = useState<string | null>(null);
+  const [visibility, setVisibility] = useState<Visibility>("public");
+  const [language, setLanguage] = useState<Locale>(locale());
+  const [description, setDescription] = useState("");
+  const [tried, setTried] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  if (!canManage) return <NoAccess title={t("Vous ne pouvez pas créer de page", "You cannot create a page")} />;
+  const address = slug ?? slugify(title);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    setErrors({});
+    if (!title.trim() || !SLUG.test(address)) return;
+    let created: number | undefined;
+    const done = await run(
+      async () => {
+        created = (await post<StatusPage>("/api/v1/pages", { slug: address, title: title.trim(), description, visibility, locale: language })).id;
+      },
+      t("Brouillon créé", "Draft created"),
+      (error) => setErrors(pageErrors(error)),
+    );
+    if (done) go(`/pages/${created}`);
+  };
+
+  return (
+    <Page narrow>
+      <Header title={t("Créer une page de statut", "Create a status page")} text={t("Elle commence en brouillon : personne ne la voit avant sa publication.", "It starts as a draft: nobody sees it before you publish it.")} />
+      <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-6">
+        <Card title="Page" bodyClassName="p-5">
+          <div className="flex flex-col gap-5">
+            <Input label={t("Titre", "Title")} placeholder={t("Exemple Services", "Example Services")} value={title} onChange={(event) => setTitle(event.target.value)} description={t("Affiché en haut de la page.", "Shown at the top of the page.")} {...fieldError(tried && !title.trim() ? t("Donnez un titre à la page.", "Give the page a title.") : errors["title"])} />
+            <Input
+              label={t("Adresse", "Address")}
+              className="font-mono"
+              value={address}
+              onChange={(event) => setSlug(event.target.value.toLowerCase())}
+              description={<>{t("La page sera sur ", "The page will be at ")}<span className="donnee">{publicAddress(address)}</span></>}
+              {...fieldError(errors["slug"] ?? (tried && title.trim() && !SLUG.test(address) ? slugMessage() : undefined))}
+            />
+            <Radio.Group legend={t("Qui peut la trouver une fois publiée ?", "Who can find it once published?")} value={visibility} onValueChange={(value) => setVisibility(String(value) as Visibility)}>
+              <Radio.Item value="public" label={t("Tout le monde", "Everyone")} />
+              <Radio.Item value="unlisted" label={t("Seulement ceux qui ont l’adresse (non répertoriée)", "Only those who have the address (unlisted)")} />
+            </Radio.Group>
+            <Expandable title={t("Langue et description", "Language and description")}>
+              <Select label={t("Langue de la page", "Page language")} className="w-full sm:w-64" value={language} onValueChange={(value) => setLanguage(String(value) as Locale)} items={languages()} />
+              <InputArea label="Description" rows={2} value={description} onChange={(event) => setDescription(event.target.value)} description={t("Utilisée par les moteurs de recherche et les aperçus de lien.", "Used by search engines and link previews.")} />
+            </Expandable>
+          </div>
+        </Card>
+        <div className="flex justify-end gap-2">
+          <LinkButton href={href("/pages")} variant="secondary">{t("Annuler", "Cancel")}</LinkButton>
+          <Button type="submit" variant="primary" disabled={busy}>{t("Créer le brouillon", "Create the draft")}</Button>
+        </div>
+      </form>
+    </Page>
+  );
+}
+
+/* ----------------------------------------------------------------------- Detail */
+
+const loadContent = async (page: number): Promise<Content> => {
+  const [components, groups, monitors] = await Promise.all([
+    get<PageComponent[]>(`/api/v1/pages/${page}/components`),
+    get<PageGroup[]>(`/api/v1/pages/${page}/groups`),
+    getAll<MonitorSource>("/api/v1/monitors"),
+  ]);
+  return { components, groups, monitors };
+};
+
+export function StatusPageDetail({ id }: { id: number }) {
+  const page = useResource<StatusPage>(`/api/v1/pages/${id}`);
+  const content = useCombined(`status-page-content-${id}`, () => loadContent(id));
+  useCrumb(page.data ? pageName(page.data) : undefined);
+  if (page.error instanceof ApiError && page.error.status === 404)
+    return <NotFound title={t("Cette page de statut n’existe pas", "This status page does not exist")} back="/pages" label={t("Voir les pages", "See the pages")} />;
+  return (
+    <Page>
+      <Read resource={page} what={t("cette page", "this page")} rows={4}>
+        {(data) => <PageView page={data} content={content} reload={page.reload} />}
+      </Read>
+    </Page>
+  );
+}
+
+function PageView({ page, content, reload }: { page: StatusPage; content: Resource<Content>; reload: () => void }) {
+  const canManage = useCan("manage_pages");
+  const { segments } = useRoute();
+  const tab = segments[2] ?? "";
+  const [dialog, setDialog] = useState<"publish" | "unpublish" | "delete" | null>(null);
+  const [typed, setTyped] = useState("");
+  const [refusal, setRefusal] = useState<string>();
+  const [busy, run] = useAction();
+  const published = page.lifecycle === "published";
+  const name = pageName(page);
+  const address = publicAddress(page.slug);
+  const shown = content.data?.components.filter((component) => component.published).length;
+  const close = () => setDialog(null);
+
+  const publish = async () => {
+    setRefusal(undefined);
+    if (await run(() => post(`/api/v1/pages/${page.id}/publish`), t("Page publiée", "Page published"), (error) => setRefusal(publicationRefusal(error)))) reload();
+  };
+  const unpublish = async () => {
+    setRefusal(undefined);
+    if (await run(() => post(`/api/v1/pages/${page.id}/unpublish`), t("Page dépubliée", "Page unpublished"))) reload();
+  };
+  const erase = async () => {
+    if (await run(() => remove(`/api/v1/pages/${page.id}`), t("Page supprimée", "Page deleted"))) go("/pages");
+  };
+
+  return (
+    <>
+      <Header
+        title={name}
+        badge={<PageBadge published={published} />}
+        text={
+          published ? (
+            <>
+              <a className="donnee text-kumo-subtle" href={publicPath(page.slug)} target="_blank" rel="noopener noreferrer">{address}</a>
+              {page.visibility === "unlisted" && t(", non répertoriée", ", unlisted")}
+            </>
+          ) : (
+            t("Personne ne la voit encore.", "Nobody sees it yet.")
+          )
+        }
+        actions={
+          <>
+            <LinkButton href={href(`/incidents?page=${page.id}`)} variant="ghost">Incidents</LinkButton>
+            {published && <LinkButton href={publicPath(page.slug)} target="_blank" rel="noopener noreferrer" variant="secondary" icon={ArrowSquareOutIcon}>{t("Voir la page", "View the page")}</LinkButton>}
+            {canManage && !published && <Button variant="primary" disabled={busy} onClick={() => setDialog("publish")}>{t("Publier", "Publish")}</Button>}
+            {canManage && (
+              <DropdownMenu>
+                <DropdownMenu.Trigger render={<Button data-petit variant="secondary" shape="square" aria-label={t(`Autres actions pour ${name}`, `More actions for ${name}`)}><DotsThreeIcon size={18} weight="bold" /></Button>} />
+                <DropdownMenu.Content align="end" className="min-w-52">
+                  {published && (
+                    <>
+                      <DropdownMenu.Item icon={EyeSlashIcon} onClick={() => setDialog("unpublish")}>{t("Dépublier…", "Unpublish…")}</DropdownMenu.Item>
+                      <DropdownMenu.Separator />
+                    </>
+                  )}
+                  <DropdownMenu.Item icon={TrashIcon} variant="danger" onClick={() => setDialog("delete")}>{t("Supprimer…", "Delete…")}</DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu>
+            )}
+          </>
+        }
+      />
+      {refusal && !published && <div className="mb-6"><Banner variant="alert" icon={<WarningIcon size={18} weight="fill" />} title={t("La page n’est pas publiée", "The page is not published")} description={refusal} /></div>}
+      <div className="mb-6">
+        <RouteTabs base={`/pages/${page.id}`} tabs={[{ id: "", title: t("Composants", "Components") }, { id: "appearance", title: t("Apparence", "Appearance") }, { id: "settings", title: t("Réglages", "Settings") }]} />
+      </div>
+      {tab === "appearance" ? (
+        canManage ? <Appearance key={page.id} page={page} reload={reload} /> : <AppearanceDetails page={page} />
+      ) : tab === "settings" ? (
+        canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />
+      ) : (
+        <Read resource={content} what={t("les composants", "the components")} rows={4}>
+          {(data) => <Components page={page} data={data} reload={content.reload} />}
+        </Read>
+      )}
+
+      <ConfirmDialog
+        open={dialog === "publish"}
+        close={close}
+        title={t(`Publier « ${name} » ?`, `Publish “${name}”?`)}
+        action={t("Publier", "Publish")}
+        onConfirm={() => void publish()}
+        text={
+          shown === 0 ? (
+            <>{t("Cette page n’affiche encore aucun composant : elle sera en ligne sans aucun service, à l’adresse ", "This page shows no component yet: it will be online without any service, at ")}<span className="donnee">{address}</span></>
+          ) : (
+            <>
+              {page.visibility === "public" ? t("Tout le monde pourra voir ", "Everyone will be able to see ") : t("Toute personne qui a l’adresse pourra voir ", "Anyone with the address will be able to see ")}
+              {shown === undefined ? t("la page", "the page") : count(shown, t("composant", "component"), t("composants", "components"))}
+              {t(" sur ", " at ")}
+              <span className="donnee">{address}</span>
+            </>
+          )
+        }
+      />
+      <ConfirmDialog
+        open={dialog === "unpublish"}
+        close={close}
+        title={t(`Dépublier « ${name} » ?`, `Unpublish “${name}”?`)}
+        action={t("Dépublier", "Unpublish")}
+        onConfirm={() => void unpublish()}
+        text={<>{t("Vos visiteurs ne pourront plus ouvrir ", "Your visitors will no longer be able to open ")}<span className="donnee">{address}</span>{t(" ni son fichier JSON. Le contenu est conservé en brouillon.", " or its JSON file. The content is kept as a draft.")}</>}
+      />
+      <ConfirmDialog
+        open={dialog === "delete"}
+        close={() => { close(); setTyped(""); }}
+        danger
+        title={t(`Supprimer « ${name} » ?`, `Delete “${name}”?`)}
+        action={t("Supprimer la page", "Delete the page")}
+        disabled={busy || typed.trim() !== name}
+        onConfirm={() => void erase()}
+        text={t("La page, ses groupes, ses composants, ses incidents et ses annonces de maintenance sont effacés, sans retour possible. Les moniteurs restent.", "The page, its groups, components, incidents and maintenance announcements are erased for good. The monitors stay.")}
+      >
+        <Input label={t(`Saisissez « ${name} » pour confirmer`, `Type “${name}” to confirm`)} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
+      </ConfirmDialog>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------- Components */
+
+type Editing =
+  | { kind: "component"; component?: PageComponent }
+  | { kind: "override"; component: PageComponent }
+  | { kind: "group"; group?: PageGroup }
+  | { kind: "visibility"; component: PageComponent }
+  | { kind: "remove"; component: PageComponent }
+  | { kind: "remove-group"; group: PageGroup };
+
+const NO_GROUP = "none";
+
+const fieldsOf = ({ monitor_id, group_id, name, description, position, published, latency_threshold_ms }: PageComponent): ComponentFields => ({
+  monitor_id, group_id, name, description, position, published, latency_threshold_ms,
+});
+
+/** The reorder routes take the whole order: the two items trade places in it. */
+const swapped = (items: { id: number }[], a: number, b: number): number[] => items.map(({ id }) => (id === a ? b : id === b ? a : id));
+
+const nextPosition = (items: { position: number }[]): number => items.reduce((next, item) => Math.max(next, item.position + 1), 0);
+
+const confirmPublication = (published: boolean): string =>
+  published
+    ? t("Confirmez que ce composant doit apparaître lorsque la page est publique.", "Confirm that this component is to appear when the page is public.")
+    : t("Confirmez que ce composant doit être masqué sur la page publique.", "Confirm that this component is to be hidden from the public page.");
+
+function Components({ page, data, reload }: { page: StatusPage; data: Content; reload: () => void }) {
+  const canManage = useCan("manage_pages");
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [busy, run] = useAction();
+  const base = `/api/v1/pages/${page.id}`;
+  const close = () => setEditing(null);
+  const monitors = new Map(data.monitors.map((monitor) => [monitor.id, monitor.name]));
+  const nameOf = (component: PageComponent) => component.name.trim() || monitors.get(component.monitor_id) || t("Composant sans nom", "Unnamed component");
+  const groupName = (group: PageGroup) => group.name.trim() || t("Groupe sans nom", "Unnamed group");
+
+  // Read again after a refusal too: the list on screen may be the stale one.
+  const write = async (action: () => Promise<unknown>, done?: string) => {
+    await run(action, done);
+    reload();
+  };
+  const orderComponents = (a: PageComponent, b: PageComponent | undefined) =>
+    b && (() => void write(() => put(`${base}/components/reorder`, { ids: swapped(data.components, a.id, b.id) })));
+  const orderGroups = (a: PageGroup, b: PageGroup | undefined) =>
+    b && (() => void write(() => put(`${base}/groups/reorder`, { ids: swapped(data.groups, a.id, b.id) })));
+
+  const blocks: { group: PageGroup | null; items: PageComponent[] }[] = [
+    { group: null, items: data.components.filter((component) => component.group_id === null) },
+    ...data.groups.map((group) => ({ group, items: data.components.filter((component) => component.group_id === group.id) })),
+  ].filter((block) => block.group !== null || block.items.length > 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      {canManage && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant={data.components.length === 0 ? "primary" : "secondary"} icon={PlusIcon} onClick={() => setEditing({ kind: "component" })}>{t("Ajouter un composant", "Add a component")}</Button>
+          <Button variant="secondary" icon={FolderPlusIcon} onClick={() => setEditing({ kind: "group" })}>{t("Créer un groupe", "Create a group")}</Button>
+        </div>
+      )}
+      {blocks.length === 0 ? (
+        <EmptyState icon={<BroadcastIcon size={40} className="text-kumo-subtle" />} title={t("Cette page est vide", "This page is empty")} text={t("Un composant montre l’état d’un moniteur sous un nom que vos visiteurs comprennent, « Paiement » plutôt que « srv-02 ».", "A component shows the state of a monitor under a name your visitors understand, “Payments” rather than “srv-02”.")} />
+      ) : (
+        blocks.map(({ group, items }) => (
+          <Card
+            key={group?.id ?? "none"}
+            title={group ? groupName(group) : t("Sans groupe", "Ungrouped")}
+            text={group?.description || undefined}
+            bodyClassName="p-0"
+            control={
+              group && canManage ? (
+                <>
+                  <Order name={t(`le groupe ${groupName(group)}`, `group ${groupName(group)}`)} disabled={busy} up={orderGroups(group, data.groups[data.groups.indexOf(group) - 1])} down={orderGroups(group, data.groups[data.groups.indexOf(group) + 1])} />
+                  <DropdownMenu>
+                    <DropdownMenu.Trigger render={<Button variant="ghost" size="sm" shape="square" aria-label={t(`Actions pour le groupe ${groupName(group)}`, `Actions for group ${groupName(group)}`)}><DotsThreeIcon size={18} weight="bold" /></Button>} />
+                    <DropdownMenu.Content align="end" className="min-w-48">
+                      <DropdownMenu.Item icon={PencilSimpleIcon} onClick={() => setEditing({ kind: "group", group })}>{t("Modifier…", "Edit…")}</DropdownMenu.Item>
+                      <DropdownMenu.Separator />
+                      <DropdownMenu.Item icon={TrashIcon} variant="danger" onClick={() => setEditing({ kind: "remove-group", group })}>{t("Supprimer le groupe…", "Delete the group…")}</DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                  </DropdownMenu>
+                </>
+              ) : undefined
+            }
+          >
+            {items.length === 0 ? (
+              <p className="m-0 px-4 py-5 text-sm text-kumo-subtle">{t("Groupe vide : il n’apparaît pas sur la page.", "Empty group: it does not appear on the page.")}</p>
+            ) : (
+              <ul className="m-0 list-none p-0">
+                {items.map((component, index) => {
+                  const label = nameOf(component);
+                  const forced = component.operator_override ? componentStatuses()[component.operator_override] : null;
+                  const source = monitors.get(component.monitor_id);
+                  return (
+                    <li key={component.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-kumo-hairline px-4 py-3 first:border-t-0">
+                      <div className="min-w-0 flex-1 basis-44">
+                        <div className="flex flex-wrap items-center gap-2 text-base font-medium break-words text-kumo-default">
+                          {label}
+                          {!component.published && <Badge variant="outline">{t("Masqué", "Hidden")}</Badge>}
+                          {forced && <Badge variant="outline">{t("État forcé", "Forced state")}</Badge>}
+                        </div>
+                        <div className="mt-0.5 truncate text-sm text-kumo-subtle">
+                          {t("Moniteur : ", "Monitor: ")}
+                          {source ? <a className="text-kumo-subtle hover:text-kumo-default" href={href(`/monitors/${component.monitor_id}`)}>{source}</a> : t("introuvable", "not found")}
+                        </div>
+                      </div>
+                      <span className="max-sm:order-last max-sm:basis-full">
+                        {forced ? <StatusBadge tone={forced.tone}>{forced.label}</StatusBadge> : <Badge variant="outline">{t("Automatique", "Automatic")}</Badge>}
+                      </span>
+                      {canManage && (
+                        <span className="flex items-center">
+                          <Order name={label} disabled={busy} up={orderComponents(component, items[index - 1])} down={orderComponents(component, items[index + 1])} />
+                          <DropdownMenu>
+                            <DropdownMenu.Trigger render={<Button variant="ghost" size="sm" shape="square" aria-label={t(`Actions pour ${label}`, `Actions for ${label}`)}><DotsThreeIcon size={18} weight="bold" /></Button>} />
+                            <DropdownMenu.Content align="end" className="min-w-52">
+                              <DropdownMenu.Item icon={PencilSimpleIcon} onClick={() => setEditing({ kind: "component", component })}>{t("Modifier…", "Edit…")}</DropdownMenu.Item>
+                              <DropdownMenu.Item icon={HandIcon} onClick={() => setEditing({ kind: "override", component })}>{forced ? t("Changer l’état forcé…", "Change the forced state…") : t("Forcer un état…", "Force a state…")}</DropdownMenu.Item>
+                              <DropdownMenu.Item icon={component.published ? EyeSlashIcon : EyeIcon} onClick={() => setEditing({ kind: "visibility", component })}>{component.published ? t("Masquer…", "Hide…") : t("Afficher…", "Show…")}</DropdownMenu.Item>
+                              <DropdownMenu.Separator />
+                              <DropdownMenu.Item icon={TrashIcon} variant="danger" onClick={() => setEditing({ kind: "remove", component })}>{t("Retirer de la page…", "Remove from the page…")}</DropdownMenu.Item>
+                            </DropdownMenu.Content>
+                          </DropdownMenu>
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        ))
+      )}
+
+      {editing?.kind === "component" && <ComponentDialog page={page} data={data} component={editing.component} close={close} reload={reload} />}
+      {editing?.kind === "override" && <OverrideDialog page={page} component={editing.component} name={nameOf(editing.component)} close={close} reload={reload} />}
+      {editing?.kind === "group" && <GroupDialog page={page} groups={data.groups} group={editing.group} close={close} reload={reload} />}
+      {editing?.kind === "visibility" && (
+        <ConfirmDialog
+          open
+          close={close}
+          title={editing.component.published ? t(`Masquer « ${nameOf(editing.component)} » ?`, `Hide “${nameOf(editing.component)}”?`) : t(`Afficher « ${nameOf(editing.component)} » ?`, `Show “${nameOf(editing.component)}”?`)}
+          text={confirmPublication(!editing.component.published)}
+          action={editing.component.published ? t("Confirmer le retrait", "Confirm hiding") : t("Confirmer la publication", "Confirm publication")}
+          onConfirm={() => {
+            const { component } = editing;
+            void write(
+              // A published component needs a name: an unnamed one takes its monitor's.
+              () => put(`${base}/components/${component.id}`, { ...fieldsOf(component), name: component.name || (monitors.get(component.monitor_id) ?? ""), published: !component.published }),
+              component.published ? t("Composant masqué", "Component hidden") : t("Composant affiché", "Component shown"),
+            );
+          }}
+        />
+      )}
+      {editing?.kind === "remove" && (
+        <ConfirmDialog
+          open
+          close={close}
+          danger
+          title={t(`Retirer « ${nameOf(editing.component)} » de la page ?`, `Remove “${nameOf(editing.component)}” from the page?`)}
+          text={`${page.lifecycle === "published" ? t("Vos visiteurs ne le verront plus. ", "Your visitors will no longer see it. ") : ""}${t("Le moniteur continue de fonctionner.", "The monitor keeps running.")}`}
+          action={t("Retirer", "Remove")}
+          onConfirm={() => {
+            const { component } = editing;
+            void write(() => remove(`${base}/components/${component.id}`), t("Composant retiré", "Component removed"));
+          }}
+        />
+      )}
+      {editing?.kind === "remove-group" && (
+        <ConfirmDialog
+          open
+          close={close}
+          danger
+          title={t(`Supprimer le groupe « ${groupName(editing.group)} » ?`, `Delete the group “${groupName(editing.group)}”?`)}
+          text={t("Ses composants restent sur la page, dans « Sans groupe ».", "Its components stay on the page, under “Ungrouped”.")}
+          action={t("Supprimer le groupe", "Delete the group")}
+          onConfirm={() => {
+            const { group } = editing;
+            void write(() => remove(`${base}/groups/${group.id}`), t("Groupe supprimé", "Group deleted"));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Order({ name, up, down, disabled }: { name: string; up: (() => void) | undefined; down: (() => void) | undefined; disabled: boolean }) {
+  return (
+    <span className="flex">
+      <Button variant="ghost" size="sm" shape="square" icon={ArrowUpIcon} aria-label={t(`Monter ${name}`, `Move ${name} up`)} disabled={disabled || !up} onClick={up} />
+      <Button variant="ghost" size="sm" shape="square" icon={ArrowDownIcon} aria-label={t(`Descendre ${name}`, `Move ${name} down`)} disabled={disabled || !down} onClick={down} />
+    </span>
+  );
+}
+
+function ComponentDialog({ page, data, component, close, reload }: { page: StatusPage; data: Content; component: PageComponent | undefined; close: () => void; reload: () => void }) {
+  const [busy, run] = useAction();
+  const [monitor, setMonitor] = useState(component ? String(component.monitor_id) : "");
+  const [name, setName] = useState(component?.name ?? "");
+  const [group, setGroup] = useState(component?.group_id ? String(component.group_id) : NO_GROUP);
+  const [published, setPublished] = useState(component?.published ?? true);
+  const [description, setDescription] = useState(component?.description ?? "");
+  const [latency, setLatency] = useState(component?.latency_threshold_ms ? String(component.latency_threshold_ms) : "");
+  const [tried, setTried] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const source = data.monitors.find((candidate) => String(candidate.id) === monitor);
+  const latencyWrong = latency !== "" && !(/^[1-9]\d*$/.test(latency) && Number(latency) <= 4294967295);
+  const changesVisibility = published !== (component?.published ?? false);
+  const used = new Set(data.components.filter((other) => other.id !== component?.id).map((other) => other.monitor_id));
+  const choices = data.monitors.map((candidate) => ({
+    value: String(candidate.id),
+    label: `${candidate.name}${candidate.kind === "group" ? t(" · groupe de moniteurs", " · monitor group") : ""}${used.has(candidate.id) ? t(" · déjà sur la page", " · already on the page") : ""}`,
+  }));
+
+  const submit = async () => {
+    setTried(true);
+    setErrors({});
+    if (!source || latencyWrong) return false;
+    if (changesVisibility && !confirming) {
+      setConfirming(true);
+      return false;
+    }
+    const fields: ComponentFields = {
+      monitor_id: source.id,
+      group_id: group === NO_GROUP ? null : Number(group),
+      name: name.trim() || source.name,
+      description,
+      position: component?.position ?? nextPosition(data.components),
+      published,
+      latency_threshold_ms: latency ? Number(latency) : null,
+    };
+    const base = `/api/v1/pages/${page.id}/components`;
+    const done = await run(
+      () => (component ? put(`${base}/${component.id}`, fields) : post(base, fields)),
+      component ? t("Composant enregistré", "Component saved") : t("Composant ajouté", "Component added"),
+      (error) => setErrors(fieldErrors(error)),
+    );
+    if (done) reload();
+    return done;
+  };
+
+  const action = confirming && changesVisibility
+    ? published ? t("Confirmer la publication", "Confirm publication") : t("Confirmer le retrait", "Confirm hiding")
+    : component ? t("Enregistrer", "Save") : t("Ajouter", "Add");
+  const monitorError = errors["monitor_id"] ?? (tried && !source ? t("Choisissez le moniteur à montrer.", "Choose the monitor to show.") : undefined);
+
+  return (
+    <FormDialog open close={close} title={component ? t(`Modifier « ${component.name || source?.name || ""} »`, `Edit “${component.name || source?.name || ""}”`) : t("Ajouter un composant", "Add a component")} action={action} busy={busy} submit={submit}>
+      {data.monitors.length === 0 && (
+        <p className="m-0 text-sm text-kumo-subtle">
+          {t("Créez un moniteur ou un groupe de moniteurs pour ajouter un composant. ", "Create a monitor or a monitor group to add a component. ")}
+          <a className="text-kumo-link" href={href("/monitors/new")}>{t("Créer un moniteur", "Create a monitor")}</a>
+        </p>
+      )}
+      <Select
+        label={t("Moniteur", "Monitor")}
+        className="w-full"
+        placeholder={t("Choisir un moniteur", "Choose a monitor")}
+        value={monitor || null}
+        onValueChange={(value) => setMonitor(String(value))}
+        items={choices}
+        {...(monitorError ? { error: monitorError } : { description: t("Ce composant prend l’état de ce moniteur ou de ce groupe de moniteurs.", "This component takes the state of that monitor or monitor group.") })}
+      />
+      <Input label={t("Nom affiché", "Shown name")} placeholder={source?.name ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"])} />
+      {data.groups.length > 0 && (
+        <Select
+          label={t("Groupe", "Group")}
+          className="w-full"
+          value={group}
+          onValueChange={(value) => setGroup(String(value))}
+          items={[{ value: NO_GROUP, label: t("Sans groupe", "Ungrouped") }, ...data.groups.map((entry) => ({ value: String(entry.id), label: entry.name || t("Groupe sans nom", "Unnamed group") }))]}
+          {...(errors["group.name"] ? { error: t("Nommez le groupe avant d’y publier un composant.", "Name the group before publishing a component in it.") } : {})}
+        />
+      )}
+      <Checkbox
+        label={page.lifecycle === "published" ? t("Afficher tout de suite sur la page publique", "Show on the public page right away") : t("Afficher sur la page une fois publiée", "Show on the page once published")}
+        checked={published}
+        onCheckedChange={(value) => { setPublished(Boolean(value)); setConfirming(false); }}
+      />
+      <Expandable title={t("Description et lenteur", "Description and slowness")} open={Boolean(component?.description || component?.latency_threshold_ms)}>
+        <Input label="Description" value={description} onChange={(event) => setDescription(event.target.value)} description={t("Une phrase, visible sur la page publique.", "One sentence, visible on the public page.")} />
+        <Input
+          label={t("Performances dégradées au-delà de (ms)", "Degraded performance above (ms)")}
+          inputMode="numeric"
+          placeholder="800"
+          value={latency}
+          onChange={(event) => setLatency(event.target.value)}
+          {...(latencyWrong || errors["latency_threshold_ms"]
+            ? fieldError(t("Un nombre entier de millisecondes, supérieur à zéro.", "A whole number of milliseconds, above zero."))
+            : { description: t("Laissez vide pour ne pas tenir compte du temps de réponse.", "Leave empty to ignore the response time.") })}
+        />
+      </Expandable>
+      {confirming && changesVisibility && <Banner variant="alert" size="sm" icon={<WarningIcon size={16} weight="fill" />} description={confirmPublication(published)} />}
+    </FormDialog>
+  );
+}
+
+const AUTOMATIC = "auto";
+
+function OverrideDialog({ page, component, name, close, reload }: { page: StatusPage; component: PageComponent; name: string; close: () => void; reload: () => void }) {
+  const slug = useSession().organisation?.slug ?? "";
+  const [busy, run] = useAction();
+  const current: string = component.operator_override ?? AUTOMATIC;
+  const [status, setStatus] = useState(current);
+  const statuses = componentStatuses();
+
+  const submit = async () => {
+    // Writing also erases the private reason on the server: only write a change.
+    if (status === current) return true;
+    const done = await run(
+      () => put(`/api/v1/pages/${page.id}/components/overrides`, { overrides: [{ component_id: component.id, status: status === AUTOMATIC ? null : status }] }),
+      status === AUTOMATIC ? t("Forçage retiré", "Forced state removed") : t("État forcé enregistré", "Forced state saved"),
+    );
+    if (done) reload();
+    return done;
+  };
+
+  return (
+    <FormDialog
+      open
+      close={close}
+      title={t(`État de « ${name} »`, `State of “${name}”`)}
+      text={t("Un état forcé remplace celui du moniteur sur la page, jusqu’à ce que vous reveniez à l’automatique. Un incident publié peut encore déterminer l’état.", "A forced state replaces the monitor’s on the page until you return to automatic. A published incident can still set the state.")}
+      action={t("Appliquer", "Apply")}
+      busy={busy}
+      submit={submit}
+    >
+      <Radio.Group legend={t("État affiché", "Shown state")} value={status} onValueChange={(value) => setStatus(String(value))}>
+        <Radio.Item value={AUTOMATIC} label={t("Automatique, d’après le moniteur", "Automatic, from the monitor")} />
+        {(Object.keys(statuses) as ComponentStatus[]).map((value) => <Radio.Item key={value} value={value} label={statuses[value].label} />)}
+      </Radio.Group>
+      <p className="m-0 text-sm text-kumo-subtle">
+        {component.operator_override && t("Changer l’état ici efface le motif interne déjà saisi. ", "Changing the state here erases the private reason already written. ")}
+        {t("Pour noter un motif interne, ", "To record a private reason, ")}
+        <a className="text-kumo-link" href={`/app/o/${slug}/pages/${page.id}/components?panel=force&item=${component.id}#override-editor`}>{t("utilisez l’ancienne administration", "use the previous administration")}</a>.
+      </p>
+    </FormDialog>
+  );
+}
+
+function GroupDialog({ page, groups, group, close, reload }: { page: StatusPage; groups: PageGroup[]; group: PageGroup | undefined; close: () => void; reload: () => void }) {
+  const [busy, run] = useAction();
+  const [name, setName] = useState(group?.name ?? "");
+  const [description, setDescription] = useState(group?.description ?? "");
+  const [tried, setTried] = useState(false);
+
+  const submit = async () => {
+    setTried(true);
+    if (!name.trim()) return false;
+    const base = `/api/v1/pages/${page.id}/groups`;
+    const fields = { name: name.trim(), description, position: group?.position ?? nextPosition(groups) };
+    const done = await run(() => (group ? put(`${base}/${group.id}`, fields) : post(base, fields)), group ? t("Groupe enregistré", "Group saved") : t("Groupe créé", "Group created"));
+    if (done) reload();
+    return done;
+  };
+
+  return (
+    <FormDialog
+      open
+      close={close}
+      title={group ? t(`Modifier « ${group.name} »`, `Edit “${group.name}”`) : t("Créer un groupe", "Create a group")}
+      text={t("Un groupe rassemble des composants sous un titre que l’on peut replier.", "A group gathers components under a heading that can be folded.")}
+      action={group ? t("Enregistrer", "Save") : t("Créer", "Create")}
+      busy={busy}
+      submit={submit}
+    >
+      <Input label={t("Nom du groupe", "Group name")} value={name} onChange={(event) => setName(event.target.value)} {...fieldError(tried && !name.trim() && t("Donnez un nom au groupe.", "Give the group a name."))} />
+      <Input label="Description" required={false} value={description} onChange={(event) => setDescription(event.target.value)} />
+    </FormDialog>
+  );
+}
+
+/* ------------------------------------------------------------------- Appearance */
+
+interface AppearanceFields {
+  accent: string;
+  links: FooterLink[];
+  bar_style: BarStyle;
+  layout: PageLayout;
+  theme: PageTheme;
+}
+
+const appearanceOf = (page: StatusPage): AppearanceFields => ({
+  accent: page.accent_color ?? "",
+  links: page.footer_links.map(({ label, url }) => ({ label, url })),
+  bar_style: page.bar_style,
+  layout: page.layout,
+  theme: page.theme,
+});
+
+/** Where the public page keeps the accent: the same rule as `web/public-status/status.js`. */
+function readableAccent(color: string): { light: boolean; dark: boolean } {
+  const luminance = (value: string) => {
+    const [r = 0, g = 0, b = 0] = (value.slice(1).match(/../g) ?? []).map((pair) => {
+      const channel = parseInt(pair, 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const accent = luminance(color);
+  const readable = (backgrounds: string[]) =>
+    backgrounds.every((background) => {
+      const base = luminance(background);
+      return (Math.max(base, accent) + 0.05) / (Math.min(base, accent) + 0.05) >= 4.5;
+    });
+  return { light: readable(["#ffffff", "#fafafa", "#f7f8f6"]), dark: readable(["#18251e", "#161616", "#1e1e1e", "#262626"]) };
+}
+
+function Readability({ color }: { color: string }) {
+  const { light, dark } = readableAccent(color);
+  if (light && dark) return <span className="flex gap-1.5"><CheckCircleIcon size={16} className="mt-0.5 shrink-0" />{t("Lisible en thème clair et en thème sombre.", "Readable in the light and dark themes.")}</span>;
+  return (
+    <span className="flex gap-1.5">
+      <WarningIcon size={16} className="mt-0.5 shrink-0 text-kumo-warning" />
+      <span>
+        {light
+          ? t("Lisible en thème clair. En thème sombre, elle manque de contraste : la page y garde son vert d’origine.", "Readable in the light theme. It lacks contrast in the dark one, where the page keeps its original green.")
+          : dark
+            ? t("Lisible en thème sombre. En thème clair, elle manque de contraste : la page y garde son vert d’origine.", "Readable in the dark theme. It lacks contrast in the light one, where the page keeps its original green.")
+            : t("Pas assez contrastée pour être lue. La page garde son vert d’origine dans les deux thèmes.", "Not contrasted enough to be read. The page keeps its original green in both themes.")}
+      </span>
+    </span>
+  );
+}
+
+const linkProblem = (link: FooterLink): string | undefined => {
+  if (!link.label.trim() && !link.url.trim()) return undefined;
+  if (!link.label.trim()) return t("Donnez un nom à ce lien.", "Give this link a name.");
+  if (!validLink(link.url.trim())) return t("L’adresse commence par https:// ou http://, sans identifiants.", "The address starts with https:// or http://, without credentials.");
+  return undefined;
+};
+
+function Appearance({ page, reload }: { page: StatusPage; reload: () => void }) {
+  const slug = useSession().organisation?.slug ?? "";
+  const [busy, run] = useAction();
+  const [form, setForm] = useState(() => appearanceOf(page));
+  const [tried, setTried] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const changed = JSON.stringify(form) !== JSON.stringify(appearanceOf(page));
+  const valid = form.accent === "" || /^#[a-f0-9]{6}$/i.test(form.accent);
+  const update = (changes: Partial<AppearanceFields>) => setForm({ ...form, ...changes });
+  const updateLink = (index: number, changes: Partial<FooterLink>) => update({ links: form.links.map((link, i) => (i === index ? { ...link, ...changes } : link)) });
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    setErrors({});
+    if (!valid || form.links.some(linkProblem)) return;
+    const links = form.links.filter((link) => link.label.trim() || link.url.trim()).map((link) => ({ label: link.label.trim(), url: link.url.trim() }));
+    const done = await run(
+      () => savePage(page.id, { accent_color: form.accent || null, footer_links: links, bar_style: form.bar_style, layout: form.layout, theme: form.theme }),
+      t("Apparence enregistrée", "Appearance saved"),
+      (error) => setErrors(fieldErrors(error)),
+    );
+    if (!done) return;
+    setForm({ ...form, links });
+    setTried(false);
+    reload();
+  };
+
+  return (
+    <div className="flex max-w-[760px] flex-col gap-6">
+      <form noValidate onSubmit={(event) => void save(event)} className="flex flex-col gap-6">
+        <Card title={t("Affichage", "Display")} bodyClassName="p-5">
+          <div className="flex flex-col gap-4">
+            <Select label={t("Mise en page", "Layout")} className="w-full" value={form.layout} onValueChange={(value) => update({ layout: String(value) as PageLayout })} items={layouts()} />
+            <Select label={t("Bâtons de disponibilité", "Availability bars")} className="w-full" value={form.bar_style} onValueChange={(value) => update({ bar_style: String(value) as BarStyle })} items={barStyles()} />
+            <Select label={t("Thème", "Theme")} className="w-full" value={form.theme} onValueChange={(value) => update({ theme: String(value) as PageTheme })} items={themes()} />
+          </div>
+        </Card>
+        <Card title={t("Couleur d’accent", "Accent colour")} bodyClassName="p-5">
+          <div className="flex items-end gap-3">
+            <label className="relative size-9 shrink-0 cursor-pointer overflow-hidden rounded-lg ring ring-kumo-line focus-within:ring-2 focus-within:ring-kumo-brand">
+              <span className="sr-only">{t("Choisir la couleur", "Pick the colour")}</span>
+              <input type="color" value={valid && form.accent ? form.accent.toLowerCase() : "#28664d"} onChange={(event) => update({ accent: event.target.value })} className="absolute -inset-2 size-14 cursor-pointer border-0 p-0" />
+            </label>
+            <div className="min-w-0 flex-1">
+              <Input label={t("Code de la couleur", "Colour code")} className="font-mono" placeholder="#28664d" value={form.accent} onChange={(event) => update({ accent: event.target.value.trim() })} aria-invalid={!valid || Boolean(errors["accent_color"]) || undefined} />
+            </div>
+            {form.accent && <Button type="button" variant="ghost" onClick={() => update({ accent: "" })}>{t("Rétablir", "Reset")}</Button>}
+          </div>
+          <div className="mt-3 text-sm text-pretty text-kumo-subtle" role="status">
+            {!valid || errors["accent_color"] ? (
+              <span className="text-kumo-danger">{t("Écrivez un code comme #28664d.", "Write a code like #28664d.")}</span>
+            ) : form.accent === "" ? (
+              t("Vert d’origine. Utilisée pour les boutons et les liens.", "Original green. Used for buttons and links.")
+            ) : (
+              <Readability color={form.accent} />
+            )}
+          </div>
+        </Card>
+        <Card
+          title={t("Liens de bas de page", "Footer links")}
+          bodyClassName={form.links.length ? "p-5" : "p-4"}
+          control={<Button type="button" size="sm" variant="secondary" icon={PlusIcon} onClick={() => update({ links: [...form.links, { label: "", url: "" }] })}>{t("Ajouter", "Add")}</Button>}
+        >
+          {errors["footer_links"] && <p role="alert" className="mt-0 mb-3 text-sm text-kumo-danger">{t("Donnez à chaque lien un nom et une adresse HTTP ou HTTPS sans identifiants.", "Give every link a name and an HTTP or HTTPS address without credentials.")}</p>}
+          {form.links.length === 0 ? (
+            <p className="m-0 text-sm text-kumo-subtle">{t("Aucun lien. Ajoutez par exemple votre site ou une page de contact.", "No link. Add your website or a contact page, for example.")}</p>
+          ) : (
+            <ul className="m-0 flex list-none flex-col gap-4 p-0">
+              {form.links.map((link, index) => (
+                <li key={index} className="flex items-start gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    <Input aria-label={t(`Nom du lien ${index + 1}`, `Name of link ${index + 1}`)} placeholder="Contact" value={link.label} onChange={(event) => updateLink(index, { label: event.target.value })} />
+                    <Input aria-label={t(`Adresse du lien ${index + 1}`, `Address of link ${index + 1}`)} placeholder="https://www.example.com/contact" className="font-mono" value={link.url} onChange={(event) => updateLink(index, { url: event.target.value })} {...fieldError(tried ? linkProblem(link) : undefined)} />
+                  </div>
+                  <Button type="button" variant="ghost" shape="square" icon={XIcon} aria-label={t(`Retirer le lien ${link.label || index + 1}`, `Remove link ${link.label || index + 1}`)} onClick={() => update({ links: form.links.filter((_, i) => i !== index) })} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {changed && <Button type="button" variant="secondary" onClick={() => { setTried(false); setErrors({}); setForm(appearanceOf(page)); }}>{t("Annuler", "Cancel")}</Button>}
+          <Button type="submit" variant="primary" disabled={!changed || busy}>{t("Enregistrer", "Save")}</Button>
+        </div>
+      </form>
+      <Card title={t("Logo et icône d’onglet", "Logo and tab icon")} bodyClassName="p-5">
+        <div className="flex flex-col items-start gap-3">
+          <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Les images s’envoient et se retirent pour l’instant dans l’ancienne administration, qui montre aussi un aperçu.", "Images are uploaded and removed in the previous administration for now, which also shows a preview.")}</p>
+          <ClassicLink path={`/app/o/${slug}/pages/${page.id}/edit#page-appearance`}>{t("Gérer les images", "Manage the images")}</ClassicLink>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function AppearanceDetails({ page }: { page: StatusPage }) {
+  return (
+    <Card title={t("Apparence", "Appearance")} bodyClassName="p-5" className="max-w-[760px]">
+      <DetailList
+        rows={[
+          { label: t("Mise en page", "Layout"), value: layouts()[page.layout] },
+          { label: t("Bâtons de disponibilité", "Availability bars"), value: barStyles()[page.bar_style] },
+          { label: t("Thème", "Theme"), value: themes()[page.theme] },
+          { label: t("Couleur d’accent", "Accent colour"), value: page.accent_color ?? t("Vert d’origine", "Original green") },
+          {
+            label: t("Liens de bas de page", "Footer links"),
+            value: page.footer_links.length === 0 ? t("Aucun", "None") : (
+              <ul className="m-0 list-none p-0">
+                {page.footer_links.map((link, index) => <li key={index}><a className="text-kumo-link" href={link.url} target="_blank" rel="noopener noreferrer">{link.label}</a></li>)}
+              </ul>
+            ),
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
+/* --------------------------------------------------------------------- Settings */
+
+const settingsOf = ({ title, slug, description, locale: language, visibility, powered_by }: StatusPage) => ({ title, slug, description, locale: language, visibility, powered_by });
+
+function Settings({ page, reload }: { page: StatusPage; reload: () => void }) {
+  const [busy, run] = useAction();
+  const [form, setForm] = useState(() => settingsOf(page));
+  const [tried, setTried] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const changed = JSON.stringify(form) !== JSON.stringify(settingsOf(page));
+  const update = (changes: Partial<typeof form>) => setForm({ ...form, ...changes });
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    setErrors({});
+    if (!form.title.trim() || !SLUG.test(form.slug)) return;
+    const next = { ...form, title: form.title.trim() };
+    const done = await run(() => savePage(page.id, next), t("Réglages enregistrés", "Settings saved"), (error) => setErrors(pageErrors(error)));
+    if (!done) return;
+    setForm(next);
+    setTried(false);
+    reload();
+  };
+
+  return (
+    <form noValidate className="flex max-w-[760px] flex-col gap-6" onSubmit={(event) => void save(event)}>
+      <Card title="Page" bodyClassName="p-5">
+        <div className="flex flex-col gap-5">
+          <Input label={t("Titre", "Title")} value={form.title} onChange={(event) => update({ title: event.target.value })} {...fieldError(tried && !form.title.trim() ? t("Donnez un titre à la page.", "Give the page a title.") : errors["title"])} />
+          <Input
+            label={t("Adresse", "Address")}
+            className="font-mono"
+            value={form.slug}
+            onChange={(event) => update({ slug: event.target.value.toLowerCase() })}
+            description={<span className="donnee">{publicAddress(form.slug)}</span>}
+            {...fieldError(errors["slug"] ?? (tried && !SLUG.test(form.slug) ? slugMessage() : undefined))}
+          />
+          {page.lifecycle === "published" && form.slug !== page.slug && <Banner variant="alert" size="sm" icon={<WarningIcon size={16} weight="fill" />} description={t("L’ancienne adresse ne fonctionnera plus. Prévenez les personnes qui l’ont enregistrée.", "The old address will stop working. Tell those who saved it.")} />}
+          <InputArea label="Description" rows={2} required={false} value={form.description} onChange={(event) => update({ description: event.target.value })} />
+          <Select label={t("Langue", "Language")} className="w-full sm:w-64" value={form.locale} onValueChange={(value) => update({ locale: String(value) as Locale })} items={languages()} />
+          <Radio.Group legend={t("Qui peut la trouver une fois publiée ?", "Who can find it once published?")} value={form.visibility} onValueChange={(value) => update({ visibility: String(value) as Visibility })}>
+            <Radio.Item value="public" label={t("Tout le monde", "Everyone")} />
+            <Radio.Item value="unlisted" label={t("Seulement ceux qui ont l’adresse (non répertoriée)", "Only those who have the address (unlisted)")} />
+          </Radio.Group>
+          <Switch label={t("Afficher la mention TWT Cloud", "Show the TWT Cloud mention")} checked={form.powered_by} onCheckedChange={(value) => update({ powered_by: Boolean(value) })} />
+        </div>
+      </Card>
+      <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!changed || busy}>{t("Enregistrer", "Save")}</Button></div>
+    </form>
+  );
+}
+
+function SettingsDetails({ page }: { page: StatusPage }) {
+  return (
+    <Card title={t("Réglages de la page", "Page settings")} bodyClassName="p-5" className="max-w-[760px]">
+      <DetailList
+        rows={[
+          {
+            label: t("Adresse publique", "Public address"),
+            value: page.lifecycle === "published"
+              ? <a className="text-kumo-link" href={publicPath(page.slug)} target="_blank" rel="noopener noreferrer">{publicAddress(page.slug)}</a>
+              : <>{publicAddress(page.slug)} · {t("disponible à la publication", "available once published")}</>,
+          },
+          { label: t("Titre", "Title"), value: page.title || "–" },
+          { label: t("Visibilité", "Visibility"), value: visibilityLabel(page.visibility) },
+          { label: t("Langue", "Language"), value: languages()[page.locale] },
+          { label: "Description", value: page.description || "–" },
+          { label: t("Mention TWT Cloud", "TWT Cloud mention"), value: page.powered_by ? t("Affichée", "Shown") : t("Masquée", "Hidden") },
+        ]}
+      />
+    </Card>
+  );
+}
