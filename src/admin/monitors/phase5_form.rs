@@ -82,6 +82,8 @@ pub(super) fn fields(kind: MonitorType) -> Vec<Field> {
         WebSocketUpgrade => vec![field!("websocket_url", ["url"], "url"), field!("query", "secret"),
             field!("authorization", "secret"), field!("subprotocol", "text")],
         Docker => vec![field!("container", "text"), field!("docker_url", ["url"], "url")],
+        GameServer => vec![HOST, port("25565"),
+            field!("game_protocol", ["protocol"], "select", "minecraft", "minecraft", "source")],
         _ => Vec::new(),
     }
 }

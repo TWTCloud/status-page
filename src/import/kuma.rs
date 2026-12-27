@@ -473,6 +473,28 @@ fn convert(row: &Row, related: &Related) -> Conversions<Converted> {
         ),
         kind @ ("mysql" | "postgres" | "redis") => database(row, kind)?,
         "docker" => docker(row, related),
+        kind @ ("steam" | "gamedig") => {
+            let game = row.text("game").unwrap_or_default();
+            let protocol = match (kind, game.as_str()) {
+                ("steam", _) => "source",
+                (_, "minecraft") => "minecraft",
+                // Their query port is the game port. Many other games answer on another one.
+                (_, "counterstrike2" | "csgo" | "css" | "cs16" | "tf2" | "teamfortress2" | "garrysmod" | "gmod") => {
+                    "source"
+                }
+                _ => return Err("create it again with the query port of the game"),
+            };
+            let mut converted = Converted::new(
+                "game-server",
+                json!({"host": host(), "port": row.port(None), "protocol": protocol}),
+            );
+            if kind == "steam" {
+                converted
+                    .remarks
+                    .push("the server is asked directly, instead of the list kept by Steam");
+            }
+            converted
+        }
         _ => return Err(NO_EQUIVALENT),
     };
     if row

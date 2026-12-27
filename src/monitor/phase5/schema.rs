@@ -21,7 +21,7 @@ pub(crate) fn proxy(secret: &Value) -> Value {
     )
 }
 
-pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 15] {
+pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 16] {
     let string = json!({"type":"string"});
     let boolean = json!({"type":"boolean"});
     let port = json!({"type":"integer", "minimum":1, "maximum":65535});
@@ -112,5 +112,7 @@ pub(crate) fn specs(secret: &Value) -> [(&'static str, Value); 15] {
         ("docker", object(json!({"container":{"type":"string", "pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$"},
             "url":nullable(json!({"type":"string", "format":"uri", "pattern":"^https?://"}))
         }), &["container"])),
+        ("game-server", host_port(json!({"protocol":{"enum":["minecraft", "source"]}})
+            .as_object().unwrap().clone(), vec!["protocol"], None)),
     ]
 }

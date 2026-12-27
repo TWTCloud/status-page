@@ -78,6 +78,7 @@ pub enum Kind {
     SipOptions(SipOptionsSpec),
     WebSocketUpgrade(WebSocketUpgradeSpec),
     Docker(DockerSpec),
+    GameServer(GameServerSpec),
 }
 
 impl Kind {
@@ -116,6 +117,7 @@ impl Kind {
             Self::SipOptions(_) => "sip-options",
             Self::WebSocketUpgrade(_) => "websocket-upgrade",
             Self::Docker(_) => "docker",
+            Self::GameServer(_) => "game-server",
         }
     }
 }

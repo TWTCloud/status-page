@@ -96,6 +96,7 @@ JSONPath outcomes. Test these transitions if Kuma used status-code-only retries.
 | Ping | `ping` | Map `hostname` to `spec.host` and `ping_count` to `spec.packet_count`. The overall monitor timeout covers all requests. Use explicit IPv4 or IPv6 targets if the two families must be checked independently. The platform must allow unprivileged datagram ICMP. |
 | Push | `push` | Use a top-level `token` with a fresh, random value prefixed with `sp_`. Update the sender as described below. |
 | Docker Container | `docker` | Map `docker_container` to `spec.container`. For a TCP Docker host, set `spec.url` to its `http://` or `https://` address. Otherwise [declare the socket](operations/phase5-monitors.md#docker-containers). |
+| GameDig, Steam | `game-server` | Set `spec.protocol` to `minecraft` (Java Edition) or `source` (A2S, most games sold on Steam), and `spec.host` and `spec.port` to the query address. The query port can differ from the game port. |
 | Group | `group` | Set each child's `parent` to the group name. Groups may nest up to five levels. |
 
 For `http`, `keyword` and `json-query`, copy `url` and `method`, convert `headers`
@@ -151,7 +152,7 @@ through the proxy.
 
 ## Probes and options outside the current import
 
-- GameDig, Steam, Tailscale Ping, Globalping and real-browser
+- GameDig games that use another protocol, Tailscale Ping, Globalping and real-browser
   checks require another checker. Keep them in Kuma if you still need those
   checks during migration.
 - Browser flows, dynamic HTTP auth, ICMP packet size and

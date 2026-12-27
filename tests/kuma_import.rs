@@ -30,7 +30,7 @@ const SCHEMA: &str = r#"
         resend_interval INTEGER DEFAULT 0, parent INTEGER, invert_keyword BOOLEAN DEFAULT 0, json_path TEXT,
         json_path_operator TEXT, expected_value TEXT, timeout DOUBLE DEFAULT 0, description TEXT,
         radius_password TEXT, snmp_oid TEXT, snmp_version TEXT, conditions TEXT DEFAULT '[]',
-        docker_host INTEGER, docker_container TEXT
+        docker_host INTEGER, docker_container TEXT, game TEXT
     );
     CREATE TABLE docker_host (id INTEGER PRIMARY KEY, docker_daemon TEXT, docker_type TEXT, name TEXT);
     CREATE TABLE notification (
@@ -80,6 +80,9 @@ const ROWS: &str = r#"
     INSERT INTO docker_host VALUES (1, '/var/run/docker.sock', 'socket', 'Local'), (2, 'tcp://docker.example.org:2375', 'tcp', 'Remote');
     INSERT INTO monitor (id, name, type, docker_host, docker_container) VALUES
         (17, 'Container', 'docker', 1, 'web-1'), (18, 'Remote container', 'docker', 2, 'web-2');
+    INSERT INTO monitor (id, name, type, hostname, port, game) VALUES
+        (19, 'Blocks', 'gamedig', 'mc.example.org', 25565, 'minecraft'), (21, 'Island', 'gamedig', 'ark.example.org', 7777, 'ase'),
+        (22, 'Arena', 'steam', '192.0.2.9', 27015, NULL);
     INSERT INTO monitor (id, name, type) VALUES (16, 'Browser', 'real-browser');
 "#;
 
@@ -132,7 +135,7 @@ fn named<'a>(rows: &'a Value, name: &str) -> &'a Value {
 async fn a_kuma_database_becomes_monitors_and_channels() {
     let fixture = Fixture::new().await;
     let report = fixture.import(&fixture.database).await.unwrap();
-    assert_eq!(report["monitors_created"], 15, "{report}");
+    assert_eq!(report["monitors_created"], 17, "{report}");
     assert_eq!(report["notifications_created"], 3, "{report}");
     let document = fixture.export().await;
     let monitors = &document["monitors"];
@@ -179,6 +182,9 @@ async fn a_kuma_database_becomes_monitors_and_channels() {
         named(monitors, "Remote container")["kind"]["spec"],
         json!({"container": "web-2", "url": "http://docker.example.org:2375/"})
     );
+    for (name, protocol) in [("Blocks", "minecraft"), ("Arena", "source")] {
+        assert_eq!(named(monitors, name)["kind"]["spec"]["protocol"], protocol);
+    }
     let shop = named(monitors, "Shop");
     assert_eq!(shop["active"], false);
     assert_eq!(shop["kind"]["spec"]["port"], 5433);
@@ -190,10 +196,10 @@ async fn a_kuma_database_becomes_monitors_and_channels() {
     );
 
     let skipped = &report["skipped"];
-    for name in ["Pager", "Broken", "Intranet", "API sum", "No port", "Browser"] {
+    for name in ["Pager", "Broken", "Intranet", "API sum", "No port", "Browser", "Island"] {
         named(skipped, name);
     }
-    assert_eq!(skipped.as_array().unwrap().len(), 6);
+    assert_eq!(skipped.as_array().unwrap().len(), 7);
     for name in ["Phone", "Mail", "Site", "Backup job", "Zone", "Shop", "API"] {
         named(&report["review"], name);
     }
@@ -210,7 +216,7 @@ async fn a_second_run_updates_the_same_rows_and_an_export_can_be_imported_again(
     let report = fixture.import(&fixture.database).await.unwrap();
     assert_eq!(
         (&report["monitors_created"], &report["monitors_updated"]),
-        (&json!(0), &json!(15))
+        (&json!(0), &json!(17))
     );
     assert_eq!(fixture.export().await, before);
 

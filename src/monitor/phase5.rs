@@ -404,6 +404,23 @@ pub struct DockerSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameProtocol {
+    /// Java Edition status, over TCP.
+    Minecraft,
+    /// A2S_INFO, over UDP: Source, GoldSource and most games sold on Steam.
+    Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameServerSpec {
+    pub host: String,
+    pub port: u16,
+    pub protocol: GameProtocol,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyScheme {
     Http,
@@ -675,6 +692,7 @@ pub(super) fn validate(kind: &Kind, check: &mut impl FnMut(bool, &'static str)) 
                 "subprotocol",
             );
         }
+        Kind::GameServer(s) => endpoint!(s),
         Kind::Docker(s) => {
             check(
                 nonempty(&s.container, 255)

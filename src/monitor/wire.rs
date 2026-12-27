@@ -52,6 +52,8 @@ pub(crate) enum WireKind<S> {
     WebSocketUpgrade(WebSocketUpgradeSpec<S>),
     #[serde(rename = "docker")]
     Docker(DockerSpec),
+    #[serde(rename = "game-server")]
+    GameServer(GameServerSpec),
 }
 
 impl From<Kind> for WireKind<Secret> {
@@ -80,6 +82,7 @@ impl From<Kind> for WireKind<Secret> {
             Kind::SipOptions(spec) => Self::SipOptions(spec),
             Kind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
             Kind::Docker(spec) => Self::Docker(spec),
+            Kind::GameServer(spec) => Self::GameServer(spec),
         }
     }
 }
@@ -110,6 +113,7 @@ impl From<WireKind<Secret>> for Kind {
             WireKind::SipOptions(spec) => Self::SipOptions(spec),
             WireKind::WebSocketUpgrade(spec) => Self::WebSocketUpgrade(spec),
             WireKind::Docker(spec) => Self::Docker(spec),
+            WireKind::GameServer(spec) => Self::GameServer(spec),
         }
     }
 }
@@ -161,6 +165,7 @@ impl<S> WireKind<S> {
             Self::SipOptions(spec) => WireKind::SipOptions(spec),
             Self::WebSocketUpgrade(spec) => WireKind::WebSocketUpgrade(spec.map_secrets(&mut map_phase5)?),
             Self::Docker(spec) => WireKind::Docker(spec),
+            Self::GameServer(spec) => WireKind::GameServer(spec),
         })
     }
 }
