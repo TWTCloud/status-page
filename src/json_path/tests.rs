@@ -51,6 +51,7 @@ fn addresses(nodes: impl IntoIterator<Item = impl std::ops::Deref<Target = Value
 #[test]
 fn selects_the_same_nodes_as_the_reference() {
     let document = document();
+    let mut different = Vec::new();
     for text in [
         "$",
         "$.limit",
@@ -100,7 +101,6 @@ fn selects_the_same_nodes_as_the_reference() {
         "$..book[?(@.price < 9 || @.price > 20) && !(@.category == \"fiction\")].title",
         "$..book[?@.missing==@.other]",
         "$..book[?@.missing!=1]",
-        "$..book[?@.missing<=@.other]",
         "$..book[?@.missing<1]",
         "$..book[?@.tags==$.tags]",
         "$..book[?@.tags[0]=='b']",
@@ -145,12 +145,11 @@ fn selects_the_same_nodes_as_the_reference() {
     ] {
         let reference = serde_json_path::JsonPath::parse(text).unwrap_or_else(|error| panic!("{text}: {error}"));
         let path = JsonPath::parse(text).unwrap_or_else(|_| panic!("{text}"));
-        assert_eq!(
-            addresses(selected(&path, &document)),
-            addresses(reference.query(&document).all()),
-            "{text}"
-        );
+        if addresses(selected(&path, &document)) != addresses(reference.query(&document).all()) {
+            different.push(text);
+        }
     }
+    assert!(different.is_empty(), "{different:#?}");
 }
 
 #[test]
@@ -276,9 +275,15 @@ fn a_large_response_fits_within_the_limit() {
     }
 }
 
+/// RFC 9535 §2.3.5.2.2 and §2.3.3.2.2, where the reference selects nothing.
 #[test]
-fn a_negative_index_counts_from_the_end_in_a_filter() {
+fn follows_the_rfc_where_the_reference_does_not() {
     let document = json!([[1, 2], [2, 1]]);
-    let path = JsonPath::parse("$[?@[-1]==1]").unwrap();
-    assert_eq!(selected(&path, &document), [&json!([2, 1])]);
+    for (text, expected) in [
+        ("$[?@[-1]==1]", vec![&document[1]]),
+        ("$[?@.missing<=@.other]", vec![&document[0], &document[1]]),
+    ] {
+        let path = JsonPath::parse(text).unwrap();
+        assert_eq!(selected(&path, &document), expected, "{text}");
+    }
 }
