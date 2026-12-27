@@ -67,6 +67,7 @@ administration. The server omits a setting at its default value.
 | `layout` | `legend`, `list`, `cards` |
 | `theme` | `auto`, `light`, `dark` |
 | `powered_by` | `true`, `false` |
+| `github_link` | `true`, `false` |
 
 The page files hold no setting. A change on the server reaches a deployed
 page at its next read, without exporting again. Only a new version with new

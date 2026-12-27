@@ -442,6 +442,95 @@ async fn committed_monitor_changes_converge() {
     runtime.registry().stop_all().await;
 }
 
+/// The rules reach what the server itself runs: scheduled checks, tests by hand and alerts.
+#[tokio::test]
+async fn the_target_policy_reaches_every_way_out_of_the_server() {
+    let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = target.local_addr().unwrap();
+    let fixture = Fixture::new(Value::Null).await;
+    let url = format!("http://{address}/").parse().unwrap();
+    let probe = fixture
+        .monitor(LOCAL, "HTTP", Kind::Http(HttpSpec::new(url)), None)
+        .await;
+    let owner = fixture.session(Role::Owner).await;
+    let digest = credential_digest(&owner);
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE account SET platform_admin = 1, email_verified_at = created_at
+                 WHERE id = (SELECT account_id FROM account_session WHERE token_hash = ?1)",
+                [digest],
+            )?;
+            tx.execute(
+                "UPDATE account_session SET reauthenticated_at = ?2 WHERE token_hash = ?1",
+                params![digest, clock::now()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let runtime = fixture.runtime().await;
+    let app = runtime.router();
+    let policy = send(
+        &app,
+        session_request(Method::PUT, "/api/v1/platform/target-policy", &owner),
+        json!({"enabled": true, "denied_networks": []}),
+    )
+    .await;
+    assert_eq!(policy.status(), StatusCode::OK);
+
+    let test = send(
+        &app,
+        session_request(Method::POST, &format!("/api/v1/monitors/{}/test", probe.id), &owner),
+        json!({}),
+    )
+    .await;
+    assert_eq!(json_body(test).await["code"], "target_not_allowed");
+
+    let channel = send(
+        &app,
+        session_request(Method::POST, "/api/v1/notifications", &owner),
+        json!({"name": "Webhook", "type": "webhook", "secrets": {"url": format!("http://{address}/hook")}}),
+    )
+    .await;
+    assert_eq!(channel.status(), StatusCode::CREATED);
+    let channel = json_body(channel).await["id"].as_i64().unwrap();
+    let queued = send(
+        &app,
+        session_request(Method::POST, &format!("/api/v1/notifications/{channel}/test"), &owner),
+        json!({}),
+    )
+    .await;
+    assert_eq!(queued.status(), StatusCode::ACCEPTED);
+
+    runtime.start_checks().await.unwrap();
+    let registry = runtime.registry().clone();
+    let (stop, requested) = tokio::sync::watch::channel(false);
+    let workers = tokio::spawn(runtime.run_workers(requested));
+    let monitor = probe.id;
+    eventually(async || {
+        fixture
+            .store
+            .read(move |db| {
+                Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM heartbeat WHERE monitor_id = ?1 AND msg = 'target not allowed')
+                        AND EXISTS(SELECT 1 FROM notification WHERE id = ?2 AND last_delivery_outcome = 'target_refused')",
+                    [monitor, channel],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+    })
+    .await;
+    stop.send_replace(true);
+    workers.await.unwrap();
+    registry.stop_all().await;
+    let contacted = tokio::time::timeout(Duration::from_millis(100), target.accept()).await;
+    assert!(contacted.is_err(), "nothing reached the private address");
+}
+
 #[tokio::test]
 async fn delivery_and_mail_do_not_block_checks() {
     let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();

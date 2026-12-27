@@ -78,6 +78,8 @@ pub struct Page {
     pub theme: Theme,
     #[serde(default = "shown", skip_serializing_if = "Clone::clone")]
     pub powered_by: bool,
+    #[serde(default = "shown", skip_serializing_if = "Clone::clone")]
+    pub github_link: bool,
 }
 
 /// Default pages keep the documents they had before these settings existed.

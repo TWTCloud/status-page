@@ -1,6 +1,6 @@
 use crate::collector_contract::{LocationKind, ProbeContextFactory, ScopedAssignment, Transport};
 use crate::crypto::Key;
-use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind};
+use crate::monitor::{FieldError, JsonSpec, KeywordSpec, Kind, Monitor};
 use crate::target_policy::{host_key, is_refused, target_hosts, Guard, Targets, HOST_BUSY};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -123,14 +123,14 @@ impl ProbeCtx {
     }
 
     /// Wait for room on each host of a scheduled check.
-    pub(crate) async fn wait_for_hosts(&self, kind: &Kind) {
+    pub(crate) async fn wait_for_hosts(&self, monitor: &Monitor) {
         if self.guard().is_none() {
             return;
         }
-        let mut hosts = target_hosts(kind).unwrap_or_default();
+        let mut hosts = target_hosts(&monitor.kind).unwrap_or_default();
         hosts.extend(self.redirects().iter().cloned());
         for host in hosts {
-            self.targets.wait(&host).await;
+            self.targets.wait(&host, monitor.org_id).await;
         }
     }
 
