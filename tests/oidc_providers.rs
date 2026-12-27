@@ -644,4 +644,18 @@ async fn the_proxy_header_is_read_only_under_app_where_the_console_sends_json() 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(text(response).await, r#"{"next":"authenticated"}"#);
     assert!(jane.has(SESSION_COOKIE));
+
+    let mut guest = Browser::default();
+    f.pre_session(&mut guest).await;
+    let invited = request("POST", "/app/invitations/accept/proxy", PROXY_PEER)
+        .header("remote-user", "guest")
+        .header("remote-email", GUEST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(CSRF_HEADER, guest.csrf(PRE_SESSION_COOKIE));
+    let body = json!({"email": GUEST, "code": INVITATION}).to_string();
+    let response = f.send(&mut guest, invited, Body::from(body)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(text(response).await, r#"{"next":"authenticated"}"#);
+    assert!(guest.has(SESSION_COOKIE));
 }
