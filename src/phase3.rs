@@ -2,10 +2,11 @@
 
 use crate::crypto::Key;
 use crate::error::{Error, Result};
+use crate::page_domains::{CustomDomains, PageDomains};
 use crate::public_json::PublicIngress;
 use crate::public_snapshot::{Clock, SnapshotJob, SnapshotProjection, SnapshotReport, SnapshotStorage};
 use crate::store::incidents::{DraftObserver, IncidentRepo, Ports};
-use crate::store::pages::PageRepo;
+use crate::store::pages::{PageRepo, ServedDomains};
 use crate::store::public_status::PublicStatusRepo;
 use crate::store::{Phase3Store, Store};
 use ipnet::IpNet;
@@ -21,6 +22,7 @@ pub struct Phase3 {
     pub(crate) public: PublicStatusRepo,
     pub(crate) ingress: PublicIngress,
     pub(crate) snapshots: Option<Arc<SnapshotJob>>,
+    pub(crate) domains: Option<PageDomains>,
     observer: DraftObserver,
     store: Store,
     clock: Clock,
@@ -78,10 +80,25 @@ impl Phase3 {
             public,
             ingress,
             snapshots,
+            domains: None,
             observer,
             store,
             clock,
         })
+    }
+
+    /// Serve pages on the names their organisations have proved, and nothing on any other.
+    pub fn with_custom_domains(mut self, custom: CustomDomains) -> Self {
+        self.public = self.public.with_host_bindings(Arc::new(ServedDomains));
+        self.domains = Some(PageDomains::new(self.pages.clone(), custom, self.clock.clone()));
+        self
+    }
+
+    pub async fn check_domains_once(&self) -> Result<()> {
+        match &self.domains {
+            Some(domains) => domains.check_due().await,
+            None => Ok(()),
+        }
     }
 
     pub fn snapshot_report(&self) -> Option<SnapshotReport> {
@@ -110,11 +127,17 @@ impl Phase3 {
     }
 
     pub async fn run(&self, shutdown: watch::Receiver<bool>) {
-        if let Some(job) = &self.snapshots {
-            tokio::join!(self.run_observer(shutdown.clone()), job.run_scheduled(shutdown));
-        } else {
-            self.run_observer(shutdown).await;
-        }
+        let snapshots = async {
+            if let Some(job) = &self.snapshots {
+                job.run_scheduled(shutdown.clone()).await;
+            }
+        };
+        let domains = async {
+            if let Some(domains) = &self.domains {
+                domains.run(shutdown.clone()).await;
+            }
+        };
+        tokio::join!(self.run_observer(shutdown.clone()), snapshots, domains);
     }
 
     async fn run_observer(&self, mut shutdown: watch::Receiver<bool>) {

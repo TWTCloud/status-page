@@ -535,7 +535,7 @@ async fn projection_has_only_public_fields() {
 #[tokio::test]
 async fn appearance_is_published_only_when_it_differs_from_the_default() {
     let fixture = Fixture::new().await;
-    let settings = ["bar_style", "layout", "theme", "powered_by"];
+    let settings = ["bar_style", "layout", "theme", "powered_by", "github_link"];
     let before = fixture.json(SUMMARY, "summary").await;
     assert!(settings.iter().all(|name| before["page"].get(name).is_none()));
     let parsed: Summary = serde_json::from_value(before.clone()).unwrap();
@@ -549,7 +549,8 @@ async fn appearance_is_published_only_when_it_differs_from_the_default() {
         .store
         .write(|tx| {
             tx.execute(
-                "UPDATE status_page SET bar_style = 'rounded', layout = 'cards', theme = 'dark', powered_by = 0
+                "UPDATE status_page SET bar_style = 'rounded', layout = 'cards', theme = 'dark', powered_by = 0,
+                 github_link = 0
                  WHERE id = 101",
                 [],
             )?;
@@ -563,7 +564,13 @@ async fn appearance_is_published_only_when_it_differs_from_the_default() {
         let page = &document["page"];
         assert_eq!(
             settings.map(|name| page[name].clone()),
-            [json!("rounded"), json!("cards"), json!("dark"), json!(false)],
+            [
+                json!("rounded"),
+                json!("cards"),
+                json!("dark"),
+                json!(false),
+                json!(false)
+            ],
             "{path}"
         );
     }

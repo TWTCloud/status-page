@@ -1,5 +1,6 @@
 use super::admin::{self, ActorId, AdminState, OpenApiOperation, OrgRequest, Permission};
-use super::{manage_incidents, manage_pages};
+use super::{manage_domains, manage_incidents, manage_pages};
+use crate::page_domains::PageDomains;
 use crate::store::{incidents, pages};
 use axum::extract::Request;
 use axum::http::{Method, StatusCode};
@@ -14,9 +15,11 @@ pub(crate) fn router(
     pages: pages::PageRepo,
     incidents: incidents::IncidentRepo,
     page_origin: Url,
+    domains: Option<PageDomains>,
 ) -> Router {
     manage_pages::router(pages)
         .layer(Extension(manage_pages::PageOrigin(page_origin)))
+        .merge(manage_domains::router(domains))
         .merge(manage_incidents::router(incidents))
         .route_layer(middleware::from_fn_with_state(state.clone(), authorize))
         .route_layer(middleware::from_fn(admin::admin_headers))
@@ -121,6 +124,21 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
             ],
         ),
         (
+            "/api/v1/pages/{page}/domains",
+            &[
+                (Method::GET, "List custom domains", 200),
+                (Method::POST, "Add a custom domain", 201),
+            ],
+        ),
+        (
+            "/api/v1/pages/{page}/domains/{domain}",
+            &[(Method::DELETE, "Remove a custom domain", 204)],
+        ),
+        (
+            "/api/v1/pages/{page}/domains/{domain}/check",
+            &[(Method::POST, "Check the DNS records of a custom domain", 200)],
+        ),
+        (
             "/api/v1/incidents",
             &[
                 (Method::GET, "List page incidents", 200),
@@ -217,6 +235,7 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
     if matches!(method, Method::PUT | Method::PATCH | Method::POST)
         && !path.ends_with("/publish")
         && !path.ends_with("/unpublish")
+        && !path.ends_with("/check")
     {
         operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object"}}}});
     }
