@@ -52,7 +52,10 @@ async fn dispatch(State(hosts): State<Arc<Hosts>>, request: Request) -> Response
     else {
         return unknown().await;
     };
-    let app = if is_instance(&hosts.custom, &host) {
+    let relayed = ["x-forwarded-for", "forwarded"]
+        .iter()
+        .any(|name| request.headers().contains_key(*name));
+    let app = if is_instance(&hosts.custom, &host, relayed) {
         &hosts.instance
     } else {
         match ServedDomains::contains(&hosts.store, host).await {
@@ -68,9 +71,11 @@ async fn dispatch(State(hosts): State<Arc<Hosts>>, request: Request) -> Response
 }
 
 /// Addresses and single-label names cannot be claimed: the local network, containers and the
-/// health check keep using them.
-fn is_instance(custom: &CustomDomains, host: &str) -> bool {
-    custom.owns(host) || !host.contains('.') || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
+/// health check keep using them. A proxy cannot: whoever it relays chooses the host, and would
+/// avoid what the proxy asks for on the name of the instance.
+fn is_instance(custom: &CustomDomains, host: &str, relayed: bool) -> bool {
+    let local = || !host.contains('.') || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok();
+    custom.owns(host) || (!relayed && local())
 }
 
 async fn unknown() -> Response {
@@ -114,7 +119,8 @@ mod tests {
             "[2001:db8::1]",
             "[::1]",
         ] {
-            assert!(is_instance(&custom, host), "{host}");
+            assert!(is_instance(&custom, host, false), "{host}");
+            assert_eq!(is_instance(&custom, host, true), host == "app.example.com", "{host}");
         }
         for host in [
             "pages.example.com",
@@ -123,7 +129,7 @@ mod tests {
             "app.example.com.",
             "localhost.",
         ] {
-            assert!(!is_instance(&custom, host), "{host}");
+            assert!(!is_instance(&custom, host, false), "{host}");
         }
     }
 }

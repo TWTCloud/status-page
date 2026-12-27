@@ -152,7 +152,8 @@ impl PageRepo {
     }
 
     /// The claims to look up now, over every organisation. Suspended ones stay in, so that a
-    /// name whose owner changed is released all the same.
+    /// name whose owner changed is released all the same. The longest wait comes first: new claims
+    /// must not keep an active domain from its check.
     pub(crate) async fn due_domains(&self, now: i64, limit: u32) -> Result<Vec<DomainClaim>> {
         self.store()
             .read(move |conn| {
@@ -162,7 +163,7 @@ impl PageRepo {
                         WHEN 1 THEN checked_at <= :now - :active_every
                         ELSE created_at > :now - :pending_for AND coalesce(checked_at, 0) <= :now - :pending_every
                      END
-                     ORDER BY coalesce(checked_at, 0), id LIMIT :limit",
+                     ORDER BY coalesce(checked_at, created_at), id LIMIT :limit",
                 )?;
                 let claims = query.query_map(
                     named_params! {
@@ -181,6 +182,20 @@ impl PageRepo {
                     },
                 )?;
                 Ok(claims.collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+    }
+
+    /// Takes the right to look a claim up now. Requests made at the same time get it once.
+    pub(crate) async fn begin_domain_check(&self, id: i64, now: i64, interval: i64) -> Result<bool> {
+        self.store()
+            .write(move |tx| {
+                let taken = tx.execute(
+                    "UPDATE page_domain SET checked_at = ?2
+                     WHERE id = ?1 AND (checked_at IS NULL OR checked_at <= ?2 - ?3)",
+                    params![id, now, interval],
+                )?;
+                Ok(taken == 1)
             })
             .await
     }

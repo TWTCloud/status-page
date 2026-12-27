@@ -47,24 +47,33 @@ Custom domains are off until the operator names a target.
    `127.0.0.1:8786` is the server's HTTP port on the host. Between containers of
    one network, use the container name, such as `http://status-page:8787`.
    Never leave out `ask`: without it, anyone can make the proxy request
-   certificates.
+   certificates. If the proxy signs people in with `AUTH_PROXY_USER_HEADER`,
+   remove that header and `AUTH_PROXY_EMAIL_HEADER` in this block too, for
+   example with `header_up -Remote-User`.
 4. **Trusted proxy.** Add the address of the proxy to the
    [trusted proxies](../../README.md#settings-and-storage), or all visitors share
    one request limit.
 
-Caddy keeps the visitor's `Host`, on which everything here depends. Ports 80 and
-443 must be reachable from the Internet for the certificate authority.
+Caddy keeps the visitor's `Host`, on which everything here depends, and adds
+`X-Forwarded-For`. Another proxy must do both. Ports 80 and 443 must be reachable
+from the Internet for the certificate authority.
 
 ## What turns on with the target
 
-The server then sorts requests by host name before anything else:
+The server sorts requests by host name before anything else, as soon as its
+public address is known: from the settings file, or from the first setup.
 
 | Host | Reaches |
 | --- | --- |
 | Host of `public_url` and `public_origin` | everything, as before |
-| IP address, or name without a dot (`localhost`, `status-page`) | everything, as before |
+| IP address, or name without a dot (`localhost`, `status-page`), without a proxy | everything, as before |
 | Active custom domain of a published page | that page, its public data and feeds, read only |
 | Any other name | the same `404` |
+
+A request that carries `X-Forwarded-For` or `Forwarded` came through a proxy. It
+reaches the instance by the host of `public_url` or `public_origin` only, so that
+the block for customer domains does not go around what the proxy asks for on that
+host.
 
 A collector or a script that reaches the server through another internal name
 with a dot must switch to the public address, an IP address or a short name.

@@ -11,7 +11,7 @@ use hickory_resolver::proto::rr::{RData, RecordType};
 use hickory_resolver::TokioResolver;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
 
@@ -24,6 +24,8 @@ const CHECKS_PER_TICK: u32 = 20;
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
 /// Between two checks asked by hand on one domain.
 const RECHECK_AFTER: i64 = 10;
+/// Checks asked by hand that run at the same time, for the whole instance.
+const MANUAL_CHECKS: usize = 20;
 
 /// The DNS could not answer, which says nothing about the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,11 +138,17 @@ pub(crate) struct PageDomains {
     pages: PageRepo,
     custom: CustomDomains,
     clock: Clock,
+    manual: Arc<Semaphore>,
 }
 
 impl PageDomains {
     pub fn new(pages: PageRepo, custom: CustomDomains, clock: Clock) -> Self {
-        Self { pages, custom, clock }
+        Self {
+            pages,
+            custom,
+            clock,
+            manual: Arc::new(Semaphore::new(MANUAL_CHECKS)),
+        }
     }
 
     pub fn custom(&self) -> &CustomDomains {
@@ -178,11 +186,15 @@ impl PageDomains {
     /// Check one domain on request. Two requests in a row answer from the first one.
     pub async fn check(&self, scope: &OrgScope, page: i64, id: i64) -> Result<PageDomain> {
         let domain = self.pages.domain(scope, page, id).await?;
+        let _running = self
+            .manual
+            .acquire()
+            .await
+            .map_err(|_| Error::Code("custom domain checks are closed"))?;
         let now = (self.clock)();
-        if domain.checked_at.is_some_and(|last| now - last < RECHECK_AFTER) {
-            return Ok(domain);
+        if self.pages.begin_domain_check(domain.id, now, RECHECK_AFTER).await? {
+            self.verify(domain.id, &domain.hostname, &domain.token).await?;
         }
-        self.verify(domain.id, &domain.hostname, &domain.token).await?;
         self.pages.domain(scope, page, id).await
     }
 
