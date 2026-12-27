@@ -40,10 +40,10 @@ mod enabled {
     // RESP2 AUTH, SELECT, PING and EXISTS replies are short. Bound even an unterminated frame.
     const MAX_REPLY_BYTES: u64 = 8 * 1024;
 
-    pub async fn check(spec: &RedisSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+    pub async fn check(spec: &RedisSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
         let deadline = Deadline::new(timeout);
         match deadline
-            .run(probe(spec, deadline))
+            .run(probe(spec, deadline, ctx))
             .with_subscriber(tracing::Dispatch::none())
             .await
         {
@@ -52,7 +52,7 @@ mod enabled {
         }
     }
 
-    async fn probe(spec: &RedisSpec, deadline: Deadline) -> Result<ProbeResult, Failure> {
+    async fn probe(spec: &RedisSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<ProbeResult, Failure> {
         let verified = spec.tls.is_verified();
         if spec.key.as_ref().is_some_and(|key| !valid_key(key))
             || (spec.password.is_some() && !verified)
@@ -76,7 +76,7 @@ mod enabled {
                 host => host.to_string(),
             },
         };
-        let addresses = deadline.resolve(&host, spec.port).await?;
+        let addresses = ctx.resolve(deadline, &host, spec.port).await?;
         let socket = dial(&addresses, deadline).await?;
         let (ping_ms, tls) = if verified {
             let name = ServerName::try_from(host).map_err(|_| Failure::Tls)?;

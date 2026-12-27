@@ -66,23 +66,28 @@ pub async fn check(spec: &WebSocketUpgradeSpec, timeout: Duration, ctx: &ProbeCt
 pub async fn check_with_ca(
     spec: &WebSocketUpgradeSpec,
     timeout: Duration,
-    _ctx: &ProbeCtx,
+    ctx: &ProbeCtx,
     ca: Option<&str>,
 ) -> ProbeResult {
     let deadline = Deadline::new(timeout);
     // Tungstenite can trace the complete request, including credentials.
-    attempt(spec, deadline, ca)
+    attempt(spec, deadline, ctx, ca)
         .with_subscriber(tracing::Dispatch::none())
         .await
         .unwrap_or_else(Failure::result)
 }
 
-async fn attempt(spec: &WebSocketUpgradeSpec, deadline: Deadline, ca: Option<&str>) -> Result<ProbeResult, Failure> {
+async fn attempt(
+    spec: &WebSocketUpgradeSpec,
+    deadline: Deadline,
+    ctx: &ProbeCtx,
+    ca: Option<&str>,
+) -> Result<ProbeResult, Failure> {
     validate(spec).map_err(|_| Failure::InvalidConfiguration)?;
     let request = build_request(spec)?;
     let host = spec.url.host_str().ok_or(Failure::InvalidConfiguration)?;
     let port = spec.url.port_or_known_default().ok_or(Failure::InvalidConfiguration)?;
-    let addresses = deadline.resolve(host, port).await?;
+    let addresses = ctx.resolve(deadline, host, port).await?;
     let stream = deadline
         .run(TcpStream::connect(addresses.as_slice()))
         .await?

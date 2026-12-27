@@ -46,9 +46,9 @@ pub async fn check(_spec: &MongodbSpec, _timeout: Duration, _ctx: &ProbeCtx) -> 
 }
 
 #[cfg(all(feature = "probe-mongodb", unix))]
-pub async fn check(spec: &MongodbSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &MongodbSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     let deadline = super::Deadline::new(timeout);
-    match enabled::probe(spec, deadline).await {
+    match enabled::probe(spec, deadline, ctx.guard()).await {
         Ok((ping_ms, tls)) => ProbeResult {
             verdict: super::Verdict::Up,
             msg: "ok".into(),
@@ -62,7 +62,8 @@ pub async fn check(spec: &MongodbSpec, timeout: Duration, _ctx: &ProbeCtx) -> Pr
 #[cfg(all(feature = "probe-mongodb", unix))]
 mod enabled {
     use super::{validate, Failure, MongodbSpec, Scalar};
-    use crate::probe::{tls, Deadline, TlsInfo};
+    use crate::probe::{allowed, tls, Deadline, TlsInfo};
+    use crate::target_policy::Guard;
     use mongodb::{
         bson::{doc, Bson, Document},
         error::{Error, ErrorKind},
@@ -87,7 +88,11 @@ mod enabled {
     };
     use tokio_rustls::TlsConnector;
 
-    pub(super) async fn probe(spec: &MongodbSpec, deadline: Deadline) -> Result<(u32, Option<TlsInfo>), Failure> {
+    pub(super) async fn probe(
+        spec: &MongodbSpec,
+        deadline: Deadline,
+        guard: Option<Arc<Guard>>,
+    ) -> Result<(u32, Option<TlsInfo>), Failure> {
         validate(spec).map_err(|_| Failure::InvalidConfiguration)?;
         let (Some(username), Some(password)) = (&spec.username, &spec.password) else {
             return Err(Failure::InvalidConfiguration);
@@ -114,7 +119,7 @@ mod enabled {
                 .build()
                 .map_err(|_| Failure::ConnectionFailed)?;
             tracing::dispatcher::with_default(&tracing::Dispatch::none(), || {
-                let result = runtime.block_on(attempt(spec, cutoff, shutdown, cancelled));
+                let result = runtime.block_on(attempt(spec, guard, cutoff, shutdown, cancelled));
                 drop(runtime);
                 result
             })
@@ -128,6 +133,7 @@ mod enabled {
 
     async fn attempt(
         spec: MongodbSpec,
+        guard: Option<Arc<Guard>>,
         cutoff: Deadline,
         shutdown: Deadline,
         mut cancelled: oneshot::Receiver<()>,
@@ -141,6 +147,7 @@ mod enabled {
             _ = &mut cancelled => return Err(Failure::Timeout),
             result = cutoff.resolve(host, spec.port) => result?,
         };
+        let addresses = allowed(guard.as_deref(), addresses)?;
 
         // MongoDB 3.10.2 accepts a Unix socket but exposes neither an owned
         // stream hook nor its verified peer leaf. Relay its wire protocol

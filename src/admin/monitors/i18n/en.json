@@ -244,6 +244,8 @@
   "monitors.test.ok": "Check succeeded",
   "monitors.test.rate_limited": "Test limit reached. Retry after the waiting period.",
   "monitors.test.remote": "Test now is available for monitors saved on the local collector.",
+  "monitors.test.target_busy": "This host already received every check allowed for this minute. Retry in a minute.",
+  "monitors.test.target_not_allowed": "This platform does not allow this target",
   "monitors.test.timeout": "Check timed out",
   "monitors.test.unsupported": "This collector does not support the saved monitor.",
   "monitors.test_now": "Test now",

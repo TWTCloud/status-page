@@ -1016,6 +1016,50 @@ async fn refused_access_forms_keep_their_values_and_mark_the_field() {
 }
 
 #[tokio::test]
+async fn invitations_stop_at_the_email_quota_of_the_organisation() {
+    let f = Fixture::new().await;
+    f.store
+        .write(|tx| {
+            tx.execute(
+                r#"INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{"max_emails_per_day":1}')"#,
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    f.invite(6).await;
+    for (path, body) in [
+        (
+            "/api/v1/invitations",
+            json!({"email": "new@example.com", "role": "viewer"}),
+        ),
+        ("/api/v1/invitations/1/resend", Value::Null),
+    ] {
+        let response = f.session(1, "default", Method::POST, path, body).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        let error = json_body(response).await["errors"][0].clone();
+        assert_eq!(error, json!({"field": "quota", "code": "emails_reached"}));
+    }
+    assert_eq!(f.mail.0.lock().unwrap().len(), 1);
+
+    let message = "Votre organisation a envoyé tous les e-mails autorisés pour aujourd’hui. Réessayez demain.";
+    let fields = [("email", "new@example.com"), ("role", "viewer")];
+    let page = f
+        .browser(1, Method::POST, "/app/o/default/invitations", &fields, true)
+        .await;
+    assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = body_text(page).await;
+    assert_marked(&page, "invite-email", "email", message);
+    assert!(page.contains("value=\"new@example.com\""));
+    let page = f
+        .browser(1, Method::POST, "/app/o/default/invitations/1/resend", &[], true)
+        .await;
+    assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body_text(page).await.contains(message));
+}
+
+#[tokio::test]
 async fn access_changes_are_confirmed() {
     let f = Fixture::new().await;
     let (token, _) = f.issue("read", json!({})).await;

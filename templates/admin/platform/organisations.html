@@ -45,10 +45,31 @@
     </nav>
     {% endif %}
   {% endcall %}
+  {% call ui::section("panel pad stack content-narrow", "target-policy-heading", "target-policy") %}
+    <h2 id="target-policy-heading">{{ shell.page.text("platform.organisations.target_policy") }}</h2>
+    <p class="small muted">{{ shell.page.text("platform.organisations.target_policy_help") }}</p>
+    {% if fresh %}
+    <form class="stack" method="post" action="/platform/target-policy">
+      {% call ui::csrf(shell.page) %}{% endcall %}
+      {% call ui::checkbox("enabled", shell.page.text("platform.organisations.target_policy_enabled"), policy.enabled) %}{% endcall %}
+      {% call ui::field("denied-networks", shell.page.text("platform.organisations.denied_networks")) %}
+        <textarea id="denied-networks" name="denied_networks" autocomplete="off" spellcheck="false" placeholder="198.51.100.0/24"{% if policy.error.is_some() %} aria-invalid="true" aria-describedby="denied-networks-error"{% else %} aria-describedby="denied-networks-help"{% endif %}>{{ policy.networks }}</textarea>
+        {% call ui::field_help("denied-networks-help", shell.page.text("platform.organisations.denied_networks_help")) %}{% endcall %}
+        {% if let Some(message) = policy.error %}{% call ui::field_error("denied-networks-error", message) %}{% endcall %}{% endif %}
+      {% endcall %}
+      <div>{% call ui::button(shell.page.text("access.save"), "primary") %}{% endcall %}</div>
+    </form>
+    {% else %}
+    <div class="cluster">
+      <p>{{ shell.page.text("platform.organisations.reauthenticate_help") }}</p>
+      {% call ui::link_button(reauth, shell.page.text("access.reauthenticate"), "", true) %}{% endcall %}
+    </div>
+    {% endif %}
+  {% endcall %}
   {% call ui::section("panel pad stack content-narrow", "sign-up-heading", "sign-up") %}
     <h2 id="sign-up-heading">{{ shell.page.text("platform.organisations.sign_up") }}</h2>
     <p class="small muted">{{ shell.page.text("platform.organisations.sign_up_help") }}</p>
-    <p class="callout">{{ shell.page.text("platform.organisations.sign_up_warning") }}</p>
+    {% if !protected %}<p class="callout">{{ shell.page.text("platform.organisations.sign_up_warning") }}</p>{% endif %}
     {% if fresh %}
     <form class="stack" method="post" action="/platform/sign-up">
       {% call ui::csrf(shell.page) %}{% endcall %}

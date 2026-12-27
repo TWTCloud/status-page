@@ -44,9 +44,9 @@ pub fn validate(spec: &RadiusSpec) -> Result<(), Vec<FieldError>> {
     }
 }
 
-pub async fn check(spec: &RadiusSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &RadiusSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     let deadline = Deadline::new(timeout);
-    match deadline.run(probe(spec, deadline)).await {
+    match deadline.run(probe(spec, deadline, ctx)).await {
         Ok(Ok(ping_ms)) => ProbeResult {
             verdict: Verdict::Up,
             msg: "ok".into(),
@@ -62,13 +62,13 @@ fn secret_bytes(secret: Option<&Secret>, max_len: usize) -> Option<&[u8]> {
     (!bytes.is_empty() && bytes.len() <= max_len && !bytes.contains(&0)).then_some(bytes)
 }
 
-async fn probe(spec: &RadiusSpec, deadline: Deadline) -> Result<u32, Failure> {
+async fn probe(spec: &RadiusSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<u32, Failure> {
     let required = Failure::AuthenticationFailed;
     let username = secret_bytes(spec.username.as_ref(), MAX_USERNAME_LEN).ok_or(required)?;
     let password = secret_bytes(spec.password.as_ref(), MAX_PASSWORD_LEN).ok_or(required)?;
     let secret = secret_bytes(spec.shared_secret.as_ref(), MAX_SHARED_SECRET_LEN).ok_or(required)?;
 
-    let addresses = deadline.resolve(&spec.host, spec.port).await?;
+    let addresses = ctx.resolve(deadline, &spec.host, spec.port).await?;
     let socket = connect_udp(&addresses, deadline).await?;
     let mut random = [0; 17];
     aws_lc_rs::rand::fill(&mut random).map_err(|_| Failure::UnexpectedReply)?;

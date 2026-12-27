@@ -26,6 +26,7 @@ use crate::public_snapshot::Clock;
 use crate::settings::{SettingSource, Settings};
 use crate::store::collectors::{assignment_in, remote_observation_in, CollectorStore};
 use crate::store::{monitors::list_active_local_in, OrgScope, Store, StoreSink};
+use crate::target_policy::Targets;
 use async_trait::async_trait;
 use axum::{Extension, Router};
 use monitors::Monitors;
@@ -36,6 +37,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{watch, Notify as Wake};
 use tokio::time::{self, MissedTickBehavior};
+
+const TARGET_POLICY_INTERVAL: Duration = Duration::from_secs(10);
 
 pub struct Runtime {
     admin: AdminState,
@@ -109,7 +112,11 @@ impl Runtime {
             clock: clock.clone(),
         });
         let maintenance = Arc::new(Resolver::new(store.clone()));
-        let probes = ProbeCtx::new(key.clone()).or_code("cannot initialize probes")?;
+        let targets = Targets::default();
+        targets.refresh(&store).await?;
+        let probes = ProbeCtx::new(key.clone())
+            .or_code("cannot initialize probes")?
+            .with_targets(targets.clone());
         let registry = Arc::new(
             Registry::new(sink.clone(), limits.max_concurrent_checks, probes.for_monitor())
                 .with_maintenance(maintenance.clone())
@@ -140,9 +147,10 @@ impl Runtime {
         admin.collectors = collectors.clone();
         admin.smtp_configured = smtp.is_some();
         admin.oidc_configured = oidc_configured;
+        admin.targets = targets.clone();
 
         let mail = MailWorker::new(store.clone(), key.clone(), settings.public_url.clone(), smtp.clone())?;
-        let mut notifications = Worker::new(store, key.clone())?;
+        let mut notifications = Worker::new(store, key.clone())?.with_targets(targets);
         if let Some(smtp) = smtp {
             notifications = notifications.with_smtp(smtp);
         }
@@ -257,10 +265,27 @@ impl Runtime {
             self.mail.run(stop.clone()),
             (*self.access).clone().run_audit_retention(stop.clone()),
             self.monitors.retry(stop.clone()),
+            follow_target_policy(&self.admin, stop.clone()),
             self.placements
                 .run(&self.registry, &self.collectors, &self.collector_changed, stop.clone()),
             retention,
         );
+    }
+}
+
+/// The share of the server in the limit of a host depends on the active shared collectors.
+async fn follow_target_policy(admin: &AdminState, mut stop: watch::Receiver<bool>) {
+    let mut ticks = time::interval(TARGET_POLICY_INTERVAL);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|requested| *requested) => return,
+            _ = ticks.tick() => {}
+        }
+        if admin.targets.refresh(&admin.store).await.is_err() {
+            tracing::warn!("cannot read the target policy");
+        }
     }
 }
 

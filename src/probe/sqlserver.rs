@@ -40,12 +40,12 @@ pub async fn check(_spec: &SqlServerSpec, _timeout: Duration, _ctx: &ProbeCtx) -
 }
 
 #[cfg(feature = "probe-sqlserver")]
-pub async fn check(spec: &SqlServerSpec, timeout: Duration, _ctx: &ProbeCtx) -> ProbeResult {
+pub async fn check(spec: &SqlServerSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     use tracing::instrument::WithSubscriber;
 
     let deadline = super::Deadline::new(timeout);
     // Tiberius traces diagnostics from the server at multiple log levels.
-    match enabled::probe(spec, deadline)
+    match enabled::probe(spec, deadline, ctx)
         .with_subscriber(tracing::Dispatch::none())
         .await
     {
@@ -64,7 +64,7 @@ pub async fn check(spec: &SqlServerSpec, timeout: Duration, _ctx: &ProbeCtx) -> 
 mod enabled {
     use super::{statement, Failure, SqlServerSpec};
     use crate::monitor::Scalar;
-    use crate::probe::Deadline;
+    use crate::probe::{Deadline, ProbeCtx};
     use futures_util::TryStreamExt;
     use std::{future::Future, io, task::Poll};
     use tiberius::{error::Error, numeric::Numeric, AuthMethod, Client, Config, EncryptionLevel, Query, QueryItem};
@@ -73,7 +73,7 @@ mod enabled {
 
     const MAX_REPLY_BYTES: u64 = 1024 * 1024;
 
-    pub(super) async fn probe(spec: &SqlServerSpec, deadline: Deadline) -> Result<u32, Failure> {
+    pub(super) async fn probe(spec: &SqlServerSpec, deadline: Deadline, ctx: &ProbeCtx) -> Result<u32, Failure> {
         let read = statement(spec).map_err(|_| Failure::InvalidConfiguration)?;
         let (Some(username), Some(password)) = (&spec.username, &spec.password) else {
             return Err(Failure::InvalidConfiguration);
@@ -92,7 +92,7 @@ mod enabled {
         // The probe owns the end-to-end timer, including the driver's response reads.
         config.command_timeout(None);
 
-        let addresses = deadline.resolve(host, spec.port).await?;
+        let addresses = ctx.resolve(deadline, host, spec.port).await?;
         let socket = run(deadline, TcpStream::connect(addresses.as_slice()))
             .await?
             .map_err(|error| Failure::from_io(&error))?;

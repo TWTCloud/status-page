@@ -2,10 +2,11 @@
 //! self-hosted instance. The checks run in the transaction that writes, whatever the caller.
 
 use super::OrgScope;
+use crate::clock;
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::monitor::{Kind, Monitor};
 use rusqlite::{Connection, OptionalExtension, Transaction};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// The field of a refused creation. It names no input: the whole organisation is concerned.
 pub(crate) const FIELD: &str = "quota";
@@ -22,6 +23,8 @@ pub(crate) struct Quota {
     /// Private collectors. Shared ones belong to the platform.
     pub max_collectors: Option<u32>,
     pub min_interval_s: Option<u32>,
+    /// Invitations and email channels, from midnight UTC.
+    pub max_emails_per_day: Option<u32>,
 }
 
 /// What the organisation holds now, which may exceed a quota lowered afterwards.
@@ -31,10 +34,41 @@ pub(crate) struct Usage {
     pub pages: i64,
     pub collectors: i64,
     pub fastest_interval_s: Option<i64>,
+    pub emails_today: u32,
+}
+
+/// The emails sent for an organisation on one UTC day. Only the last day is kept.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Emails {
+    day: i64,
+    sent: u32,
 }
 
 fn key(scope: OrgScope) -> String {
     format!("quota.organisation.{}", scope.org_id)
+}
+
+fn emails_key(scope: OrgScope) -> String {
+    format!("quota.emails.{}", scope.org_id)
+}
+
+fn stored<T: DeserializeOwned>(conn: &Connection, key: &str) -> Result<Option<T>> {
+    conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |row| {
+        row.get::<_, String>(0)
+    })
+    .optional()?
+    .map(|value| serde_json::from_str(&value).or_code("invalid stored quota"))
+    .transpose()
+}
+
+fn store<T: Serialize>(tx: &Transaction<'_>, key: &str, value: &T) -> Result<()> {
+    let value = serde_json::to_string(value).or_code("cannot encode quota")?;
+    tx.execute(
+        "INSERT INTO setting (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        [key, &value],
+    )?;
+    Ok(())
 }
 
 impl Quota {
@@ -51,6 +85,7 @@ impl Quota {
             ("max_pages", self.max_pages),
             ("max_collectors", self.max_collectors),
             ("min_interval_s", self.min_interval_s),
+            ("max_emails_per_day", self.max_emails_per_day),
         ]
         .into_iter()
         .filter(|(_, limit)| limit.is_none())
@@ -67,39 +102,57 @@ impl Quota {
     }
 
     pub fn load(conn: &Connection, scope: OrgScope) -> Result<Self> {
-        let stored = conn
-            .query_row("SELECT value FROM setting WHERE key = ?1", [key(scope)], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?;
-        match stored {
-            Some(value) => serde_json::from_str(&value).or_code("invalid stored quota"),
-            None => Ok(Self::default()),
-        }
+        Ok(stored(conn, &key(scope))?.unwrap_or_default())
     }
 
     pub fn save(self, tx: &Transaction<'_>, scope: OrgScope) -> Result<()> {
         if self == Self::default() {
-            return Self::clear(tx, scope);
+            tx.execute("DELETE FROM setting WHERE key = ?1", [key(scope)])?;
+            return Ok(());
         }
-        let value = serde_json::to_string(&self).or_code("cannot encode quota")?;
-        tx.execute(
-            "INSERT INTO setting (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [key(scope), value],
-        )?;
-        Ok(())
-    }
-
-    /// Also called with the deletion of the organisation, whose identifier may be given again.
-    pub fn clear(tx: &Transaction<'_>, scope: OrgScope) -> Result<()> {
-        tx.execute("DELETE FROM setting WHERE key = ?1", [key(scope)])?;
-        Ok(())
+        store(tx, &key(scope), &self)
     }
 }
 
+/// For the deletion of the organisation, whose identifier may be given again.
+pub(crate) fn forget(tx: &Transaction<'_>, scope: OrgScope) -> Result<()> {
+    tx.execute(
+        "DELETE FROM setting WHERE key IN (?1, ?2)",
+        [key(scope), emails_key(scope)],
+    )?;
+    Ok(())
+}
+
+impl Emails {
+    fn load(conn: &Connection, scope: OrgScope, now: i64) -> Result<Self> {
+        let day = now.div_euclid(clock::DAY);
+        let last: Option<Self> = stored(conn, &emails_key(scope))?;
+        Ok(last.filter(|emails| emails.day == day).unwrap_or(Self { day, sent: 0 }))
+    }
+}
+
+pub(crate) fn has_room_for_email(conn: &Connection, scope: OrgScope, now: i64) -> Result<bool> {
+    let limit = Quota::load(conn, scope)?.max_emails_per_day;
+    let sent = Emails::load(conn, scope, now)?.sent;
+    Ok(limit.is_none_or(|limit| sent < limit))
+}
+
+pub(crate) fn count_email(tx: &Transaction<'_>, scope: OrgScope, now: i64) -> Result<()> {
+    let mut emails = Emails::load(tx, scope, now)?;
+    emails.sent = emails.sent.saturating_add(1);
+    store(tx, &emails_key(scope), &emails)
+}
+
+/// Counts an email that a member asks for, or refuses it.
+pub(crate) fn admit_email(tx: &Transaction<'_>, scope: OrgScope, now: i64) -> Result<()> {
+    if !has_room_for_email(tx, scope, now)? {
+        return Err(refused("emails_reached"));
+    }
+    count_email(tx, scope, now)
+}
+
 impl Usage {
-    pub fn load(conn: &Connection, scope: OrgScope) -> Result<Self> {
+    pub fn load(conn: &Connection, scope: OrgScope, now: i64) -> Result<Self> {
         Ok(Self {
             monitors: count(conn, scope, MONITORS)?,
             pages: count(conn, scope, PAGES)?,
@@ -109,8 +162,13 @@ impl Usage {
                 [scope.org_id],
                 |row| row.get(0),
             )?,
+            emails_today: Emails::load(conn, scope, now)?.sent,
         })
     }
+}
+
+fn refused(code: &'static str) -> Error {
+    Error::Validation(vec![FieldError { field: FIELD, code }])
 }
 
 fn count(conn: &Connection, scope: OrgScope, sql: &str) -> Result<i64> {
@@ -119,9 +177,7 @@ fn count(conn: &Connection, scope: OrgScope, sql: &str) -> Result<i64> {
 
 fn room(conn: &Connection, scope: OrgScope, limit: Option<u32>, sql: &str, code: &'static str) -> Result<()> {
     match limit {
-        Some(limit) if count(conn, scope, sql)? >= i64::from(limit) => {
-            Err(Error::Validation(vec![FieldError { field: FIELD, code }]))
-        }
+        Some(limit) if count(conn, scope, sql)? >= i64::from(limit) => Err(refused(code)),
         _ => Ok(()),
     }
 }
@@ -214,7 +270,7 @@ mod tests {
             monitors::create(&SCOPE, &store, &key, probe).await.unwrap();
         }
         let (quota, usage) = store
-            .read(|conn| Ok((Quota::load(conn, SCOPE)?, Usage::load(conn, SCOPE)?)))
+            .read(|conn| Ok((Quota::load(conn, SCOPE)?, Usage::load(conn, SCOPE, 0)?)))
             .await
             .unwrap();
         assert_eq!(quota, Quota::default());
@@ -270,6 +326,32 @@ mod tests {
         monitors::create(&SCOPE, &store, &key, monitor("Group", Kind::Group, 60))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_emails_of_a_day_are_limited_until_midnight() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).await.unwrap();
+        let evening = 20_000 * clock::DAY - 60;
+        let send = async |now: i64| store.write(move |tx| admit_email(tx, SCOPE, now)).await;
+        for _ in 0..3 {
+            send(evening).await.unwrap();
+        }
+        let quota = Quota {
+            max_emails_per_day: Some(4),
+            ..Quota::default()
+        };
+        limit(&store, quota).await;
+        send(evening).await.unwrap();
+        assert_eq!(send(evening).await, Err(refused("emails_reached")));
+        let other = OrgScope { org_id: 2 };
+        store.write(move |tx| admit_email(tx, other, evening)).await.unwrap();
+        send(evening + 60).await.unwrap();
+        let usage = store
+            .read(move |conn| Usage::load(conn, SCOPE, evening + 60))
+            .await
+            .unwrap();
+        assert_eq!(usage.emails_today, 1);
     }
 
     #[tokio::test]

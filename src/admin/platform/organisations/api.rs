@@ -1,7 +1,11 @@
-use super::{detail, list, set_quota, set_sign_up, set_suspended, sign_up, CommandResult, Organisation};
+use super::{
+    detail, list, set_quota, set_sign_up, set_suspended, set_target_policy, sign_up, target_policy, CommandResult,
+    Organisation,
+};
 use crate::http::admin::identity::SignUp;
 use crate::http::admin::{AdminState, ApiJson, ApiProblem, OpenApiOperation, PageSize, SessionRequest};
 use crate::store::quotas::Quota;
+use crate::target_policy::TargetPolicy;
 use axum::extract::{Path, State};
 use axum::http::{Method, Uri};
 use axum::routing::{get, put};
@@ -14,6 +18,7 @@ const ORGANISATION: &str = "/api/v1/platform/organisations/{id}";
 const QUOTA: &str = "/api/v1/platform/organisations/{id}/quota";
 const STATUS: &str = "/api/v1/platform/organisations/{id}/status";
 const SIGN_UP: &str = "/api/v1/platform/sign-up";
+const TARGET_POLICY: &str = "/api/v1/platform/target-policy";
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
@@ -22,6 +27,7 @@ pub(super) fn routes() -> Router<AdminState> {
         .route(QUOTA, put(save_quota))
         .route(STATUS, put(save_status))
         .route(SIGN_UP, get(read_sign_up).put(save_sign_up))
+        .route(TARGET_POLICY, get(read_target_policy).put(save_target_policy))
 }
 
 #[derive(Deserialize)]
@@ -57,6 +63,7 @@ struct QuotaInput {
     max_pages: Option<u32>,
     max_collectors: Option<u32>,
     min_interval_s: Option<u32>,
+    max_emails_per_day: Option<u32>,
 }
 
 impl From<QuotaInput> for Quota {
@@ -66,6 +73,7 @@ impl From<QuotaInput> for Quota {
             max_pages: input.max_pages,
             max_collectors: input.max_collectors,
             min_interval_s: input.min_interval_s,
+            max_emails_per_day: input.max_emails_per_day,
         }
     }
 }
@@ -117,6 +125,29 @@ async fn save_sign_up(
     Ok(Json(set_sign_up(&state, &session, settings).await?))
 }
 
+async fn read_target_policy(
+    State(state): State<AdminState>,
+    session: SessionRequest,
+) -> CommandResult<Json<TargetPolicy>> {
+    Ok(Json(target_policy(&state, &session).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetPolicyInput {
+    enabled: bool,
+    denied_networks: Vec<String>,
+}
+
+async fn save_target_policy(
+    State(state): State<AdminState>,
+    session: SessionRequest,
+    ApiJson(input): ApiJson<TargetPolicyInput>,
+) -> CommandResult<Json<TargetPolicy>> {
+    let policy = TargetPolicy::parse(input.enabled, input.denied_networks.iter().map(String::as_str))?;
+    Ok(Json(set_target_policy(&state, &session, policy).await?))
+}
+
 pub(super) fn openapi() -> Vec<OpenApiOperation> {
     let limit = |description: &str| json!({"type": ["integer", "null"], "minimum": 0, "description": description});
     let quota = json!({
@@ -129,7 +160,8 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
             "min_interval_s": {
                 "type": ["integer", "null"], "minimum": 20, "maximum": 86400,
                 "description": "Applies to the interval and the retry interval."
-            }
+            },
+            "max_emails_per_day": limit("Invitations and email channels, from midnight UTC.")
         },
         "additionalProperties": false
     });
@@ -146,12 +178,13 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
             "usage": {
                 "type": "object",
                 "description": "May exceed a quota that was lowered later.",
-                "required": ["monitors", "pages", "collectors", "fastest_interval_s"],
+                "required": ["monitors", "pages", "collectors", "fastest_interval_s", "emails_today"],
                 "properties": {
                     "monitors": count,
                     "pages": count,
                     "collectors": count,
-                    "fastest_interval_s": {"type": ["integer", "null"]}
+                    "fastest_interval_s": {"type": ["integer", "null"]},
+                    "emails_today": count
                 }
             }
         }
@@ -160,6 +193,21 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
         "type": "object",
         "required": ["open", "quota"],
         "properties": {"open": {"type": "boolean"}, "quota": quota},
+        "additionalProperties": false
+    });
+    let target_policy = json!({
+        "type": "object",
+        "description": "Applies to the built-in collector, the shared collectors and the notification channels.",
+        "required": ["enabled", "denied_networks"],
+        "properties": {
+            "enabled": {"type": "boolean", "description": "Refuse private, local and reserved addresses."},
+            "denied_networks": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {"type": "string"},
+                "description": "Other networks or addresses to refuse, in CIDR notation."
+            }
+        },
         "additionalProperties": false
     });
     let status = json!({
@@ -228,6 +276,22 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
             Some(sign_up.clone()),
             sign_up,
         ),
+        operation(
+            Method::GET,
+            TARGET_POLICY,
+            "Get the target policy",
+            vec![],
+            None,
+            target_policy.clone(),
+        ),
+        operation(
+            Method::PUT,
+            TARGET_POLICY,
+            "Replace the target policy with recent reauthentication",
+            vec![],
+            Some(target_policy.clone()),
+            target_policy,
+        ),
     ]
 }
 
@@ -256,7 +320,7 @@ fn operation(
             "403": {"description": "Insufficient permission, invalid origin or CSRF token, or reauthentication required"},
             "404": {"description": "Organisation not found"},
             "409": {"description": "Sign-up needs a mail relay and local sign-in"},
-            "422": {"description": "Invalid limit, or a limit missing to open sign-up"}
+            "422": {"description": "Invalid limit or network, or a limit missing to open sign-up"}
         }
     });
     if let Some(schema) = request {

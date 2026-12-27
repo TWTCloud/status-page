@@ -1,4 +1,4 @@
-use super::{tls, ProbeResult, TlsInfo, Verdict};
+use super::{tls, Failure, ProbeCtx, ProbeResult, TlsInfo, Verdict};
 use crate::monitor::PortSpec;
 use std::io::ErrorKind;
 use std::net::IpAddr;
@@ -16,11 +16,16 @@ static TLS_CONNECTOR: LazyLock<TlsConnector> =
     LazyLock::new(|| tls_connector(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect()));
 
 /// Check TCP reachability and, if requested, complete an authenticated TLS handshake.
-pub async fn port(spec: &PortSpec, timeout: Duration) -> ProbeResult {
-    check_port(spec, timeout, spec.tls.then(|| &*TLS_CONNECTOR)).await
+pub async fn port(spec: &PortSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
+    check_port(spec, timeout, ctx, spec.tls.then(|| &*TLS_CONNECTOR)).await
 }
 
-async fn check_port(spec: &PortSpec, timeout: Duration, connector: Option<&TlsConnector>) -> ProbeResult {
+async fn check_port(
+    spec: &PortSpec,
+    timeout: Duration,
+    ctx: &ProbeCtx,
+    connector: Option<&TlsConnector>,
+) -> ProbeResult {
     let deadline = Instant::now() + timeout;
     let host = match spec.host.parse::<IpAddr>() {
         Ok(ip) => ip.to_string(),
@@ -31,7 +36,7 @@ async fn check_port(spec: &PortSpec, timeout: Duration, connector: Option<&TlsCo
             Err(_) => return down("invalid host", None),
         },
     };
-    let (stream, ping_ms) = match timeout_at(deadline, connect(&host, spec.port))
+    let (stream, ping_ms) = match timeout_at(deadline, connect(&host, spec.port, ctx))
         .await
         .unwrap_or(Err("timeout"))
     {
@@ -63,11 +68,12 @@ async fn check_port(spec: &PortSpec, timeout: Duration, connector: Option<&TlsCo
     }
 }
 
-async fn connect(host: &str, port: u16) -> Result<(TcpStream, u32), &'static str> {
+async fn connect(host: &str, port: u16, ctx: &ProbeCtx) -> Result<(TcpStream, u32), &'static str> {
     let addresses: Vec<_> = lookup_host((host, port)).await.map_err(|_| "host not found")?.collect();
     if addresses.is_empty() {
         return Err("host not found");
     }
+    let addresses = ctx.allowed(addresses).map_err(Failure::message)?;
 
     let start = Instant::now();
     let stream = TcpStream::connect(addresses.as_slice())
@@ -115,6 +121,7 @@ fn down(msg: &'static str, ping_ms: Option<u32>) -> ProbeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::Key;
     use rcgen::{date_time_ymd, CertificateParams, DistinguishedName, DnType, KeyPair};
     use std::net::Ipv4Addr;
     use tokio::net::TcpListener;
@@ -125,6 +132,10 @@ mod tests {
 
     const TIMEOUT: Duration = Duration::from_secs(2);
 
+    fn ctx() -> ProbeCtx {
+        ProbeCtx::new(Key::from_bytes(&[1; 32])).unwrap()
+    }
+
     #[tokio::test]
     async fn open_port_up() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -133,7 +144,7 @@ mod tests {
             port: listener.local_addr().unwrap().port(),
             tls: false,
         };
-        let result = port(&spec, TIMEOUT).await;
+        let result = port(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Up);
         assert!(result.ping_ms.is_some());
         assert!(result.tls.is_none());
@@ -148,7 +159,7 @@ mod tests {
             tls: false,
         };
         drop(listener);
-        let result = port(&spec, TIMEOUT).await;
+        let result = port(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Down);
         assert_eq!(result.msg, "connection refused");
         assert!(result.ping_ms.is_none());
@@ -170,7 +181,7 @@ mod tests {
         });
         let connector = tls_connector(roots);
 
-        let result = check_port(&spec, TIMEOUT, Some(&connector)).await;
+        let result = check_port(&spec, TIMEOUT, &ctx(), Some(&connector)).await;
         assert_eq!(result.verdict, Verdict::Up, "{}", result.msg);
         assert!(result.ping_ms.is_some());
         let info = result.tls.unwrap();
@@ -193,7 +204,7 @@ mod tests {
             port: listener.local_addr().unwrap().port(),
             tls: true,
         };
-        let result = port(&spec, Duration::from_millis(100)).await;
+        let result = port(&spec, Duration::from_millis(100), &ctx()).await;
         assert_eq!(result.verdict, Verdict::Down);
         assert_eq!(result.msg, "timeout");
         assert!(result.ping_ms.is_some());
@@ -213,7 +224,7 @@ mod tests {
             let (stream, _) = listener.accept().await.unwrap();
             assert!(acceptor.accept(stream).await.is_err());
         });
-        let result = port(&spec, TIMEOUT).await;
+        let result = port(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Down);
         assert_eq!(result.msg, "TLS error");
         assert!(result.tls.is_none());

@@ -1,4 +1,4 @@
-use super::{ProbeResult, Verdict};
+use super::{Failure, ProbeCtx, ProbeResult, Verdict};
 use crate::monitor::{DnsOperator, DnsRecordType, DnsSpec};
 use hickory_resolver::{
     config::{NameServerConfig, ResolverOpts},
@@ -19,9 +19,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Query the specified DNS servers within a single deadline, including TCP fallback.
-pub async fn dns(spec: &DnsSpec, timeout: Duration) -> ProbeResult {
+pub async fn dns(spec: &DnsSpec, timeout: Duration, ctx: &ProbeCtx) -> ProbeResult {
     let start = Instant::now();
-    match tokio::time::timeout(timeout, query(spec, timeout))
+    match tokio::time::timeout(timeout, query(spec, timeout, ctx))
         .await
         .unwrap_or(Err("timeout"))
     {
@@ -40,7 +40,13 @@ pub async fn dns(spec: &DnsSpec, timeout: Duration) -> ProbeResult {
     }
 }
 
-async fn query(spec: &DnsSpec, timeout: Duration) -> Result<String, &'static str> {
+async fn query(spec: &DnsSpec, timeout: Duration, ctx: &ProbeCtx) -> Result<String, &'static str> {
+    if ctx
+        .guard()
+        .is_some_and(|guard| !spec.servers.iter().all(|ip| guard.allows(*ip)))
+    {
+        return Err(Failure::TargetNotAllowed.message());
+    }
     let record_type = match spec.record_type {
         DnsRecordType::A => RecordType::A,
         DnsRecordType::AAAA => RecordType::AAAA,
@@ -128,6 +134,7 @@ fn response_message(code: ResponseCode) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::Key;
     use crate::monitor::{DnsCondition, DnsOperator, DnsRecordType};
     use hickory_resolver::proto::{
         op::Message,
@@ -139,6 +146,10 @@ mod tests {
     use tokio::task::JoinHandle;
 
     const TIMEOUT: Duration = Duration::from_secs(2);
+
+    fn ctx() -> ProbeCtx {
+        ProbeCtx::new(Key::from_bytes(&[1; 32])).unwrap()
+    }
 
     async fn fake_server(code: ResponseCode, records: Vec<RData>, truncate: bool) -> (DnsSpec, JoinHandle<()>) {
         let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -202,7 +213,7 @@ mod tests {
                 value: ".2.2".into(),
             },
         ];
-        let result = dns(&spec, TIMEOUT).await;
+        let result = dns(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Up);
         assert_eq!(result.msg, "192.0.2.1, 192.0.2.2");
         server.await.unwrap();
@@ -211,7 +222,7 @@ mod tests {
     #[tokio::test]
     async fn nxdomain_down() {
         let (spec, server) = fake_server(ResponseCode::NXDomain, Vec::new(), false).await;
-        let result = dns(&spec, TIMEOUT).await;
+        let result = dns(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Down);
         assert_eq!(result.msg, "NXDOMAIN");
         server.await.unwrap();
@@ -224,7 +235,7 @@ mod tests {
             operator: DnsOperator::Eq,
             value: "192.0.2.2".into(),
         }];
-        let result = dns(&spec, TIMEOUT).await;
+        let result = dns(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Down);
         assert_eq!(result.msg, "DNS condition did not match");
         server.await.unwrap();
@@ -233,7 +244,7 @@ mod tests {
     #[tokio::test]
     async fn truncated_answer_uses_tcp() {
         let (spec, server) = fake_server(ResponseCode::NoError, vec![address(1)], true).await;
-        let result = dns(&spec, TIMEOUT).await;
+        let result = dns(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Up, "{}", result.msg);
         assert_eq!(result.msg, "192.0.2.1");
         server.await.unwrap();
@@ -246,7 +257,7 @@ mod tests {
             (ResponseCode::NoError, "no answer"),
         ] {
             let (spec, server) = fake_server(code, Vec::new(), false).await;
-            let result = dns(&spec, TIMEOUT).await;
+            let result = dns(&spec, TIMEOUT, &ctx()).await;
             assert_eq!(result.verdict, Verdict::Down);
             assert_eq!(result.msg, message);
             server.await.unwrap();
@@ -259,7 +270,7 @@ mod tests {
         let txt = rdata::TXT::try_new([chunk.clone(), chunk].into_iter()).unwrap();
         let (mut spec, server) = fake_server(ResponseCode::NoError, vec![RData::TXT(txt)], false).await;
         spec.record_type = DnsRecordType::TXT;
-        let result = dns(&spec, TIMEOUT).await;
+        let result = dns(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Up);
         assert_eq!(result.msg, "é".repeat(200));
         server.await.unwrap();
@@ -269,7 +280,7 @@ mod tests {
     async fn queries_only_the_configured_server() {
         let (mut spec, server) = fake_server(ResponseCode::NoError, vec![address(1)], false).await;
         spec.host = "localhost".into();
-        let result = dns(&spec, TIMEOUT).await;
+        let result = dns(&spec, TIMEOUT, &ctx()).await;
         assert_eq!(result.verdict, Verdict::Up);
         assert_eq!(result.msg, "192.0.2.1");
         server.await.unwrap();
@@ -286,7 +297,7 @@ mod tests {
             port: address.port(),
             conditions: Vec::new(),
         };
-        let result = dns(&spec, Duration::from_millis(50)).await;
+        let result = dns(&spec, Duration::from_millis(50), &ctx()).await;
         assert_eq!(result.verdict, Verdict::Down);
         assert_eq!(result.msg, "timeout");
     }

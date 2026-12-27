@@ -189,7 +189,10 @@ fn test_now_and_beat_use_safe_messages() {
         assert_eq!(beat.msg, result.msg);
         assert!(beat.msg.chars().count() <= 200);
         assert!(!beat.msg.contains(PASSWORD));
-        assert!(matches!(failure.test_code(), "failed" | "timeout"));
+        assert!(matches!(
+            failure.test_code(),
+            "failed" | "timeout" | "target_not_allowed"
+        ));
     }
 }
 

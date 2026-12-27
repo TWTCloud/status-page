@@ -13,6 +13,7 @@ use status_page::clock;
 use status_page::collector_contract::{
     BeatEnvelope, Capabilities, HeartbeatDelivery, Location, LocationKind, ProtocolError, ProtocolOffer,
     ProtocolVersion, LIVE_RESULT_MAX_AGE_S, MAX_CLOCK_SKEW_S, MAX_QUEUE_BYTES, POLL_TIMEOUT, SELF_UPDATE_OPTION,
+    TARGET_POLICY_OPTION,
 };
 use status_page::collector_update::CollectorUpdate;
 use status_page::crypto::Key;
@@ -20,6 +21,7 @@ use status_page::engine::{AgentQueue, AgentQueueSink, Registry};
 use status_page::error::{Error, Result};
 use status_page::probe::ProbeCtx;
 use status_page::store::OrgScope;
+use status_page::target_policy::Targets;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -114,6 +116,7 @@ pub(crate) async fn run_updating(
 
 fn offer(update: Option<&CollectorUpdate>) -> ProtocolOffer {
     let mut capabilities = Capabilities::compiled();
+    capabilities.options.push(TARGET_POLICY_OPTION.into());
     if update.is_some() {
         capabilities.options.push(SELF_UPDATE_OPTION.into());
     }
@@ -159,6 +162,9 @@ async fn run_client(
         .map_err(|_| Error::Code("cannot initialize agent probe key"))?;
     let context = ProbeCtx::new(Key::from_bytes(&key)).map_err(|_| Error::Code("cannot create agent probe context"))?;
     drop(key);
+    let targets = Targets::default();
+    targets.restrict(initial.target_rules?)?;
+    let context = context.with_targets(targets.clone());
     let registry = match initial.organisation {
         Some(owner) => Registry::new_agent(
             queue.clone(),
@@ -185,7 +191,7 @@ async fn run_client(
         _ = &mut shutdown => Ok(()),
         result = upload(&queue, &client, ready) => result,
         result = poll(
-            &client, &offer, &registry, (collector_id, initial.organisation),
+            &client, &offer, (&registry, &targets), (collector_id, initial.organisation),
             initial.tag, replaying, waiting,
         ) => result,
         result = retain(&queue) => result,
@@ -207,7 +213,7 @@ async fn authenticate(client: &Client, offer: &ProtocolOffer) -> Result<ConfigRe
 async fn poll(
     client: &Client,
     offer: &ProtocolOffer,
-    registry: &Registry<AgentQueueSink>,
+    (registry, targets): (&Registry<AgentQueueSink>, &Targets),
     identity: (i64, Option<OrgScope>),
     initial_tag: reqwest::header::HeaderValue,
     mut waiting: bool,
@@ -228,6 +234,8 @@ async fn poll(
                 if reply.organisation != organisation {
                     return Err(Error::Code("agent location authority changed"));
                 }
+                // Going on with the previous rules could reach what the platform now refuses.
+                targets.restrict(reply.target_rules?)?;
                 if let Some(snapshot) = reply.snapshot {
                     if snapshot.collector_id != collector_id {
                         return Err(Error::Code("agent spool identity mismatch"));

@@ -304,6 +304,8 @@ fn channel_row(locale: Locale, zone: Zone, channel: repo::Channel) -> ChannelRow
         Some("sent") => ("channels.delivery.sent", "up"),
         Some("expired") => ("channels.delivery.expired", "down"),
         Some("disabled") => ("channels.disabled", "paused"),
+        Some("target_refused") => ("channels.delivery.refused", "down"),
+        Some("mail_limit_reached") => ("channels.delivery.limited", "down"),
         Some(code) if is_retry(code) => ("channels.delivery.retry", "pending"),
         Some(_) => ("channels.delivery.failed", "down"),
     };

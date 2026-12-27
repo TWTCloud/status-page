@@ -1,5 +1,6 @@
 use super::{Failure, HttpCheck, ProbeCtx, ProbeResult, Verdict};
 use crate::monitor::{valid_web_url, HttpSpec, JsonOperator, JsonSpec};
+use crate::target_policy::is_refused;
 use http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use reqwest::{Client, Request, Response};
 use serde_json::{Number, Value};
@@ -44,18 +45,34 @@ pub async fn http(spec: &HttpSpec, extra: HttpCheck<'_>, timeout: Duration, ctx:
     result
 }
 
+/// One check counts once for its host, so it cannot send it hundreds of requests.
+const MAX_GUARDED_REDIRECTS: u8 = 10;
+
 async fn final_response(spec: &HttpSpec, ctx: &ProbeCtx) -> CheckResult<Response> {
-    let client = if spec.ignore_tls {
-        &ctx.unverified_client
-    } else {
-        &ctx.no_redirect_client
+    let guard = ctx.guard();
+    let client = match &guard {
+        Some(guard) => guard.client(spec.ignore_tls),
+        None if spec.ignore_tls => &ctx.unverified_client,
+        None => &ctx.no_redirect_client,
     };
-    follow_redirects(
-        build_request(client, spec)?,
-        spec.max_redirects,
-        |outgoing| async move { client.execute(outgoing).await.map_err(request_error) },
-    )
-    .await
+    let max_redirects = match guard {
+        Some(_) => spec.max_redirects.min(MAX_GUARDED_REDIRECTS),
+        None => spec.max_redirects,
+    };
+    let mut hosts = Vec::new();
+    let response = follow_redirects(build_request(client, spec)?, max_redirects, |outgoing| {
+        let admitted = match guard.as_deref() {
+            Some(guard) => ctx.admit(guard, outgoing.url(), &mut hosts),
+            None => Ok(()),
+        };
+        async move {
+            admitted?;
+            client.execute(outgoing).await.map_err(request_error)
+        }
+    })
+    .await;
+    *ctx.redirects() = hosts.into_iter().skip(1).collect();
+    response
 }
 
 pub(super) async fn follow_redirects<F>(
@@ -296,6 +313,9 @@ fn compare_numbers(left: &Number, right: &Number) -> Option<Ordering> {
 
 fn request_error(error: reqwest::Error) -> &'static str {
     let error = error.without_url();
+    if is_refused(&error) {
+        return Failure::TargetNotAllowed.message();
+    }
     if error.is_timeout() {
         return "timeout";
     }

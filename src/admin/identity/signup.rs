@@ -177,6 +177,7 @@ mod tests {
         max_pages: Some(1),
         max_collectors: Some(0),
         min_interval_s: Some(300),
+        max_emails_per_day: Some(20),
     };
 
     /// The messages sent, as (address, code).

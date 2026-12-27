@@ -11,11 +11,12 @@ use status_page::collector_contract::{
     BeatEnvelope, Capabilities, ConfigRead, ConfigRevision, ExecutionSnapshot, HeartbeatIngestion, MaintenanceRule,
     MaintenanceSchedule, ProtocolError, ProtocolResult, ReceivedBatch, UpdateFailure, HEARTBEATS_PATH, KINDS_HEADER,
     MAX_BATCH_BEATS, MAX_BATCH_BYTES, MONITORS_PATH, OPTIONS_HEADER, POLL_TIMEOUT, PROTOCOL_HEADER, REPLAY_HORIZON_S,
-    UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
+    TARGETS_HEADER, UPDATE_FAILED_HEADER, UPDATE_HEADER, VERSION_HEADER,
 };
 use status_page::http::admin::{credential_digest, AdminState, SESSION_COOKIE};
 use status_page::http::agents;
 use status_page::store::{OrgScope, Store};
+use status_page::target_policy::TargetRules;
 use status_page::update_docker::FailureReason;
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -33,6 +34,7 @@ use uuid::Uuid;
 const NOW: i64 = fixtures::NOW;
 const PRIMARY: i64 = 10;
 const OTHER: i64 = 11;
+const SHARED: i64 = 12;
 
 fn config(collector: i64, revision: i64) -> ConfigRead {
     let mut snapshot: ExecutionSnapshot = serde_json::from_value(fixtures::snapshot()).unwrap();
@@ -58,6 +60,7 @@ struct Ports {
     fail_ingest: AtomicBool,
     order: Mutex<Option<String>>,
     reported: Mutex<Vec<UpdateFailure>>,
+    rules: Mutex<Option<TargetRules>>,
     writes: Mutex<Writes>,
 }
 
@@ -121,6 +124,10 @@ impl AgentConfiguration for Ports {
     async fn requested_update(&self, _: &AgentGrant) -> ProtocolResult<Option<String>> {
         Ok(self.order.lock().unwrap().clone())
     }
+
+    async fn target_rules(&self, _: &AgentGrant) -> ProtocolResult<Option<TargetRules>> {
+        Ok(self.rules.lock().unwrap().clone())
+    }
 }
 
 #[async_trait]
@@ -174,6 +181,7 @@ struct Fixture {
     clock: Arc<AtomicI64>,
     primary: String,
     other: String,
+    shared: String,
     _dir: TempDir,
 }
 
@@ -189,15 +197,21 @@ impl Fixture {
         });
         let primary = Uuid::new_v4().simple().to_string();
         let other = Uuid::new_v4().simple().to_string();
+        let shared = Uuid::new_v4().simple().to_string();
+        let private = |collector, org_id| AgentPrincipal::private(collector, OrgScope { org_id });
         let ports = Arc::new(Ports {
-            agents: [(PRIMARY, 1, &primary), (OTHER, 2, &other)]
-                .into_iter()
-                .map(|(collector, org_id, credential)| {
-                    let principal = AgentPrincipal::private(collector, OrgScope { org_id });
-                    let grant = AgentGrant::new(principal, credential_digest(credential));
-                    (collector, fakes::Agent::new(grant, config(collector, 1)))
-                })
-                .collect(),
+            agents: [
+                (private(PRIMARY, 1), &primary),
+                (private(OTHER, 2), &other),
+                (AgentPrincipal::shared(SHARED), &shared),
+            ]
+            .into_iter()
+            .map(|(principal, credential)| {
+                let collector = principal.collector_id;
+                let grant = AgentGrant::new(principal, credential_digest(credential));
+                (collector, fakes::Agent::new(grant, config(collector, 1)))
+            })
+            .collect(),
             expires: AtomicI64::new(i64::MAX),
             pause_subscribe: AtomicBool::new(false),
             subscribe: Notify::new(),
@@ -206,6 +220,7 @@ impl Fixture {
             fail_ingest: AtomicBool::new(false),
             order: Mutex::default(),
             reported: Mutex::default(),
+            rules: Mutex::default(),
             writes: Mutex::default(),
         });
         let app = agents::router(admin, ports.clone(), ports.clone(), ports.clone()).unwrap();
@@ -215,6 +230,7 @@ impl Fixture {
             clock,
             primary,
             other,
+            shared,
             _dir: dir,
         }
     }
@@ -378,6 +394,32 @@ async fn an_update_order_reaches_only_a_collector_that_can_apply_it() {
             reason: Some(FailureReason::Exited),
         }]
     );
+}
+
+#[tokio::test]
+async fn only_a_shared_collector_receives_the_target_rules() {
+    let f = Fixture::new().await;
+    let shared = |etag: Option<&str>| f.send(poll_request(&f.shared, etag));
+    let open = shared(None).await;
+    assert_eq!(open.status(), StatusCode::OK);
+    assert!(!open.headers().contains_key(TARGETS_HEADER));
+
+    let rules = r#"{"checks_per_minute":6,"denied_networks":["8.8.8.0/24"]}"#;
+    *f.ports.rules.lock().unwrap() = TargetRules::parse(rules);
+    assert_eq!(shared(None).await.headers()[TARGETS_HEADER], rules);
+    let tag = etag(&open);
+    tokio::time::pause();
+    let unchanged = shared(Some(&tag)).await;
+    assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        unchanged.headers()[TARGETS_HEADER],
+        rules,
+        "without a new configuration"
+    );
+
+    let private = f.get(None).await;
+    assert_eq!(private.status(), StatusCode::OK);
+    assert!(!private.headers().contains_key(TARGETS_HEADER));
 }
 
 #[tokio::test]
