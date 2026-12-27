@@ -1,8 +1,9 @@
 # Automatic incident messages
 
-Decided on 2026-12-27: write this down now, code it later. Nothing here is
-started. Begin after the open console pull requests are merged, because the
-settings screen belongs in the new console.
+Decided on 2026-12-27. Nothing here is started. Begin once the open console pull
+requests are merged, because the settings screen belongs in the new console,
+then continue with [visitor notifications and page
+functions](2026-12-27-visitor-notifications.md).
 
 ## The gap
 
@@ -46,18 +47,35 @@ Sources:
 
 ## Behaviour
 
-One setting per page: keep a draft (today's behaviour), or publish
-automatically. Existing pages keep drafts. Page creation offers the choice.
+No single rule fits every service: one probe failure can mean a real outage for
+one service and nothing serious for another. The mode is therefore set on the
+page and can be changed on each service.
 
-1. **Confirmed outage.** Publish after the component has been down for a set
-   delay, a few minutes by default, on top of the monitor's own retries.
+| Mode | What happens once the monitor confirms the outage |
+| --- | --- |
+| Manual | A draft is prepared and the team's alert links to it. Nothing is published. |
+| After a delay | The team is alerted and can publish now, edit or cancel. Without an answer, the message is published at the end of the delay. |
+| Immediate | The message is published at once and the team is alerted. |
+
+- Each service follows its page unless it has its own mode or delay.
+- Outage and slowdown have separate modes. Slowdown is manual by default.
+- Existing pages stay on manual, exactly as today. A new page suggests "after a
+  delay", 5 minutes.
+- The alert links to the console, where the choice needs a signed-in person with
+  the right to manage incidents. Opening the link changes nothing, because chat
+  tools open links to build previews.
+
+1. **Confirmed outage.** The monitor's own retries confirm the outage. The delay,
+   when there is one, starts after that. A service that recovers first cancels
+   the publication and leaves the draft.
 2. **Two texts,** outage and slowdown, in the page's language, with the service
    name filled in. Both can be edited.
 3. **Say only what is true.** The default text states what was detected and that
    news will appear on the page. It does not say a team is working on it:
    nobody may be awake. An organisation can add that sentence.
-4. **One incident for a common failure.** Components that go down within the
-   same few minutes join the same incident.
+4. **One incident for a common failure.** Components of a page that go down
+   within the same few minutes join the same incident. A service in manual mode
+   never joins a published incident by itself: the console suggests adding it.
 5. **No flapping.** A service that drops again shortly after recovering reopens
    the same incident instead of creating another.
 6. **Recovery.** The page says the service responds again and moves to
@@ -79,26 +97,19 @@ Keep a draft, whatever the setting, when:
 
 ## Tests that must exist
 
-- Nothing is published before the delay, or if the service recovers first.
+- Each mode, on the page and on a service that differs from its page.
+- Nothing is published before the delay, after a cancellation, or if the service
+  recovers first.
+- Opening the alert link without choosing changes nothing.
+- A service in manual mode is never published with the others.
 - Two services down together give one incident; a flapping one gives one too.
 - A person's update stops automation, including a recovery at the same moment.
 - A restart during the delay neither loses nor repeats the message.
 - The three draft-only cases above.
 - Existing pages behave exactly as before the migration.
 
-## Order
+## To decide while coding
 
-1. Automatic messages: server first, then the console screen. This includes the
-   list of incidents published while nobody was there.
-2. Email subscriptions: confirmed address, one-click unsubscribe, one message at
-   the start and one at the end by default, deletion of addresses, sending
-   limits. It handles personal data, so it needs its own plan.
-3. Report after an incident, and reminders before a maintenance.
-4. Later, on request: subscription to one component, supplier status, private
-   pages, public charts, pages in several languages. SMS costs money per message
-   and stays out until somebody needs it.
-
-## To decide before coding
-
-- The default delay, the grouping window and the quiet period before closing.
-- Whether a slowdown publishes a message by default, or only an outage.
+The grouping window and the quiet period before closing. Pick values from the
+monitors' usual intervals, say why in the pull request, and keep them editable
+only if a real case needs it.

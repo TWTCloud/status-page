@@ -1,0 +1,121 @@
+# Visitor notifications and page functions
+
+Decided on 2026-12-27. These functions close the gaps listed in
+[automatic incident messages](2026-12-27-automatic-incident-messages.md). Code
+them after that plan, one pull request each, in this order. Nothing is started.
+
+| Order | Function |
+| --- | --- |
+| 1 | Automatic messages (the other plan) |
+| 2 | Email subscriptions |
+| 3 | SMS for people added by the organisation |
+| 4 | Reminder before a maintenance |
+| 5 | Report after an incident |
+| 6 | Public charts |
+| 7 | Supplier status |
+| 8 | Private pages |
+
+RSS and Atom stay as they are. They carry the same content in two formats read by
+the same applications, and cost almost nothing to keep.
+
+## 2. Email subscriptions
+
+Open to every visitor of a page, off until the page owner turns it on. It needs
+the instance's mail settings.
+
+- The address is confirmed by a link before anything is sent.
+- The visitor chooses the whole page or some services.
+- By default, one message at the start of an incident and one at the end. Every
+  update is a choice.
+- Every message has a one-click unsubscribe (`List-Unsubscribe` header and link).
+  A page's messages never carry advertising.
+- Unconfirmed addresses are deleted after a day, and unsubscribed ones at once.
+  Deleting a page deletes its subscribers. The owner can export and delete them.
+- Limits per network, per address and per page, as for sign-up in hosted mode.
+  The form gives the same answer whether or not an address is known.
+- Sending goes through a queue: a large page must not delay the team's alerts.
+- Addresses are encrypted at rest and never logged.
+
+## 3. SMS
+
+Only for people the organisation adds. There is no SMS field on the public page:
+open forms attract robots that make a service send paid messages to premium
+numbers.
+
+- The organisation adds a number. The person confirms with a code and can stop at
+  any time from the link in the message, or by answering STOP when the provider
+  supports it.
+- Start and end of an outage by default. Short text with the page's address.
+- A list of allowed country prefixes, and a daily limit per organisation. Reaching
+  it alerts the team instead of failing in silence.
+- The same connection also serves the team's own alerts, as a new channel.
+- Numbers are encrypted at rest and never logged.
+
+Each organisation chooses how messages are sent:
+
+| Connection | For |
+| --- | --- |
+| HTTP address of your choice | Any gateway with an HTTPS API: address, key, field names, fixed extra fields, idempotency header |
+| SMS Gate | An Android phone with its own SIM card |
+| OVHcloud | Provider account |
+| Twilio | Provider account |
+
+Start with the HTTP connection, which covers most gateways, then the three others
+as separate modules. A test button sends one message to a number confirmed by the
+person testing. A retry uses the same idempotency key, so a timeout never sends
+the message twice.
+
+## 4. Reminder before a maintenance
+
+One optional reminder per announced maintenance, 24 hours before by default, to
+the same subscribers. Moving the maintenance moves the reminder. Cancelling it
+sends a cancellation only if the announcement or the reminder was already sent.
+
+## 5. Report after an incident
+
+Written by a person after the resolution: what happened, the impact, the cause,
+what changes. Draft, then published below the incident and in the feeds. Sending
+it to subscribers is a choice made when publishing. The tool fills in the dates,
+the duration and the services, and never guesses a cause.
+
+## 6. Public charts
+
+Response time of a service over a day, a week or 90 days. The averages are already
+stored (`stat_hourly`, `stat_daily`), so nothing new is measured. Off by default,
+chosen service by service: response times can reveal how a system is built. Charts
+come as cacheable JSON, with a text equivalent for screen readers.
+
+## 7. Supplier status
+
+A service can follow a supplier's own page instead of a monitor. Many suppliers
+publish `/api/v2/summary.json`, checked on two of them on 2026-12-27, and our
+`summary.json` has the same shape, so another TWT Status page can be followed too.
+
+- The owner gives the address and picks the supplier's services.
+- The page says where the state comes from and when it was read.
+- A supplier that cannot be read shows as unknown, never as operational.
+- Reads go through the outbound address policy, with a size and time limit, and
+  are shared between pages that follow the same supplier.
+- In automatic modes, the message names the supplier as the source.
+
+## 8. Private pages
+
+An organisation can already create one page per customer and publish the same
+service on several pages. What is missing is access control: "unlisted" only
+hides the address.
+
+- A page can require sign-in: the visitor enters an address, and receives a code
+  if the owner added that address or its domain. No password to manage.
+- Public JSON, feeds, badges, the widget, history and the backup copy follow the
+  same rule. The backup copy in object storage is the difficult part: a private
+  page must not leave a readable copy there.
+- An incident belongs to one page today. Publishing it on several customers' pages
+  at once is part of this step.
+
+## For every step
+
+- Server first, then the console screen, in French and English, with a formal
+  address in French.
+- Off for existing pages. The migration changes nothing that visitors see.
+- An independent review of steps 2, 3 and 8, which handle personal data and access.
+- No Stable release without the maintainer's agreement.
