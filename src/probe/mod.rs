@@ -8,6 +8,7 @@ use tokio::net::UdpSocket;
 pub mod dns;
 pub mod docker;
 pub mod game_server;
+pub mod globalping;
 pub mod grpc_keyword;
 pub mod http;
 pub mod kafka_producer;
@@ -160,7 +161,7 @@ pub struct TlsInfo {
 }
 
 /// Canonical wire names and the executable status of this build's phase 5 probes.
-pub(crate) fn phase5_probes() -> [(&'static str, bool); 17] {
+pub(crate) fn phase5_probes() -> [(&'static str, bool); 18] {
     [
         ("snmp", cfg!(feature = "probe-snmp") && snmp::available()),
         ("mysql", cfg!(feature = "probe-mysql") && mysql::available()),
@@ -185,6 +186,7 @@ pub(crate) fn phase5_probes() -> [(&'static str, bool); 17] {
         ("docker", docker::available()),
         ("game-server", game_server::available()),
         ("tailscale-ping", tailscale_ping::available()),
+        ("globalping", globalping::available()),
     ]
 }
 
@@ -210,6 +212,7 @@ pub(crate) fn validate_details(kind: &Kind) -> Result<(), Vec<FieldError>> {
         Kind::Docker(spec) => docker::validate(spec),
         Kind::GameServer(spec) => game_server::validate(spec),
         Kind::TailscalePing(spec) => tailscale_ping::validate(spec),
+        Kind::Globalping(spec) => globalping::validate(spec),
         _ => Ok(()),
     }
 }

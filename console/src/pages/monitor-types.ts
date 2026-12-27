@@ -5,6 +5,7 @@ export const TYPE_IDS = [
   "http", "keyword", "json-query", "dns", "port", "ping", "websocket-upgrade", "push", "group",
   "postgres", "mysql", "sqlserver", "mongodb", "redis", "smtp", "grpc-keyword", "mqtt", "rabbitmq",
   "kafka-producer", "snmp", "radius", "sip-options", "docker", "game-server", "tailscale-ping",
+  "globalping",
 ] as const;
 
 export type TypeId = (typeof TYPE_IDS)[number];
@@ -541,6 +542,20 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
       field("host", spec("host"), "host", t("Machine", "Machine"), { required: true, code: true, example: "100.100.10.20", help: t("Son adresse Tailscale, ou son nom MagicDNS complet.", "Its Tailscale address, or its full MagicDNS name.") }),
     ],
     advanced: [],
+  }),
+  globalping: () => ({
+    name: "Globalping",
+    text: t("Une sonde publique vérifie une adresse depuis un autre pays.", "A public probe checks an address from another country."),
+    note: t(
+      "La cible et le résultat sont transmis à Globalping, un service public. Sans jeton, il accorde 250 mesures par heure à l’adresse IP du serveur.",
+      "The target and the result are sent to Globalping, a public service. Without a token, it grants 250 measurements per hour to the server’s IP address.",
+    ),
+    essentials: [
+      field("measurement", spec("measurement"), "select", t("Mesure", "Measurement"), { initial: "http", options: [["http", "HTTP"], ["ping", "Ping"], ["dns", "DNS"]] }),
+      field("target", spec("target"), "text", t("Cible", "Target"), { required: true, code: true, example: "https://example.com", help: t("Une URL sans paramètres pour HTTP, un nom ou une adresse publique sinon.", "A URL without parameters for HTTP, a public name or address otherwise.") }),
+      field("probe_location", spec("location"), "text", t("Emplacement de la sonde", "Probe location"), { required: true, initial: "world", example: "France", help: t("Un pays, une ville, un continent ou un réseau, en anglais.", "A country, city, continent or network, in English.") }),
+    ],
+    advanced: [{ id: "account", title: t("Compte Globalping", "Globalping account"), fields: [field("token", spec("token"), "secret", t("Jeton", "Token"), { help: t("Augmente le quota. Nécessaire pour une URL avec un chemin.", "Raises the quota. Needed for a URL with a path.") })] }],
   }),
 };
 

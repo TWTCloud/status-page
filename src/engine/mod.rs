@@ -598,6 +598,7 @@ pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResu
         Kind::Docker(spec) => probe::docker::check(spec, timeout, ctx).await,
         Kind::GameServer(spec) => probe::game_server::check(spec, timeout, ctx).await,
         Kind::TailscalePing(spec) => probe::tailscale_ping::check(spec, timeout, ctx).await,
+        Kind::Globalping(spec) => probe::globalping::check(spec, timeout, ctx).await,
         Kind::Push | Kind::Group => return Err(Error::Code("monitor has no active probe")),
     };
     if crate::collector_contract::phase5_configuration(monitor.kind.name(), transport) {

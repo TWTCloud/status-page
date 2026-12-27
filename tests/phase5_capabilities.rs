@@ -42,6 +42,7 @@ fn compiled_offer_matches_executable_probes() {
         ("docker", probe::docker::available()),
         ("game-server", probe::game_server::available()),
         ("tailscale-ping", probe::tailscale_ping::available()),
+        ("globalping", probe::globalping::available()),
     ];
     for (name, available) in expected {
         assert_eq!(caps.supports_kind(name), available, "{name}");
