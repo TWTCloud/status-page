@@ -428,3 +428,84 @@ async fn slow_channel_does_not_delay_checks() {
     time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
     assert!(pending(&store).await.contains(&(started, 0)));
 }
+
+/// Another organisation with one channel and a delivery that is due.
+async fn organization(store: &Store, id: i64, url: &str) {
+    let scope = OrgScope { org_id: id };
+    let config = crate::crypto::seal_with_aad(&key(), url, &scope.aad(b'n')).unwrap();
+    let now = clock::now();
+    let payload = serde_json::to_string(&test_event(scope, now)).unwrap();
+    store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO organization (id, slug, name, created_at) VALUES (?1, 'other-' || ?1, 'Other', ?2)",
+                [id, now],
+            )?;
+            tx.execute(
+                "INSERT INTO notification (id, org_id, name, kind, config) VALUES (?1, ?1, 'Alerts', 'webhook', ?2)",
+                rusqlite::params![id, config],
+            )?;
+            tx.execute(
+                "INSERT INTO notification_outbox (org_id, notification_id, payload, created_at, next_attempt_at)
+                 VALUES (?1, ?1, ?2, ?3, ?3)",
+                rusqlite::params![id, payload, now],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_organisation_does_not_wait_for_another() {
+    let (received, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let endpoint = Endpoint::start(
+        Router::new()
+            .route("/slow", post(|| std::future::pending::<StatusCode>()))
+            .route(
+                "/hook",
+                post(move || {
+                    received.send(()).unwrap();
+                    async { StatusCode::NO_CONTENT }
+                }),
+            ),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (store, worker) = open(&dir.path().join("data")).await;
+    organization(&store, 2, &endpoint.url("/slow")).await;
+    organization(&store, 3, &endpoint.url("/hook")).await;
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(worker.run(stopped));
+    let before_the_timeout = SEND_TIMEOUT - Duration::from_secs(1);
+    time::timeout(before_the_timeout, requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    // Nor does the next alert wait for the slow delivery to end.
+    organization(&store, 4, &endpoint.url("/hook")).await;
+    time::timeout(before_the_timeout, requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    stop.send_replace(true);
+    task.await.unwrap();
+}
+
+#[test]
+fn every_organisation_gets_a_turn() {
+    let turns = |busy: &[i64], last| -> Vec<i64> {
+        let due = (1..=40).map(|org_id| OrgScope { org_id }).collect();
+        next_turns(due, &busy.iter().copied().collect(), last)
+            .iter()
+            .map(|scope| scope.org_id)
+            .collect()
+    };
+    assert_eq!(turns(&[], 0), (1..=16).collect::<Vec<_>>());
+    assert_eq!(turns(&[], 16), (17..=32).collect::<Vec<_>>());
+    assert_eq!(
+        turns(&[17, 35], 32),
+        (33..=40).filter(|id| *id != 35).chain(1..=7).collect::<Vec<_>>()
+    );
+    assert!(turns(&(1..=16).collect::<Vec<_>>(), 16).is_empty());
+}
