@@ -134,6 +134,8 @@ function outcome(code: string): { tone: Tone; label: string } {
   if (code === "sent") return { tone: "success", label: t("Livré", "Delivered") };
   if (code === "expired") return { tone: "error", label: t("Expiré", "Expired") };
   if (code === "disabled") return { tone: "neutral", label: t("Désactivé", "Disabled") };
+  if (code === "target_refused") return { tone: "error", label: t("Adresse non autorisée", "Address not allowed") };
+  if (code === "mail_limit_reached") return { tone: "error", label: t("Limite d’e-mails atteinte", "Email limit reached") };
   if (code.startsWith("http_5") || RETRIED.has(code)) return { tone: "warning", label: t("Nouvel essai", "Retry scheduled") };
   return { tone: "error", label: t("Échec", "Failed") };
 }

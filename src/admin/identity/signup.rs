@@ -302,6 +302,7 @@ mod tests {
         let f = Fixture::new(false).await;
         assert_eq!(f.get("/app/sign-up").await.status(), StatusCode::NOT_FOUND);
         assert!(!text(f.get("/app/sign-in").await).await.contains("/app/sign-up"));
+        assert!(text(f.get("/api/v1/auth/pre-session").await).await.contains(r#""sign_up":false"#));
         let cookie = f.browser("/app/sign-in").await;
         for path in ["/app/sign-up", "/app/sign-up/confirm"] {
             let fields = [("email", EMAIL), ("code", "x"), ("password", PASSWORD), ("organisation", "Team")];
@@ -314,6 +315,7 @@ mod tests {
     async fn an_open_sign_up_creates_an_owner_with_the_chosen_quota() {
         let f = Fixture::new(true).await;
         assert!(text(f.get("/app/sign-in").await).await.contains("/app/sign-up"));
+        assert!(text(f.get("/api/v1/auth/pre-session").await).await.contains(r#""sign_up":true"#));
         let answer = f.ask(" New@Example.test ").await;
         assert_eq!(f.sent().len(), 1);
         let (address, code) = f.sent().remove(0);

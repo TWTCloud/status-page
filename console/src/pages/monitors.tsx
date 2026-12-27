@@ -86,7 +86,7 @@ interface Report {
 
 interface Probe {
   up: boolean;
-  code: "ok" | "timeout" | "maintenance" | "failed";
+  code: "ok" | "timeout" | "maintenance" | "target_not_allowed" | "target_busy" | "failed";
   ping_ms: number | null;
 }
 
@@ -205,6 +205,8 @@ async function testNow(id: number, name: string): Promise<void> {
       ok: "",
       failed: t("Échec du contrôle.", "The check failed."),
       timeout: t("Délai du contrôle dépassé.", "The check timed out."),
+      target_not_allowed: t("Cette cible n’est pas autorisée sur cette plateforme.", "This platform does not allow this target."),
+      target_busy: t("Cet hôte a déjà reçu tous les contrôles permis pour cette minute. Réessayez dans une minute.", "This host already received every check allowed for this minute. Try again in a minute."),
       maintenance: t("Contrôle ignoré pendant la maintenance.", "Check skipped during maintenance."),
     }[probe.code];
     toasts.add({ title: t(`${name} ne répond pas`, `${name} does not answer`), description: reason, variant: "error" });

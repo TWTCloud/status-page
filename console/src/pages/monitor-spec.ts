@@ -5,6 +5,7 @@
  * settings the form does not show go back unchanged. Secrets are read as `{"set": true}`; that marker
  * keeps the value, a string replaces it, and an absent setting erases it.
  */
+import { quotaRefusal } from "../errors.ts";
 import { t } from "../i18n.ts";
 import { commonFields, HTTP_TYPES, isTypeId, LOCAL_TYPES, monitorType, SHARED_TYPES, specFields, type Field, type TypeId } from "./monitor-types.ts";
 
@@ -629,6 +630,9 @@ export function locationReason(code: string): string {
 
 export function serverMessage(field: string, code: string): string {
   if (code.startsWith("location_")) return locationReason(code);
+  const quota = field === "quota" ? quotaRefusal(code) : undefined;
+  if (quota) return quota;
+  if (code === "below_quota") return t("Plus court que ce que permet cette plateforme.", "Shorter than this platform allows.");
   if (field === "name") return t("Ce nom est déjà pris ou refusé.", "This name is already taken or refused.");
   if (field === "kind") return t("Ce groupe contient encore des moniteurs : videz-le avant de changer de type.", "This group still has monitors: empty it before changing its type.");
   return t("Valeur refusée par le serveur.", "Value refused by the server.");
@@ -649,7 +653,7 @@ export function serverErrors(draft: Draft, body: Json, errors: { field: string; 
     const first = targets[0];
     if (!first) {
       const message = serverMessage(field, code);
-      refusal.other.push(field === "kind" ? message : t(`${field} : ${message}`, `${field}: ${message}`));
+      refusal.other.push(field === "kind" || field === "quota" ? message : t(`${field} : ${message}`, `${field}: ${message}`));
       continue;
     }
     // The server refuses a marker when the secret belongs to another target than the one sent.

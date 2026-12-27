@@ -16,6 +16,7 @@ import { MonitorForm } from "./pages/monitor-form.tsx";
 import { MonitorDetail, Monitors } from "./pages/monitors.tsx";
 import { ChannelForm, Notifications } from "./pages/notifications.tsx";
 import { AuditLog, NewOrganisation, Organisations, Settings } from "./pages/organisation.tsx";
+import { PlatformOrganisationDetail, PlatformOrganisations } from "./pages/platform-organisations.tsx";
 import { ServerSettings } from "./pages/platform-settings.tsx";
 import { PlatformUsers } from "./pages/platform.tsx";
 import { Setup } from "./pages/setup.tsx";
@@ -74,6 +75,7 @@ function Screen() {
   if (a === "sign-in" || a === "recover" || a === "email-sign-in") return <Home />;
   if (a === "platform") {
     if (b === "users") return <PlatformUsers />;
+    if (b === "organisations") return /^\d+$/.test(c ?? "") ? <PlatformOrganisationDetail key={c} id={Number(c)} /> : <PlatformOrganisations />;
     if (b === "collectors") return !c ? <Collectors shared /> : c === "new" ? <NewCollector shared /> : <CollectorDetail key={c} id={Number(c)} shared />;
     if (b === "settings") return <ServerSettings />;
     if (b === "updates") return <Updates />;

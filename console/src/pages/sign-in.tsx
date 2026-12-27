@@ -26,6 +26,8 @@ interface Options {
   proxy: boolean;
   /** Whether every account may use a password; when not, only platform administrators may. */
   local: boolean;
+  /** Whether anyone may create an account, on the page of the current administration. */
+  sign_up: boolean;
 }
 
 interface Answer {
@@ -160,7 +162,10 @@ export function SignIn({ done }: { done: () => void }) {
             ) : screen !== "sign-in" && SCREENS.includes(screen) ? (
               <a className="text-kumo-link" href={href("/sign-in")}>{t("Revenir à la connexion", "Back to sign-in")}</a>
             ) : (
-              <>{t("Vous avez reçu une invitation ?", "Have you been invited?")} <a className="text-kumo-link" href={href("/invitation")}>{t("Saisir le code", "Enter the code")}</a></>
+              <>
+                {t("Vous avez reçu une invitation ?", "Have you been invited?")} <a className="text-kumo-link" href={href("/invitation")}>{t("Saisir le code", "Enter the code")}</a>
+                {options.data?.sign_up && <div className="mt-1.5">{t("Pas encore de compte ?", "No account yet?")} <a className="text-kumo-link" href="/app/sign-up">{t("Créer un compte", "Create an account")}</a></div>}
+              </>
             )}
           </div>
         </div>
