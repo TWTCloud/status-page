@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.533",
+  "revision": "d3b5355e58e9059cad6ee66638b2e2523271a612",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:b1653f8b45e47040155f4a871a2de0fb842a6e4878242fd2653c6bb1ded1ea5d",
+  "notes": "Console React : n'afficher « Copié » que si la copie a réussi, y compris en HTTP (#188)\n\nLa copie fonctionne aussi quand la console est ouverte en HTTP sur un réseau local."
+}
