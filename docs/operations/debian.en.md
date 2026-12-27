@@ -43,7 +43,7 @@ Without a repository, download a package and install it directly, as below.
 ## Server
 
 ```bash
-sudo apt install ./twt-status_1.4.0~test.42_amd64.deb
+sudo apt install ./twt-status_1.5.0~test.42_amd64.deb
 ```
 
 The service starts right away and listens on every interface: HTTP on port
@@ -70,7 +70,7 @@ Create the collector on the server and open its pairing page, then on the
 collector machine:
 
 ```bash
-sudo apt install ./twt-status-collector_1.4.0~test.42_amd64.deb
+sudo apt install ./twt-status-collector_1.5.0~test.42_amd64.deb
 sudo TWT_STATUS_AGENT_PAIRING_CODE='displayed-code' \
   twt-status-collector-pair 'https://status.example.com'
 ```
