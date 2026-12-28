@@ -140,7 +140,7 @@ jobs:
         run: |
           npm run typecheck
           npm test
-          node --test ../test/*.test.js
+          npm --prefix .. test
       - name: Install the three browser engines
         run: npx playwright-core install --with-deps chromium firefox webkit
       # An engine that fails does not hide what the next ones find.

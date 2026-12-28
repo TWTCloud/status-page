@@ -723,6 +723,7 @@ Use stable Rust and a C compiler for the bundled libraries.
 
 ```bash
 (cd web/public-status && npm ci && npm run build && npm run typecheck && npm test)
+(cd web && npm test)
 (cd console && npm ci && npm run typecheck && npm test && npm run build)
 cargo build --release --locked
 ./target/release/twt-status check-settings --settings examples/settings.example.json
