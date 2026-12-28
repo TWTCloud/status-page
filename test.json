@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0-test.695",
-  "revision": "d954d365ed5e21f8e9b315438b0bc09fe370cdea",
+  "version": "1.5.0-test.698",
+  "revision": "8f043eb55919cd8d87588932d321ea7e2e6f8d72",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:9debdd0c7df3749d5e80537cd611c27249f9f7587721c0c0e5ada06ef8798412",
-  "notes": "Suivre l'échéance des noms de domaine (#225)\n\nUn domaine oublié coupe tout. L'équipe est prévenue avant, et un registre illisible n'est jamais une alerte."
+  "digest": "sha256:eda497f9a1d3a24a8665e70944f98453a3ebc3da4584567c686e72660820e47c",
+  "notes": "Afficher l'heure anglaise sur 24 heures partout (#229)\n\nLa page publique et la console donnaient deux formats pour le même incident."
 }
