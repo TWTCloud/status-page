@@ -683,6 +683,8 @@ mod supplier_tests {
                 );
             }
         }
+        // An address that the organisation already shows needs no more room.
+        suppliers.seed(URL, Some(reading(SOURCE, vec![service("Service")])));
         assert!(request(Method::POST, "/api/v1/pages/2/components", writer, fields).await["id"].is_i64());
     }
 }
