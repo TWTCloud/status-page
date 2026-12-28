@@ -130,6 +130,8 @@ for package in "$server_deb" "$collector_deb" "$fixture"; do
 done
 bash "$repo" fetch "$work/verified" "$keys" "$url"
 diff -r "$site/dists" verified/dists
+# This run has packages for one architecture only, and a web server has no empty directories.
+find "$site/pool" -type d -empty -delete
 diff -r "$site/pool" verified/pool
 for suite in stable test; do
   other=stable
@@ -150,7 +152,7 @@ kill "$http"
 if [[ "$role" == collector ]]; then
   step "Install and repair the collector on a fresh machine"
   apt-get purge -y gpg
-  ! command -v gpg || fail "gpg is still installed before bootstrapping"
+  ! installed gpg || fail "gpg is still installed before bootstrapping"
   bash install.sh --collector
   grep -Fxq 'Suites: stable' "$source"
   grep -Fxq 'Signed-By: /usr/share/keyrings/twt-status-stable-archive-keyring.gpg' "$source"
@@ -226,7 +228,9 @@ systemctl restart twt-status.service
 wait_healthy
 
 step "Updating from the web interface leaves Stable byte for byte"
-next="${VERSION%.*}.$(("${VERSION##*.}" + 1))"
+# Stable accepts one build per release number, so the next build belongs to the next release.
+release=${VERSION%-test.*}
+next="${release%.*}.$((${release##*.} + 1))-test.$((${VERSION##*.} + 1))"
 next_debian=${next/-test./\~test.}
 mkdir image
 cp -R /usr/bin/twt-status "$notices" image/
