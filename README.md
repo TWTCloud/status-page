@@ -1,6 +1,6 @@
 # TWT Status
 
-**[www.twtstatus.com](https://www.twtstatus.com)**: overview, live demo and
+**[twtstatus.com](https://twtstatus.com)**: overview, live demo and
 installation (in French).
 
 TWT Status is a self-hosted monitoring service and status page, written in
