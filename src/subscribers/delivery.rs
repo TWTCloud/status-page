@@ -10,11 +10,12 @@ use crate::public_json::PagePublication;
 use crate::store::incidents::{IncidentStatus, ReportFields};
 use crate::store::pages::{email_aad, email_enabled_in};
 use crate::store::public_status::PublishedPage;
-use crate::store::quotas::{admit_page_email, return_page_email, PageEmail};
+use crate::store::quotas::{admit_page_email, page_email_allowance, return_page_email, PageEmail};
 use crate::store::OrgScope;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::future::join_all;
 use rusqlite::{params, OptionalExtension, Transaction};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 use tokio::sync::watch;
 use url::Url;
@@ -31,10 +32,14 @@ const MAX_RETRY_DELAY: i64 = 15 * 60;
 const MAX_COPIES: u32 = 5;
 /// Before another attempt on a relay that takes no message at all.
 const RELAY_PAUSE: Duration = Duration::from_secs(30);
+/// How many incidents one round queues. The next round takes the others.
+const INCIDENTS_AT_ONCE: usize = 100;
 
 pub struct Deliveries {
     subscribers: Subscribers,
     smtp: SmtpTransport,
+    /// The last organisation served: the next batch starts after it.
+    turn: AtomicI64,
 }
 
 struct Job {
@@ -71,7 +76,11 @@ pub(crate) enum Next {
 
 impl Deliveries {
     pub(crate) fn new(subscribers: Subscribers, smtp: SmtpTransport) -> Self {
-        Self { subscribers, smtp }
+        Self {
+            subscribers,
+            smtp,
+            turn: AtomicI64::new(0),
+        }
     }
 
     pub(crate) async fn run(&self, mut stop: watch::Receiver<bool>) {
@@ -118,36 +127,55 @@ impl Deliveries {
         }
     }
 
+    /// The organisations take turns, so that a page with many subscribers does not hold back the
+    /// messages of the others. Somebody waits in front of the screen for a confirmation: it goes first.
     async fn claim(&self, now: i64) -> Result<Vec<Job>> {
-        self.subscribers
+        let last = self.turn.load(Ordering::Relaxed);
+        let jobs = self
+            .subscribers
             .store
             .write(move |tx| {
-                // Somebody waits in front of the screen for a confirmation: it goes first.
-                let mut query = tx.prepare(
-                    "UPDATE page_delivery SET attempts = attempts + 1, next_attempt_at = ?2
-                     WHERE id IN (
-                         SELECT d.id FROM page_delivery AS d
-                         JOIN organization AS o ON o.id = d.org_id AND o.suspended_at IS NULL
-                         WHERE d.next_attempt_at <= ?1
-                         ORDER BY d.request IS NULL, d.next_attempt_at, d.id LIMIT ?3
-                     ) RETURNING id, org_id, page_id, subscriber_id, update_id, report, request, expires_at, attempts",
+                let mut due = tx.prepare(
+                    "SELECT id FROM (
+                         SELECT d.id, d.org_id, d.request IS NULL AS news, row_number() OVER (
+                             PARTITION BY d.org_id, d.request IS NULL ORDER BY d.next_attempt_at, d.id
+                         ) AS place
+                         FROM organization AS o JOIN page_delivery AS d ON d.id IN (
+                             SELECT id FROM page_delivery WHERE org_id = o.id AND next_attempt_at <= ?1
+                             ORDER BY request IS NULL, next_attempt_at, id LIMIT ?2
+                         )
+                         WHERE o.suspended_at IS NULL
+                     ) ORDER BY news, place, org_id <= ?3, org_id LIMIT ?2",
                 )?;
-                let jobs = query.query_map(params![now, now + LEASE, BATCH], |row| {
-                    Ok(Job {
-                        id: row.get(0)?,
-                        scope: OrgScope { org_id: row.get(1)? },
-                        page_id: row.get(2)?,
-                        subscriber_id: row.get(3)?,
-                        update_id: row.get(4)?,
-                        report: row.get(5)?,
-                        request: row.get(6)?,
-                        expires_at: row.get(7)?,
-                        attempts: row.get(8)?,
+                let mut claim = tx.prepare(
+                    "UPDATE page_delivery SET attempts = attempts + 1, next_attempt_at = ?2 WHERE id = ?1
+                     RETURNING id, org_id, page_id, subscriber_id, update_id, report, request, expires_at, attempts",
+                )?;
+                let ids = due
+                    .query_map(params![now, BATCH, last], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<i64>>>()?;
+                let jobs = ids.into_iter().map(|id| {
+                    claim.query_row([id, now + LEASE], |row| {
+                        Ok(Job {
+                            id: row.get(0)?,
+                            scope: OrgScope { org_id: row.get(1)? },
+                            page_id: row.get(2)?,
+                            subscriber_id: row.get(3)?,
+                            update_id: row.get(4)?,
+                            report: row.get(5)?,
+                            request: row.get(6)?,
+                            expires_at: row.get(7)?,
+                            attempts: row.get(8)?,
+                        })
                     })
-                })?;
-                Ok(jobs.collect::<rusqlite::Result<_>>()?)
+                });
+                Ok(jobs.collect::<rusqlite::Result<Vec<_>>>()?)
             })
-            .await
+            .await?;
+        if let Some(job) = jobs.last() {
+            self.turn.store(job.scope.org_id, Ordering::Relaxed);
+        }
+        Ok(jobs)
     }
 
     async fn process(&self, job: Job, now: i64) -> Result<Outcome> {
@@ -220,58 +248,52 @@ impl Subscribers {
     /// Queues what the pages have published since the last time, whoever wrote it. Of several messages
     /// of one incident, only the latest is still true. Also forgets what is too old to be sent.
     pub(crate) async fn announce(&self, now: i64) -> Result<()> {
+        // One incident at a time: the other writes of the instance pass in between.
+        for _ in 0..INCIDENTS_AT_ONCE {
+            if !self.announce_next(now).await? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// False once there is nothing left to queue.
+    async fn announce_next(&self, now: i64) -> Result<bool> {
         let mail = self.mail;
         self.store
             .write(move |tx| {
                 tx.execute("DELETE FROM page_delivery WHERE expires_at <= ?1", [now])?;
                 purge_limits(tx, now)?;
-                let mut query = tx.prepare(
-                    "SELECT max(u.id), u.org_id, i.page_id, i.id, u.status = 'resolved'
-                     FROM incident_update AS u JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
-                     WHERE u.announced = 0 AND i.published_at IS NOT NULL
-                     GROUP BY i.id ORDER BY max(u.id) LIMIT 100",
-                )?;
-                let updates = query
-                    .query_map([], |row| {
-                        Ok(Update {
-                            id: row.get(0)?,
-                            scope: OrgScope { org_id: row.get(1)? },
-                            page_id: row.get(2)?,
-                            incident_id: row.get(3)?,
-                            resolved: row.get(4)?,
-                        })
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                for update in updates {
-                    if mail && email_enabled_in(&update.scope, tx, update.page_id)? {
-                        update.queue(tx, now)?;
-                    }
-                    tx.execute(
-                        "UPDATE incident_update SET announced = 1
-                         WHERE org_id = ?1 AND incident_id = ?2 AND id <= ?3 AND announced = 0",
-                        params![update.scope.org_id, update.incident_id, update.id],
-                    )?;
+                let update = tx
+                    .query_row(
+                        "SELECT max(u.id), u.org_id, i.page_id, i.id, u.status = 'resolved'
+                         FROM incident_update AS u JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
+                         WHERE u.announced = 0 AND i.published_at IS NOT NULL
+                         GROUP BY i.id ORDER BY max(u.id) LIMIT 1",
+                        [],
+                        |row| {
+                            Ok(Update {
+                                id: row.get(0)?,
+                                scope: OrgScope { org_id: row.get(1)? },
+                                page_id: row.get(2)?,
+                                incident_id: row.get(3)?,
+                                resolved: row.get(4)?,
+                            })
+                        },
+                    )
+                    .optional()?;
+                let Some(update) = update else {
+                    return queue_next_report(tx, mail, now);
+                };
+                if mail && email_enabled_in(&update.scope, tx, update.page_id)? {
+                    update.queue(tx, now)?;
                 }
-                let mut query = tx.prepare(
-                    "SELECT r.org_id, i.page_id, i.id
-                     FROM incident_report AS r JOIN incident AS i ON i.org_id = r.org_id AND i.id = r.incident_id
-                     WHERE r.to_announce = 1 LIMIT 100",
+                tx.execute(
+                    "UPDATE incident_update SET announced = 1
+                     WHERE org_id = ?1 AND incident_id = ?2 AND id <= ?3 AND announced = 0",
+                    params![update.scope.org_id, update.incident_id, update.id],
                 )?;
-                let reports = query
-                    .query_map([], |row| {
-                        Ok((OrgScope { org_id: row.get(0)? }, row.get(1)?, row.get(2)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<(_, i64, i64)>>>()?;
-                for (scope, page, incident) in reports {
-                    if mail && email_enabled_in(&scope, tx, page)? {
-                        queue_report(tx, &scope, page, incident, now)?;
-                    }
-                    tx.execute(
-                        "UPDATE incident_report SET to_announce = 0 WHERE org_id = ?1 AND incident_id = ?2",
-                        params![scope.org_id, incident],
-                    )?;
-                }
-                Ok(())
+                Ok(true)
             })
             .await
     }
@@ -418,13 +440,57 @@ fn title(tx: &Transaction<'_>, page: &PublishedPage) -> Result<String> {
     )?)
 }
 
-/// The report goes to those the incident concerned and who followed the page before it was over.
-fn queue_report(tx: &Transaction<'_>, scope: &OrgScope, page: i64, incident: i64, now: i64) -> Result<()> {
-    // Published again before it left: once is enough.
+/// The messages of one kind that wait for their turn, without those that `update` replaces.
+pub(super) fn waiting(tx: &Transaction<'_>, scope: OrgScope, kind: PageEmail, update: Option<&Update>) -> Result<i64> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM page_delivery WHERE org_id = ?1 AND (request IS NULL) = ?2
+           AND NOT coalesce(incident_id = ?3 AND update_id <> ?4, 0)",
+        params![
+            scope.org_id,
+            kind == PageEmail::News,
+            update.map(|update| update.incident_id),
+            update.map(|update| update.id)
+        ],
+        |row| row.get(0),
+    )?)
+}
+
+/// How many messages of news may still be queued today, negative without a limit. One beyond it
+/// would never leave, and every organisation shares the queue.
+fn room(tx: &Transaction<'_>, scope: OrgScope, update: Option<&Update>, now: i64) -> Result<i64> {
+    match page_email_allowance(tx, scope, PageEmail::News, now)? {
+        Some(allowance) => Ok((i64::from(allowance.left) - waiting(tx, scope, PageEmail::News, update)?).max(0)),
+        None => Ok(-1),
+    }
+}
+
+/// Once the updates have left: a report comes after the end of its incident.
+fn queue_next_report(tx: &Transaction<'_>, mail: bool, now: i64) -> Result<bool> {
+    let report: Option<(_, i64, i64)> = tx
+        .query_row(
+            "SELECT r.org_id, i.page_id, i.id
+             FROM incident_report AS r JOIN incident AS i ON i.org_id = r.org_id AND i.id = r.incident_id
+             WHERE r.to_announce = 1 LIMIT 1",
+            [],
+            |row| Ok((OrgScope { org_id: row.get(0)? }, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((scope, page, incident)) = report else {
+        return Ok(false);
+    };
+    if mail && email_enabled_in(&scope, tx, page)? {
+        queue_report(tx, scope, page, incident, now)?;
+    }
     tx.execute(
-        "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3 AND report = 1",
-        params![scope.org_id, page, incident],
+        "UPDATE incident_report SET to_announce = 0 WHERE org_id = ?1 AND incident_id = ?2",
+        params![scope.org_id, incident],
     )?;
+    Ok(true)
+}
+
+/// The report goes to those the incident concerned and who followed the page before it was over.
+fn queue_report(tx: &Transaction<'_>, scope: OrgScope, page: i64, incident: i64, now: i64) -> Result<()> {
+    let room = room(tx, scope, None, now)?;
     tx.execute(
         "INSERT INTO page_delivery
              (org_id, page_id, subscriber_id, incident_id, update_id, report, expires_at, next_attempt_at)
@@ -438,13 +504,14 @@ fn queue_report(tx: &Transaction<'_>, scope: &OrgScope, page: i64, incident: i64
                JOIN incident_component AS x
                  ON (x.org_id, x.page_id, x.component_id) = (c.org_id, c.page_id, c.component_id)
                WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id) AND x.incident_id = i.id
-           ))",
-        params![scope.org_id, page, incident, now, KEEP_FOR],
+           ))
+         ORDER BY s.id LIMIT ?6",
+        params![scope.org_id, page, incident, now, KEEP_FOR, room],
     )?;
     Ok(())
 }
 
-struct Update {
+pub(super) struct Update {
     id: i64,
     scope: OrgScope,
     page_id: i64,
@@ -455,9 +522,11 @@ struct Update {
 impl Update {
     /// By default a subscriber hears about an incident once when it starts for them, and once when
     /// it is over, even if their service has left it since. The end is never sent to somebody who
-    /// was not told about the start. A message that has not left yet gives way to this one.
+    /// was not told about the start, even when the daily limit is the reason. A message that has
+    /// not left yet gives way to this one.
     fn queue(&self, tx: &Transaction<'_>, now: i64) -> Result<()> {
         let (org, page, incident) = (self.scope.org_id, self.page_id, self.incident_id);
+        let room = room(tx, self.scope, Some(self), now)?;
         tx.execute(
             "INSERT INTO page_delivery
                  (org_id, page_id, subscriber_id, incident_id, update_id, expires_at, next_attempt_at)
@@ -476,8 +545,9 @@ impl Update {
                        ON (x.org_id, x.page_id, x.component_id) = (c.org_id, c.page_id, c.component_id)
                      WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id) AND x.incident_id = ?3
                  ))
-             END",
-            params![org, page, incident, self.id, self.resolved, now, KEEP_FOR],
+             END
+             ORDER BY told.update_id IS NULL, s.id LIMIT ?8",
+            params![org, page, incident, self.id, self.resolved, now, KEEP_FOR, room],
         )?;
         tx.execute(
             "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3 AND update_id <> ?4

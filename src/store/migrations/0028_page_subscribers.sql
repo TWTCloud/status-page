@@ -66,7 +66,8 @@ CREATE TABLE page_delivery (
     FOREIGN KEY (org_id, page_id, subscriber_id) REFERENCES page_subscriber(org_id, page_id, id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, page_id, incident_id) REFERENCES incident(org_id, page_id, id) ON DELETE CASCADE
 );
-CREATE INDEX page_delivery_due ON page_delivery(next_attempt_at);
+-- The organisations take turns, and confirmations go first.
+CREATE INDEX page_delivery_due ON page_delivery(org_id, request IS NULL, next_attempt_at);
 CREATE INDEX page_delivery_by_subscriber ON page_delivery(org_id, page_id, subscriber_id, incident_id);
 CREATE INDEX page_delivery_by_update ON page_delivery(update_id);
 
