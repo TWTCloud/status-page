@@ -36,6 +36,8 @@
   "access.audit.action.page.group.reorder": "Réorganisation des groupes",
   "access.audit.action.page.group.update": "Modification d’un groupe",
   "access.audit.action.page.publish": "Publication",
+  "access.audit.action.page.subscriber.delete": "Suppression d’un abonné",
+  "access.audit.action.page.subscriptions.update": "Réglage des abonnements",
   "access.audit.action.page.unpublish": "Dépublication",
   "access.audit.action.page.update": "Modification",
   "access.audit.action.paused": "Mise en pause",
