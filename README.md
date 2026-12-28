@@ -717,8 +717,9 @@ modify it and share it. If you distribute a modified version, or let people use
 one over a network, you must offer them its source code.
 
 - **Attribution:** the [additional terms](LICENSE_ADDITIONAL_TERMS) ask to keep
-  "Powered by TWT Cloud" in the management console. A public status page can
-  still hide it.
+  "Powered by TWT Cloud" in the management console. They require neither a logo
+  nor a link, and you can add your own name. A public status page can still hide
+  the line.
 - **Source code:** the console links to the source of the version it runs. To
   build your own version, pass `--build-arg SOURCE=<address of your repository>`
   and `--build-arg REVISION=<commit>` to `docker build`.

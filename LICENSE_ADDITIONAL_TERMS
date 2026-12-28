@@ -1,8 +1,40 @@
-Additional Terms
+TWT Status: additional term under section 7 of the GNU AGPL, version 3
+======================================================================
 
-In accordance with Section 7(b) of the GNU Affero General Public License
-version 3, a covered work must retain the attribution "Powered by TWT Cloud",
-or its translation, in the user interface of its management console.
+Copyright (C) 2026 TWT Cloud
 
-This does not apply to the public status pages, where each page can hide the
+TWT Status is licensed under the GNU Affero General Public License, version 3
+(see LICENSE), supplemented by the following term, as section 7(b) of that
+License allows.
+
+Author attribution. If you modify or convey TWT Status, keep this line of text,
+legible, in the user interface of its management console:
+
+    Powered by TWT Cloud
+    (in French: Propulsé par TWT Cloud)
+
+This term covers the source files that display this line and refer to this
+file. It requires neither a logo nor a link. You may add your own name beside
+it. It does not apply to the public status pages: each page can hide the
 attribution in its settings.
+
+Everything else is governed by the GNU AGPL alone.
+
+--------------------------------------------------------------------
+Traduction donnée pour information. Le texte anglais fait foi.
+
+TWT Status est distribué sous GNU AGPL version 3 (voir LICENSE), complétée par
+la clause suivante, que permet l'article 7(b) de cette licence.
+
+Attribution. Si vous modifiez ou transmettez TWT Status, conservez cette ligne
+de texte, lisible, dans l'interface de sa console de gestion :
+
+    Propulsé par TWT Cloud
+    (en anglais : Powered by TWT Cloud)
+
+Cette clause couvre les fichiers source qui affichent cette ligne et renvoient à
+ce fichier. Elle n'impose ni logo ni lien. Vous pouvez ajouter votre nom à côté.
+Elle ne s'applique pas aux pages de statut publiques : chaque page peut masquer
+la mention dans ses réglages.
+
+Pour tout le reste, seule la GNU AGPL s'applique.
