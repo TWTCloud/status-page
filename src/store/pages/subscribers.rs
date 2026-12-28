@@ -28,6 +28,8 @@ pub struct SubscriptionView {
     pub email_subscribers: i64,
     /// The messages of the day are held back: the organisation has reached its limit.
     pub email_limit_reached: bool,
+    /// No visitor can subscribe before tomorrow, for the same reason.
+    pub confirmation_limit_reached: bool,
     /// Some messages did not leave at the first attempt and wait for another one.
     pub email_delayed: bool,
 }
@@ -73,6 +75,7 @@ fn view_in(
             |row| row.get(0),
         )?,
         email_limit_reached: !has_room_for_page_email(tx, *scope, PageEmail::News, now)?,
+        confirmation_limit_reached: !has_room_for_page_email(tx, *scope, PageEmail::Confirmation, now)?,
         email_delayed: tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND attempts > 1)",
             params![scope.org_id, page_id],

@@ -56,6 +56,8 @@ address are not counted.
 The messages to the subscribers of status pages have the same limit, counted
 apart: first the messages about incidents, then the confirmations that visitors
 ask for. An organisation limited to 50 emails a day can therefore send up to 150.
+A message above the limit is not queued. One network can ask for a quarter of the
+confirmations of the day, so that a single visitor leaves some to the others.
 The usage shown for an organisation only counts the emails to its team.
 
 ## Suspending an organisation

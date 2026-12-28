@@ -19,6 +19,12 @@ CREATE INDEX incident_report_to_announce ON incident_report(org_id) WHERE to_ann
 -- A message to a subscriber carries the report of the incident instead of its latest update.
 ALTER TABLE page_delivery ADD COLUMN report INTEGER NOT NULL DEFAULT 0 CHECK (report IN (0, 1));
 
+-- What waits to be sent leaves with the report: it may be published again without its messages.
+CREATE TRIGGER incident_report_withdraw AFTER UPDATE OF published_at ON incident_report
+WHEN NEW.published_at IS NULL BEGIN
+    DELETE FROM page_delivery WHERE org_id = NEW.org_id AND incident_id = NEW.incident_id AND report = 1;
+END;
+
 -- Reopening invalidates the report and any frozen copy of its publication.
 CREATE TRIGGER incident_report_reopen AFTER UPDATE OF resolved_at ON incident
 WHEN OLD.resolved_at IS NOT NULL AND NEW.resolved_at IS NULL AND EXISTS (
