@@ -44,6 +44,8 @@ mod scenarios;
 mod setup;
 #[path = "ui_audit/snapshots.rs"]
 mod snapshots;
+#[path = "ui_audit/subscriptions.rs"]
+mod subscriptions;
 #[path = "ui_audit/updates.rs"]
 mod updates;
 #[path = "ui_audit/users.rs"]
@@ -444,6 +446,7 @@ async fn serve_ui_audit() {
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
+    subscriptions::prepare(&mut fixture).await;
     roles::prepare(&mut fixture, &store, &password).await;
     users::prepare(&mut fixture, &store).await;
     groups::prepare(&mut fixture, &store).await;

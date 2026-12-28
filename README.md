@@ -419,6 +419,15 @@ Slowdowns have their own rule, which can also be `off`. Any action of a person
 on the incident stops its automatic messages. Pages created through the API
 start with drafts only.
 
+Visitors can follow a page by email once its owner allows it, in the page's
+settings or with `PUT /api/v1/pages/{page}/subscriptions`. The instance needs a
+mail relay. A visitor confirms the address, follows the page or some of its
+components, and receives one message when an incident starts and one when it
+ends, or every message. Each one has a one-click unsubscribe. Addresses are
+encrypted at rest, and people who manage the page can list, export and delete
+them. In hosted mode, `max_emails_per_day` counts these messages apart from the
+alerts of the team, so that a large page cannot use up their share.
+
 A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
 `cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer

@@ -31,7 +31,7 @@ fn words(locale: Locale, french: &'static str, english: &'static str) -> &'stati
 fn status(locale: Locale, status: IncidentStatus) -> &'static str {
     match status {
         IncidentStatus::Investigating => words(locale, "En cours d’analyse", "Investigating"),
-        IncidentStatus::Identified => words(locale, "Cause identifiée", "Identified"),
+        IncidentStatus::Identified => words(locale, "Cause identifiée", "Cause identified"),
         IncidentStatus::Monitoring => words(locale, "Sous surveillance", "Monitoring"),
         IncidentStatus::Resolved => words(locale, "Résolu", "Resolved"),
     }
@@ -64,8 +64,8 @@ pub(super) fn news(locale: Locale, news: &News<'_>) -> Message {
         news.link,
         words(
             locale,
-            "Vous recevez ce message car vous êtes abonné à",
-            "You receive this message because you subscribed to"
+            "Vous recevez ce message car vous suivez la page",
+            "You receive this message because you follow the page"
         ),
         news.page,
         words(locale, "Se désabonner :", "Unsubscribe:"),

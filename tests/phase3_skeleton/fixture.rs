@@ -310,7 +310,7 @@ async fn asset(name: &str) -> Response {
         "index.html" => "text/html; charset=utf-8",
         "status.css" | "ui-tokens.css" => "text/css; charset=utf-8",
         "hanken-grotesk-latin.woff2" => "font/woff2",
-        "status.js" | "i18n.js" | "source.js" | "widget.js" | "theme.js" | "appearance.js" => {
+        "status.js" | "i18n.js" | "source.js" | "subscribe.js" | "widget.js" | "theme.js" | "appearance.js" => {
             "text/javascript; charset=utf-8"
         }
         _ => return StatusCode::NOT_FOUND.into_response(),

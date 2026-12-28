@@ -32,6 +32,7 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
         "status.js",
         "i18n.js",
         "source.js",
+        "subscribe.js",
         "widget.js",
         "theme.js",
         "appearance.js",

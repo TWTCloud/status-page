@@ -1,6 +1,7 @@
 import { appearance, lastDays } from "./appearance.js";
 import { strings } from "./i18n.js";
 import { dataSource, pageAsset, publicId } from "./source.js";
+import { subscriptionForm, subscriptionLink, subscriptionPrompt } from "./subscribe.js";
 
 const view = document.querySelector("#view");
 const loading = document.querySelector("#loading");
@@ -830,6 +831,41 @@ async function loadPage(endpoint) {
   return { data, companion, frozen: { capturedAt: manifest.generated_at, deadline } };
 }
 
+async function send(endpoint, body) {
+  const response = await fetch(dataPath(endpoint), {
+    method: "POST",
+    headers: body && { "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+    credentials: "omit", mode: source.mode, redirect: "error", signal: AbortSignal.timeout(8000),
+  });
+  return response.status;
+}
+
+// Both stay outside the view, which a refresh rebuilds while a visitor may be typing.
+function offerSubscription(result) {
+  const live = result && !result.frozen ? result.data : null;
+  const offered = live?.page.email_subscriptions === true;
+  document.querySelector("#subscribe-link").href = path() + (offered ? "#email-subscription" : "#subscriptions");
+  if (route.screen !== "summary") return;
+
+  const form = document.querySelector("#email-subscription");
+  form.hidden = !offered;
+  if (offered && !form.childElementCount) {
+    form.append(subscriptionForm({ node, copy: copy.subscription, components: live.components, send }));
+    if (location.hash === "#" + form.id) form.scrollIntoView();
+  }
+
+  const prompt = document.querySelector("#subscription-link");
+  const link = subscriptionLink(location.hash);
+  if (!live || !link || prompt.dataset.token === link.token) return;
+  prompt.dataset.token = link.token;
+  prompt.replaceChildren(...subscriptionPrompt({
+    node, copy: copy.subscription, link, page: live.page.name, send,
+    done: () => history.replaceState(null, "", location.pathname + location.search),
+  }));
+  prompt.hidden = false;
+}
+
 function unavailable() {
   applyPage(null);
   screenTitle.hidden = false;
@@ -945,6 +981,7 @@ function show(result, announce) {
     state = unavailable();
   }
   shown = result;
+  offerSubscription(result);
   restoreReader(reader);
   if (announce && state !== shownState) announcement.textContent = state;
   shownState = state;
@@ -985,7 +1022,6 @@ async function start() {
 }
 
 document.querySelector("#home-link").href = path();
-document.querySelector("#subscribe-link").href = path() + "#subscriptions";
 document.querySelector("#subscriptions").hidden = route.screen !== "summary";
 if (route.screen === "missing") hideFromSearch();
 announcement.id = "status-announcement";
@@ -1008,6 +1044,7 @@ narrow.addEventListener("change", () => {
   show(shown, false);
 });
 document.addEventListener("visibilitychange", resume);
+window.addEventListener("hashchange", () => offerSubscription(shown));
 window.addEventListener("pageshow", resume);
 window.addEventListener("focus", resume);
 useLanguage(navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en");
