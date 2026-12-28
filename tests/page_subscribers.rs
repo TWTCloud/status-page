@@ -418,6 +418,40 @@ impl Fixture {
         .await;
     }
 
+    async fn manage_other(&self, method: Method, path: &str, body: Value) -> Value {
+        let (status, bytes) = self.api(method, path, OTHER, body).await;
+        assert!(status.is_success(), "{path}: {status}");
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+
+    /// Another organisation has a page, and BASIL follows it.
+    async fn follow_small_page(&self) {
+        self.sql(
+            "INSERT INTO status_page (org_id, id, slug, lifecycle, visibility, title, description, locale, footer_links)
+             VALUES (2, 4, 'small', 'published', 'public', 'Small', '', 'en', '[]');",
+        )
+        .await;
+        self.manage_other(Method::PUT, "/api/v1/pages/4/subscriptions", json!({"email": true}))
+            .await;
+        let visit = async |path: &str, body: Value| {
+            let request = Request::post(format!("/p/small/{path}")).header(header::CONTENT_TYPE, "application/json");
+            self.call(request, "203.0.113.1", body.to_string()).await.0
+        };
+        let asked = visit("subscriptions", json!({"email": BASIL})).await;
+        assert_eq!(asked, StatusCode::ACCEPTED);
+        let token = self.deliver().await[0].token("#subscribe=");
+        let confirmed = visit("subscriptions/confirm", json!({"token": token})).await;
+        assert_eq!(confirmed, StatusCode::NO_CONTENT);
+    }
+
+    async fn publish_small_outage(&self) {
+        let body = json!({"page_id": 4, "name": "Small outage", "impact": "major", "components": [],
+                          "body_markdown": "We are looking into it."});
+        let id = self.manage_other(Method::POST, "/api/v1/incidents", body).await["id"].clone();
+        self.manage_other(Method::POST, &format!("/api/v1/incidents/{id}/publish"), Value::Null)
+            .await;
+    }
+
     async fn count(&self, table: &'static str) -> i64 {
         self.store
             .read(move |conn| Ok(conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))?))
@@ -1015,34 +1049,10 @@ async fn organisations_take_turns_in_the_queue() {
         let email = format!("{}@example.net", "a".repeat(number + 1));
         page.subscribe(&email, json!({})).await;
     }
-    page.sql(
-        "INSERT INTO status_page (org_id, id, slug, lifecycle, visibility, title, description, locale, footer_links)
-         VALUES (2, 4, 'small', 'published', 'public', 'Small', '', 'en', '[]');",
-    )
-    .await;
-    let manage = async |method, path: &str, body: Value| {
-        let (status, bytes) = page.api(method, path, OTHER, body).await;
-        assert!(status.is_success(), "{path}: {status}");
-        serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null)
-    };
-    let visit = async |path: &str, body: Value| {
-        let request = Request::post(format!("/p/small/{path}")).header(header::CONTENT_TYPE, "application/json");
-        page.call(request, "203.0.113.1", body.to_string()).await.0
-    };
-    manage(Method::PUT, "/api/v1/pages/4/subscriptions", json!({"email": true})).await;
-    assert_eq!(
-        visit("subscriptions", json!({"email": BASIL})).await,
-        StatusCode::ACCEPTED
-    );
-    let token = page.deliver().await[0].token("#subscribe=");
-    let confirmed = visit("subscriptions/confirm", json!({"token": token})).await;
-    assert_eq!(confirmed, StatusCode::NO_CONTENT);
+    page.follow_small_page().await;
 
     page.publish("Large outage", &[1]).await;
-    let small = json!({"page_id": 4, "name": "Small outage", "impact": "major", "components": [],
-                       "body_markdown": "We are looking into it."});
-    let id = manage(Method::POST, "/api/v1/incidents", small).await["id"].clone();
-    manage(Method::POST, &format!("/api/v1/incidents/{id}/publish"), Value::Null).await;
+    page.publish_small_outage().await;
 
     // The relay stops after the first batch, which is smaller than the queue of the large page.
     for _ in 0..4 {
@@ -1063,6 +1073,24 @@ async fn organisations_take_turns_in_the_queue() {
     assert_eq!(tried, 1);
     page.advance(60);
     assert_eq!(page.deliver().await.len(), 7);
+}
+
+#[tokio::test]
+async fn many_incidents_of_one_organisation_do_not_hold_back_another() {
+    let page = Fixture::new().await;
+    page.follow_small_page().await;
+    // More than one round queues, all older than the one of the small page.
+    page.sql(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150)
+         INSERT INTO incident (org_id, page_id, name, impact, status, automatic, created_at, updated_at, published_at)
+         SELECT 1, 1, 'Many ' || i, 'minor', 'investigating', 0, 1, 1, 1 FROM n;
+         INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at)
+         SELECT org_id, id, status, 'Text', 'Text', 1 FROM incident WHERE name LIKE 'Many %';",
+    )
+    .await;
+    page.publish_small_outage().await;
+    assert_eq!(recipients(&page.deliver().await), [BASIL]);
+    assert_eq!(page.count("incident_update WHERE announced = 0").await, 51);
 }
 
 #[tokio::test]
