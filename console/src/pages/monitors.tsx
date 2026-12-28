@@ -692,7 +692,7 @@ function DomainOverview({ monitor }: { monitor: Detail }) {
     "pending-delete": t("Suppression en attente", "Pending deletion"),
   };
   const statuses = domain?.statuses.flatMap((status) => labels[status] ? [labels[status]] : []) ?? [];
-  const formatted = expires && new Intl.DateTimeFormat(locale(), { dateStyle: "long", timeZone: "UTC" }).format(new Date(expires));
+  const formatted = expires && new Intl.DateTimeFormat(locale() === "fr" ? "fr-FR" : "en-GB", { dateStyle: "long", timeZone: "UTC" }).format(new Date(expires));
   const channels = useList<{ id: number; name: string }>(monitor.notifications.length ? "/api/v1/notifications" : null);
   const told = monitor.notifications.flatMap((id) => {
     const channel = channels.data?.find((item) => item.id === id);

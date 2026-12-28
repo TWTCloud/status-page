@@ -123,7 +123,9 @@ function icon(name) {
 function useLanguage(locale) {
   document.documentElement.lang = locale;
   copy = strings[locale];
-  const date = (options) => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+  // The same English as the console: 24 hours, day before month.
+  const region = locale === "fr" ? "fr-FR" : "en-GB";
+  const date = (options) => new Intl.DateTimeFormat(region, { ...options, timeZone: "UTC" });
   formats = {
     dateTime: date({ dateStyle: "medium", timeStyle: "short" }),
     fullDate: date({ dateStyle: "long" }),

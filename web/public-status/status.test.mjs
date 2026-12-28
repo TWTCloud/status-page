@@ -87,3 +87,11 @@ test("the public incident without a report keeps its original layout", async () 
   assert.equal(card.localName, "article");
   assert.deepEqual(card.children.map((part) => part.className), ["event-heading", "event-timeline"]);
 });
+
+test("both languages use 24 hours", async () => {
+  const times = (node) => [node, ...(node.children ?? []).flatMap(times)].filter((part) => part.localName === "time");
+  for (const [locale, expected] of [["en", "28 Dec 2026, 00:00\u00a0UTC"], ["fr", "28 déc. 2026, 00:00\u00a0UTC"]]) {
+    const card = await incidentCard(locale);
+    assert.ok(times(card).some((time) => time.textContent === expected), `${locale}: ${times(card).map((time) => time.textContent)}`);
+  }
+});
