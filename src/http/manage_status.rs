@@ -4,7 +4,7 @@ use crate::page_domains::PageDomains;
 use crate::store::{incidents, pages};
 use crate::subscribers::Subscribers;
 use crate::supplier_status::SupplierStatus;
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
@@ -35,7 +35,12 @@ pub(crate) fn router(
         .route_layer(middleware::from_fn(admin::admin_headers))
 }
 
-async fn authorize(user: OrgRequest, mut request: Request, next: Next) -> Result<Response, admin::ApiProblem> {
+async fn authorize(
+    State(state): State<AdminState>,
+    user: OrgRequest,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, admin::ApiProblem> {
     let actor = user.actor();
     actor.require(Permission::Read)?;
     let scope = actor.scope();
@@ -64,6 +69,7 @@ async fn authorize(user: OrgRequest, mut request: Request, next: Next) -> Result
     request.extensions_mut().insert(grant);
     request.extensions_mut().insert(manage_incidents::Identity {
         scope,
+        now: state.now(),
         actor: incidents::Actor {
             id: format!("{kind}:{id}"),
             authority,
@@ -235,7 +241,7 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
         ),
         (
             "/api/v1/maintenances/{id}/announcements",
-            &[(Method::POST, "Publish a maintenance announcement", 201)],
+            &[(Method::POST, "Publish a maintenance announcement", 200)],
         ),
         (
             "/api/v1/maintenances/{rule}/announcements/{id}",
@@ -304,6 +310,24 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
                 "type": "boolean", "default": false,
                 "description": "Also send the report by email to the subscribers the incident concerned."
             }}
+        }}}});
+    }
+    if path == "/api/v1/maintenances/{id}/announcements" && method == Method::POST {
+        operation["requestBody"] = json!({"required": true, "content": {"application/json": {"schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["page_id", "occurrence", "name", "body_markdown"],
+            "properties": {
+                "page_id": {"type": "integer", "minimum": 1},
+                "occurrence": {"type": "string"},
+                "name": {"type": "string"},
+                "body_markdown": {"type": "string"},
+                "component_ids": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+                "notify_subscribers": {"type": "boolean", "default": false,
+                    "description": "Queue the announcement once for matching email subscribers. On edits, leave this field absent to preserve the existing email settings."},
+                "reminder_hours": {"type": ["integer", "null"], "minimum": 1, "maximum": u32::MAX,
+                    "description": "With notify_subscribers set to true, send one reminder this many elapsed hours before the start. The console suggests 24. Omit or set to null to disable the reminder."}
+            }
         }}}});
     }
     OpenApiOperation {

@@ -215,7 +215,10 @@ impl Fixture {
         let phase3 = Phase3::with_shell_origin(store.clone(), &key, url.clone(), static_host, vec![], None, clock)
             .unwrap()
             .with_mail(Some(relay.transport()));
-        let mut admin = AdminState::new(store.clone()).with_security(key.clone(), url);
+        let time = now.clone();
+        let mut admin = AdminState::new(store.clone())
+            .with_security(key.clone(), url)
+            .with_clock(move || time.load(Ordering::Relaxed));
         admin.access = Arc::new(twt_status::http::admin::access::Access::new(store.clone()));
         let identity = Arc::new(twt_status::http::admin::identity::Identity::new(
             store.clone(),
@@ -351,6 +354,42 @@ impl Fixture {
         self.relay.take()
     }
 
+    async fn restart_deliveries(&self) -> Phase3 {
+        let store = Store::open(&self._directory.path().join("data")).await.unwrap();
+        let now = self.now.clone();
+        Phase3::new(
+            store,
+            &Key::from_bytes(&[7; 32]),
+            Url::parse(ORIGIN).unwrap(),
+            vec![],
+            None,
+            Arc::new(move || now.load(Ordering::Relaxed)),
+        )
+        .unwrap()
+        .with_mail(Some(self.relay.transport()))
+    }
+
+    async fn maintenance(&self, rule: Option<i64>, schedule: Value) -> String {
+        let base = "/api/v1/maintenances";
+        let body = json!({"name": "Service update", "monitor_ids": [1], "schedule": schedule});
+        let id = if let Some(id) = rule {
+            self.manage(Method::PUT, &format!("{base}/{id}"), body).await;
+            id
+        } else {
+            self.manage(Method::POST, base, body).await["id"].as_i64().unwrap()
+        };
+        format!("{base}/{id}")
+    }
+
+    async fn announce(&self, rule: &str, start: i64, mail: Value) -> Value {
+        let mut body = json!({
+            "page_id": 1, "name": "Service update", "component_ids": [1],
+            "body_markdown": "We will update the service.", "occurrence": start.to_string(),
+        });
+        body.as_object_mut().unwrap().extend(mail.as_object().unwrap().clone());
+        self.manage(Method::POST, &format!("{rule}/announcements"), body).await
+    }
+
     async fn publish(&self, name: &str, components: &[i64]) -> i64 {
         let components: Vec<_> = components
             .iter()
@@ -458,6 +497,117 @@ impl Fixture {
             .await
             .unwrap()
     }
+}
+
+#[tokio::test]
+async fn maintenance_notice_moves_and_reminds_once_across_restart_and_clock_change() {
+    let f = Fixture::new().await;
+    f.sql(
+        "INSERT OR REPLACE INTO organization_preference (org_id, time_zone) VALUES (1, 'Europe/Paris');
+           UPDATE status_page SET locale = 'fr' WHERE org_id = 1 AND id = 1;",
+    )
+    .await;
+    f.subscribe(ANNA, json!({"components": ["c-api"]})).await;
+    f.subscribe(BASIL, json!({"components": ["c-shop"]})).await;
+    let start = clock::parse_stamp("2030-03-30T23:00:00Z").unwrap();
+    let moved = start + 26 * 3600;
+    f.now.store(start - 3 * clock::DAY, Ordering::Relaxed);
+    let rule = f
+        .maintenance(
+            None,
+            json!({"kind": "single", "starts": "2030-03-31T00:00", "duration_minutes": 60}),
+        )
+        .await;
+    let plain = f.announce(&rule, start, json!({})).await;
+    assert_eq!(plain["notify_subscribers"], false);
+    assert!(f.deliver().await.is_empty());
+    let notice = f
+        .announce(&rule, start, json!({"notify_subscribers": true, "reminder_hours": 24}))
+        .await;
+    assert_eq!(notice["id"], plain["id"]);
+    let restarted = f.restart_deliveries().await;
+    restarted.deliver_once().await.unwrap();
+    let initial = f.relay.take();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].to, ANNA);
+    assert!(initial[0].body.contains("Maintenance annoncée"));
+    assert!(initial[0]
+        .headers
+        .contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click"));
+    assert!(f.deliver().await.is_empty());
+
+    let id = rule.rsplit('/').next().unwrap().parse().unwrap();
+    f.maintenance(
+        Some(id),
+        json!({"kind": "single", "starts": "2030-04-01T03:00", "duration_minutes": 60}),
+    )
+    .await;
+    let detail = format!("{rule}/announcements/{}", notice["id"]);
+    let edited = f.manage(Method::GET, &detail, Value::Null).await;
+    assert_eq!(edited["occurrence"], moved.to_string());
+    f.now.store(start - clock::DAY, Ordering::Relaxed);
+    assert!(f.deliver().await.is_empty());
+    f.now.store(moved - clock::DAY - 1, Ordering::Relaxed);
+    assert!(f.deliver().await.is_empty());
+
+    f.advance(1);
+    restarted.follow_incidents().await.unwrap();
+    restarted.deliver_once().await.unwrap();
+    let reminder = f.relay.take();
+    assert_eq!(reminder.len(), 1);
+    assert_eq!(reminder[0].to, ANNA);
+    assert!(reminder[0].body.contains("Rappel de maintenance"));
+    assert!(reminder[0].body.contains("2030-04-01 01:00 UTC"));
+    assert!(f.deliver().await.is_empty());
+    f.maintenance(
+        Some(id),
+        json!({"kind": "single", "starts": "2030-04-03T03:00", "duration_minutes": 60}),
+    )
+    .await;
+    f.advance(2 * clock::DAY);
+    assert!(f.deliver().await.is_empty());
+
+    f.manage(Method::DELETE, &rule, Value::Null).await;
+    let cancellation = f.deliver().await;
+    assert_eq!(cancellation.len(), 1);
+    assert_eq!(cancellation[0].to, ANNA);
+    assert!(cancellation[0].body.contains("Maintenance annulée"));
+    assert!(f.deliver().await.is_empty());
+}
+
+#[tokio::test]
+async fn short_notice_and_withdrawal_only_mail_recipients_already_notified() {
+    let f = Fixture::new().await;
+    f.subscribe(ANNA, json!({})).await;
+    f.subscribe(BASIL, json!({})).await;
+    let now = f.now.load(Ordering::Relaxed);
+    let start = (now + 3600) / 60 * 60;
+    let local = clock::stamp(start);
+    let schedule = json!({"kind": "single", "starts": &local[..16], "duration_minutes": 60});
+    let rule = f.maintenance(None, schedule.clone()).await;
+    let mail = json!({"notify_subscribers": true, "reminder_hours": 24});
+    let detail = f.announce(&rule, start, mail.clone()).await;
+    f.manage(
+        Method::DELETE,
+        &format!("{rule}/announcements/{}", detail["id"]),
+        Value::Null,
+    )
+    .await;
+    assert!(f.deliver().await.is_empty());
+
+    let rule = f.maintenance(None, schedule).await;
+    f.announce(&rule, start, mail).await;
+    f.relay.answer("550 mailbox unavailable");
+    let initial = f.deliver().await;
+    assert_eq!(initial.len(), 1);
+    assert!(initial[0].body.contains("Maintenance announcement"));
+    f.advance(30 * 60);
+    assert!(f.deliver().await.is_empty());
+    f.manage(Method::DELETE, &rule, Value::Null).await;
+    let cancellation = f.deliver().await;
+    assert_eq!(cancellation.len(), 1);
+    assert_eq!(cancellation[0].to, initial[0].to);
+    assert!(cancellation[0].body.contains("Maintenance cancelled"));
 }
 
 fn recipients(mails: &[Mail]) -> Vec<&str> {

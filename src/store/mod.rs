@@ -91,6 +91,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     COMPONENT_REBUILD,
     M::up(include_str!("migrations/0032_domain_expiry.sql")),
     M::up(include_str!("migrations/0033_domain_settings.sql")),
+    M::up(include_str!("migrations/0034_maintenance_email.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -597,6 +598,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn maintenance_email_migration_preserves_existing_delivery_jobs() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..33])
+            .await
+            .unwrap();
+        previous.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                 VALUES (7, 1, 'example', 'published', 'public', 'Example', '', 'en', '[]');
+                 INSERT INTO maintenance_announcement
+                     (org_id, page_id, maintenance_id, occurrence, name, body_markdown, body_text, created_at, updated_at)
+                 VALUES (1, 7, 1, '1000', 'Maintenance', 'Update', 'Update', 1, 1);
+                 INSERT INTO page_delivery (id, org_id, page_id, request, expires_at, next_attempt_at, attempts)
+                 VALUES (31, 1, 7, X'01', 100, 61, 1), (32, 1, 7, X'02', 100, 61, 0);
+                 DELETE FROM page_delivery WHERE id = 32;",
+            )?;
+            Ok(())
+        }).await.unwrap();
+        drop(previous);
+
+        Store::open(&data)
+            .await
+            .unwrap()
+            .write(|tx| {
+                assert!(tx.prepare("PRAGMA foreign_key_check")?.query([])?.next()?.is_none());
+                assert!(tx
+                    .prepare(
+                        "SELECT 1 FROM page_delivery WHERE id = 31 AND request = X'01' AND expires_at = 100
+                    AND next_attempt_at = 61 AND attempts = 1 AND announcement_id IS NULL",
+                    )?
+                    .exists([])?);
+                assert!(tx.prepare(
+                "SELECT 1 FROM maintenance_announcement WHERE email_started_at IS NULL AND email_due_at IS NULL",
+            )?.exists([])?);
+                tx.execute(
+                    "INSERT INTO page_delivery (org_id, page_id, request, expires_at, next_attempt_at)
+                 VALUES (1, 7, X'03', 100, 61)",
+                    [],
+                )?;
+                assert_eq!(tx.last_insert_rowid(), 33);
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

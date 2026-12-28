@@ -227,6 +227,10 @@ pub struct AnnounceMaintenance {
     pub body_markdown: String,
     #[serde(default)]
     pub component_ids: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_subscribers: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_hours: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -290,6 +294,8 @@ pub struct Announcement {
     pub name: String,
     pub body_markdown: String,
     pub component_ids: Vec<i64>,
+    pub notify_subscribers: bool,
+    pub reminder_hours: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

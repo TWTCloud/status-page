@@ -12,6 +12,7 @@ use twt_status::clock;
 use twt_status::crypto::Key;
 use twt_status::http::admin::access::Access;
 use twt_status::http::admin::identity::Identity;
+use twt_status::http::admin::mail::SmtpSettings;
 use twt_status::http::admin::status_admin::paths::maintenance_announcements;
 use twt_status::http::admin::{
     credential_digest, csrf_token, AdminState, CSRF_HEADER, ORGANISATION_HEADER, SESSION_COOKIE,
@@ -922,6 +923,144 @@ async fn publish_replaces_one_occurrence_and_withdraws_without_changing_the_sche
         hidden(&calendar, "occurrence"),
         utc(NEXT_WEEK, "Europe/Paris").to_string()
     );
+}
+
+#[tokio::test]
+async fn maintenance_email_queue_keeps_the_occurrence_and_acknowledged_recipients() {
+    let f = Fixture::new().await;
+    let page = f.page;
+    f.store.write(move |tx| {
+        tx.execute("INSERT INTO page_subscription VALUES (1, ?1, 'email')", [page])?;
+        tx.execute(
+            "INSERT INTO page_subscriber (id, org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+             VALUES (11, 1, ?1, 'email', X'01', zeroblob(32), 1, 0, ?2),
+                    (12, 1, ?1, 'email', X'02', randomblob(32), 1, 0, ?2)",
+            params![page, NOW],
+        )?;
+        Ok(())
+    }).await.unwrap();
+    let rule = f.create_rule("default", &[f.direct_monitor], weekly(50)).await;
+    let base = format!("/api/v1/maintenances/{rule}/announcements");
+    let start = utc(NEXT_WEEK, "Europe/Paris");
+    let mut payload = json!({
+        "page_id": page, "name": "Scheduled update", "body_markdown": BODY,
+        "component_ids": [f.component], "occurrence": start.to_string(),
+    });
+    let jobs = || async {
+        f.store
+            .read(|conn| {
+                let mut query = conn
+                    .prepare("SELECT maintenance_message, subscriber_id FROM page_delivery ORDER BY subscriber_id")?;
+                let jobs = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+                Ok(jobs.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .unwrap()
+    };
+    api(&f.app, Method::POST, "default", &base, payload.clone()).await;
+    assert!(jobs().await.is_empty());
+    payload["notify_subscribers"] = json!(true);
+    payload["reminder_hours"] = json!(24);
+    let notice = api(&f.app, Method::POST, "default", &base, payload.clone()).await;
+    let id = notice["id"].as_i64().unwrap();
+    api(&f.app, Method::POST, "default", &base, payload).await;
+    assert_eq!(jobs().await, [("announcement".into(), 11), ("announcement".into(), 12)]);
+    f.store
+        .write(move |tx| {
+            tx.execute("DELETE FROM page_delivery WHERE subscriber_id = 11", [])?;
+            tx.execute(
+            "INSERT INTO page_subscriber_maintenance (org_id, page_id, announcement_id, subscriber_id, announced_at)
+             VALUES (1, ?1, ?2, 11, ?3)",
+            params![page, id, NOW],
+        )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    api(
+        &f.app,
+        Method::PATCH,
+        "default",
+        "/api/v1/organisation",
+        json!({"time_zone": "UTC"}),
+    )
+    .await;
+    let moved = utc(NEXT_WEEK, "UTC");
+    let detail = format!("{base}/{id}");
+    assert_eq!(
+        api(&f.app, Method::GET, "default", &detail, Value::Null).await["occurrence"],
+        moved.to_string()
+    );
+    let relay: SmtpSettings = serde_json::from_value(json!({"host":"127.0.0.1", "from":"status@example.com"})).unwrap();
+    let time = f.now.clone();
+    let reopened = Store::open(&f._dir.path().join("data")).await.unwrap();
+    let server = Phase3::new(
+        reopened,
+        &Key::from_bytes(&[7; 32]),
+        PUBLIC_ORIGIN.parse().unwrap(),
+        vec![],
+        None,
+        Arc::new(move || time.load(Ordering::Relaxed)),
+    )
+    .unwrap()
+    .with_mail(Some(relay.validate().unwrap()));
+    f.now.store(start - clock::DAY, Ordering::Relaxed);
+    server.follow_incidents().await.unwrap();
+    assert!(jobs().await.is_empty());
+    f.now.store(moved - clock::DAY, Ordering::Relaxed);
+    server.follow_incidents().await.unwrap();
+    server.follow_incidents().await.unwrap();
+    assert_eq!(jobs().await, [("reminder".into(), 11)]);
+    f.store
+        .write(move |tx| {
+            tx.execute(
+            "UPDATE account_session SET authenticated_at = ?1, created_at = ?1, last_seen_at = ?1 WHERE account_id = 1",
+            [moved - clock::DAY],
+        )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    api(&f.app, Method::DELETE, "default", &detail, Value::Null).await;
+    server.follow_incidents().await.unwrap();
+    server.follow_incidents().await.unwrap();
+    assert_eq!(jobs().await, [("cancellation".into(), 11)]);
+
+    let short = moved - clock::DAY + 3600;
+    let local = clock::stamp(short);
+    let rule = f
+        .create_rule(
+            "default",
+            &[f.direct_monitor],
+            json!({"kind": "single", "starts": &local[..16], "duration_minutes": 60}),
+        )
+        .await;
+    let base = format!("/api/v1/maintenances/{rule}/announcements");
+    let notice = api(
+        &f.app,
+        Method::POST,
+        "default",
+        &base,
+        json!({
+            "page_id": page, "name": "Short notice", "body_markdown": BODY, "component_ids": [f.component],
+            "occurrence": short.to_string(), "notify_subscribers": true, "reminder_hours": 24,
+        }),
+    )
+    .await;
+    let id = notice["id"].as_i64().unwrap();
+    assert!(f
+        .store
+        .read(move |conn| {
+            Ok(conn
+                .prepare("SELECT 1 FROM maintenance_announcement WHERE id = ?1 AND email_due_at IS NULL")?
+                .exists([id])?)
+        })
+        .await
+        .unwrap());
+    api(&f.app, Method::DELETE, "default", &format!("{base}/{id}"), Value::Null).await;
+    server.follow_incidents().await.unwrap();
+    assert_eq!(jobs().await, [("cancellation".into(), 11)]);
 }
 
 #[tokio::test]

@@ -121,7 +121,7 @@ impl PagePublication for PublishedPage {
 #[derive(Clone)]
 pub struct PublicStatusRepo {
     store: Store,
-    incidents: IncidentRepo,
+    pub(crate) incidents: IncidentRepo,
     path_origin: Url,
     shell_origin: Option<Url>,
     hosts: Option<Arc<dyn HostBindings>>,

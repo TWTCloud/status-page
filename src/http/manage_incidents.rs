@@ -1,6 +1,5 @@
 //! Management routes mounted by P3-I under the Phase 2 identity middleware.
 
-use crate::clock;
 use crate::error::{Error, Result};
 use crate::store::incidents::{
     Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, PublishReport,
@@ -24,6 +23,7 @@ use serde_json::{json, Value};
 pub struct Identity {
     pub scope: OrgScope,
     pub actor: Actor,
+    pub now: i64,
 }
 
 pub fn router(repo: IncidentRepo) -> Router {
@@ -196,7 +196,7 @@ async fn write(
         return Err(invalid());
     }
     let body = repo
-        .execute(&identity.scope, &identity.actor, command, key, clock::now())
+        .execute(&identity.scope, &identity.actor, command, key, identity.now)
         .await?;
     Ok((status, Json(body)))
 }
@@ -216,7 +216,7 @@ async fn show(
     Extension(user): Extension<Identity>,
     Resource(id): Resource<i64>,
 ) -> Api<Json<impl serde::Serialize>> {
-    read(repo.get(&user.scope, &user.actor.authority, id, clock::now()).await)
+    read(repo.get(&user.scope, &user.actor.authority, id, user.now).await)
 }
 
 async fn create(

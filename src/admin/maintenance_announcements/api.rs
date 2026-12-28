@@ -107,6 +107,9 @@ struct Composition {
     title: String,
     body_markdown: String,
     component_ids: Vec<i64>,
+    email_subscriptions: bool,
+    notify_subscribers: bool,
+    reminder_hours: Option<u32>,
     preview: Option<String>,
     blocker: Option<&'static str>,
     editable: bool,
@@ -169,6 +172,9 @@ async fn composer(
         title: composer.form.title,
         body_markdown: composer.form.markdown,
         component_ids: composer.form.components,
+        email_subscriptions: composer.email_subscriptions,
+        notify_subscribers: composer.form.notify_subscribers.unwrap_or(false),
+        reminder_hours: composer.form.reminder_hours,
         preview,
         blocker,
         editable,
@@ -185,6 +191,8 @@ struct Draft {
     body_markdown: String,
     #[serde(default)]
     component_ids: Vec<i64>,
+    notify_subscribers: Option<bool>,
+    reminder_hours: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -208,6 +216,8 @@ async fn preview(
         title: draft.name,
         markdown: draft.body_markdown,
         components: draft.component_ids,
+        notify_subscribers: draft.notify_subscribers,
+        reminder_hours: draft.reminder_hours,
     };
     let composer = Composer::submitted(&state, &actor, rule, notice, form).await?;
     actor.actor().require(Permission::ManageIncidents)?;
@@ -223,6 +233,7 @@ fn refused(invalid: Invalid) -> ApiProblem {
         Invalid::Components => ("component_ids", "required"),
         Invalid::Title => ("name", "invalid"),
         Invalid::Markdown => ("body_markdown", "invalid"),
+        Invalid::Reminder => ("reminder_hours", "invalid"),
         Invalid::ReviewChanged | Invalid::Command => ("review", "invalid"),
     };
     ApiProblem::from(Error::Validation(vec![FieldError { field, code }]))

@@ -1,5 +1,6 @@
 //! The queue of the messages to subscribers, apart from the one of the team's alerts.
 
+use super::maintenance;
 use super::message::{self, Message, News};
 use super::{Pending, Subscribers};
 use crate::crypto::{open_with_aad, Secret};
@@ -25,7 +26,7 @@ const BATCH: i64 = 4;
 /// Longer than one attempt: a claim that outlives it was interrupted.
 const LEASE: i64 = 60;
 /// News older than this would mislead more than it would inform.
-const KEEP_FOR: i64 = 6 * 60 * 60;
+pub(crate) const KEEP_FOR: i64 = 6 * 60 * 60;
 const MAX_RETRY_DELAY: i64 = 15 * 60;
 /// How many times one person may receive the same message, when the relay takes it without saying
 /// so, and how many confirmations a stranger may cause.
@@ -49,15 +50,17 @@ struct Job {
     subscriber_id: Option<i64>,
     update_id: Option<i64>,
     report: bool,
+    announcement_id: Option<i64>,
+    maintenance_message: Option<String>,
     request: Option<Vec<u8>>,
     expires_at: i64,
     attempts: u32,
 }
 
-struct Envelope {
-    recipient: Secret,
-    message: Message,
-    leave: Option<Url>,
+pub(super) struct Envelope {
+    pub recipient: Secret,
+    pub message: Message,
+    pub leave: Option<Url>,
 }
 
 enum Outcome {
@@ -84,23 +87,21 @@ impl Deliveries {
     }
 
     pub(crate) async fn run(&self, mut stop: watch::Receiver<bool>) {
-        tokio::select! {
-            biased;
-            _ = stop.wait_for(|requested| *requested) => {}
-            _ = async {
-                loop {
-                    let pause = match self.run_once().await {
-                        Ok(Next::More) => continue,
-                        Ok(Next::RelayDown) => RELAY_PAUSE,
-                        Ok(Next::Idle) => Duration::from_secs(1),
-                        Err(error) => {
-                            tracing::warn!(%error, "cannot send the messages to subscribers");
-                            Duration::from_secs(1)
-                        }
-                    };
-                    tokio::time::sleep(pause).await;
+        // Let an accepted SMTP message be recorded before stopping the worker.
+        while !*stop.borrow() {
+            let pause = match self.run_once().await {
+                Ok(Next::More) => continue,
+                Ok(Next::RelayDown) => RELAY_PAUSE,
+                Ok(Next::Idle) => Duration::from_secs(1),
+                Err(error) => {
+                    tracing::warn!(%error, "cannot send the messages to subscribers");
+                    Duration::from_secs(1)
                 }
-            } => {}
+            };
+            tokio::select! {
+                _ = stop.wait_for(|requested| *requested) => break,
+                _ = tokio::time::sleep(pause) => {}
+            }
         }
     }
 
@@ -149,7 +150,8 @@ impl Deliveries {
                 )?;
                 let mut claim = tx.prepare(
                     "UPDATE page_delivery SET attempts = attempts + 1, next_attempt_at = ?2 WHERE id = ?1
-                     RETURNING id, org_id, page_id, subscriber_id, update_id, report, request, expires_at, attempts",
+                     RETURNING id, org_id, page_id, subscriber_id, update_id, report, request, expires_at, attempts,
+                               announcement_id, maintenance_message",
                 )?;
                 let ids = due
                     .query_map(params![now, BATCH, last], |row| row.get(0))?
@@ -166,6 +168,8 @@ impl Deliveries {
                             request: row.get(6)?,
                             expires_at: row.get(7)?,
                             attempts: row.get(8)?,
+                            announcement_id: row.get(9)?,
+                            maintenance_message: row.get(10)?,
                         })
                     })
                 });
@@ -209,11 +213,17 @@ impl Deliveries {
             _ => false,
         };
         let failed = matches!(outcome, Outcome::Failed(_));
+        let accepted_at = matches!(outcome, Outcome::Sent).then(|| (self.subscribers.clock)());
         self.subscribers
             .store
             .write(move |tx| {
                 if failed {
                     return_page_email(tx, job.scope, job.kind(), now)?;
+                }
+                if let (Some(at), Some(id), Some(subscriber), Some(message)) =
+                    (accepted_at, job.announcement_id, job.subscriber_id, job.maintenance_message.as_deref())
+                {
+                    maintenance::accepted(tx, job.scope, job.page_id, id, subscriber, message, at)?;
                 }
                 if retry {
                     let delay = (30_i64 << job.attempts.saturating_sub(1).min(5)).min(MAX_RETRY_DELAY);
@@ -248,6 +258,7 @@ impl Subscribers {
     /// Queues what the pages have published since the last time, whoever wrote it. Of several messages
     /// of one incident, only the latest is still true. Also forgets what is too old to be sent.
     pub(crate) async fn announce(&self, now: i64, turn: &AtomicI64) -> Result<()> {
+        self.maintenance_due(now).await?;
         // One incident at a time: the other writes of the instance pass in between.
         for _ in 0..INCIDENTS_AT_ONCE {
             match self.announce_next(now, turn.load(Ordering::Relaxed)).await? {
@@ -328,10 +339,30 @@ impl Subscribers {
         let (scope, page_id, expires_at) = (job.scope, job.page_id, job.expires_at);
         let (subscriber_id, update_id, request) = (job.subscriber_id, job.update_id, job.request.clone());
         let (kind, report) = (job.kind(), job.report);
+        let (announcement, message) = (job.announcement_id, job.maintenance_message.clone());
+        let (id, attempts) = (job.id, job.attempts);
         self.store
             .write(move |tx| {
                 let page = repo.pages.page_at_its_address(tx, &scope, page_id)?;
-                if now >= expires_at || !email_enabled_in(&scope, tx, page_id)? {
+                if now >= expires_at
+                    || !email_enabled_in(&scope, tx, page_id)?
+                    || !tx
+                        .prepare("SELECT 1 FROM page_delivery WHERE id = ?1 AND attempts = ?2")?
+                        .exists(params![id, attempts])?
+                {
+                    return Ok(None);
+                }
+                let envelope = match (subscriber_id, update_id, request, announcement, message) {
+                    (Some(subscriber), _, _, Some(announcement), Some(message)) => {
+                        repo.maintenance_envelope(tx, &page, subscriber, announcement, &message, now)?
+                    }
+                    (Some(subscriber), Some(update), _, _, _) => {
+                        Some(repo.news(tx, &page, subscriber, update, report)?)
+                    }
+                    (_, _, Some(request), _, _) => Some(repo.confirmation(tx, &page, &request)?),
+                    _ => None,
+                };
+                if envelope.is_none() {
                     return Ok(None);
                 }
                 if !admit_page_email(tx, scope, kind, now)? {
@@ -342,11 +373,7 @@ impl Subscribers {
                     );
                     return Ok(None);
                 }
-                match (subscriber_id, update_id, request) {
-                    (Some(subscriber), Some(update), _) => repo.news(tx, &page, subscriber, update, report).map(Some),
-                    (_, _, Some(request)) => repo.confirmation(tx, &page, &request).map(Some),
-                    _ => Ok(None),
-                }
+                Ok(envelope)
             })
             .await
     }
@@ -370,15 +397,7 @@ impl Subscribers {
         report: bool,
     ) -> Result<Envelope> {
         let scope = page.scope();
-        let address: Vec<u8> = tx
-            .query_row(
-                "SELECT address FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND id = ?3",
-                params![scope.org_id, page.id(), subscriber],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(Error::NotFound)?;
-        let recipient = open_with_aad(&self.key, &address, email_aad(&scope, page.id()).as_bytes())?;
+        let recipient = self.recipient(tx, page, subscriber)?;
         let (incident, public_id, name, mut status, mut text, mut at, mut automatic) = tx
             .query_row(
                 "SELECT i.id, i.public_id, i.name, u.status, u.body_text, u.display_at, u.automatic
@@ -454,9 +473,22 @@ impl Subscribers {
             leave: Some(leave),
         })
     }
+
+    pub(super) fn recipient(&self, tx: &Transaction<'_>, page: &PublishedPage, subscriber: i64) -> Result<Secret> {
+        let scope = page.scope();
+        let address: Vec<u8> = tx
+            .query_row(
+                "SELECT address FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND id = ?3",
+                params![scope.org_id, page.id(), subscriber],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        open_with_aad(&self.key, &address, email_aad(&scope, page.id()).as_bytes())
+    }
 }
 
-fn title(tx: &Transaction<'_>, page: &PublishedPage) -> Result<String> {
+pub(super) fn title(tx: &Transaction<'_>, page: &PublishedPage) -> Result<String> {
     Ok(tx.query_row(
         "SELECT title FROM status_page WHERE org_id = ?1 AND id = ?2",
         params![page.scope().org_id, page.id()],
@@ -481,7 +513,7 @@ pub(super) fn waiting(tx: &Transaction<'_>, scope: OrgScope, kind: PageEmail, up
 
 /// How many messages of news may still be queued today, negative without a limit. One beyond it
 /// would never leave, and every organisation shares the queue.
-fn room(tx: &Transaction<'_>, scope: OrgScope, update: Option<&Update>, now: i64) -> Result<i64> {
+pub(super) fn room(tx: &Transaction<'_>, scope: OrgScope, update: Option<&Update>, now: i64) -> Result<i64> {
     match page_email_allowance(tx, scope, PageEmail::News, now)? {
         Some(allowance) => Ok((i64::from(allowance.left) - waiting(tx, scope, PageEmail::News, update)?).max(0)),
         None => Ok(-1),

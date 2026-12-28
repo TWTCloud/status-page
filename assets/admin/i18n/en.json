@@ -151,6 +151,7 @@
   "maintenance_announcements.error_command": "Check the announcement fields and try again.",
   "maintenance_announcements.error_components": "Select at least one eligible component.",
   "maintenance_announcements.error_markdown": "Enter a message that produces public text and fits within 16 KiB.",
+  "maintenance_announcements.error_reminder": "Enter a whole number of hours greater than zero.",
   "maintenance_announcements.error_occurrence": "This occurrence is no longer available. Choose a future occurrence from the calendar.",
   "maintenance_announcements.error_review_changed": "Review the announcement again before publishing it.",
   "maintenance_announcements.error_title": "Enter a title of up to 200 bytes on a single line.",

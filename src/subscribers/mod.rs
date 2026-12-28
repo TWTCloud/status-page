@@ -4,6 +4,7 @@
 //! sealed for its page, and waits nowhere else than in the queue that sends it.
 
 mod delivery;
+pub(crate) mod maintenance;
 mod message;
 
 pub(crate) use delivery::{Deliveries, Next};

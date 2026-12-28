@@ -1,5 +1,7 @@
 use super::repo::{rows, Change, IncidentRepo};
 use super::*;
+use crate::store::pages::email_enabled_in;
+use crate::subscribers::maintenance as email;
 use rusqlite::{params, OptionalExtension, Row};
 
 pub struct MaintenanceTarget<'a> {
@@ -77,7 +79,10 @@ impl IncidentRepo {
         let text = plain_text::body(&input.body_markdown)?;
         let components =
             self.validate_components(scope, tx, input.page_id, input.component_ids.iter().copied(), true)?;
-        self.occurrence(scope, tx, input.page_id, rule, &input.occurrence, &components)?;
+        let window = self.occurrence(scope, tx, input.page_id, rule, &input.occurrence, &components)?;
+        if input.reminder_hours == Some(0) || input.reminder_hours.is_some() && input.notify_subscribers != Some(true) {
+            return Err(invalid("reminder_hours"));
+        }
 
         let (id, public_id) = tx.query_row(
             "INSERT INTO maintenance_announcement
@@ -85,7 +90,8 @@ impl IncidentRepo {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
              ON CONFLICT (org_id, maintenance_id, page_id, occurrence) DO UPDATE SET
                  name = excluded.name, body_markdown = excluded.body_markdown, body_text = excluded.body_text,
-                 updated_at = max(maintenance_announcement.updated_at, excluded.updated_at), withdrawn = 0
+                 updated_at = max(maintenance_announcement.updated_at, excluded.updated_at),
+                 email_due_at = CASE WHEN withdrawn = 1 THEN NULL ELSE email_due_at END, withdrawn = 0
              RETURNING id, public_id",
             params![
                 scope.org_id,
@@ -110,6 +116,43 @@ impl IncidentRepo {
                 params![scope.org_id, input.page_id, id, component],
             )?;
         }
+        tx.execute(
+            "DELETE FROM page_delivery WHERE announcement_id = ?1 AND maintenance_message = 'cancellation'",
+            [id],
+        )?;
+        let (started, hours): (Option<i64>, Option<u32>) = tx.query_row(
+            "SELECT email_started_at, reminder_hours FROM maintenance_announcement WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let reminder_hours = if input.notify_subscribers == Some(true) {
+            input.reminder_hours
+        } else {
+            hours
+        };
+        let notify_subscribers = started.is_some() || input.notify_subscribers == Some(true);
+        if notify_subscribers && started.is_none() {
+            if window.starts_at <= now || !email_enabled_in(scope, tx, input.page_id)? {
+                return Err(invalid("notify_subscribers"));
+            }
+            tx.execute(
+                "UPDATE maintenance_announcement SET email_started_at = ?2 WHERE id = ?1",
+                params![id, now],
+            )?;
+            email::queue(
+                tx,
+                *scope,
+                input.page_id,
+                id,
+                "announcement",
+                now,
+                window.starts_at.min(now + email::KEEP_FOR),
+                now,
+            )?;
+        }
+        if notify_subscribers && (started.is_none() || hours != reminder_hours) {
+            email::reschedule(tx, id, reminder_hours, window.starts_at, now)?;
+        }
         Change::new(
             Announcement {
                 id,
@@ -119,13 +162,22 @@ impl IncidentRepo {
                 name: input.name,
                 body_markdown: input.body_markdown,
                 component_ids: input.component_ids,
+                notify_subscribers,
+                reminder_hours,
             },
             id,
             Some(input.page_id),
         )
     }
 
-    pub(super) fn withdraw(&self, scope: &OrgScope, tx: &Transaction<'_>, rule: i64, id: i64) -> Result<Change> {
+    pub(super) fn withdraw(
+        &self,
+        scope: &OrgScope,
+        tx: &Transaction<'_>,
+        rule: i64,
+        id: i64,
+        now: i64,
+    ) -> Result<Change> {
         let page_id = tx
             .query_row(
                 "UPDATE maintenance_announcement SET withdrawn = 1
@@ -135,6 +187,7 @@ impl IncidentRepo {
             )
             .optional()?
             .ok_or(Error::NotFound)?;
+        email::cancel(tx, id, now)?;
         Change::new(serde_json::json!({"id": id, "withdrawn": true}), id, Some(page_id))
     }
 
@@ -153,7 +206,8 @@ impl IncidentRepo {
                 let tx = conn.unchecked_transaction()?;
                 let mut notice = tx
                     .query_row(
-                        "SELECT page_id, occurrence, public_id, name, body_markdown FROM maintenance_announcement
+                        "SELECT page_id, occurrence, public_id, name, body_markdown, email_started_at IS NOT NULL,
+                                reminder_hours FROM maintenance_announcement
                  WHERE org_id = ?1 AND maintenance_id = ?2 AND id = ?3 AND withdrawn = 0",
                         params![scope.org_id, rule, id],
                         |r| {
@@ -165,6 +219,8 @@ impl IncidentRepo {
                                 name: r.get(3)?,
                                 body_markdown: r.get(4)?,
                                 component_ids: vec![],
+                                notify_subscribers: r.get(5)?,
+                                reminder_hours: r.get(6)?,
                             })
                         },
                     )

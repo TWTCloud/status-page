@@ -428,6 +428,18 @@ encrypted at rest, and people who manage the page can list, export and delete
 them. In hosted mode, `max_emails_per_day` counts these messages apart from the
 alerts of the team, so that a large page cannot use up their share.
 
+When publishing a maintenance announcement on a page with email subscriptions,
+choose whether to email the subscribers of the affected services and those
+following the whole page. You can also schedule one reminder, with a suggested
+lead time of 24 hours. In the API, use `"notify_subscribers": true` and, for
+a reminder, `"reminder_hours": 24` in the announcement. The reminder uses elapsed
+hours before the start, even across a clock change. The schedule uses the
+organisation’s time zone, and the emails show UTC like the public page data.
+A reminder whose deadline has already passed when you publish is skipped.
+Moving the occurrence moves its pending reminder. Withdrawing the announcement
+or cancelling its occurrence sends an email only to subscribers whose
+announcement was accepted by the mail relay.
+
 Once an incident is over, a person can write its report: what happened, the
 impact, the cause if it is known, and what changes. It stays a draft until
 `POST /api/v1/incidents/{id}/report/publish`, then appears below the incident

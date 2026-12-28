@@ -27,6 +27,8 @@ pub(super) struct Form {
     pub title: String,
     pub markdown: String,
     pub components: Vec<i64>,
+    pub notify_subscribers: Option<bool>,
+    pub reminder_hours: Option<u32>,
 }
 
 impl Form {
@@ -41,6 +43,7 @@ impl Form {
                 .filter(|(key, _)| key == "component")
                 .map(|(_, value)| resource_id(value))
                 .collect::<Result<_>>()?,
+            ..Self::default()
         })
     }
 }
@@ -65,6 +68,7 @@ pub(super) struct Composer {
     pub window: Option<Window>,
     pub after: Option<i64>,
     pub published: bool,
+    pub email_subscriptions: bool,
 }
 
 impl Composer {
@@ -131,7 +135,9 @@ impl Composer {
             Vec::new()
         };
         let eligible = |component: &Component| {
-            let Some(monitor) = component.fields.monitor_id else { return false };
+            let Some(monitor) = component.fields.monitor_id else {
+                return false;
+            };
             component.fields.published
                 && page.as_ref().is_some_and(|page| {
                     page.lifecycle == Lifecycle::Published
@@ -164,6 +170,8 @@ impl Composer {
             form.title.clone_from(&record.name);
             form.markdown.clone_from(&record.body_markdown);
             form.components.clone_from(&record.component_ids);
+            form.notify_subscribers = Some(record.notify_subscribers);
+            form.reminder_hours = record.reminder_hours;
         } else {
             if page.as_ref().is_some_and(|page| page.lifecycle != Lifecycle::Published) {
                 return Err(ApiProblem::not_found());
@@ -171,6 +179,15 @@ impl Composer {
             form.title.clone_from(&calendar.name);
         }
         form.page_id = page_id;
+        let email_subscriptions = match page_id {
+            Some(id) => {
+                state
+                    .store
+                    .read(move |conn| crate::store::pages::email_enabled_in(&scope, conn, id))
+                    .await?
+            }
+            None => false,
+        };
         let window = if form.occurrence.is_empty() && !submitted && notice.is_none() {
             calendar.upcoming.first().copied()
         } else {
@@ -190,6 +207,7 @@ impl Composer {
             window,
             after,
             published: false,
+            email_subscriptions,
         })
     }
 
@@ -271,6 +289,9 @@ impl Composer {
         if form.title.trim().is_empty() || form.title.len() > 200 || form.title.chars().any(char::is_control) {
             return Ok(Err(Invalid::Title));
         }
+        if form.reminder_hours == Some(0) || form.reminder_hours.is_some() && form.notify_subscribers != Some(true) {
+            return Ok(Err(Invalid::Reminder));
+        }
         let Ok(text) = preview_text(&form.markdown) else {
             return Ok(Err(Invalid::Markdown));
         };
@@ -284,6 +305,8 @@ impl Composer {
                 name: form.title.clone(),
                 body_markdown: form.markdown.clone(),
                 component_ids,
+                notify_subscribers: form.notify_subscribers,
+                reminder_hours: form.reminder_hours,
             },
         );
         let encoded = serde_json::to_vec(&command).map_err(|_| ApiProblem::internal())?;
@@ -311,6 +334,7 @@ pub(super) enum Invalid {
     Components,
     Title,
     Markdown,
+    Reminder,
     ReviewChanged,
     Command,
 }
@@ -322,6 +346,7 @@ impl Invalid {
             Self::Components => "maintenance_announcements.error_components",
             Self::Title => "maintenance_announcements.error_title",
             Self::Markdown => "maintenance_announcements.error_markdown",
+            Self::Reminder => "maintenance_announcements.error_reminder",
             Self::ReviewChanged => "maintenance_announcements.error_review_changed",
             Self::Command => "maintenance_announcements.error_command",
         }

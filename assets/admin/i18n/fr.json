@@ -151,6 +151,7 @@
   "maintenance_announcements.error_command": "Vérifiez les champs de l’annonce et réessayez.",
   "maintenance_announcements.error_components": "Cochez au moins un composant éligible.",
   "maintenance_announcements.error_markdown": "Saisissez un message qui produit un texte public et tient dans 16 Kio.",
+  "maintenance_announcements.error_reminder": "Saisissez un nombre entier d’heures supérieur à zéro.",
   "maintenance_announcements.error_occurrence": "Cette occurrence n’est plus disponible. Choisissez une occurrence future dans le calendrier.",
   "maintenance_announcements.error_review_changed": "Vérifiez de nouveau l’annonce avant de la publier.",
   "maintenance_announcements.error_title": "Saisissez un titre sur une seule ligne, limité à 200 octets.",
