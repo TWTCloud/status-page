@@ -34,8 +34,14 @@ use uuid::Uuid;
 mod appearance;
 #[path = "ui_audit/groups.rs"]
 mod groups;
+#[path = "ui_audit/incident_report.rs"]
+mod incident_report;
 #[path = "ui_audit/organisations.rs"]
 mod organisations;
+#[path = "ui_audit/page_copies.rs"]
+mod page_copies;
+#[path = "ui_audit/response_times.rs"]
+mod response_times;
 #[path = "ui_audit/roles.rs"]
 mod roles;
 #[path = "ui_audit/scenarios.rs"]
@@ -46,6 +52,8 @@ mod setup;
 mod snapshots;
 #[path = "ui_audit/subscriptions.rs"]
 mod subscriptions;
+#[path = "ui_audit/suppliers.rs"]
+mod suppliers;
 #[path = "ui_audit/updates.rs"]
 mod updates;
 #[path = "ui_audit/users.rs"]
@@ -101,6 +109,8 @@ struct Screen {
     #[serde(skip_serializing_if = "Option::is_none")]
     ready: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    open: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pending_submit: Option<&'static str>,
 }
 
@@ -112,6 +122,7 @@ impl Screen {
             session: None,
             status: None,
             ready: None,
+            open: None,
             pending_submit: None,
         }
     }
@@ -132,6 +143,12 @@ impl Screen {
 
     fn ready(mut self, selector: &'static str) -> Self {
         self.ready = Some(selector);
+        self
+    }
+
+    /// A folded section to unfold before the capture.
+    fn open(mut self, details: &'static str) -> Self {
+        self.open = Some(details);
         self
     }
 
@@ -448,6 +465,9 @@ async fn serve_ui_audit() {
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
     subscriptions::prepare(&mut fixture, &store).await;
+    incident_report::prepare(&mut fixture).await;
+    response_times::prepare(&mut fixture).await;
+    suppliers::prepare(&mut fixture).await;
     roles::prepare(&mut fixture, &store, &password).await;
     users::prepare(&mut fixture, &store).await;
     groups::prepare(&mut fixture, &store).await;
