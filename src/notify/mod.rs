@@ -1,6 +1,7 @@
 pub(crate) mod channel;
 mod discord;
 mod email;
+mod google_chat;
 mod gotify;
 mod matrix;
 mod mattermost;
@@ -279,10 +280,10 @@ fn webhook_request(
             DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message),
             DeliveryEvent::Collector(event) => webhook::collector_body(event, message),
         },
-        Kind::Discord => discord::body(&message.text),
+        Kind::Discord => Ok(discord::payload(&message.text).to_string().into_bytes()),
         Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
         Kind::Teams => Ok(teams::payload(&message.text).to_string().into_bytes()),
-        Kind::GoogleChat => Ok(serde_json::json!({"text": message.text}).to_string().into_bytes()),
+        Kind::GoogleChat => Ok(google_chat::payload(&message.text).to_string().into_bytes()),
         Kind::Mattermost => Ok(mattermost::payload(&message.text).to_string().into_bytes()),
         _ => return Err(Outcome::Dropped("invalid_channel")),
     }
