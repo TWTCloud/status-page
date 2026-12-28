@@ -1,8 +1,9 @@
 //! The words of the messages, in the language of the page.
 
 use crate::clock;
-use crate::store::incidents::{IncidentStatus, ReportFields};
+use crate::store::incidents::{IncidentStatus, PublishedMaintenance, ReportFields};
 use crate::store::pages::Locale;
+use url::Url;
 
 pub(super) struct Message {
     pub subject: String,
@@ -29,7 +30,7 @@ fn words(locale: Locale, french: &'static str, english: &'static str) -> &'stati
     }
 }
 
-fn status(locale: Locale, status: IncidentStatus) -> &'static str {
+pub(super) fn status(locale: Locale, status: IncidentStatus) -> &'static str {
     match status {
         IncidentStatus::Investigating => words(locale, "En cours d’analyse", "Investigating"),
         IncidentStatus::Identified => words(locale, "Cause identifiée", "Cause identified"),
@@ -110,6 +111,45 @@ pub(super) fn confirmation(locale: Locale, page: &str, link: &str) -> Message {
     );
     Message {
         subject: one_line(&subject),
+        body,
+    }
+}
+
+pub(super) fn maintenance(
+    locale: Locale,
+    page: &str,
+    name: &str,
+    kind: &str,
+    event: Option<&PublishedMaintenance>,
+    link: &str,
+    leave: &Url,
+) -> Message {
+    let status = match kind {
+        "reminder" => words(locale, "Rappel de maintenance", "Maintenance reminder"),
+        "cancellation" => words(locale, "Maintenance annulée", "Maintenance cancelled"),
+        _ => words(locale, "Maintenance annoncée", "Maintenance announcement"),
+    };
+    let mut body = format!("{name}\r\n{status}\r\n");
+    if let Some(event) = event {
+        body += &format!(
+            "{} – {}\r\n\r\n{}\r\n",
+            clock::utc_minute(event.window.starts_at),
+            clock::utc_minute(event.window.ends_at),
+            event.updates[0].body,
+        );
+    }
+    body += &format!(
+        "\r\n{}\r\n{link}\r\n\r\n--\r\n{} {page}\r\n{}\r\n{leave}\r\n",
+        words(locale, "Voir la page de statut", "View the status page"),
+        words(
+            locale,
+            "Vous recevez ce message car vous suivez la page",
+            "You receive this message because you follow the page"
+        ),
+        words(locale, "Se désabonner", "Unsubscribe"),
+    );
+    Message {
+        subject: one_line(&format!("[{page}] {name} – {status}")),
         body,
     }
 }

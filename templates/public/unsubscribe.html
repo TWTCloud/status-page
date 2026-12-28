@@ -16,8 +16,16 @@
       <p role="status">{{ text }}</p>
       {% else %}
       <p>{{ text }}</p>
-      <form method="post"><button class="button button-primary" type="submit">{{ title }}</button></form>
+      <form method="post">
+        {% if let Some(label) = code_label %}
+        {% if let Some(error) = code_error %}<p role="alert">{{ error }}</p>{% endif %}
+        <p><label for="sms-code">{{ label }}</label>
+        <input id="sms-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></p>
+        {% endif %}
+        <button class="button button-primary" type="submit">{{ title }}</button>
+      </form>
       {% endif %}
+      {% if let Some((url, label)) = stop %}<p><a href="{{ url }}">{{ label }}</a></p>{% endif %}
     </div>
   </main>
 </body>

@@ -603,7 +603,7 @@ impl PageRepo {
         &self.key
     }
 
-    pub(super) async fn write<T: Send + 'static>(
+    pub(crate) async fn write<T: Send + 'static>(
         &self,
         scope: &OrgScope,
         actor: AuditActor,

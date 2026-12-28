@@ -97,6 +97,15 @@ export const strings = {
     impact: { none: "No impact", minor: "Minor impact", major: "Major impact", critical: "Critical impact" },
     subscription: {
       title: "Get updates by email",
+      browser: {
+        title: "Browser notifications",
+        stop: "Unsubscribe",
+        on: "This device is subscribed.",
+        off: "This device is unsubscribed.",
+        full: "This page has reached its limit for browser subscriptions.",
+        denied: "To receive notifications, allow them in your browser’s settings for this site.",
+        install: "On iPhone or iPad, open the Share menu, choose Add to Home Screen, then open the page from its icon to subscribe.",
+      },
       explanation: "One message when an incident starts, another when it ends.",
       email: "Email address",
       scope: "Services to follow",
@@ -216,6 +225,15 @@ export const strings = {
     impact: { none: "Aucun impact", minor: "Impact mineur", major: "Impact majeur", critical: "Impact critique" },
     subscription: {
       title: "Recevoir les messages par e-mail",
+      browser: {
+        title: "Notifications du navigateur",
+        stop: "Se désabonner",
+        on: "Cet appareil est abonné.",
+        off: "Cet appareil est désabonné.",
+        full: "Cette page a atteint sa limite d’abonnements aux notifications du navigateur.",
+        denied: "Pour recevoir les notifications, autorisez-les dans les réglages de votre navigateur pour ce site.",
+        install: "Sur iPhone ou iPad, ouvrez le menu Partager, choisissez Sur l’écran d’accueil, puis ouvrez la page depuis son icône pour vous abonner.",
+      },
       explanation: "Un message au début d’un incident, un autre à la fin.",
       email: "Adresse e-mail",
       scope: "Services à suivre",

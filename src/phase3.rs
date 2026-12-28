@@ -120,16 +120,12 @@ impl Phase3 {
         )
     }
 
-    fn deliveries(&self) -> Option<Deliveries> {
-        let smtp = self.smtp.clone()?;
-        Some(Deliveries::new(self.subscribers(), smtp))
-    }
-
     /// Send the messages that are due to the subscribers of the pages.
     pub async fn deliver_once(&self) -> Result<()> {
-        if let Some(deliveries) = self.deliveries() {
-            while deliveries.run_once().await? == Next::More {}
-        }
+        let targets = Targets::default();
+        targets.refresh(&self.store).await?;
+        let deliveries = Deliveries::new(self.subscribers(), self.smtp.clone(), targets);
+        while deliveries.run_once().await? == Next::More {}
         Ok(())
     }
 
@@ -202,17 +198,14 @@ impl Phase3 {
                 domains.run(shutdown.clone()).await;
             }
         };
-        let deliveries = async {
-            if let Some(deliveries) = self.deliveries() {
-                deliveries.run(shutdown.clone()).await;
-            }
-        };
+        let deliveries = Deliveries::new(self.subscribers(), self.smtp.clone(), targets.clone());
+        let delivery_shutdown = shutdown.clone();
         tokio::join!(
             self.run_observer(shutdown.clone()),
             self.run_suppliers(shutdown.clone(), targets),
             snapshots,
             domains,
-            deliveries,
+            deliveries.run(delivery_shutdown),
         );
     }
 

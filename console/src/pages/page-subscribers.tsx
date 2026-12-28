@@ -1,11 +1,12 @@
 /** Visitors who asked to be told about the incidents of a page: the offer, and who took it. */
-import { Banner, Button, Switch } from "@cloudflare/kumo";
+import { Banner, Button, Checkbox, Input, Switch } from "@cloudflare/kumo";
 import { WarningIcon } from "@phosphor-icons/react";
 import { useState } from "react";
-import { getAll, put, remove } from "../api.ts";
+import { getAll, post, put, remove } from "../api.ts";
 import { useList, useResource } from "../data.ts";
 import { count, date } from "../format.ts";
 import { t } from "../i18n.ts";
+import { href } from "../route.ts";
 import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
 import { Card, ConfirmDialog, DetailList, Expandable, Read } from "../ui.tsx";
@@ -16,11 +17,16 @@ export interface Subscriptions {
   /** Whether the instance can send email. */
   email_available: boolean;
   email_subscribers: number;
+  browser: boolean;
+  browser_subscribers: number;
   email_limit_reached: boolean;
   /** No visitor can subscribe before tomorrow. */
   confirmation_limit_reached: boolean;
   /** Some messages wait for another attempt. */
   email_delayed: boolean;
+  sms: boolean;
+  sms_available: boolean;
+  sms_subscribers: number;
 }
 
 interface Component {
@@ -34,14 +40,17 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
   const settings = useResource<Subscriptions>(`${path}/subscriptions`);
   const [busy, run] = useAction();
 
-  const offer = async (email: boolean) => {
-    if (await run(() => put(`${path}/subscriptions`, { email }), email ? t("Abonnement proposé aux visiteurs", "Subscription offered to visitors") : t("Abonnement arrêté", "Subscription stopped"))) settings.reload();
+  const offer = async (channel: "email" | "browser" | "sms", checked: boolean) => {
+    const message = channel === "sms"
+      ? (checked ? t("Abonnements SMS activés", "SMS subscriptions enabled") : t("Abonnements SMS arrêtés", "SMS subscriptions stopped"))
+      : (checked ? t("Abonnement proposé aux visiteurs", "Subscription offered to visitors") : t("Abonnement arrêté", "Subscription stopped"));
+    if (await run(() => put(`${path}/subscriptions`, { [channel]: checked }), message)) settings.reload();
   };
 
   return (
     <Card
-      title={t("Abonnés par e-mail", "Email subscribers")}
-      text={t("Vos visiteurs laissent leur adresse sur la page. Ils reçoivent un message au début et à la fin de chaque incident.", "Your visitors leave their address on the page. They receive a message when each incident starts and ends.")}
+      title={t("Abonnements des visiteurs", "Visitor subscriptions")}
+      text={t("Vos visiteurs peuvent recevoir un message au début et à la fin de chaque incident.", "Your visitors can receive a message when each incident starts and ends.")}
       bodyClassName="p-0"
       className="max-w-[760px]"
     >
@@ -51,16 +60,18 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
             <div className="flex flex-col gap-4 p-5">
               {manage ? (
                 <Switch
-                  label={t("Proposer l’abonnement sur la page", "Offer the subscription on the page")}
+                  label={t("Proposer les abonnements par e-mail", "Offer email subscriptions")}
                   checked={current.email}
                   disabled={busy || (!current.email && !current.email_available)}
-                  onCheckedChange={(checked) => void offer(checked)}
+                  onCheckedChange={(checked) => void offer("email", checked)}
                 />
               ) : (
                 <DetailList
                   rows={[
-                    { label: t("Abonnement", "Subscription"), value: current.email ? t("Proposé", "Offered") : t("Non proposé", "Not offered") },
-                    { label: t("Abonnés", "Subscribers"), value: current.email_subscribers },
+                    { label: t("Abonnement par e-mail", "Email subscription"), value: current.email ? t("Proposé", "Offered") : t("Non proposé", "Not offered") },
+                    { label: t("Abonnés par e-mail", "Email subscribers"), value: current.email_subscribers },
+                    { label: t("Notifications du navigateur", "Browser notifications"), value: current.browser ? t("Proposées", "Offered") : t("Non proposées", "Not offered") },
+                    { label: t("Navigateurs abonnés", "Subscribed browsers"), value: current.browser_subscribers },
                   ]}
                 />
               )}
@@ -91,6 +102,19 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
                 />
               )}
             </div>
+            {manage && (
+              <div className="flex flex-col gap-4 border-t border-kumo-hairline p-5">
+                <Switch
+                  label={t("Proposer les notifications du navigateur", "Offer browser notifications")}
+                  checked={current.browser}
+                  disabled={busy}
+                  onCheckedChange={(checked) => void offer("browser", checked)}
+                />
+                <p className="m-0 text-sm text-kumo-subtle">
+                  {count(current.browser_subscribers, t("navigateur abonné", "subscribed browser"), t("navigateurs abonnés", "subscribed browsers"))}
+                </p>
+              </div>
+            )}
             {manage && current.email_subscribers > 0 && (
               <div className="border-t border-kumo-hairline p-5">
                 <Expandable title={count(current.email_subscribers, t("abonné", "subscriber"), t("abonnés", "subscribers"))}>
@@ -98,10 +122,103 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
                 </Expandable>
               </div>
             )}
+            {manage && (
+              <div className="flex flex-col gap-4 border-t border-kumo-hairline p-5">
+                <Switch
+                  label={t("Activer les abonnements SMS gérés par votre organisation", "Enable SMS subscriptions managed by your organisation")}
+                  checked={current.sms}
+                  disabled={busy || (!current.sms && !current.sms_available)}
+                  onCheckedChange={(checked) => void offer("sms", checked)}
+                />
+                {!current.sms_available && (
+                  <p className="m-0 text-sm text-kumo-subtle">
+                    {t("Configurez la passerelle SMS dans les réglages de notification.", "Set up the SMS gateway in notification settings.")}{" "}
+                    <a className="text-kumo-link" href={href("/notifications")}>{t("Notifications", "Notifications")}</a>
+                  </p>
+                )}
+                {(current.sms || current.sms_subscribers > 0) && <SmsContacts path={path} enabled={current.sms} reload={settings.reload} />}
+              </div>
+            )}
           </>
         )}
       </Read>
     </Card>
+  );
+}
+
+interface SmsContact {
+  id: number;
+  phone_suffix: string;
+  sms_purpose: "incidents" | "team";
+  confirmed: boolean;
+}
+
+function SmsContacts({ path, enabled, reload }: { path: string; enabled: boolean; reload: () => void }) {
+  const contacts = useList<SmsContact>(`${path}/subscribers?kind=sms`);
+  const [busy, run] = useAction();
+  const [number, setNumber] = useState("");
+  const [team, setTeam] = useState(false);
+  const [erasing, setErasing] = useState<SmsContact>();
+  const invite = async (purpose: SmsContact["sms_purpose"] | "test") => {
+    if (await run(() => post(`${path}/subscribers`, { number: number.trim(), purpose }),
+      t("Confirmation SMS demandée", "SMS confirmation requested"))) {
+      setNumber("");
+      contacts.reload();
+      reload();
+    }
+  };
+  const erase = async (id: number) => {
+    if (await run(() => remove(`${path}/subscribers/${id}`), t("Numéro supprimé", "Number deleted"))) {
+      setErasing(undefined);
+      contacts.reload();
+      reload();
+    }
+  };
+  const valid = /^\+[1-9][0-9]{3,14}$/.test(number.trim());
+  return (
+    <>
+      {enabled && (
+        <form className="flex flex-col gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (valid && !busy) void invite(team ? "team" : "incidents");
+        }}>
+          <Input label={t("Numéro avec son indicatif international", "Number with international dialling code")}
+            type="tel" value={number} maxLength={16} onChange={(event) => setNumber(event.target.value)} />
+          <Checkbox label={t("Inviter aux alertes d’équipe", "Invite to team alerts")}
+            checked={team} onCheckedChange={(checked) => setTeam(checked === true)} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" disabled={busy || !valid}>{t("Inviter le numéro", "Invite number")}</Button>
+            <Button type="button" size="sm" variant="secondary" disabled={busy || !valid} onClick={() => void invite("test")}>
+              {t("Essayer par SMS", "Send an SMS test")}
+            </Button>
+          </div>
+          <p className="m-0 text-sm text-kumo-subtle">
+            {t("Saisissez votre propre numéro pour l’essai. Le SMS d’essai part après la confirmation du code reçu.", "Enter your own number for the test. The test SMS is sent after you confirm the code you receive.")}
+          </p>
+        </form>
+      )}
+      <Read resource={contacts} what={t("les numéros invités", "invited numbers")} rows={1}>
+        {(items) => items.length > 0 && (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {items.map((contact) => (
+              <li key={contact.id} className="flex flex-wrap items-center justify-between gap-2">
+                <span>•••• {contact.phone_suffix} · {contact.confirmed ? t("Confirmé", "Confirmed") : t("En attente", "Pending")}
+                  {contact.sms_purpose === "team" && ` · ${t("Équipe", "Team")} · ${t("Identifiant", "ID")} ${contact.id}`}
+                </span>
+                <Button type="button" size="sm" variant="ghost" disabled={busy}
+                  aria-label={t(`Supprimer le numéro se terminant par ${contact.phone_suffix}`, `Delete number ending in ${contact.phone_suffix}`)}
+                  onClick={() => setErasing(contact)}>{t("Supprimer", "Delete")}</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Read>
+      <ConfirmDialog open={erasing !== undefined} close={() => setErasing(undefined)} danger
+        title={t("Supprimer ce numéro ?", "Delete this number?")}
+        action={t("Supprimer", "Delete")}
+        text={t("Ce numéro ne recevra plus de SMS pour cette invitation.", "This number will stop receiving SMS for this invitation.")}
+        onConfirm={() => erasing && void erase(erasing.id)} />
+    </>
   );
 }
 

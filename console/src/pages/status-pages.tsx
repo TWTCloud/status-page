@@ -1279,7 +1279,7 @@ function Settings({ page, reload }: { page: StatusPage; reload: () => void }) {
             description={<span className="donnee">{addressFor(form.slug, page.public_url)}</span>}
             {...fieldError(errors["slug"] ?? (tried && !SLUG.test(form.slug) ? slugMessage() : undefined))}
           />
-          {page.lifecycle === "published" && form.slug !== page.slug && <Banner variant="alert" size="sm" icon={<WarningIcon size={16} weight="fill" />} description={t("L’ancienne adresse ne fonctionnera plus. Prévenez les personnes qui l’ont enregistrée.", "The old address will stop working. Tell those who saved it.")} />}
+          {page.lifecycle === "published" && form.slug !== page.slug && <Banner variant="alert" size="sm" icon={<WarningIcon size={16} weight="fill" />} description={t("L’ancienne adresse ne fonctionnera plus. Ce changement efface les abonnements aux notifications du navigateur. Les visiteurs devront se réabonner.", "The old address will stop working. This change deletes browser notification subscriptions. Visitors will need to subscribe again.")} />}
           <InputArea label="Description" rows={2} required={false} value={form.description} onChange={(event) => update({ description: event.target.value })} />
           <Select label={t("Langue", "Language")} className="w-full sm:w-64" value={form.locale} onValueChange={(value) => update({ locale: String(value) as Locale })} items={languages()} />
           <Radio.Group legend={t("Qui peut la trouver une fois publiée ?", "Who can find it once published?")} value={form.visibility} onValueChange={(value) => update({ visibility: String(value) as Visibility })}>

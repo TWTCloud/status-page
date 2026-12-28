@@ -12,7 +12,7 @@ pub use repo::{page_occurrence, PageTarget, Resolver};
 pub(crate) use repo::{active_in, execution_rules_in};
 pub use schedule::Window;
 pub(crate) use calendar::{announcement_calendar, AnnouncementCalendar};
-pub(crate) use repo::announcement_rule;
+pub(crate) use repo::{announcement_rule, reschedule_in_zone};
 
 /// Use the same time zone as the scheduler when displaying its occurrences.
 pub fn schedule_zone(conn: &rusqlite::Connection, scope: crate::store::OrgScope) -> crate::error::Result<crate::http::admin::Zone> {

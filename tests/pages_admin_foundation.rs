@@ -632,9 +632,16 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
         let status_operations: BTreeMap<_, _> = operations
             .iter()
             .filter(|(path, _)| {
-                ["/api/v1/pages", "/api/v1/incidents", "/api/v1/incident-templates"]
-                    .iter()
-                    .any(|prefix| path.starts_with(prefix))
+                [
+                    "/api/v1/pages",
+                    "/api/v1/incidents",
+                    "/api/v1/incident-templates",
+                    "/api/v1/sms-gateway",
+                    "/p/{slug}/",
+                    "/subscriptions/",
+                ]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
                     || (path.starts_with("/api/v1/maintenances/") && path.contains("/announcements"))
             })
             .map(|(path, methods)| {
@@ -659,8 +666,12 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/pages/{page}/automation", vec!["get", "put"]),
                 ("/api/v1/pages/{page}/supplier-preview", vec!["post"]),
                 ("/api/v1/pages/{page}/subscriptions", vec!["get", "put"]),
-                ("/api/v1/pages/{page}/subscribers", vec!["get"]),
+                ("/api/v1/pages/{page}/subscribers", vec!["get", "post"]),
                 ("/api/v1/pages/{page}/subscribers/{subscriber}", vec!["delete"]),
+                ("/api/v1/sms-gateway", vec!["get", "put"]),
+                ("/subscriptions/browser", vec!["post"]),
+                ("/p/{slug}/subscriptions/browser", vec!["post"]),
+                ("/p/{slug}/unsubscribe/{token}/confirm", vec!["get", "post"]),
                 ("/api/v1/pages/{page}/groups", vec!["get", "post"]),
                 ("/api/v1/pages/{page}/groups/reorder", vec!["put"]),
                 ("/api/v1/pages/{page}/groups/{group}", vec!["delete", "get", "put"]),

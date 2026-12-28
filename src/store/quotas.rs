@@ -139,12 +139,13 @@ impl Quota {
 /// For the deletion of the organisation, whose identifier may be given again.
 pub(crate) fn forget(tx: &Transaction<'_>, scope: OrgScope) -> Result<()> {
     tx.execute(
-        "DELETE FROM setting WHERE key IN (?1, ?2, ?3, ?4)",
+        "DELETE FROM setting WHERE key IN (?1, ?2, ?3, ?4, ?5)",
         [
             key(scope),
             emails_key(scope),
             page_emails_key(scope, PageEmail::News),
             page_emails_key(scope, PageEmail::Confirmation),
+            format!("quota.sms.{}", scope.org_id),
         ],
     )?;
     Ok(())
@@ -199,6 +200,21 @@ pub(crate) fn return_page_email(tx: &Transaction<'_>, scope: OrgScope, kind: Pag
     let mut emails = Emails::load(tx, &key, now)?;
     emails.sent = emails.sent.saturating_sub(1);
     store(tx, &key, &emails)
+}
+
+pub(crate) fn sms_remaining(conn: &Connection, scope: OrgScope, limit: u32, now: i64) -> Result<u32> {
+    Ok(limit.saturating_sub(Emails::load(conn, &format!("quota.sms.{}", scope.org_id), now)?.sent))
+}
+
+pub(crate) fn admit_sms(tx: &Transaction<'_>, scope: OrgScope, limit: u32, now: i64) -> Result<bool> {
+    let left = sms_remaining(tx, scope, limit, now)?;
+    if left <= 1 {
+        crate::subscribers::sms::queue_limit_alert(tx, scope, now)?;
+    }
+    if left > 0 {
+        add_one(tx, &format!("quota.sms.{}", scope.org_id), now)?;
+    }
+    Ok(left > 0)
 }
 
 pub(crate) fn count_email(tx: &Transaction<'_>, scope: OrgScope, now: i64) -> Result<()> {

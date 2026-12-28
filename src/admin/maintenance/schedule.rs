@@ -217,6 +217,34 @@ impl Timing {
         self.intersect(start, start.checked_add(1)?, start, i64::MAX)
     }
 
+    pub(super) fn moved_start(&self, previous: &Self, start: i64) -> Option<i64> {
+        match (&previous.starts, &self.starts) {
+            (Starts::Single(_), Starts::Single(next)) => return *next,
+            (Starts::Interval(Some(anchor), step), Starts::Interval(Some(next), new_step)) => {
+                return next.checked_add(((start - anchor) / step).checked_mul(*new_step)?);
+            }
+            _ => {}
+        }
+        if self.occurrence(start).is_some() {
+            return Some(start);
+        }
+        // A recurring occurrence can follow an edit when its local day still identifies it.
+        let day = previous.zone.local_at(start)?.0.date();
+        let tomorrow = day.tomorrow().ok()?;
+        let old_zone = previous.zone.bundled();
+        let new_zone = self.zone.bundled();
+        if previous.first_start(day_start(&old_zone, day)?, start).is_some()
+            || previous
+                .first_start(start + 1, day_start(&old_zone, tomorrow)?)
+                .is_some()
+        {
+            return None;
+        }
+        let end = day_start(&new_zone, tomorrow)?;
+        let next = self.first_start(day_start(&new_zone, day)?, end)?;
+        self.first_start(next + 1, end).is_none().then_some(next)
+    }
+
     fn first_start(&self, from: i64, to: i64) -> Option<i64> {
         if from >= to {
             return None;

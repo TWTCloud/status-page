@@ -236,6 +236,7 @@ pub(super) fn update(
     validate_scope(tx, scope, &input)?;
     require_current(tx, actor, Permission::ManageOrganisation, now)?;
     let mut current = settings(tx, scope)?;
+    let previous_zone = current.time_zone.clone();
     if let Some(name) = input.name {
         current.name = label(name, "name")?;
     }
@@ -262,6 +263,16 @@ pub(super) fn update(
         params![scope.org_id, current.time_zone, current.audit_retention_days],
     )
     .map_err(Error::from)?;
+    if previous_zone != current.time_zone {
+        let previous = previous_zone
+            .parse()
+            .map_err(|_| Error::Code("invalid organisation time zone"))?;
+        let zone = current
+            .time_zone
+            .parse()
+            .map_err(|_| Error::Code("invalid organisation time zone"))?;
+        super::super::maintenance::reschedule_in_zone(tx, scope, previous, zone, now)?;
+    }
     if let Some(default) = input.default_channel_id {
         tx.execute(
             "UPDATE notification SET is_default = CASE WHEN id = ?2 THEN 1 ELSE 0 END WHERE org_id = ?1",

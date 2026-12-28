@@ -98,6 +98,8 @@ pub struct Page {
     /// The page has a form to follow its incidents by email.
     #[serde(default, skip_serializing_if = "is_default")]
     pub email_subscriptions: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub browser_subscriptions: bool,
     /// Whether `response-times.json` exists for this page.
     #[serde(default, skip_serializing_if = "is_default")]
     pub response_times: bool,

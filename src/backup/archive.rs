@@ -1,6 +1,7 @@
 use crate::crypto::{self, Key};
 use crate::error::{Context, Error, Result};
-use crate::store::Store;
+use crate::store::{OrgScope, Store};
+use crate::subscribers::{sms::Gateway, VAPID_KEY_AAD};
 use aws_lc_rs::digest::{self, SHA256};
 use flate2::bufread::GzDecoder;
 use flate2::{Compression, GzBuilder};
@@ -188,5 +189,83 @@ fn check_database(file: &mut File, path: &Path, key: &Key, latest_schema: u32) -
     if version >= crate::platform_settings::SCHEMA_VERSION {
         crate::platform_settings::check_backup(&connection, key)?;
     }
+    if version >= 35 {
+        let mut statement = connection.prepare("SELECT private_key FROM browser_push_key")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let encrypted: Vec<u8> = row.get(0)?;
+            crypto::open_with_aad(key, &encrypted, VAPID_KEY_AAD).or_code("backup does not match the instance key")?;
+        }
+    }
+    if version >= 36 {
+        let mut statement = connection.prepare("SELECT org_id FROM sms_gateway")?;
+        for org_id in statement.query_map([], |row| row.get(0))? {
+            Gateway::load(&connection, OrgScope { org_id: org_id? }, key)
+                .or_code("backup does not match the instance key")?;
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aws_lc_rs::{rand, signature};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+
+    #[tokio::test]
+    async fn raw_restore_checks_browser_and_sms_secrets() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let store = Store::open(&data).await.unwrap();
+        let raw = directory.path().join("backup.sqlite3");
+        store.backup(&raw).await.unwrap();
+        let check =
+            |path: &Path, key: &Key| check_database(&mut File::open(path).unwrap(), path, key, Store::SCHEMA_VERSION);
+        let key = Key::from_bytes(&[1; 32]);
+        let wrong_key = Key::from_bytes(&[2; 32]);
+        for before in ["before-0035.sqlite3", "before-0036.sqlite3"] {
+            check(&data.join(before), &key).unwrap();
+        }
+
+        let connection = Connection::open(&raw).unwrap();
+        let pkcs8 = signature::EcdsaKeyPair::generate_pkcs8(
+            &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            &rand::SystemRandom::new(),
+        )
+        .unwrap();
+        let browser = crypto::seal_with_aad(
+            &key,
+            &URL_SAFE_NO_PAD.encode(pkcs8.as_ref()),
+            b"page-subscriber:vapid:v1",
+        )
+        .unwrap();
+        connection
+            .execute(
+                "INSERT INTO browser_push_key (id, private_key) VALUES (1, ?1)",
+                [browser],
+            )
+            .unwrap();
+        check(&raw, &key).unwrap();
+        let browser = check(&raw, &wrong_key);
+
+        connection.execute("DELETE FROM browser_push_key", []).unwrap();
+        let settings = r#"{"url":"https://sms.example/","country_prefixes":["+33"],"daily_limit":5,"recipient_field":"to","message_field":"text","idempotency_header":"idempotency-key"}"#;
+        let sms = crypto::seal_with_aad(&key, "SMS secret", b"sms:gateway:v1:1:https://sms.example/").unwrap();
+        connection
+            .execute(
+                "INSERT INTO sms_gateway (org_id, settings, secret) VALUES (1, ?1, ?2)",
+                rusqlite::params![settings, sms],
+            )
+            .unwrap();
+        check(&raw, &key).unwrap();
+        let sms = check(&raw, &wrong_key);
+
+        let rejected = Err(Error::Code("backup does not match the instance key"));
+        assert_eq!(
+            (browser, sms),
+            (rejected.clone(), rejected),
+            "VAPID and SMS respectively"
+        );
+    }
 }

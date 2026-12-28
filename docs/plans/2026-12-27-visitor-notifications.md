@@ -9,9 +9,9 @@ built.
 | --- | --- |
 | 1 | Automatic messages (the other plan) |
 | 2 | Email subscriptions |
-| 3 | Browser notifications |
-| 4 | SMS for people added by the organisation |
-| 5 | Reminder before a maintenance |
+| 3 | Browser notifications — implemented, real-device checks pending |
+| 4 | SMS for people added by the organisation — HTTPS gateway implemented |
+| 5 | Reminder before a maintenance — implemented |
 | 6 | Report after an incident |
 | 7 | Public charts |
 | 8 | Supplier status |
@@ -51,7 +51,7 @@ Values chosen while building it:
 | A service joins an open incident | Those who follow it receive the latest message. Those who follow a service that leaves the incident still hear the end |
 | An incident that started before the subscription | Its next message counts as the start. Nothing if that message is the end |
 | Hosted mode | The daily email limit counts these messages apart from the team's alerts, and the confirmations apart from both |
-| Maintenance announcements | Not sent yet: step 5 adds them with the reminder |
+| Maintenance announcements | Opt in when publishing an announcement. An optional reminder uses the same queue and limits |
 
 ## 3. Browser notifications
 
@@ -135,13 +135,24 @@ Each organisation chooses how messages are sent:
 Start with the HTTP connection, which covers most gateways, then the three others
 as separate modules. A test button sends one message to a number confirmed by the
 person testing. A retry uses the same idempotency key, so a timeout never sends
-the message twice.
+the message twice when the gateway enforces that key.
+
+The HTTPS connection uses a JSON POST with Bearer authentication. Its daily
+limit is shared by invitations, tests, incident messages and team alerts. The
+gateway must enforce idempotency for the supplied header.
+[Setup and use](../operations/sms.md).
 
 ## 5. Reminder before a maintenance
 
 One optional reminder per announced maintenance, 24 hours before by default, to
 the same subscribers. Moving the maintenance moves the reminder. Cancelling it
 sends a cancellation only if the announcement or the reminder was already sent.
+
+The console suggests 24 elapsed hours. Subscribers only receive a reminder if
+the relay accepted their announcement before the reminder became due.
+The scheduler keeps the same announcement when a new start can be identified,
+and cancels it when an edited rule removes the occurrence. The stored queue
+and acceptance records survive a restart.
 
 ## 6. Report after an incident
 

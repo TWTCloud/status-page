@@ -1,5 +1,5 @@
 /** The public announcements of one maintenance rule: what status pages say about its next occurrences. */
-import { Button, Checkbox, Input, InputArea, LinkButton, Select } from "@cloudflare/kumo";
+import { Button, Checkbox, Input, InputArea, LinkButton, Select, Switch } from "@cloudflare/kumo";
 import { MegaphoneIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { ApiError, post, remove } from "../api.ts";
@@ -25,6 +25,9 @@ interface Composition {
   title: string;
   body_markdown: string;
   component_ids: number[];
+  email_subscriptions: boolean;
+  notify_subscribers: boolean;
+  reminder_hours: number | null;
   preview: string | null;
   blocker: "edit_unavailable" | "no_occurrences" | "no_pages" | "no_components" | null;
   editable: boolean;
@@ -72,6 +75,8 @@ function refusals(error: unknown): Record<string, string> {
     component_ids: t("Cochez au moins un composant.", "Check at least one component."),
     name: t("1 à 200 octets, sur une seule ligne.", "1 to 200 bytes, on a single line."),
     body_markdown: t("Écrivez un message de 16 Ko au maximum, avec du texte visible.", "Write a message of at most 16 KB, with visible text."),
+    notify_subscribers: t("Activez les abonnements par e-mail pour cette page et choisissez une occurrence à venir.", "Enable email subscriptions for this page and choose an upcoming occurrence."),
+    reminder_hours: t("Saisissez un nombre entier d’heures supérieur à zéro.", "Enter a whole number of hours greater than zero."),
   };
   return Object.fromEntries(Object.entries(fieldErrors(error)).map(([field, message]) => [field, messages[field] ?? message]));
 }
@@ -93,6 +98,8 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
   const [title, setTitle] = useState<string>();
   const [body, setBody] = useState<string>();
   const [chosen, setChosen] = useState<number[]>();
+  const [sendEmail, setSendEmail] = useState(false);
+  const [reminder, setReminder] = useState<string | null>();
   const [reviewed, setReviewed] = useState<{ input: string; text: string }>();
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -123,7 +130,14 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
             body_markdown: body ?? data.body_markdown,
             component_ids: (chosen ?? data.component_ids).filter((id) => data.components.some((component) => component.id === id)),
           };
-          const input = { page_id: data.page_id, occurrence: data.occurrence, ...values };
+          const notify = data.notify_subscribers || (data.email_subscriptions && sendEmail);
+          const lead = reminder === undefined ? data.reminder_hours?.toString() ?? null : reminder;
+          const hours = lead === null ? null : Number(lead);
+          const validReminder = !notify || hours === null || (Number.isInteger(hours) && hours > 0 && hours <= 4_294_967_295);
+          const input = {
+            page_id: data.page_id, occurrence: data.occurrence, ...values,
+            ...(notify && { notify_subscribers: true, reminder_hours: hours }),
+          };
           const signature = JSON.stringify(input);
           // The review holds only for exactly what was reviewed; the saved text holds until retyped.
           const review = reviewed?.input === signature ? reviewed : undefined;
@@ -157,6 +171,8 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
               setTitle(undefined);
               setBody(undefined);
               setChosen(undefined);
+              setSendEmail(false);
+              setReminder(undefined);
             }
             composition.reload();
             history.reload();
@@ -239,9 +255,25 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
                               onChange={(event) => setBody(event.target.value)}
                               {...(errors["body_markdown"] ? fieldError(errors["body_markdown"]) : { description: t("Markdown accepté, publié en texte simple.", "Markdown accepted, published as plain text.") })}
                             />
+                            {(data.email_subscriptions || data.notify_subscribers) && (
+                              <>
+                                {data.notify_subscribers ? (
+                                  <p className="m-0 text-sm text-kumo-subtle">{t("L’envoi de l’annonce aux abonnés est activé.", "The announcement is enabled for subscribers.")}</p>
+                                ) : <Switch label={t("Envoyer l’annonce aux abonnés par e-mail", "Email the announcement to subscribers")} checked={notify} onCheckedChange={setSendEmail} />}
+                                {errors["notify_subscribers"] && <p role="alert" className="m-0 text-sm">{errors["notify_subscribers"]}</p>}
+                                {notify && (
+                                  <>
+                                    <Switch label={t("Envoyer un rappel avant la maintenance", "Send a reminder before maintenance")} checked={lead !== null} onCheckedChange={(checked) => setReminder(checked ? "24" : null)} />
+                                    {lead !== null && (
+                                      <Input type="number" min={1} step={1} label={t("Heures avant le début", "Hours before the start")} value={lead} onChange={(event) => setReminder(event.target.value)} {...fieldError(errors["reminder_hours"] ?? (!validReminder ? t("Saisissez un nombre entier d’heures supérieur à zéro.", "Enter a whole number of hours greater than zero.") : undefined))} />
+                                    )}
+                                  </>
+                                )}
+                              </>
+                            )}
                             <div className="flex flex-wrap justify-end gap-2 max-sm:[&>*]:flex-1 max-sm:[&>*]:justify-center">
-                              <Button variant={checked ? "secondary" : "primary"} disabled={busy} onClick={() => void preview()}>{t("Prévisualiser", "Preview")}</Button>
-                              <Button variant={checked ? "primary" : "secondary"} disabled={busy || !checked} onClick={() => void publish()}>
+                              <Button variant={checked ? "secondary" : "primary"} disabled={busy || !validReminder} onClick={() => void preview()}>{t("Prévisualiser", "Preview")}</Button>
+                              <Button variant={checked ? "primary" : "secondary"} disabled={busy || !checked || !validReminder} onClick={() => void publish()}>
                                 {data.announcement === null ? t("Publier l’annonce", "Publish the announcement") : t("Enregistrer", "Save")}
                               </Button>
                             </div>

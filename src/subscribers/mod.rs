@@ -3,9 +3,13 @@
 //! An address is proved before it is stored: the request travels in the link of the confirmation,
 //! sealed for its page, and waits nowhere else than in the queue that sends it.
 
+mod browser;
 mod delivery;
+pub(crate) mod maintenance;
 mod message;
+pub(crate) mod sms;
 
+pub(crate) use browser::{BrowserReply, BrowserRequest, VAPID_KEY_AAD};
 pub(crate) use delivery::{Deliveries, Next};
 
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
@@ -123,8 +127,15 @@ impl Subscribers {
             .await
     }
 
-    pub(crate) async fn list(&self, scope: &OrgScope, page: i64, after: i64, limit: usize) -> Result<SubscriberList> {
-        self.layout.subscribers(scope, page, after, limit).await
+    pub(crate) async fn list(
+        &self,
+        scope: &OrgScope,
+        page: i64,
+        after: i64,
+        limit: usize,
+        sms: bool,
+    ) -> Result<SubscriberList> {
+        self.layout.subscribers(scope, page, after, limit, sms).await
     }
 
     pub(crate) async fn remove(&self, scope: &OrgScope, actor: AuditActor, page: i64, id: i64) -> Result<()> {
@@ -209,27 +220,47 @@ impl Subscribers {
                 if now >= pending.expires_at {
                     return Err(Error::NotFound);
                 }
-                repo.save(tx, &page.scope(), page.id(), pending, now)
+                let address = seal_with_aad(
+                    &repo.key,
+                    &pending.email,
+                    email_aad(&page.scope(), page.id()).as_bytes(),
+                )?;
+                let digest = repo.key.digest("page-subscriber:email", &pending.email);
+                repo.save(
+                    tx,
+                    &page,
+                    ("email", &address, &digest),
+                    (pending.components, pending.every_update),
+                    now,
+                )
             })
             .await
     }
 
-    fn save(&self, tx: &Transaction<'_>, scope: &OrgScope, page_id: i64, pending: Pending, now: i64) -> Result<()> {
-        let address = seal_with_aad(&self.key, &pending.email, email_aad(scope, page_id).as_bytes())?;
+    fn save(
+        &self,
+        tx: &Transaction<'_>,
+        page: &PublishedPage,
+        (kind, address, digest): (&str, &[u8], &[u8]),
+        (components, every_update): (Option<Vec<i64>>, bool),
+        now: i64,
+    ) -> Result<()> {
+        let (scope, page_id) = (page.scope(), page.id());
         let id: i64 = tx.query_row(
             "INSERT INTO page_subscriber
                  (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
-             VALUES (?1, ?2, 'email', ?3, ?4, ?5, ?6, ?7)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (org_id, page_id, kind, address_digest) DO UPDATE SET
-                 whole_page = excluded.whole_page, every_update = excluded.every_update
+                 address = excluded.address, whole_page = excluded.whole_page, every_update = excluded.every_update
              RETURNING id",
             params![
                 scope.org_id,
                 page_id,
+                kind,
                 address,
-                self.key.digest("page-subscriber:email", &pending.email),
-                pending.components.is_none(),
-                pending.every_update,
+                digest,
+                components.is_none(),
+                every_update,
                 now
             ],
             |row| row.get(0),
@@ -238,7 +269,7 @@ impl Subscribers {
             "DELETE FROM page_subscriber_component WHERE org_id = ?1 AND page_id = ?2 AND subscriber_id = ?3",
             params![scope.org_id, page_id, id],
         )?;
-        for component in pending.components.unwrap_or_default() {
+        for component in components.unwrap_or_default() {
             // A service may have left the page since the request.
             tx.execute(
                 "INSERT OR IGNORE INTO page_subscriber_component (org_id, page_id, subscriber_id, component_id)
@@ -252,12 +283,8 @@ impl Subscribers {
     /// The address, in every message, that lets its reader leave. It stands on the instance, so that
     /// it still works once the page has another address or is no longer published.
     fn leave_url(&self, page: &PublishedPage, subscriber: i64) -> Result<Url> {
-        let aad = leave_aad(&page.scope(), page.id());
-        let token = URL_SAFE_NO_PAD.encode(seal_with_aad(&self.key, &subscriber.to_string(), aad.as_bytes())?);
-        self.pages
-            .path_origin()
-            .join(&format!("/p/{}/unsubscribe/{token}", page.public_id()))
-            .map_err(|_| Error::Code("invalid page address"))
+        let token = leave_token(&self.key, page.scope(), page.id(), subscriber)?;
+        leave_link(self.pages.path_origin(), page.public_id(), &token)
     }
 
     /// The page a link lets its reader leave, whether or not they already have.
@@ -275,7 +302,7 @@ impl Subscribers {
             .write(move |tx| {
                 let leaver = repo.leaver(tx, &page, &token)?;
                 tx.execute(
-                    "DELETE FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND id = ?3",
+                    "DELETE FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND id = ?3 AND kind IN ('email', 'sms')",
                     params![leaver.scope.org_id, leaver.page_id, leaver.subscriber],
                 )?;
                 Ok(leaver.followed)
@@ -330,6 +357,17 @@ fn pending_aad(page: &PublishedPage) -> String {
 
 fn leave_aad(scope: &OrgScope, page_id: i64) -> String {
     format!("page-subscriber:leave:v1:{}:{page_id}", scope.org_id)
+}
+
+fn leave_token(key: &Key, scope: OrgScope, page: i64, subscriber: i64) -> Result<String> {
+    let aad = leave_aad(&scope, page);
+    Ok(URL_SAFE_NO_PAD.encode(seal_with_aad(key, &subscriber.to_string(), aad.as_bytes())?))
+}
+
+fn leave_link(origin: &Url, public_id: &str, token: &str) -> Result<Url> {
+    origin
+        .join(&format!("/p/{public_id}/unsubscribe/{token}"))
+        .or_code("invalid page address")
 }
 
 /// Limits the requests for one mailbox: `name+label` usually reaches the same one as `name`. Gmail

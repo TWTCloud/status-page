@@ -428,6 +428,37 @@ encrypted at rest, and people who manage the page can list, export and delete
 them. In hosted mode, `max_emails_per_day` counts these messages apart from the
 alerts of the team, so that a large page cannot use up their share.
 
+Visitors can also subscribe to browser notifications from an HTTPS status page.
+Open the page’s subscription settings in the console and turn on **Offer browser
+notifications**, or send `{"browser":true}` to
+`PUT /api/v1/pages/{page}/subscriptions`. Visitors choose the whole page or
+specific services and receive the start and end of an incident by default.
+They can opt into intermediate updates or unsubscribe from the same form.
+On iPhone and iPad, add the page to the Home Screen, then open it from its icon.
+
+Browser notifications use the browser’s push service. The instance encrypts
+each message for the device and signs it with a key stored encrypted in SQLite.
+Keep the instance key and the SQLite backup together for restoration. If you
+change the page address or activate or remove a custom domain, visitors must
+subscribe again. The worker displays notifications and opens their incidents.
+
+An organisation can invite people to receive SMS for a page. A person confirms
+the number with a code and can stop from a link in each message. Configure the
+organisation’s HTTPS gateway under **Notifications**, then enable SMS in the
+page’s subscription settings. See [the SMS guide](docs/operations/sms.md).
+
+When publishing a maintenance announcement on a page with email subscriptions,
+choose whether to email the subscribers of the affected services and those
+following the whole page. You can also schedule one reminder, with a suggested
+lead time of 24 hours. In the API, use `"notify_subscribers": true` and, for
+a reminder, `"reminder_hours": 24` in the announcement. The reminder uses elapsed
+hours before the start, even across a clock change. The schedule uses the
+organisation’s time zone, and the emails show UTC like the public page data.
+A reminder whose deadline has already passed when you publish is skipped.
+Moving the occurrence moves its pending reminder. Withdrawing the announcement
+or cancelling its occurrence sends an email only to subscribers whose
+announcement was accepted by the mail relay.
+
 Once an incident is over, a person can write its report: what happened, the
 impact, the cause if it is known, and what changes. It stays a draft until
 `POST /api/v1/incidents/{id}/report/publish`, then appears below the incident
@@ -526,6 +557,9 @@ The directory holds `index.html`, the files under `public-status/`, and a
   }
 }
 ```
+
+See the [public page guide](web/public-status/README.md#browser-notifications)
+for the worker and manifests used by browser notifications.
 
 Cloudflare applies `_headers` to the files it serves and does not publish it.
 When the server's machine is down, the page still loads and says that the

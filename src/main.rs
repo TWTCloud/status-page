@@ -528,6 +528,49 @@ async fn engine_key(store: &Store, path: &Path) -> Result<Key> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn missing_instance_key_refuses_subscriber_secrets() {
+        for (table, insert) in [
+            (
+                "browser_push_key",
+                "INSERT INTO browser_push_key (id, private_key) VALUES (1, ?1)",
+            ),
+            (
+                "page_subscriber",
+                "INSERT INTO page_subscriber
+                (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+                VALUES (1, 1, 'browser', ?1, zeroblob(32), 1, 0, 0)",
+            ),
+            (
+                "page_delivery",
+                "INSERT INTO page_delivery
+                (org_id, page_id, request, expires_at, next_attempt_at) VALUES (1, 1, ?1, 1, 0)",
+            ),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(&directory.path().join("data")).await.unwrap();
+            let path = directory.path().join("instance.key");
+            store.write(move |tx| {
+                tx.execute(
+                    "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                     VALUES (1, 1, 'fixture', 'published', 'public', 'Fixture', '', 'en', '[]')",
+                    [],
+                )?;
+                let sealed = twt_status::crypto::seal(&Key::from_bytes(&[1; 32]), "fixture");
+                tx.execute(insert, [sealed])?;
+                Ok(())
+            }).await.unwrap();
+            assert!(
+                matches!(
+                    engine_key(&store, &path).await,
+                    Err(Error::Code("instance key is missing for existing configuration"))
+                ),
+                "{table}"
+            );
+            assert!(!path.exists(), "{table}");
+        }
+    }
+
     #[test]
     fn agent_still_accepts_an_existing_token_file() {
         let parse = |arguments: &[&str]| parse_args(arguments.iter().map(OsString::from));

@@ -29,6 +29,8 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
         "ui-tokens.css",
         "dist/status.css",
         "dist/status.js",
+        "push-worker.js",
+        "push-icon.png",
         "widget.js",
         "theme.js",
     ] {
@@ -57,7 +59,14 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     written.sort();
-    assert_eq!(written, ["_headers", "index.html", "public-status"]);
+    assert_eq!(
+        written,
+        ["_headers", "index.html", "manifest.webmanifest", "p", "public-status"]
+    );
+    assert_eq!(
+        std::fs::read(out.join("manifest.webmanifest")).unwrap(),
+        std::fs::read(out.join("p/example/manifest.webmanifest")).unwrap()
+    );
 }
 
 #[test]

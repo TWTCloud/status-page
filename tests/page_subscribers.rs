@@ -183,7 +183,7 @@ struct Fixture {
     store: Store,
     phase3: Phase3,
     app: Router,
-    relay: Relay,
+    relay: Option<Relay>,
     now: Arc<AtomicI64>,
 }
 
@@ -203,10 +203,13 @@ impl Fixture {
     }
 
     async fn with_static_host(static_host: Option<&str>) -> Self {
+        Self::build(static_host, Some(Relay::start().await)).await
+    }
+
+    async fn build(static_host: Option<&str>, relay: Option<Relay>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let now = Arc::new(AtomicI64::new(clock::now()));
         let store = Store::open(&directory.path().join("data")).await.unwrap();
-        let relay = Relay::start().await;
         let key = Key::from_bytes(&[7; 32]);
         let url = Url::parse(ORIGIN).unwrap();
         let time = now.clone();
@@ -214,8 +217,11 @@ impl Fixture {
         let static_host = static_host.map(|host| Url::parse(host).unwrap());
         let phase3 = Phase3::with_shell_origin(store.clone(), &key, url.clone(), static_host, vec![], None, clock)
             .unwrap()
-            .with_mail(Some(relay.transport()));
-        let mut admin = AdminState::new(store.clone()).with_security(key.clone(), url);
+            .with_mail(relay.as_ref().map(Relay::transport));
+        let time = now.clone();
+        let mut admin = AdminState::new(store.clone())
+            .with_security(key.clone(), url)
+            .with_clock(move || time.load(Ordering::Relaxed));
         admin.access = Arc::new(twt_status::http::admin::access::Access::new(store.clone()));
         let identity = Arc::new(twt_status::http::admin::identity::Identity::new(
             store.clone(),
@@ -265,6 +271,10 @@ impl Fixture {
             relay,
             now,
         }
+    }
+
+    fn relay(&self) -> &Relay {
+        self.relay.as_ref().unwrap()
     }
 
     fn advance(&self, seconds: i64) {
@@ -348,7 +358,43 @@ impl Fixture {
     async fn deliver(&self) -> Vec<Mail> {
         self.phase3.follow_incidents().await.unwrap();
         self.phase3.deliver_once().await.unwrap();
-        self.relay.take()
+        self.relay().take()
+    }
+
+    async fn restart_deliveries(&self) -> Phase3 {
+        let store = Store::open(&self._directory.path().join("data")).await.unwrap();
+        let now = self.now.clone();
+        Phase3::new(
+            store,
+            &Key::from_bytes(&[7; 32]),
+            Url::parse(ORIGIN).unwrap(),
+            vec![],
+            None,
+            Arc::new(move || now.load(Ordering::Relaxed)),
+        )
+        .unwrap()
+        .with_mail(Some(self.relay().transport()))
+    }
+
+    async fn maintenance(&self, rule: Option<i64>, schedule: Value) -> String {
+        let base = "/api/v1/maintenances";
+        let body = json!({"name": "Service update", "monitor_ids": [1], "schedule": schedule});
+        let id = if let Some(id) = rule {
+            self.manage(Method::PUT, &format!("{base}/{id}"), body).await;
+            id
+        } else {
+            self.manage(Method::POST, base, body).await["id"].as_i64().unwrap()
+        };
+        format!("{base}/{id}")
+    }
+
+    async fn announce(&self, rule: &str, start: i64, mail: Value) -> Value {
+        let mut body = json!({
+            "page_id": 1, "name": "Service update", "component_ids": [1],
+            "body_markdown": "We will update the service.", "occurrence": start.to_string(),
+        });
+        body.as_object_mut().unwrap().extend(mail.as_object().unwrap().clone());
+        self.manage(Method::POST, &format!("{rule}/announcements"), body).await
     }
 
     async fn publish(&self, name: &str, components: &[i64]) -> i64 {
@@ -458,6 +504,117 @@ impl Fixture {
             .await
             .unwrap()
     }
+}
+
+#[tokio::test]
+async fn maintenance_notice_moves_and_reminds_once_across_restart_and_clock_change() {
+    let f = Fixture::new().await;
+    f.sql(
+        "INSERT OR REPLACE INTO organization_preference (org_id, time_zone) VALUES (1, 'Europe/Paris');
+           UPDATE status_page SET locale = 'fr' WHERE org_id = 1 AND id = 1;",
+    )
+    .await;
+    f.subscribe(ANNA, json!({"components": ["c-api"]})).await;
+    f.subscribe(BASIL, json!({"components": ["c-shop"]})).await;
+    let start = clock::parse_stamp("2030-03-30T23:00:00Z").unwrap();
+    let moved = start + 26 * 3600;
+    f.now.store(start - 3 * clock::DAY, Ordering::Relaxed);
+    let rule = f
+        .maintenance(
+            None,
+            json!({"kind": "single", "starts": "2030-03-31T00:00", "duration_minutes": 60}),
+        )
+        .await;
+    let plain = f.announce(&rule, start, json!({})).await;
+    assert_eq!(plain["notify_subscribers"], false);
+    assert!(f.deliver().await.is_empty());
+    let notice = f
+        .announce(&rule, start, json!({"notify_subscribers": true, "reminder_hours": 24}))
+        .await;
+    assert_eq!(notice["id"], plain["id"]);
+    let restarted = f.restart_deliveries().await;
+    restarted.deliver_once().await.unwrap();
+    let initial = f.relay().take();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].to, ANNA);
+    assert!(initial[0].body.contains("Maintenance annoncée"));
+    assert!(initial[0]
+        .headers
+        .contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click"));
+    assert!(f.deliver().await.is_empty());
+
+    let id = rule.rsplit('/').next().unwrap().parse().unwrap();
+    f.maintenance(
+        Some(id),
+        json!({"kind": "single", "starts": "2030-04-01T03:00", "duration_minutes": 60}),
+    )
+    .await;
+    let detail = format!("{rule}/announcements/{}", notice["id"]);
+    let edited = f.manage(Method::GET, &detail, Value::Null).await;
+    assert_eq!(edited["occurrence"], moved.to_string());
+    f.now.store(start - clock::DAY, Ordering::Relaxed);
+    assert!(f.deliver().await.is_empty());
+    f.now.store(moved - clock::DAY - 1, Ordering::Relaxed);
+    assert!(f.deliver().await.is_empty());
+
+    f.advance(1);
+    restarted.follow_incidents().await.unwrap();
+    restarted.deliver_once().await.unwrap();
+    let reminder = f.relay().take();
+    assert_eq!(reminder.len(), 1);
+    assert_eq!(reminder[0].to, ANNA);
+    assert!(reminder[0].body.contains("Rappel de maintenance"));
+    assert!(reminder[0].body.contains("2030-04-01 01:00 UTC"));
+    assert!(f.deliver().await.is_empty());
+    f.maintenance(
+        Some(id),
+        json!({"kind": "single", "starts": "2030-04-03T03:00", "duration_minutes": 60}),
+    )
+    .await;
+    f.advance(2 * clock::DAY);
+    assert!(f.deliver().await.is_empty());
+
+    f.manage(Method::DELETE, &rule, Value::Null).await;
+    let cancellation = f.deliver().await;
+    assert_eq!(cancellation.len(), 1);
+    assert_eq!(cancellation[0].to, ANNA);
+    assert!(cancellation[0].body.contains("Maintenance annulée"));
+    assert!(f.deliver().await.is_empty());
+}
+
+#[tokio::test]
+async fn short_notice_and_withdrawal_only_mail_recipients_already_notified() {
+    let f = Fixture::new().await;
+    f.subscribe(ANNA, json!({})).await;
+    f.subscribe(BASIL, json!({})).await;
+    let now = f.now.load(Ordering::Relaxed);
+    let start = (now + 3600) / 60 * 60;
+    let local = clock::stamp(start);
+    let schedule = json!({"kind": "single", "starts": &local[..16], "duration_minutes": 60});
+    let rule = f.maintenance(None, schedule.clone()).await;
+    let mail = json!({"notify_subscribers": true, "reminder_hours": 24});
+    let detail = f.announce(&rule, start, mail.clone()).await;
+    f.manage(
+        Method::DELETE,
+        &format!("{rule}/announcements/{}", detail["id"]),
+        Value::Null,
+    )
+    .await;
+    assert!(f.deliver().await.is_empty());
+
+    let rule = f.maintenance(None, schedule).await;
+    f.announce(&rule, start, mail).await;
+    f.relay().answer("550 mailbox unavailable");
+    let initial = f.deliver().await;
+    assert_eq!(initial.len(), 1);
+    assert!(initial[0].body.contains("Maintenance announcement"));
+    f.advance(30 * 60);
+    assert!(f.deliver().await.is_empty());
+    f.manage(Method::DELETE, &rule, Value::Null).await;
+    let cancellation = f.deliver().await;
+    assert_eq!(cancellation.len(), 1);
+    assert_eq!(cancellation[0].to, initial[0].to);
+    assert!(cancellation[0].body.contains("Maintenance cancelled"));
 }
 
 fn recipients(mails: &[Mail]) -> Vec<&str> {
@@ -774,8 +931,8 @@ async fn only_the_latest_message_of_an_incident_leaves() {
     page.update(id, "identified", "A cable is cut.").await;
     page.manage(Method::POST, &format!("/api/v1/incidents/{id}/publish"), Value::Null)
         .await;
-    page.relay.answer("451 try later");
-    page.relay.answer("451 try later");
+    page.relay().answer("451 try later");
+    page.relay().answer("451 try later");
     assert!(page.deliver().await.is_empty());
 
     // The first message could not leave: the next one takes its place, for both.
@@ -795,7 +952,7 @@ async fn relay_that_refuses_the_instance_loses_no_message() {
     let settings = format!("{PAGE}/subscriptions");
     page.publish("Outage", &[1]).await;
     for _ in 0..8 {
-        page.relay.answer("535 authentication failed");
+        page.relay().answer("535 authentication failed");
         assert!(page.deliver().await.is_empty());
         page.advance(15 * 60);
     }
@@ -807,7 +964,7 @@ async fn relay_that_refuses_the_instance_loses_no_message() {
     assert_eq!(page.ask(BASIL, json!({})).await, StatusCode::ACCEPTED);
     for _ in 0..5 {
         assert_eq!(page.count("page_delivery").await, 1);
-        page.relay.answer("451 try later");
+        page.relay().answer("451 try later");
         assert!(page.deliver().await.is_empty());
         page.advance(15 * 60);
     }
@@ -903,7 +1060,7 @@ async fn leaving_takes_one_press_and_erases_the_address() {
 async fn relay_failure_delays_a_message_and_newer_news_replaces_it() {
     let page = Fixture::new().await;
     page.subscribe(ANNA, json!({})).await;
-    page.relay.answer("451 try later");
+    page.relay().answer("451 try later");
     let id = page.publish("Outage", &[1]).await;
     assert!(page.deliver().await.is_empty());
     page.advance(29);
@@ -911,13 +1068,13 @@ async fn relay_failure_delays_a_message_and_newer_news_replaces_it() {
     page.advance(1);
     assert_eq!(recipients(&page.deliver().await), [ANNA]);
 
-    page.relay.answer("451 try later");
+    page.relay().answer("451 try later");
     page.resolve(id).await;
     assert!(page.deliver().await.is_empty());
     page.advance(7 * 3600);
     assert!(page.deliver().await.is_empty(), "news too old to be useful is dropped");
 
-    page.relay.answer("451 try later");
+    page.relay().answer("451 try later");
     let id = page.publish("Second outage", &[1]).await;
     assert!(page.deliver().await.is_empty());
     page.resolve(id).await;
@@ -926,7 +1083,7 @@ async fn relay_failure_delays_a_message_and_newer_news_replaces_it() {
     assert_eq!(mails.len(), 1);
     assert!(mails[0].body.contains("Everything works again."));
 
-    page.relay.answer("550 no such mailbox");
+    page.relay().answer("550 no such mailbox");
     page.publish("Third outage", &[1]).await;
     assert!(page.deliver().await.is_empty());
     assert_eq!(page.count("page_delivery").await, 0);
@@ -983,7 +1140,7 @@ async fn daily_limit_of_the_organisation_applies_to_its_pages() {
         StatusCode::TOO_MANY_REQUESTS
     );
     assert!(page.deliver().await.is_empty());
-    page.relay.answer("451 try later");
+    page.relay().answer("451 try later");
     let id = page.publish("Outage", &[1]).await;
     assert_eq!(page.deliver().await.len(), 1);
     page.advance(60);
@@ -1009,8 +1166,8 @@ async fn message_beyond_the_daily_limit_is_not_queued() {
     }
     page.sql("INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{\"max_emails_per_day\":2}')")
         .await;
-    page.relay.answer("451 try later");
-    page.relay.answer("451 try later");
+    page.relay().answer("451 try later");
+    page.relay().answer("451 try later");
     let id = page.publish("Outage", &[1]).await;
     page.publish("Second outage", &[1]).await;
     assert!(page.deliver().await.is_empty());
@@ -1056,7 +1213,7 @@ async fn organisations_take_turns_in_the_queue() {
 
     // The relay stops after the first batch, which is smaller than the queue of the large page.
     for _ in 0..4 {
-        page.relay.answer("535 authentication failed");
+        page.relay().answer("535 authentication failed");
     }
     assert!(page.deliver().await.is_empty());
     let tried: i64 = page
@@ -1103,4 +1260,303 @@ async fn only_the_static_host_may_show_the_form_elsewhere() {
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], allowed);
     }
+}
+
+#[tokio::test]
+async fn browser_notifications_use_the_shared_queue_and_the_canonical_origin() {
+    let shell = "https://pages.example.org";
+    let page = Fixture::build(Some(shell), None).await;
+    let request = |origin: &str| {
+        Request::post("/p/services/subscriptions/browser")
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+    };
+    let key = json!({"action": "key"}).to_string();
+    let client = "192.0.2.1";
+    assert_eq!(
+        page.call(request(shell), client, key.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(page.count("browser_push_key").await, 0);
+    let config = format!("{PAGE}/subscriptions");
+    let settings = page.manage(Method::PUT, &config, json!({"browser": true})).await;
+    assert_eq!(
+        (settings["email"].as_bool(), settings["browser"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert_eq!(
+        page.call(request(ORIGIN), client, key.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, headers, first) = page.call(request(shell), client, key.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], shell);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let (_, _, second) = page.call(request(shell), client, key).await;
+    assert_eq!(first, second);
+
+    let backup = page._directory.path().join("backup.sqlite3");
+    page.store.backup(&backup).await.unwrap();
+    let snapshot = rusqlite::Connection::open(backup).unwrap();
+    let sealed: Vec<u8> = snapshot
+        .query_row("SELECT private_key FROM browser_push_key", [], |row| row.get(0))
+        .unwrap();
+    assert!(twt_status::crypto::open(&Key::from_bytes(&[7; 32]), &sealed).is_err());
+    assert!(sealed.len() > 32);
+
+    let mut address = json!({
+        "action": "subscribe",
+        "endpoint": "https://fcm.googleapis.com/fcm/send/fixture",
+        "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+        "components": ["c-api"]
+    });
+    let mut invalid = address.clone();
+    invalid["components"] = json!(["c-hidden"]);
+    assert_eq!(
+        page.call(request(shell), client, invalid.to_string()).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        page.call(request(shell), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        page.call(request(shell), client, address.to_string()).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        page.count("page_subscriber WHERE kind = 'browser' AND every_update = 0 AND whole_page = 0")
+            .await,
+        1
+    );
+    assert_eq!(
+        page.count("page_subscriber WHERE instr(address, 'fixture') > 0").await,
+        0
+    );
+    assert!(page.subscribers().await.is_empty());
+
+    page.publish("Another component", &[2]).await;
+    page.phase3.follow_incidents().await.unwrap();
+    assert_eq!(page.count("page_delivery").await, 0);
+    let incident = page.publish("API outage", &[1]).await;
+    page.phase3.follow_incidents().await.unwrap();
+    assert_eq!(page.count("page_delivery").await, 1);
+    let topic = page
+        .store
+        .read(move |conn| {
+            Ok(
+                conn.query_row("SELECT push_topic FROM incident WHERE id = ?1", [incident], |row| {
+                    row.get::<_, String>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(topic.len(), 32);
+    page.resolve(incident).await;
+    page.phase3.follow_incidents().await.unwrap();
+    assert_eq!(page.count("page_delivery JOIN incident_update ON incident_update.id = page_delivery.update_id WHERE status = 'resolved'").await, 1);
+    assert_eq!(page.count("page_delivery").await, 1);
+    let again = page
+        .store
+        .read(move |conn| {
+            Ok(
+                conn.query_row("SELECT push_topic FROM incident WHERE id = ?1", [incident], |row| {
+                    row.get::<_, String>(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(topic, again);
+
+    address["action"] = json!("unsubscribe");
+    address.as_object_mut().unwrap().remove("components");
+    assert_eq!(
+        page.call(request(shell), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(page.count("page_subscriber").await, 0);
+    assert_eq!(page.count("page_delivery").await, 0);
+}
+
+#[tokio::test]
+async fn browser_subscriptions_limit_new_endpoints_per_page() {
+    let page = Fixture::build(None, None).await;
+    for id in [1, 3] {
+        page.manage(
+            Method::PUT,
+            &format!("/api/v1/pages/{id}/subscriptions"),
+            json!({"browser": true}),
+        )
+        .await;
+    }
+    page.sql(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+         INSERT INTO page_subscriber (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+         SELECT 1, 1, 'browser', X'00', CAST(printf('%032d', i) AS BLOB), 1, 0, 0 FROM n;
+         INSERT INTO page_subscriber (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+         VALUES (1, 1, 'email', X'00', zeroblob(32), 1, 0, 0);",
+    ).await;
+    let request = |slug: &str| {
+        Request::post(format!("/p/{slug}/subscriptions/browser"))
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+    };
+    let mut address = json!({
+        "action": "subscribe",
+        "endpoint": "https://fcm.googleapis.com/fcm/send/last-slot",
+        "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        "auth": "BTBZMqHH6r4Tts7J_aSIgg"
+    });
+    let client = "192.0.2.1";
+    assert_eq!(
+        page.call(request("services"), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let mut extra = address.clone();
+    extra["endpoint"] = json!("https://fcm.googleapis.com/fcm/send/extra");
+    let (status, _, body) = page.call(request("services"), client, extra.to_string()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"],
+        "browser_subscription_limit"
+    );
+    assert_eq!(
+        page.call(request("second"), client, extra.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    page.advance(60);
+    address["every_update"] = json!(true);
+    assert_eq!(
+        page.call(request("services"), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        page.count("page_subscriber WHERE page_id = 1 AND kind = 'browser'")
+            .await,
+        1000
+    );
+    assert_eq!(
+        page.count("page_subscriber WHERE page_id = 1 AND kind = 'browser' AND every_update = 1")
+            .await,
+        1
+    );
+    address["action"] = json!("unsubscribe");
+    address.as_object_mut().unwrap().remove("every_update");
+    assert_eq!(
+        page.call(request("services"), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        page.call(request("services"), client, extra.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn sms_configuration_and_invitations_are_scoped_and_leave_public_pages_unchanged() {
+    const GATEWAY_ADMIN: &str = "fixture-gateway-admin";
+    const OTHER_GATEWAY_ADMIN: &str = "fixture-other-gateway-admin";
+    let page = Fixture::build(None, None).await;
+    page.store
+        .write(|tx| {
+            tx.execute("UPDATE membership SET role = 'admin' WHERE account_id = 1", [])?;
+            for (org, secret) in [(1, GATEWAY_ADMIN), (2, OTHER_GATEWAY_ADMIN)] {
+                tx.execute(
+                    "INSERT INTO api_token (org_id, hash, name, scope, issued_by, created_at)
+                 VALUES (?1, ?2, 'Fixture gateway', 'admin', 1, 0)",
+                    params![org, credential_digest(secret).as_slice()],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let gateway = "/api/v1/sms-gateway";
+    let subscriptions = format!("{PAGE}/subscriptions");
+    let subscribers = format!("{PAGE}/subscribers");
+    let view = page.manage(Method::GET, &subscriptions, Value::Null).await;
+    assert_eq!(view["sms"], false);
+    assert_eq!(view["sms_available"], false);
+    assert_eq!(
+        page.api(Method::GET, gateway, READER, Value::Null).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        page.api(Method::GET, gateway, WRITER, Value::Null).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = page.api(Method::GET, gateway, GATEWAY_ADMIN, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"null");
+    let public = "/p/services/summary.json";
+    let snapshot = page.call(Request::get(public), "192.0.2.1", String::new()).await;
+    let mut config = json!({
+        "key": "fixture-key",
+        "settings": {
+            "url": "https://gateway.example.net/send", "country_prefixes": ["+1"], "daily_limit": 10,
+            "recipient_field": "to", "message_field": "text", "idempotency_header": "Idempotency-Key"
+        }
+    });
+    assert_eq!(
+        page.api(Method::PUT, gateway, GATEWAY_ADMIN, config.clone()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = page.api(Method::GET, gateway, GATEWAY_ADMIN, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(saved["settings"]["country_prefixes"], json!(["+1"]));
+    assert!(saved.get("key").is_none());
+    let (status, body) = page.api(Method::GET, gateway, OTHER_GATEWAY_ADMIN, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"null");
+    config["settings"]["url"] = json!("https://second.example.net/send");
+    config.as_object_mut().unwrap().remove("key");
+    assert_eq!(
+        page.api(Method::PUT, gateway, GATEWAY_ADMIN, config).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let invite = json!({"number": "+12025550100", "purpose": "incidents"});
+    assert_eq!(
+        page.api(Method::POST, &subscribers, WRITER, invite.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        page.manage(Method::PUT, &subscriptions, json!({"sms": true})).await["sms"],
+        true
+    );
+    assert_eq!(
+        page.api(Method::POST, &subscribers, READER, invite.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        page.api(Method::POST, &subscribers, OTHER, invite.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        page.api(Method::POST, &subscribers, WRITER, invite.clone()).await.0,
+        StatusCode::ACCEPTED
+    );
+    let list = page
+        .manage(Method::GET, &format!("{subscribers}?kind=sms"), Value::Null)
+        .await;
+    assert_eq!(list["items"][0]["phone_suffix"], "0100");
+    assert_eq!(list["items"][0]["confirmed"], false);
+    assert!(page.subscribers().await.is_empty());
+    assert_eq!(page.count("page_delivery").await, 1);
+    assert_eq!(page.count("page_subscriber WHERE sms_code IS NULL").await, 0);
+    assert_ne!(
+        page.visit("subscriptions", "192.0.2.1", invite).await.0,
+        StatusCode::ACCEPTED
+    );
+    let updated = page.call(Request::get(public), "192.0.2.1", String::new()).await;
+    assert_eq!(updated.0, StatusCode::OK);
+    assert_eq!(updated.2, snapshot.2);
+    page.manage(Method::PUT, &subscriptions, json!({"sms": false})).await;
+    assert_eq!(page.count("page_delivery").await, 0);
+    assert_eq!(page.count("page_subscriber").await, 0);
 }

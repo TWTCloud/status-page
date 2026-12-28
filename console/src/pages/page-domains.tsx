@@ -74,7 +74,7 @@ export function PageDomains({ pageId, published }: { pageId: number; published: 
   return (
     <Card
       title={t("Domaines personnalisés", "Custom domains")}
-      text={t("Servez cette page sur votre propre nom de domaine.", "Serve this page on your own domain name.")}
+      text={t("Servez cette page sur votre propre nom de domaine. Activer ou retirer un domaine efface les abonnements aux notifications du navigateur.", "Serve this page on your own domain name. Activating or removing a domain deletes browser notification subscriptions.")}
       control={canManage && <Button size="sm" variant="secondary" icon={PlusIcon} onClick={() => setAdding(true)}>{t("Ajouter un domaine", "Add a domain")}</Button>}
       bodyClassName="p-0"
       className="max-w-[760px]"
@@ -139,7 +139,7 @@ function DomainRow({ path, domain, published, canManage, reload }: { path: strin
         title={t(`Retirer « ${domain.hostname} » ?`, `Remove “${domain.hostname}”?`)}
         action={t("Retirer le domaine", "Remove the domain")}
         onConfirm={() => void erase()}
-        text={t("La page cesse aussitôt de répondre sur ce domaine. Supprimez ensuite ses enregistrements DNS.", "The page stops answering on this domain at once. Then delete its DNS records.")}
+        text={t("La page cesse aussitôt de répondre sur ce domaine. Les visiteurs devront se réabonner aux notifications du navigateur. Supprimez ensuite les enregistrements DNS.", "The page stops answering on this domain at once. Visitors will need to subscribe again for browser notifications. Then delete its DNS records.")}
       />
     </div>
   );
@@ -162,7 +162,7 @@ function AddDomain({ path, close, reload }: { path: string; close: () => void; r
       open
       close={close}
       title={t("Ajouter un domaine", "Add a domain")}
-      text={t("Vous créerez ensuite deux enregistrements DNS : l’un prouve que le domaine est à vous, l’autre y amène vos visiteurs.", "You will then create two DNS records: one proves that the domain is yours, the other brings your visitors.")}
+      text={t("Vous créerez ensuite deux enregistrements DNS : l’un prouve que le domaine est à vous, l’autre y amène vos visiteurs. Une fois le domaine actif, les visiteurs devront se réabonner aux notifications du navigateur.", "You will then create two DNS records: one proves that the domain is yours, the other brings your visitors. Once the domain is active, visitors will need to subscribe again for browser notifications.")}
       action={t("Ajouter", "Add")}
       busy={busy}
       submit={submit}

@@ -252,6 +252,17 @@ pub(super) fn save(
         }
     }
     let enabled = missing.is_none() && changes.enabled.unwrap_or_else(|| previous.as_ref().is_none_or(|old| old.enabled));
+    if kind == Kind::Sms && enabled && (changed || changes.enabled == Some(true)) {
+        let contact = credentials.get(Field::SmsContact).and_then(|id| id.expose().parse::<i64>().ok());
+        let confirmed = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM page_subscriber
+             WHERE org_id = ?1 AND id = ?2 AND kind = 'sms' AND sms_purpose = 'team' AND sms_code IS NULL)",
+            params![scope.org_id, contact], |row| row.get::<_, bool>(0),
+        ).map_err(Error::from)?;
+        if !confirmed {
+            return Err(invalid("sms_contact").into());
+        }
+    }
     let is_default = changes.is_default.unwrap_or_else(|| previous.as_ref().is_some_and(|old| old.is_default));
     let config = match previous {
         Some(old) if !changed => old.config,
@@ -298,8 +309,11 @@ pub(super) fn queue_test(
     tx: &Transaction<'_>, actor: &Actor, id: i64, now: i64, delivery: &dyn ChannelDelivery,
 ) -> std::result::Result<i64, ApiProblem> {
     let scope = actor.scope();
-    let enabled: bool = tx.query_row("SELECT enabled FROM notification WHERE org_id = ?1 AND id = ?2",
-        params![scope.org_id, id], |row| row.get(0)).optional().map_err(Error::from)?.ok_or(Error::NotFound)?;
+    let (enabled, kind): (bool, String) = tx.query_row("SELECT enabled, kind FROM notification WHERE org_id = ?1 AND id = ?2",
+        params![scope.org_id, id], |row| Ok((row.get(0)?, row.get(1)?))).optional().map_err(Error::from)?.ok_or(Error::NotFound)?;
+    if kind == Kind::Sms.code() {
+        return Err(ApiProblem::conflict("sms_test_requires_confirmation"));
+    }
     if !enabled {
         return Err(ApiProblem::conflict("channel_disabled"));
     }

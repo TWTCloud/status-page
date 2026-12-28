@@ -13,6 +13,7 @@ pub(crate) enum Kind {
     Webhook,
     Discord,
     Email,
+    Sms,
     Slack,
     Teams,
     Telegram,
@@ -25,8 +26,9 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Email,
+        Self::Sms,
         Self::Slack,
         Self::Teams,
         Self::Telegram,
@@ -45,6 +47,7 @@ impl Kind {
             Self::Webhook => "webhook",
             Self::Discord => "discord",
             Self::Email => "email",
+            Self::Sms => "sms",
             Self::Slack => "slack",
             Self::Teams => "teams",
             Self::Telegram => "telegram",
@@ -69,6 +72,7 @@ impl Kind {
         match self {
             Self::Webhook | Self::Discord | Self::Slack | Self::Teams | Self::GoogleChat | Self::Mattermost => &[Url],
             Self::Email => &[Recipient],
+            Self::Sms => &[SmsContact],
             Self::Telegram => &[BotToken, ChatId],
             Self::Ntfy => &[Server, Topic, Token],
             Self::Gotify => &[Server, AppToken],
@@ -88,6 +92,7 @@ impl Kind {
 pub(crate) enum Field {
     Url,
     Recipient,
+    SmsContact,
     BotToken,
     ChatId,
     Server,
@@ -100,9 +105,10 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Url,
         Self::Recipient,
+        Self::SmsContact,
         Self::BotToken,
         Self::ChatId,
         Self::Server,
@@ -118,6 +124,7 @@ impl Field {
         match self {
             Self::Url => "url",
             Self::Recipient => "recipient",
+            Self::SmsContact => "sms_contact",
             Self::BotToken => "bot_token",
             Self::ChatId => "chat_id",
             Self::Server => "server",
@@ -143,6 +150,7 @@ impl Field {
             Self::Url => Url::parse(value).is_ok_and(|url| valid_web_url(&url)),
             Self::Server => Url::parse(value).is_ok_and(|url| valid_web_url(&url) && url.query().is_none()),
             Self::Recipient => value.len() <= 254 && value.parse::<lettre::Address>().is_ok(),
+            Self::SmsContact => value.parse::<i64>().is_ok_and(|id| id > 0),
             Self::BotToken => value.split_once(':').is_some_and(|(id, token)| {
                 !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) && identifier(token, 128)
             }),

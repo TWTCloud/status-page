@@ -1,5 +1,6 @@
 import { useErrorBoundary, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import { browserSupport, type BrowserOffer } from "./browser.ts";
 import { accent } from "./accent.ts";
 import { appearance } from "./appearance.ts";
 import { ProvidePage, type PageContext } from "./context.ts";
@@ -97,6 +98,27 @@ export function App({ start }: { start: Start }) {
   const feed = (format: "rss" | "atom") => (source ? `${source.origin}${route.scope || source.scope}/${format}.xml` : undefined);
   const ready = reading.screen !== "loading";
   const offered = live && page.email_subscriptions === true;
+  const browserMode = live && source && page.browser_subscriptions && route.screen === "summary" &&
+    page.url.startsWith(location.origin + "/") && browserSupport({
+      protocol: location.protocol,
+      embedded: window.top !== window,
+      worker: "serviceWorker" in navigator,
+      push: "PushManager" in window && "Notification" in window,
+      ios: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+      standalone: matchMedia("(display-mode: standalone)").matches || "standalone" in navigator && navigator.standalone === true,
+    });
+  const browserPage = browserMode ? page!.url : null;
+  useEffect(() => {
+    if (!browserPage) return;
+    const manifest = Object.assign(document.createElement("link"), { rel: "manifest", href: browserPage + "manifest.webmanifest" });
+    document.head.append(manifest);
+    return () => manifest.remove();
+  }, [browserPage]);
+  const browser: BrowserOffer | null = browserPage ? {
+    page: browserPage, install: browserMode === "install",
+    send: (body) => send(source!, route.scope, "subscriptions/browser", body, "strict-origin"),
+  } : null;
+
 
   // The head of the document is outside the page. It changes with the content, before the browser paints the wrong colour.
   useLayoutEffect(() => {
@@ -128,13 +150,13 @@ export function App({ start }: { start: Start }) {
     link: {
       home: address(),
       history: address("history"),
-      subscribe: `${address()}#${offered ? "email-subscription" : "subscriptions"}`,
+      subscribe: `${address()}#${offered ? "email-subscription" : browser ? "browser-subscription" : "subscriptions"}`,
       archive: (next) => withQuery(address("history"), { ...next }),
       event: (id) => (publicId.test(id) ? address(`incidents/${id}`) : null),
       feed,
     },
     filterArchive: (from, to) => location.assign(withQuery(address("history"), { ...dateFilter(from, to) })),
-    send: (endpoint, body) => send(source!, route.scope, endpoint, body),
+    send: async (endpoint, body) => (await send(source!, route.scope, endpoint, body)).status,
     retry: () => { document.getElementById("main")!.focus({ preventScroll: true }); void reader.current!.start(); },
   };
   // A logo from another origin than the data is refused.
@@ -154,7 +176,7 @@ export function App({ start }: { start: Start }) {
             {reading.screen === "archive" && <History {...reading} filter={filter} />}
             {reading.screen === "detail" && <Detail {...reading} />}
           </div>
-          {route.screen === "summary" && <Subscriptions components={offered && summary ? summary.components : null} feeds={summary !== null} />}
+          {route.screen === "summary" && <Subscriptions components={offered && summary ? summary.components : null} feeds={summary !== null} browser={browser} browserComponents={summary?.components ?? []} />}
         </Guard>
         <p id="status-announcement" class="sr-only" aria-live="polite">{announcement}</p>
       </main>
@@ -170,7 +192,9 @@ function Guard({ onFailure, children }: { onFailure: () => void; children: Compo
 }
 
 /** Stays in the document once offered, hidden during an outage: a visitor may have started to type. */
-function Subscriptions({ components, feeds }: { components: Component[] | null; feeds: boolean }) {
+function Subscriptions({ components, feeds, browser, browserComponents }: {
+  components: Component[] | null; feeds: boolean; browser: BrowserOffer | null; browserComponents: Component[];
+}) {
   const last = useRef(components);
   if (components) last.current = components;
   const services = last.current;
@@ -179,6 +203,11 @@ function Subscriptions({ components, feeds }: { components: Component[] | null; 
       {services && (
         <section id="email-subscription" data-key="subscription" tabIndex={-1} aria-labelledby="subscription-title" hidden={!components}>
           <Surface><SubscriptionForm components={services} feeds={components && <Feeds />} /></Surface>
+        </section>
+      )}
+      {browser && (
+        <section id="browser-subscription" tabIndex={-1} aria-labelledby="browser-subscription-title">
+          <Surface><SubscriptionForm key={browser.page} components={browserComponents} feeds={null} browser={browser} /></Surface>
         </section>
       )}
       {feeds && !components && <Feeds />}

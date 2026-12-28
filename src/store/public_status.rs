@@ -121,7 +121,7 @@ impl PagePublication for PublishedPage {
 #[derive(Clone)]
 pub struct PublicStatusRepo {
     store: Store,
-    incidents: IncidentRepo,
+    pub(crate) incidents: IncidentRepo,
     path_origin: Url,
     shell_origin: Option<Url>,
     hosts: Option<Arc<dyn HostBindings>>,
@@ -354,6 +354,8 @@ impl PublicStatusRepo {
                     layout,
                     incidents: &repo.incidents,
                     email_subscriptions: repo.takes_email(&tx, &current)?,
+                    browser_subscriptions: current.canonical_url.starts_with("https://")
+                        && pages::subscription_enabled_in(&current.scope, &tx, current.id, "browser")?,
                     now,
                 })
             })
@@ -603,6 +605,7 @@ struct View<'a> {
     layout: pages::PublishedLayout,
     incidents: &'a IncidentRepo,
     email_subscriptions: bool,
+    browser_subscriptions: bool,
     supplier_reads: HashMap<String, Option<Arc<SupplierRead>>>,
     now: i64,
 }
@@ -658,6 +661,7 @@ impl View<'_> {
             powered_by: fields.powered_by,
             github_link: fields.github_link,
             email_subscriptions: self.email_subscriptions,
+            browser_subscriptions: self.browser_subscriptions,
             response_times: self.layout.components.iter().any(shows_response_times),
         }
     }
@@ -1661,6 +1665,7 @@ impl crate::public_snapshot::SnapshotProjection for PublicStatusRepo {
                     layout,
                     incidents: &repo.incidents,
                     email_subscriptions: repo.takes_email(&tx, &page)?,
+                    browser_subscriptions: false,
                     now: generated_at,
                 };
                 let documents = view.capture_documents()?;

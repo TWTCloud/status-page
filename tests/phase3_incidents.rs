@@ -236,6 +236,7 @@ async fn fake_identity(mut req: Request, next: Next) -> Response {
     if let Some((org_id, id, authority)) = identity {
         req.extensions_mut().insert(Identity {
             scope: OrgScope { org_id },
+            now: twt_status::clock::now(),
             actor: Actor {
                 id: id.into(),
                 authority,

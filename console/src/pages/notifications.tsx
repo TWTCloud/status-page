@@ -1,10 +1,10 @@
 /** Notification channels: the list, and one channel's provider, secrets and monitors. */
-import { Badge, Button, Checkbox, DropdownMenu, Input, LinkButton, Select, Switch } from "@cloudflare/kumo";
+import { Badge, Banner, Button, Checkbox, DropdownMenu, Input, LinkButton, Select, Switch } from "@cloudflare/kumo";
 import {
   BellRingingIcon, CaretRightIcon, ChatCircleTextIcon, DeviceMobileIcon, DotsThreeIcon, EnvelopeSimpleIcon, PaperPlaneTiltIcon, PencilSimpleIcon, PlugIcon, PlusIcon, TrashIcon, type Icon,
 } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
-import { ApiError, patch, post, remove } from "../api.ts";
+import { ApiError, patch, post, put, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useList, useResource } from "../data.ts";
 import { describe, fieldErrors } from "../errors.ts";
@@ -13,10 +13,10 @@ import { t } from "../i18n.ts";
 import { go, href, useRoute } from "../route.ts";
 import { useCan } from "../session.ts";
 import { announce, useAction } from "../toast.ts";
-import { Card, ConfirmDialog, EmptyState, Header, IconFrame, NoAccess, NotFound, Page, Read, SecretField, StatusBadge, fieldError, type Tone } from "../ui.tsx";
+import { Card, ConfirmDialog, EmptyState, Expandable, Header, IconFrame, NoAccess, NotFound, Page, Read, SecretField, StatusBadge, fieldError, type Tone } from "../ui.tsx";
 
-type Kind = "email" | "slack" | "teams" | "discord" | "telegram" | "ntfy" | "gotify" | "pushover" | "matrix" | "google_chat" | "mattermost" | "webhook";
-type FieldName = "recipient" | "url" | "bot_token" | "chat_id" | "server" | "topic" | "token" | "app_token" | "user_key" | "access_token" | "room_id";
+type Kind = "email" | "sms" | "slack" | "teams" | "discord" | "telegram" | "ntfy" | "gotify" | "pushover" | "matrix" | "google_chat" | "mattermost" | "webhook";
+type FieldName = "recipient" | "sms_contact" | "url" | "bot_token" | "chat_id" | "server" | "topic" | "token" | "app_token" | "user_key" | "access_token" | "room_id";
 
 interface Channel {
   id: number;
@@ -54,7 +54,7 @@ interface Provider {
   fields: ProviderField[];
 }
 
-const KINDS: Kind[] = ["email", "slack", "teams", "discord", "google_chat", "mattermost", "matrix", "telegram", "ntfy", "gotify", "pushover", "webhook"];
+const KINDS: Kind[] = ["email", "sms", "slack", "teams", "discord", "google_chat", "mattermost", "matrix", "telegram", "ntfy", "gotify", "pushover", "webhook"];
 
 const providers = (): Record<Kind, Provider> => {
   const url: ProviderField = { name: "url", label: t("URL de notification", "Notification URL"), placeholder: "https://…", masked: true };
@@ -63,6 +63,12 @@ const providers = (): Record<Kind, Provider> => {
   const appToken: ProviderField = { name: "app_token", label: t("Jeton d’application", "Application token"), masked: true };
   return {
     email: { label: t("E-mail", "Email"), help: t("Un message à une adresse.", "A message to an address."), icon: EnvelopeSimpleIcon, fields: [{ name: "recipient", label: t("Destinataire", "Recipient"), placeholder: "astreinte@example.com" }] },
+    sms: {
+      label: "SMS", icon: DeviceMobileIcon,
+      help: t("Un SMS à un membre de l’équipe qui a confirmé son numéro.", "An SMS to a team member who confirmed their number."),
+      fields: [{ name: "sms_contact", label: t("Identifiant du contact SMS", "SMS contact ID"),
+        hint: t("Relevez cet identifiant dans les abonnements SMS de la page, après confirmation du numéro pour les alertes d’équipe.", "Find this ID in the page’s SMS subscriptions after the number is confirmed for team alerts.") }],
+    },
     slack: { label: "Slack", help: t("Un message dans un salon.", "A message in a channel."), icon: ChatCircleTextIcon, fields: [url] },
     teams: { label: "Microsoft Teams", help: t("Un message dans un canal.", "A message in a channel."), icon: ChatCircleTextIcon, fields: [url] },
     discord: { label: "Discord", help: t("Un message dans un salon.", "A message in a channel."), icon: ChatCircleTextIcon, fields: [url] },
@@ -108,6 +114,8 @@ function formatProblem(field: FieldName, value: string): string | undefined {
   switch (field) {
     case "recipient":
       return /^[^\s@]+@[^\s@]+$/.test(value) ? undefined : t("Une adresse e-mail complète.", "A complete email address.");
+    case "sms_contact":
+      return /^[1-9][0-9]*$/.test(value) ? undefined : t("Saisissez l’identifiant numérique du contact.", "Enter the numeric contact ID.");
     case "url":
     case "server":
       if (!/^https?:\/\/\S+$/.test(value)) return t("L’adresse commence par https:// ou http://.", "The address starts with https:// or http://.");
@@ -136,6 +144,7 @@ function outcome(code: string): { tone: Tone; label: string } {
   if (code === "disabled") return { tone: "neutral", label: t("Désactivé", "Disabled") };
   if (code === "target_refused") return { tone: "error", label: t("Adresse non autorisée", "Address not allowed") };
   if (code === "mail_limit_reached") return { tone: "error", label: t("Limite d’e-mails atteinte", "Email limit reached") };
+  if (code === "sms_limit_reached") return { tone: "error", label: t("Limite de SMS atteinte", "SMS limit reached") };
   if (code.startsWith("http_5") || RETRIED.has(code)) return { tone: "warning", label: t("Nouvel essai", "Retry scheduled") };
   return { tone: "error", label: t("Échec", "Failed") };
 }
@@ -170,6 +179,7 @@ export function Notifications() {
   const canManage = useCan("manage_channels");
   // Read again while on screen: a test is delivered after its request has answered.
   const channels = useList<Channel>("/api/v1/notifications", 5000);
+  const gateway = useResource<Gateway | null>(canManage ? "/api/v1/sms-gateway" : null, 15000);
   const [removing, setRemoving] = useState<Channel | null>(null);
   const [busy, run] = useAction();
   const kinds = providers();
@@ -185,6 +195,21 @@ export function Notifications() {
         text={t("Où TWT Status vous prévient quand un moniteur tombe en panne, puis quand il revient.", "Where TWT Status tells you that a monitor went down, then that it is back.")}
         actions={canManage && (channels.data?.length ?? 0) > 0 ? <LinkButton href={href("/notifications/new")} variant="primary" icon={PlusIcon}>{t("Ajouter un canal", "Add a channel")}</LinkButton> : undefined}
       />
+      {canManage && (
+        <Card title={t("Passerelle SMS", "SMS gateway")}>
+          <Read resource={gateway} what={t("la passerelle SMS", "the SMS gateway")} rows={1}>
+            {(current) => (
+              <>
+                {current?.limit_reached && <Banner variant="alert" size="sm"
+                  description={t("La limite quotidienne de SMS est atteinte.", "The daily SMS limit has been reached.")} />}
+                <Expandable title={t("Configurer l’adresse HTTPS", "Configure the HTTPS address")}>
+                  <GatewayForm current={current} reload={gateway.reload} />
+                </Expandable>
+              </>
+            )}
+          </Read>
+        </Card>
+      )}
       <Read resource={channels} what={t("les canaux de notification", "the notification channels")} rows={4}>
         {(items) =>
           items.length === 0 ? (
@@ -216,7 +241,7 @@ export function Notifications() {
                       </div>
                       {canManage && (
                         <span className="flex items-center gap-1">
-                          <Button size="sm" variant="secondary" disabled={busy || !channel.enabled} aria-label={t(`Tester ${channel.name}`, `Test ${channel.name}`)} onClick={() => void test(channel)}>{t("Tester", "Test")}</Button>
+                          {channel.type !== "sms" && <Button size="sm" variant="secondary" disabled={busy || !channel.enabled} aria-label={t(`Tester ${channel.name}`, `Test ${channel.name}`)} onClick={() => void test(channel)}>{t("Tester", "Test")}</Button>}
                           <DropdownMenu>
                             <DropdownMenu.Trigger render={<Button variant="ghost" size="sm" shape="square" aria-label={t(`Actions pour ${channel.name}`, `Actions for ${channel.name}`)}><DotsThreeIcon size={18} weight="bold" /></Button>} />
                             <DropdownMenu.Content align="end" className="min-w-52">
@@ -237,6 +262,69 @@ export function Notifications() {
       </Read>
       {removing && <DeleteDialog channel={removing} close={() => setRemoving(null)} done={channels.reload} />}
     </Page>
+  );
+}
+
+interface GatewaySettings {
+  url: string;
+  country_prefixes: string[];
+  daily_limit: number;
+  recipient_field: string;
+  message_field: string;
+  idempotency_header: string;
+  extra_fields: Record<string, unknown>;
+}
+
+interface Gateway {
+  settings: GatewaySettings;
+  limit_reached: boolean;
+}
+
+function GatewayForm({ current, reload }: { current: Gateway | null; reload: () => void }) {
+  const original = current?.settings;
+  const [url, setUrl] = useState(original?.url ?? "");
+  const [key, setKey] = useState("");
+  const [prefixes, setPrefixes] = useState(original?.country_prefixes.join(", ") ?? "");
+  const [limit, setLimit] = useState(String(original?.daily_limit ?? 100));
+  const [recipient, setRecipient] = useState(original?.recipient_field ?? "to");
+  const [message, setMessage] = useState(original?.message_field ?? "message");
+  const [header, setHeader] = useState(original?.idempotency_header ?? "Idempotency-Key");
+  const [extra, setExtra] = useState(original ? JSON.stringify(original.extra_fields) : "{}");
+  const [extraError, setExtraError] = useState<string>();
+  const [busy, run] = useAction();
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    let fields: unknown;
+    try { fields = JSON.parse(extra); } catch { fields = null; }
+    if (fields === null || typeof fields !== "object" || Array.isArray(fields)) {
+      setExtraError(t("Saisissez un objet JSON pour les champs fixes.", "Enter a JSON object for the fixed fields."));
+      return;
+    }
+    const settings = { url: url.trim(), country_prefixes: prefixes.split(",").map((prefix) => prefix.trim()),
+      daily_limit: Number(limit), recipient_field: recipient, message_field: message, idempotency_header: header, extra_fields: fields };
+    if (await run(() => put("/api/v1/sms-gateway", { settings, ...(key ? { key } : {}) }),
+      t("Passerelle SMS enregistrée", "SMS gateway saved"))) {
+      setKey("");
+      reload();
+    }
+  };
+  return (
+    <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
+      <Input label={t("Adresse HTTPS", "HTTPS address")} type="url" required value={url} onChange={(event) => setUrl(event.target.value)} />
+      <SecretField label={t("Clé d’autorisation", "Authorisation key")} value={key} onValueChange={setKey}
+        required={!original || url.trim() !== original.url}
+        description={t("La clé est envoyée dans l’en-tête Authorization Bearer.", "The key is sent in the Bearer Authorization header.")} />
+      <Input label={t("Indicatifs autorisés séparés par des virgules", "Allowed dialling codes separated by commas")}
+        placeholder="+33, +44" required value={prefixes} onChange={(event) => setPrefixes(event.target.value)} />
+      <Input label={t("Limite quotidienne de SMS pour votre organisation", "Daily SMS limit for your organisation")}
+        type="number" min={1} max={4294967295} step={1} required value={limit} onChange={(event) => setLimit(event.target.value)} />
+      <Input label={t("Champ JSON du numéro", "JSON field for the number")} required value={recipient} onChange={(event) => setRecipient(event.target.value)} />
+      <Input label={t("Champ JSON du message", "JSON field for the message")} required value={message} onChange={(event) => setMessage(event.target.value)} />
+      <Input label={t("En-tête d’idempotence", "Idempotency header")} required value={header} onChange={(event) => setHeader(event.target.value)} />
+      <Input label={t("Champs JSON fixes sans valeur confidentielle", "Fixed JSON fields without confidential values")}
+        required value={extra} onChange={(event) => { setExtra(event.target.value); setExtraError(undefined); }} {...fieldError(extraError)} />
+      <div><Button type="submit" disabled={busy}>{t("Enregistrer la passerelle", "Save gateway")}</Button></div>
+    </form>
   );
 }
 

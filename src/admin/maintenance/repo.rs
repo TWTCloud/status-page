@@ -1,8 +1,9 @@
 use super::schedule::{Schedule, Timing, Window, MAX_NOW_DURATION};
 use crate::error::{invalid, Error, Result as StoreResult};
 use crate::http::admin::contract::{AdapterFuture, MaintenanceLookup};
-use crate::http::admin::{Zone, append_audit, Actor, ApiProblem, AuditAction, AuditResource, PageSize};
+use crate::http::admin::{append_audit, Actor, ApiProblem, AuditAction, AuditResource, PageSize, Zone};
 use crate::store::{OrgScope, Store};
+use crate::subscribers::maintenance as email;
 use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
@@ -326,7 +327,8 @@ impl Command {
                 (insert(tx, scope, &draft, now, None)?, Some(Created))
             }
             Self::Replace(id, mut draft) => {
-                draft.validate(zone(tx, scope)?)?;
+                let zone = zone(tx, scope)?;
+                draft.validate(zone)?;
                 let previous = get_in(tx, scope, id)?;
                 let (started_at, ended_at) =
                     if previous.schedule == Schedule::Manual && draft.schedule == Schedule::Manual {
@@ -365,9 +367,13 @@ impl Command {
                 )
                 .map_err(Error::from)?;
                 replace_targets(tx, scope, id, &draft.monitor_ids)?;
+                let current = get_in(tx, scope, id)?;
+                reconcile_notices(tx, scope, &previous, zone, Some((&current, zone)), now)?;
                 (id, Some(Updated))
             }
             Self::Delete(id) => {
+                let previous = get_in(tx, scope, id)?;
+                reconcile_notices(tx, scope, &previous, zone(tx, scope)?, None, now)?;
                 tx.execute(
                     "DELETE FROM maintenance WHERE org_id = ?1 AND id = ?2",
                     params![scope.org_id, id],
@@ -406,6 +412,113 @@ impl Command {
             Ok(Some(get_in(tx, scope, id)?))
         }
     }
+}
+
+fn reconcile_notices(
+    tx: &Transaction<'_>,
+    scope: OrgScope,
+    previous: &Maintenance,
+    previous_zone: Zone,
+    current: Option<(&Maintenance, Zone)>,
+    now: i64,
+) -> StoreResult<()> {
+    let mut statement = tx.prepare(
+        "SELECT id, page_id, occurrence, reminder_hours FROM maintenance_announcement
+         WHERE org_id = ?1 AND maintenance_id = ?2 AND withdrawn = 0 AND email_started_at IS NOT NULL",
+    )?;
+    let notices = statement
+        .query_map(params![scope.org_id, previous.id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<u32>>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if notices.is_empty() {
+        return Ok(());
+    }
+    let old = previous.timing(previous_zone)?;
+    let new = current
+        .filter(|(rule, _)| rule.enabled && rule.schedule != Schedule::Manual)
+        .map(|(rule, zone)| rule.timing(zone))
+        .transpose()?;
+    for (id, page, occurrence, hours) in notices {
+        let start = occurrence
+            .parse()
+            .map_err(|_| Error::Code("invalid emailed maintenance occurrence"))?;
+        if old
+            .occurrence(start)
+            .and_then(|window| window.ends_at)
+            .is_some_and(|end| end <= now)
+        {
+            continue;
+        }
+        let Some(next) = new.as_ref().and_then(|timing| timing.moved_start(&old, start)) else {
+            email::cancel(tx, id, now)?;
+            continue;
+        };
+        let next_key = next.to_string();
+        let mut components = tx.prepare(
+            "SELECT c.monitor_id FROM maintenance_announcement_component AS x JOIN page_component AS c
+               ON (c.org_id, c.page_id, c.id) = (x.org_id, x.page_id, x.component_id)
+             WHERE x.announcement_id = ?1 AND c.published = 1 AND c.monitor_id IS NOT NULL",
+        )?;
+        let monitors = components
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        match page_occurrence(
+            scope,
+            tx,
+            PageTarget {
+                maintenance_id: previous.id,
+                occurrence: &next_key,
+                published_monitor_ids: &monitors,
+            },
+        ) {
+            Ok(_) if next == start => continue,
+            Ok(_) => {}
+            Err(Error::NotFound) => {
+                email::cancel(tx, id, now)?;
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        let moved = tx.execute(
+            "UPDATE OR IGNORE maintenance_announcement SET occurrence = ?4
+             WHERE org_id = ?1 AND page_id = ?2 AND id = ?3",
+            params![scope.org_id, page, id, next_key],
+        )?;
+        if moved == 0 {
+            email::cancel(tx, id, now)?;
+        } else {
+            email::reschedule(tx, id, hours, next, now)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn reschedule_in_zone(
+    tx: &Transaction<'_>,
+    scope: OrgScope,
+    previous: Zone,
+    current: Zone,
+    now: i64,
+) -> StoreResult<()> {
+    let mut statement = tx.prepare(
+        "SELECT DISTINCT m.id FROM maintenance AS m JOIN maintenance_announcement AS a
+           ON (m.org_id, m.id) = (a.org_id, a.maintenance_id)
+         WHERE m.org_id = ?1 AND a.withdrawn = 0 AND a.email_started_at IS NOT NULL",
+    )?;
+    let ids = statement
+        .query_map([scope.org_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in ids {
+        let rule = get_in(tx, scope, id)?;
+        reconcile_notices(tx, scope, &rule, previous, Some((&rule, current)), now)?;
+    }
+    Ok(())
 }
 
 fn require_id(conn: &Connection, scope: OrgScope, sql: &str, id: i64) -> StoreResult<()> {

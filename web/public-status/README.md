@@ -95,6 +95,23 @@ pages exist. The page adds a `noindex` robots tag when its data carries
 `X-Robots-Tag: noindex`, when a document is missing, or when the path names
 no view. A configuration the page cannot use shows the unavailable state.
 
+## Browser notifications
+
+Enable **Offer browser notifications** in the page’s subscription settings.
+The live overview offers notifications on HTTPS when the browser supports
+them. On iPhone and iPad, use **Add to Home Screen**, then open the page from
+its icon and subscribe. The page registers the worker after permission is
+granted. The worker displays notifications and opens the corresponding
+incident when selected.
+
+For a static host, `export-shell` supplies the worker and its
+`Service-Worker-Allowed` header in `_headers`. Serve
+`/p/<slug>/manifest.webmanifest` as a static file for each page that offers
+notifications. An export with `--page <slug>` writes that file. For a
+multi-page deployment, place the same exported manifest at each page’s path.
+The manifest uses relative URLs, so each path installs its own page.
+The subscription route accepts the configured HTTPS shell origin.
+
 ## Appearance
 
 The `page` object of the public JSON carries the settings chosen in the

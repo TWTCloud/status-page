@@ -144,6 +144,15 @@ pub(crate) fn admit_subscription(
     Ok(Admission::Granted)
 }
 
+pub(crate) fn admit_sms_code(tx: &Transaction<'_>, id: i64, now: i64) -> Result<bool> {
+    Ok(bucket(tx, "account", &format!("sms/code/{id}"), now, DAY, 5)?.is_none())
+}
+
+pub(crate) fn admit_sms_request(tx: &Transaction<'_>, address_digest: &str, now: i64) -> Result<bool> {
+    let subject = format!("sms/invite/{address_digest}");
+    Ok(bucket(tx, "account", &subject, now, HOUR, 3)?.is_none())
+}
+
 /// The part of the daily confirmations of an organisation that one network may ask for: a single
 /// visitor must not leave none to the others.
 pub(crate) fn admit_subscription_share(

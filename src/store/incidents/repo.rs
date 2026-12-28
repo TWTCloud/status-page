@@ -271,7 +271,7 @@ impl IncidentRepo {
             Command::CreateTemplate(fields) => save_template(scope, tx, None, fields),
             Command::EditTemplate(id, fields) => save_template(scope, tx, Some(id), fields),
             Command::Announce(rule, input) => self.announce(scope, tx, rule, input, now),
-            Command::Withdraw(rule, id) => self.withdraw(scope, tx, rule, id),
+            Command::Withdraw(rule, id) => self.withdraw(scope, tx, rule, id, now),
         }
     }
 

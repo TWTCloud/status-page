@@ -1,7 +1,7 @@
 use super::public_subscriptions;
 use crate::clock;
 use crate::error::{Error, Result};
-use crate::page_files::{ASSETS, FONT, INDEX};
+use crate::page_files::{ASSETS, FONT, INDEX, MANIFEST, PUSH_WORKER};
 use crate::public_extras::{self, port};
 use crate::public_json::{
     self, error_response, page_error, representation, secure_page, CachePolicy, PublicIngress, PublicProjection,
@@ -36,6 +36,11 @@ pub(crate) fn router(
     }
     let html = html
         .route("/public-status/{file}", get(asset).fallback(method_not_allowed))
+        .route("/manifest.webmanifest", get(manifest).fallback(method_not_allowed))
+        .route(
+            "/p/{slug}/manifest.webmanifest",
+            get(manifest).fallback(method_not_allowed),
+        )
         .route(
             "/p/{slug}/branding/{kind}/{hash}",
             get(branding).fallback(method_not_allowed),
@@ -151,6 +156,43 @@ async fn asset(path: std::result::Result<Path<String>, PathRejection>) -> Respon
     headers.insert("cdn-cache-control", HeaderValue::from_static("max-age=60"));
     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if file == PUSH_WORKER {
+        headers.insert("service-worker-allowed", HeaderValue::from_static("/"));
+    }
+    response
+}
+
+async fn manifest(
+    State(repo): State<Arc<PublicStatusRepo>>,
+    params: std::result::Result<Path<HashMap<String, String>>, PathRejection>,
+    request: Request,
+) -> Response {
+    let (Ok(Path(params)), Some(input)) = (params, request.extensions().get::<Admitted>()) else {
+        return error_response(Error::NotFound);
+    };
+    let Ok(page) = repo
+        .resolve_page(&input.host, params.get("slug").map(String::as_str))
+        .await
+    else {
+        return error_response(Error::NotFound);
+    };
+    if let Some(location) = page
+        .shell_location(request.uri())
+        .and_then(|url| HeaderValue::from_str(&url).ok())
+    {
+        return shell_redirect(location);
+    }
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, "application/manifest+json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        MANIFEST,
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     response
 }
 
