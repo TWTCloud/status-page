@@ -1,27 +1,7 @@
 name: ui-visual
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-    paths:
-      - '.github/workflows/ui-visual.yml'
-      - 'assets/admin/**'
-      - 'build.rs'
-      - 'Cargo.lock'
-      - 'Cargo.toml'
-      - 'docs/mockups/**'
-      - 'src/admin/**'
-      - 'src/http/**'
-      - 'src/page_files.rs'
-      - 'src/phase3.rs'
-      - 'src/public_*/**'
-      - 'src/settings.rs'
-      - 'src/store/public_status.rs'
-      - 'templates/**'
-      - 'tests/ui_audit.rs'
-      - 'tests/ui_audit/**'
-      - 'tools/ui-audit/**'
-      - 'web/**'
+  workflow_call:
 
 permissions:
   contents: read

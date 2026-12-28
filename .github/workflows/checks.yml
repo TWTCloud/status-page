@@ -1,0 +1,107 @@
+name: Pull request CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-ci-${{ (github.event.action == 'edited' && github.event.changes.body == null && github.event.changes.base == null) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  paths:
+    if: github.event.pull_request.draft != true && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      visual: ${{ steps.filter.outputs.visual }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "${BASE_SHA:?}^{commit}"
+          changed() {
+            local name="$1" status result=false
+            shift
+            if git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- "$@"; then
+              result=false
+            else
+              status=$?
+              [[ "$status" == 1 ]] || return "$status"
+              result=true
+            fi
+            printf '%s=%s\n' "$name" "$result" >> "$GITHUB_OUTPUT"
+          }
+          changed visual \
+            ':(glob).github/workflows/ui-visual.yml' ':(glob)assets/admin/**' \
+            ':(glob)build.rs' ':(glob)Cargo.lock' \
+            ':(glob)Cargo.toml' ':(glob)docs/mockups/**' \
+            ':(glob)src/admin/**' ':(glob)src/http/**' \
+            ':(glob)src/page_files.rs' ':(glob)src/phase3.rs' \
+            ':(glob)src/public_*/**' ':(glob)src/settings.rs' \
+            ':(glob)src/store/public_status.rs' ':(glob)templates/**' \
+            ':(glob)tests/ui_audit.rs' ':(glob)tests/ui_audit/**' \
+            ':(glob)tools/ui-audit/**' ':(glob)web/**'
+
+  rust:
+    if: github.event.pull_request.draft != true && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    uses: ./.github/workflows/ci.yml
+
+  probes:
+    if: github.event.pull_request.draft != true && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/phase5-probes.yml
+    with:
+      revision: ${{ github.sha }}
+
+  image:
+    if: github.event.pull_request.draft != true && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    uses: ./.github/workflows/image-build.yml
+
+  packages:
+    needs: image
+    if: needs.image.outputs.code == 'true'
+    uses: ./.github/workflows/image-followups.yml
+    with:
+      version: ${{ needs.image.outputs.version }}
+
+  visual:
+    needs: paths
+    if: needs.paths.outputs.visual == 'true'
+    uses: ./.github/workflows/ui-visual.yml
+
+  ci-complete:
+    name: ${{ github.event.pull_request.draft && 'CI complete (brouillon)' || (github.event.action == 'edited' && github.event.changes.body == null && github.event.changes.base == null) && 'CI complete (édition sans effet)' || 'CI complete' }}
+    if: always() && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
+    needs: [paths, rust, probes, image, visual, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify the selected workflows
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          needs = json.loads(os.environ["NEEDS"])
+          scopes = needs["paths"].get("outputs", {}).copy()
+          scopes["packages"] = needs["image"].get("outputs", {}).get("code")
+          for name, job in needs.items():
+              expected = "skipped" if scopes.get(name) == "false" else "success"
+              if job["result"] != expected:
+                  raise SystemExit(f"{name}: {job['result']} (expected {expected})")
+          PY

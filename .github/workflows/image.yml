@@ -1,13 +1,11 @@
 name: image
 
-# Pull requests: build and test the image and the Debian packages on both
-# architectures, publish nothing. main: publish a numbered Test image, `main`, and a commit-specific
+# On main, publish a numbered Test image, `main`, and a commit-specific
 # tag for collector pairing. Stable promotion reuses a published Test digest.
 # Registries: GHCR always, Docker Hub when DOCKERHUB_NAMESPACE and
 # DOCKERHUB_USERNAME (variables) and DOCKERHUB_TOKEN (secret) are all set.
 
 on:
-  pull_request:
   push:
     branches: [main]
 
@@ -17,286 +15,22 @@ concurrency:
   # On main a started publication always finishes, and of the commits waiting behind it only the
   # last is built. An image only ever names the collector tag of its own commit.
   group: image-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  PHASE5_IMAGE_FEATURES: probe-snmp,probe-mysql,probe-postgres,probe-sqlserver,probe-mongodb,probe-redis,probe-grpc-keyword,probe-mqtt,probe-rabbitmq,probe-kafka-producer
-  TEST_VERSION: 1.5.0-test.${{ github.event_name == 'push' && github.run_number || '0' }}
+  cancel-in-progress: false
 
 jobs:
-  # Only pull requests are filtered. A job runs unless this one says `false`: if it fails, nothing is skipped.
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      code: ${{ steps.scope.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: scope
-        shell: bash
-        run: python3 .github/scripts/ci_scope.py ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }} | tee -a "$GITHUB_OUTPUT"
-
-  # Both names are required on a pull request, and a skipped matrix reports neither.
-  test-not-needed:
-    name: test (${{ matrix.arch }})
-    needs: scope
-    if: needs.scope.outputs.code == 'false'
-    strategy:
-      matrix:
-        arch: [amd64, arm64]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: echo 'Only documentation changed.'
-
   test:
-    name: test (${{ matrix.arch }})
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    uses: ./.github/workflows/image-build.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build the release candidate
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/${{ matrix.arch }}
-          outputs: |
-            type=docker
-            type=oci,dest=${{ runner.temp }}/candidate.oci.tar,compression=gzip
-          tags: twt-status:candidate
-          provenance: false
-          sbom: false
-          build-args: |
-            VERSION=${{ env.TEST_VERSION }}
-            REVISION=${{ github.sha }}
-            SOURCE=${{ github.server_url }}/${{ github.repository }}
-            TWT_STATUS_COLLECTOR_IMAGE=twt-status:candidate
-            PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
-          cache-from: type=gha,scope=image-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
-      - name: Export the binary and the notices the Debian packages will carry
-        run: |
-          mkdir "$RUNNER_TEMP/binary"
-          container=$(docker create twt-status:candidate)
-          docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/binary/twt-status"
-          docker cp "$container:/usr/share/doc/twt-status/third-party" "$RUNNER_TEMP/binary/third-party"
-          docker rm "$container"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binary-${{ matrix.arch }}
-          path: ${{ runner.temp }}/binary
-          if-no-files-found: error
-          retention-days: 1
-      - name: Export the image the Docker update test installs
-        if: matrix.arch == 'amd64'
-        shell: bash
-        run: docker save twt-status:candidate | gzip > "$RUNNER_TEMP/candidate.tar.gz"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.arch == 'amd64'
-        with:
-          name: image-amd64
-          path: ${{ runner.temp }}/candidate.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
-      - name: Build the sparse agent image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/${{ matrix.arch }}
-          outputs: |
-            type=docker
-            type=oci,dest=${{ runner.temp }}/minimal.oci.tar,compression=gzip
-          tags: twt-status:minimal
-          provenance: false
-          sbom: false
-          cache-from: type=gha,scope=image-minimal-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=image-minimal-${{ matrix.arch }}
-      - name: Test the image
-        env:
-          ARCH: ${{ matrix.arch }}
-          TWT_STATUS_EXPECTED_VERSION: ${{ env.TEST_VERSION }}
-        run: |
-          test "$(docker run --rm twt-status:candidate --version)" = "$TEST_VERSION"
-          bash .github/scripts/test-image.sh twt-status:candidate "$ARCH"
-      - name: Exercise phase 5 probes in both image roles
-        shell: bash
-        env:
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          CARGO_PROFILE_TEST_DEBUG: '0'
-          CARGO_INCREMENTAL: '0'
-        run: |
-          umask 077
-          fixtures=$(mktemp -d)
-          cleanup() {
-            if [[ -n "${kafka_pid:-}" ]]; then kill "$kafka_pid" 2>/dev/null || true; fi
-            if [[ -n "${mongo_pid:-}" ]]; then kill "$mongo_pid" 2>/dev/null || true; fi
-            wait || true
-            rm -rf "$fixtures"
-          }
-          trap cleanup EXIT
-          rustup toolchain install 1.95.0 --profile minimal
-          cargo +1.95.0 test --locked --no-run --features probe-kafka-producer,probe-mongodb \
-            --test phase5_kafka_producer --test phase5_mongodb --message-format json > "$fixtures/build.json"
-          # The deadline gate also runs here, before testing the candidate that includes Kafka.
-          kafka=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "phase5_kafka_producer") | .executable // empty' "$fixtures/build.json")
-          mongo=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "phase5_mongodb") | .executable // empty' "$fixtures/build.json")
-          "$kafka" --exact enabled::kafka_producer_stops_by_deadline
-          export PHASE5_IMAGE_FIXTURES="$fixtures"
-          "$kafka" --exact enabled::image_brokers --ignored > "$fixtures/kafka.log" 2>&1 &
-          kafka_pid=$!
-          "$mongo" --exact enabled::image_mongodb --ignored > "$fixtures/mongo.log" 2>&1 &
-          mongo_pid=$!
-          for ((attempt = 0; attempt < 100; attempt++)); do
-            kill -0 "$kafka_pid" "$mongo_pid"
-            [[ -s "$fixtures/kafka-stall-server.port" && -s "$fixtures/kafka-stall-agent.port" && -s "$fixtures/mongo.json" ]] && break
-            sleep 0.1
-          done
-          : > "$RUNNER_TEMP/phase5-rss.json"
-          sudo -n python3 .github/scripts/phase5-image.py twt-status:candidate twt-status:minimal \
-            "$fixtures" "$RUNNER_TEMP/phase5-rss.json"
-          kill -0 "$kafka_pid" "$mongo_pid"
-      - name: Report compressed image bytes and peak RSS
-        if: always()
-        shell: bash
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import json, os, tarfile
-          from pathlib import Path
 
-          def compressed_bytes(path):
-              with tarfile.open(path) as archive:
-                  def read(name):
-                      return json.load(archive.extractfile(name))
-                  index = read("index.json")
-                  assert len(index["manifests"]) == 1
-                  descriptor = index["manifests"][0]
-                  manifest = read("blobs/" + descriptor["digest"].replace(":", "/"))
-                  layers = manifest["layers"]
-                  assert all(layer["mediaType"].endswith("+gzip") for layer in layers)
-                  return sum(layer["size"] for layer in layers) + manifest["config"]["size"] + descriptor["size"]
-
-          root = Path(os.environ["RUNNER_TEMP"])
-          output = root / "phase5-rss.json"
-          rss = json.loads(output.read_text()) if output.exists() and output.stat().st_size else {}
-          print("| Build | Architecture | Compressed OCI bytes | Peak RSS (20 monitors, bytes) |")
-          print("|---|---|---:|---:|")
-          for build in ("candidate", "minimal"):
-              archive = root / (build + ".oci.tar")
-              size = compressed_bytes(archive) if archive.exists() else "unavailable"
-              print(f"| {build} | {os.environ['ARCH']} | {size} | {rss.get(build, 'unavailable')} |")
-              if build == "candidate":
-                  candidate_bytes = size
-
-          if not isinstance(candidate_bytes, int) or "candidate" not in rss:
-              raise SystemExit("The release image and its RSS sample are required")
-          if candidate_bytes >= 40_000_000 or rss["candidate"] >= 100_000_000:
-              raise SystemExit("The release image exceeded its compressed size or RSS target")
-          PY
-      - name: Validate the Compose example
-        run: docker compose -f examples/compose.yaml config --quiet
-
-  # A running installation must be able to update itself to the image above, which is loaded
-  # as built. Only the launcher is compiled here: a patched build that never ships.
-  recreate-and-rollback:
+  followups:
     needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    if: needs.test.outputs.code == 'true'
+    uses: ./.github/workflows/image-followups.yml
+    with:
+      version: ${{ needs.test.outputs.version }}
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: image-amd64
-          path: ${{ runner.temp }}/image
-      - name: Load the release candidate
-        run: docker load --input "$RUNNER_TEMP/image/candidate.tar.gz"
-      # A second builder, able to export its cache. The default one stays selected: the
-      # test builds images from local ones.
-      - id: buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          use: false
-      # Holds the launcher's compiled dependencies. Saved once per key, unlike a `type=gha`
-      # cache, which would write on every run.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/launcher-cache
-          key: docker-update-launcher-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'Dockerfile', 'tools/docker-update-test.sh') }}
-      - name: Verify button updates, legacy jobs, preparation failures, rollback and collectors on Docker Engine
-        env:
-          LAUNCHER_BUILDER: ${{ steps.buildx.outputs.name }}
-          LAUNCHER_CACHE: ${{ runner.temp }}/launcher-cache
-        run: |
-          docker version --format '{{.Server.Version}}'
-          bash tools/docker-update-test.sh twt-status:candidate
-      - name: Upgrade a 1.3.0 installation by hand, then go back to it
-        run: python3 tools/upgrade-from-1.3.0-test.py twt-status:candidate
-
-  # Packages the binary of the image above, then installs them on Debian 13. Nothing is
-  # published: the APT repository is only ever written by a workflow started by hand.
-  deb:
-    name: deb (${{ matrix.arch }})
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: binary-${{ matrix.arch }}
-          path: ${{ runner.temp }}/binary
-      - name: Build the packages
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: bash packaging/build-deb.sh "$RUNNER_TEMP/binary/twt-status" "$TEST_VERSION" "$ARCH" "$RUNNER_TEMP/debs"
-      - name: Install, use and remove them on Debian 13
-        run: bash packaging/test/run.sh "$RUNNER_TEMP/debs" "$TEST_VERSION"
-      - name: Keep the packages of a pull request, to try them on a machine
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: debian-packages-${{ matrix.arch }}
-          path: ${{ runner.temp }}/debs/*.deb
-          if-no-files-found: error
-          retention-days: 14
 
   publish:
     name: publish (${{ matrix.arch }})
@@ -348,11 +82,11 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: |
-            VERSION=${{ env.TEST_VERSION }}
+            VERSION=${{ needs.test.outputs.version }}
             REVISION=${{ github.sha }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
             TWT_STATUS_COLLECTOR_IMAGE=${{ steps.registries.outputs.ghcr }}:sha-${{ github.sha }}
-            PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
+            PROBE_FEATURES=${{ needs.test.outputs.features }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
       - name: Export the digest
         env:
