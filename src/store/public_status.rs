@@ -351,6 +351,139 @@ pub(crate) fn public_id(value: &str) -> bool {
         && value.bytes().all(|b| alphanumeric(b) || b == b'-')
 }
 
+/// What a page shows for a monitor. An automatic message reads the same state,
+/// so that it never says something else than the page.
+pub(super) fn observe_in(
+    conn: &Connection,
+    scope: &OrgScope,
+    monitor_id: i64,
+    threshold: Option<u32>,
+    now: i64,
+) -> Result<Observation> {
+    let monitors = Monitors {
+        conn,
+        scope: *scope,
+        now,
+    };
+    monitors.observe(monitors.get(monitor_id)?, threshold, 0)
+}
+
+struct Monitors<'a> {
+    conn: &'a Connection,
+    scope: OrgScope,
+    now: i64,
+}
+
+impl Monitors<'_> {
+    fn get(&self, id: i64) -> Result<Monitor> {
+        self.conn
+            .query_row(
+                &format!("{MONITOR_SELECT} WHERE m.org_id = ?1 AND m.id = ?2"),
+                params![self.scope.org_id, id],
+                monitor,
+            )
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    fn observe(&self, monitor: Monitor, threshold: Option<u32>, depth: u8) -> Result<Observation> {
+        if !monitor.active {
+            return Ok(Observation::unknown());
+        }
+        if monitor.collector_id.is_some() {
+            return self.observe_remote(monitor, threshold);
+        }
+        if !monitor.group {
+            let mut query = self.conn.prepare(
+                "SELECT time, status, ping_ms FROM heartbeat
+                 WHERE org_id = ?1 AND monitor_id = ?2 AND time <= ?3 AND assignment_generation = ?4
+                 ORDER BY time DESC, rowid DESC LIMIT 1",
+            )?;
+            let mut beats = query.query(params![self.scope.org_id, monitor.id, self.now, monitor.generation])?;
+            return Ok(match beats.next()? {
+                Some(beat) => Observation::from_sample(sample(beat)?, monitor.cadence, threshold, self.now),
+                None => Observation::unknown(),
+            });
+        }
+        if depth >= MAX_MONITOR_GROUP_DEPTH {
+            return Ok(Observation::unknown());
+        }
+        let children = rows(
+            self.conn,
+            &format!("{MONITOR_SELECT} WHERE m.org_id = ?1 AND m.parent = ?2 AND m.active = 1"),
+            params![self.scope.org_id, monitor.id],
+            self::monitor,
+        )?;
+        let observations = children
+            .into_iter()
+            .map(|child| self.observe(child, None, depth + 1))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Observation {
+            status: policy::aggregate(observations.iter().map(|entry| entry.status)),
+            time: observations.iter().filter_map(|entry| entry.time).max(),
+            delayed: observations.iter().any(|entry| entry.delayed),
+            response_time_ms: None,
+        })
+    }
+
+    fn observe_remote(&self, monitor: Monitor, threshold: Option<u32>) -> Result<Observation> {
+        let remote = match remote_observation_in(self.conn, self.scope, monitor.id) {
+            Ok(remote) => remote,
+            // An unavailable placement (for example a suspended collector)
+            // still has a published component.
+            Err(Error::NotFound) => return Ok(Observation::unknown()),
+            Err(error) => return Err(error),
+        };
+        let freshness = remote.freshness_at(self.now);
+        let time = remote.sample.map(|sample| sample.observed_at.min(self.now));
+        let (Some(status), Some(sample)) = (freshness.observed, remote.sample) else {
+            return Ok(Observation {
+                time,
+                delayed: freshness.data_delayed,
+                ..Observation::unknown()
+            });
+        };
+        // The persisted watermark supplies status even when beat retention
+        // removed the corresponding latency. A replay at that timestamp is
+        // history and must not supply a public latency or change the status.
+        let ping_ms = self
+            .conn
+            .query_row(
+                "SELECT ping_ms FROM heartbeat
+             WHERE org_id = ?1 AND monitor_id = ?2 AND time = ?3 AND assignment_generation = ?4
+               AND incident_eligible = 1 AND status = ?5
+             ORDER BY rowid DESC LIMIT 1",
+                params![
+                    self.scope.org_id,
+                    monitor.id,
+                    sample.observed_at,
+                    monitor.generation,
+                    status as u8
+                ],
+                |row| row.get::<_, Option<u32>>(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(Observation {
+            status: policy::sample_status(
+                Sample {
+                    time: sample.observed_at,
+                    status,
+                    ping_ms,
+                },
+                threshold,
+            ),
+            time,
+            delayed: freshness.data_delayed,
+            response_time_ms: if freshness.current && status == Status::Up {
+                ping_ms
+            } else {
+                None
+            },
+        })
+    }
+}
+
 struct View<'a> {
     conn: &'a Connection,
     page: &'a PublishedPage,
@@ -540,8 +673,9 @@ impl View<'_> {
         component: &pages::Component,
         overrides: &HashMap<i64, State>,
     ) -> Result<(Monitor, Observation)> {
-        let monitor = self.monitor(component.fields.monitor_id)?;
-        let mut state = self.observe(monitor, component.fields.latency_threshold_ms, 0)?;
+        let monitors = self.monitors();
+        let monitor = monitors.get(component.fields.monitor_id)?;
+        let mut state = monitors.observe(monitor, component.fields.latency_threshold_ms, 0)?;
         if let Some(override_state) = component
             .operator_override
             .map(operator_state)
@@ -552,117 +686,12 @@ impl View<'_> {
         Ok((monitor, state))
     }
 
-    fn monitor(&self, id: i64) -> Result<Monitor> {
-        self.conn
-            .query_row(
-                &format!("{MONITOR_SELECT} WHERE m.org_id = ?1 AND m.id = ?2"),
-                params![self.page.scope.org_id, id],
-                monitor,
-            )
-            .optional()?
-            .ok_or(Error::NotFound)
-    }
-
-    fn observe(&self, monitor: Monitor, threshold: Option<u32>, depth: u8) -> Result<Observation> {
-        if !monitor.active {
-            return Ok(Observation::unknown());
+    fn monitors(&self) -> Monitors<'_> {
+        Monitors {
+            conn: self.conn,
+            scope: self.page.scope,
+            now: self.now,
         }
-        if monitor.collector_id.is_some() {
-            return self.observe_remote(monitor, threshold);
-        }
-        if !monitor.group {
-            let mut query = self.conn.prepare(
-                "SELECT time, status, ping_ms FROM heartbeat
-                 WHERE org_id = ?1 AND monitor_id = ?2 AND time <= ?3 AND assignment_generation = ?4
-                 ORDER BY time DESC, rowid DESC LIMIT 1",
-            )?;
-            let mut beats = query.query(params![
-                self.page.scope.org_id,
-                monitor.id,
-                self.now,
-                monitor.generation
-            ])?;
-            return Ok(match beats.next()? {
-                Some(beat) => Observation::from_sample(sample(beat)?, monitor.cadence, threshold, self.now),
-                None => Observation::unknown(),
-            });
-        }
-        if depth >= MAX_MONITOR_GROUP_DEPTH {
-            return Ok(Observation::unknown());
-        }
-        let children = rows(
-            self.conn,
-            &format!("{MONITOR_SELECT} WHERE m.org_id = ?1 AND m.parent = ?2 AND m.active = 1"),
-            params![self.page.scope.org_id, monitor.id],
-            self::monitor,
-        )?;
-        let observations = children
-            .into_iter()
-            .map(|child| self.observe(child, None, depth + 1))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Observation {
-            status: policy::aggregate(observations.iter().map(|entry| entry.status)),
-            time: observations.iter().filter_map(|entry| entry.time).max(),
-            delayed: observations.iter().any(|entry| entry.delayed),
-            response_time_ms: None,
-        })
-    }
-
-    fn observe_remote(&self, monitor: Monitor, threshold: Option<u32>) -> Result<Observation> {
-        let remote = match remote_observation_in(self.conn, self.page.scope, monitor.id) {
-            Ok(remote) => remote,
-            // An unavailable placement (for example a suspended collector)
-            // still has a published component.
-            Err(Error::NotFound) => return Ok(Observation::unknown()),
-            Err(error) => return Err(error),
-        };
-        let freshness = remote.freshness_at(self.now);
-        let time = remote.sample.map(|sample| sample.observed_at.min(self.now));
-        let (Some(status), Some(sample)) = (freshness.observed, remote.sample) else {
-            return Ok(Observation {
-                time,
-                delayed: freshness.data_delayed,
-                ..Observation::unknown()
-            });
-        };
-        // The persisted watermark supplies status even when beat retention
-        // removed the corresponding latency. A replay at that timestamp is
-        // history and must not supply a public latency or change the status.
-        let ping_ms = self
-            .conn
-            .query_row(
-                "SELECT ping_ms FROM heartbeat
-             WHERE org_id = ?1 AND monitor_id = ?2 AND time = ?3 AND assignment_generation = ?4
-               AND incident_eligible = 1 AND status = ?5
-             ORDER BY rowid DESC LIMIT 1",
-                params![
-                    self.page.scope.org_id,
-                    monitor.id,
-                    sample.observed_at,
-                    monitor.generation,
-                    status as u8
-                ],
-                |row| row.get::<_, Option<u32>>(0),
-            )
-            .optional()?
-            .flatten();
-        Ok(Observation {
-            status: policy::sample_status(
-                Sample {
-                    time: sample.observed_at,
-                    status,
-                    ping_ms,
-                },
-                threshold,
-            ),
-            time,
-            delayed: freshness.data_delayed,
-            response_time_ms: if freshness.current && status == Status::Up {
-                ping_ms
-            } else {
-                None
-            },
-        })
     }
 
     fn embed_state(&self, id: &str) -> Result<wire::EmbedState> {
@@ -825,7 +854,7 @@ impl View<'_> {
         }
         let mut updates = rows(
             self.conn,
-            "SELECT i.public_id, i.name, u.public_id, u.body_text, u.status, u.display_at
+            "SELECT i.public_id, i.name, u.public_id, u.body_text, u.status, u.display_at, u.automatic
              FROM incident AS i JOIN incident_update AS u ON (u.org_id, u.incident_id) = (i.org_id, i.id)
              WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.published_at IS NOT NULL AND u.display_at <= ?3
              ORDER BY u.display_at DESC, i.public_id DESC, u.public_id DESC LIMIT ?4",
@@ -839,6 +868,7 @@ impl View<'_> {
                         body: row.get(3)?,
                         status: event_status(row.get(4)?),
                         display_at: clock::stamp(row.get(5)?),
+                        automatic: row.get(6)?,
                     },
                 })
             },
@@ -905,7 +935,7 @@ impl View<'_> {
             (root, component.fields.position, component.id)
         });
         for component in ordered {
-            let monitor = self.monitor(component.fields.monitor_id)?;
+            let monitor = self.monitors().get(component.fields.monitor_id)?;
             let stats = self.stats(monitor.id)?;
             let uptime_percent = history::percent(total(&stats));
             let mut stats = stats.into_iter().peekable();
@@ -1119,6 +1149,7 @@ fn incident(event: PublishedIncident, components: &[wire::Component]) -> wire::E
                 body: update.body,
                 status: event_status(update.status),
                 display_at: clock::stamp(update.display_at),
+                automatic: update.automatic,
             })
             .collect(),
     }
@@ -1199,6 +1230,7 @@ fn maintenance_update(
         body,
         status: maintenance_status(status),
         display_at: clock::stamp(display_at),
+        automatic: false,
     }
 }
 

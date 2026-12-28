@@ -410,6 +410,15 @@ incidents (`/api/v1/incidents`) and their updates use the same token. An
 `"visibility":"unlisted"` page is reachable by its URL and asks search engines
 not to index it.
 
+When a monitor confirms an outage, the page can publish a message without
+waiting for a person. `PUT /api/v1/pages/{page}/automation`, or the page's
+settings in the console, chooses for the page, and for any component that
+differs from it: `manual` prepares a draft, `delayed` publishes it after
+`delay_seconds` unless somebody acts first, `immediate` publishes it at once.
+Slowdowns have their own rule, which can also be `off`. Any action of a person
+on the incident stops its automatic messages. Pages created through the API
+start with drafts only.
+
 A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
 `cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer

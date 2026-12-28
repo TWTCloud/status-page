@@ -16,6 +16,8 @@ import { useAction } from "../toast.ts";
 import {
   Card, ConfirmDialog, ConfirmInput, DetailList, EmptyState, Expandable, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, RouteTabs, StatusBadge, fieldError, type Tone,
 } from "../ui.tsx";
+import { DEFAULT_DELAY, type Mode } from "./automation-rules.ts";
+import { OutageChoice, PageAutomation } from "./page-automation.tsx";
 import { PageDomains } from "./page-domains.tsx";
 import { settingsOf } from "./page-settings.ts";
 
@@ -260,6 +262,7 @@ export function NewStatusPage() {
   const [visibility, setVisibility] = useState<Visibility>("public");
   const [language, setLanguage] = useState<Locale>(locale());
   const [description, setDescription] = useState("");
+  const [outage, setOutage] = useState<Mode>("delayed");
   const [tried, setTried] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // Any page tells on which origin pages are served.
@@ -273,14 +276,16 @@ export function NewStatusPage() {
     setErrors({});
     if (!title.trim() || !SLUG.test(address)) return;
     let created: number | undefined;
-    const done = await run(
+    await run(
       async () => {
         created = (await post<StatusPage>("/api/v1/pages", { slug: address, title: title.trim(), description, visibility, locale: language })).id;
+        await put(`/api/v1/pages/${created}/automation`, { outage: { mode: outage, delay_seconds: DEFAULT_DELAY }, slowdown: { mode: "manual" } });
       },
       t("Brouillon créé", "Draft created"),
       (error) => setErrors(pageErrors(error)),
     );
-    if (done) go(`/pages/${created}`);
+    // A refusal after the creation leaves a page to open, not one to create again.
+    if (created !== undefined) go(`/pages/${created}`);
   };
 
   return (
@@ -302,6 +307,7 @@ export function NewStatusPage() {
               <Radio.Item value="public" label={t("Tout le monde", "Everyone")} />
               <Radio.Item value="unlisted" label={t("Seulement ceux qui ont l’adresse (non répertoriée)", "Only those who have the address (unlisted)")} />
             </Radio.Group>
+            <OutageChoice mode={outage} onChange={setOutage} />
             <Expandable title={t("Langue et description", "Language and description")}>
               <Select label={t("Langue de la page", "Page language")} className="w-full sm:w-64" value={language} onValueChange={(value) => setLanguage(String(value) as Locale)} items={languages()} />
               <InputArea label="Description" rows={2} value={description} onChange={(event) => setDescription(event.target.value)} description={t("Utilisée par les moteurs de recherche et les aperçus de lien.", "Used by search engines and link previews.")} />
@@ -416,6 +422,7 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
       ) : tab === "settings" ? (
         <div className="flex flex-col gap-6">
           {canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />}
+          <PageAutomation pageId={page.id} />
           <PageDomains pageId={page.id} published={published} />
         </div>
       ) : (
@@ -733,7 +740,7 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
         items={choices}
         {...(monitorError ? { error: monitorError } : { description: t("Ce composant prend l’état de ce moniteur ou de ce groupe de moniteurs.", "This component takes the state of that monitor or monitor group.") })}
       />
-      <Input label={t("Nom affiché", "Shown name")} placeholder={source?.name ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"])} />
+      <Input label={t("Nom affiché", "Shown name")} placeholder={source?.name ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"] && t("1 à 200 octets.", "1 to 200 bytes."))} />
       {data.groups.length > 0 && (
         <Select
           label={t("Groupe", "Group")}

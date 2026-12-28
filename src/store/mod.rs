@@ -81,6 +81,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     // Numbered before the two above, which reached the main branch first.
     NOTIFICATION_REBUILD,
     MONITOR_REBUILD,
+    M::up(include_str!("migrations/0027_incident_automation.sql")).foreign_key_check(),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

@@ -2,6 +2,7 @@
 //! page already resolved by the public router and use its read transaction.
 
 mod admin_queries;
+mod automation;
 mod maintenance;
 mod observer;
 mod plain_text;
@@ -16,6 +17,11 @@ use std::sync::Arc;
 
 pub use admin_queries::{
     AdminPage, AdminPagination, AnnouncementFilter, AnnouncementSummary, IncidentPhase, IncidentSummary,
+};
+pub(crate) use automation::{notices, save_settings_in, settings_in, IncidentNotice, NoticeState};
+pub use automation::{
+    Automation, AutomationSettings, AutomationView, ComponentRules, DefaultText, DefaultTexts, Hold, PageRule,
+    ServiceRule,
 };
 pub use maintenance::{MaintenanceSource, MaintenanceStatus, MaintenanceTarget, PublishedMaintenance};
 pub use observer::{BeatStatus, DraftObserver, ImportantBeat, ImportantBeatSource};
@@ -160,6 +166,8 @@ sql_enum!(Impact { None => "none", Minor => "minor", Major => "major", Critical 
 sql_enum!(IncidentStatus {
     Investigating => "investigating", Identified => "identified", Monitoring => "monitoring", Resolved => "resolved",
 });
+sql_enum!(AutomationKind { Outage => "outage", Slowdown => "slowdown" });
+sql_enum!(AutomationMode { Off => "off", Manual => "manual", Delayed => "delayed", Immediate => "immediate" });
 sql_enum!(ComponentState {
     Operational => "operational", DegradedPerformance => "degraded_performance", PartialOutage => "partial_outage",
     MajorOutage => "major_outage", UnderMaintenance => "under_maintenance", Unknown => "unknown",
@@ -226,6 +234,8 @@ pub enum Command {
     PostUpdate(i64, AddUpdate),
     Publish(i64),
     Resolve(i64, String),
+    /// Stop the automation of an incident without changing anything else.
+    TakeOver(i64),
     CreateTemplate(TemplateFields),
     EditTemplate(i64, TemplateFields),
     Announce(i64, AnnounceMaintenance),
@@ -246,6 +256,9 @@ pub struct Incident {
     pub published_at: Option<i64>,
     pub resolved_at: Option<i64>,
     pub components: Vec<AffectedComponent>,
+    /// Read for one incident, never for a list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<Automation>,
 }
 
 #[derive(Debug, Serialize)]
@@ -255,6 +268,7 @@ pub struct AdminUpdate {
     pub status: IncidentStatus,
     pub body_markdown: String,
     pub display_at: i64,
+    pub automatic: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -345,6 +359,7 @@ pub struct PublishedUpdate {
     pub status: IncidentStatus,
     pub body: String,
     pub display_at: i64,
+    pub automatic: bool,
 }
 
 #[derive(Debug)]
@@ -358,8 +373,10 @@ fn invalid(field: &'static str) -> Error {
     Error::Validation(vec![FieldError { field, code: "invalid" }])
 }
 
+pub(crate) const MAX_NAME_BYTES: usize = 200;
+
 fn validate_name(value: &str, field: &'static str) -> Result<()> {
-    if value.trim().is_empty() || value.len() > 200 || value.chars().any(char::is_control) {
+    if value.trim().is_empty() || value.len() > MAX_NAME_BYTES || value.chars().any(char::is_control) {
         return Err(invalid(field));
     }
     Ok(())

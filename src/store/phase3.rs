@@ -177,28 +177,22 @@ impl pages::PageAudit for Phase3Store {
 
 impl incidents::AuditSink for Phase3Store {
     fn record(&self, scope: &OrgScope, tx: &Transaction<'_>, event: incidents::AuditEvent<'_>) -> Result<()> {
-        if let Some(actor) = event.actor {
-            let (kind, id) = actor
-                .split_once(':')
-                .ok_or(Error::Code("invalid incident audit actor"))?;
-            let id = id.parse().map_err(|_| Error::Code("invalid incident audit actor"))?;
-            record_audit(
-                tx,
-                scope,
-                kind,
-                id,
-                "incident",
-                event.resource_id,
-                event.action,
-                event.time,
-            )?;
-        } else {
-            tx.execute(
-                "INSERT INTO incident_automation_audit (org_id, incident_id, action, occurred_at) VALUES (?1, ?2, ?3, ?4)",
-                params![scope.org_id, event.resource_id, event.action, event.time],
-            )?;
-        }
-        Ok(())
+        let (kind, id) = event
+            .actor
+            .unwrap_or("automation:0")
+            .split_once(':')
+            .ok_or(Error::Code("invalid incident audit actor"))?;
+        let id = id.parse().map_err(|_| Error::Code("invalid incident audit actor"))?;
+        record_audit(
+            tx,
+            scope,
+            kind,
+            id,
+            "incident",
+            event.resource_id,
+            event.action,
+            event.time,
+        )
     }
 }
 

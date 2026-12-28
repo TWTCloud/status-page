@@ -80,7 +80,7 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
         "required": ["id", "actor_kind", "actor_id", "resource", "resource_id", "action", "occurred_at"],
         "properties": {
             "id": {"type": "integer"},
-            "actor_kind": {"enum": ["account", "token"]},
+            "actor_kind": {"enum": ["account", "token", "automation"]},
             "actor_id": {"type": "integer"},
             "resource": {"type": "string"},
             "resource_id": {"type": ["integer", "null"]},

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
+use crate::store::incidents::{save_settings_in, settings_in, AutomationSettings, AutomationView, MAX_NAME_BYTES};
 use crate::store::{monitors, quotas, OrgScope, Store};
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row, Transaction};
 use serde::de::{value, DeserializeOwned};
@@ -556,6 +557,31 @@ impl PageRepo {
         visible_layout(scope, tx, page)
     }
 
+    pub async fn automation(&self, scope: &OrgScope, page_id: i64) -> Result<AutomationView> {
+        let scope = *scope;
+        self.store
+            .read(move |conn| {
+                let tx = conn.unchecked_transaction()?;
+                settings_in(&scope, &tx, page_id)
+            })
+            .await
+    }
+
+    pub async fn set_automation(
+        &self,
+        scope: &OrgScope,
+        actor: AuditActor,
+        page_id: i64,
+        settings: AutomationSettings,
+    ) -> Result<AutomationView> {
+        self.write(scope, actor, "page.automation.update", move |_, scope, tx| {
+            page_in(scope, tx, page_id)?;
+            save_settings_in(scope, tx, page_id, settings)?;
+            Ok((settings_in(scope, tx, page_id)?, page_id, None))
+        })
+        .await
+    }
+
     pub(super) fn store(&self) -> &Store {
         &self.store
     }
@@ -709,6 +735,9 @@ fn validate_component(
     monitors::get_in(scope, tx, key, fields.monitor_id)?;
     if fields.latency_threshold_ms == Some(0) {
         return Err(invalid("latency_threshold_ms"));
+    }
+    if fields.name.len() > MAX_NAME_BYTES {
+        return Err(invalid("component.name"));
     }
     if page.lifecycle == Lifecycle::Published && fields.published {
         require_name("component.name", &fields.name)?;

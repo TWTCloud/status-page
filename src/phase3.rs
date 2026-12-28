@@ -109,7 +109,26 @@ impl Phase3 {
         for (scope, page, component) in Phase3Store::draft_targets(&self.store).await? {
             match self.observer.reconcile(&scope, page, component, 100).await {
                 Ok(_) | Err(Error::NotFound) => {}
-                Err(error) => return Err(error),
+                // One service must not stop the others from being followed.
+                Err(error) => tracing::warn!(%error, page, component, "cannot follow a service of a page"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Follow the checks, then publish what the rules of each page allow.
+    pub async fn follow_incidents(&self) -> Result<()> {
+        self.reconcile_drafts().await?;
+        let now = (self.clock)();
+        for (scope, page, component) in self.incidents.changes_of_speed().await? {
+            if let Err(error) = self.incidents.reconcile_speed(&scope, page, component, now).await {
+                tracing::warn!(%error, page, component, "cannot follow the speed of a service of a page");
+            }
+        }
+        for (scope, page) in self.incidents.automated_pages().await? {
+            // One page must not silence the others.
+            if let Err(error) = self.incidents.advance(&scope, page, now).await {
+                tracing::warn!(%error, page, "cannot advance the automatic incidents of a page");
             }
         }
         Ok(())
@@ -149,8 +168,8 @@ impl Phase3 {
                 _ = shutdown.wait_for(|stop| *stop) => return,
                 _ = tick.tick() => {}
             }
-            if let Err(error) = self.reconcile_drafts().await {
-                tracing::warn!(%error, "cannot reconcile incident drafts");
+            if let Err(error) = self.follow_incidents().await {
+                tracing::warn!(%error, "cannot follow the incidents of status pages");
             }
         }
     }

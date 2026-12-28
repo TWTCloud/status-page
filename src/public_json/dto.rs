@@ -130,6 +130,9 @@ pub struct EventUpdate {
     pub body: String,
     pub status: EventStatus,
     pub display_at: String,
+    /// Published by the monitoring itself, without a person.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub automatic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

@@ -32,6 +32,7 @@ pub fn router(repo: IncidentRepo) -> Router {
         .route("/api/v1/incidents/{id}/updates", get(updates).post(append))
         .route("/api/v1/incidents/{id}/publish", post(publish))
         .route("/api/v1/incidents/{id}/resolve", post(resolve))
+        .route("/api/v1/incidents/{id}/take-over", post(take_over))
         .route("/api/v1/incident-templates", get(templates).post(create_template))
         .route("/api/v1/incident-templates/{id}", put(edit_template))
         .route("/api/v1/maintenances/{id}/announcements", post(announce))
@@ -211,7 +212,7 @@ async fn show(
     Extension(user): Extension<Identity>,
     Resource(id): Resource<i64>,
 ) -> Api<Json<impl serde::Serialize>> {
-    read(repo.get(&user.scope, &user.actor.authority, id).await)
+    read(repo.get(&user.scope, &user.actor.authority, id, clock::now()).await)
 }
 
 async fn create(
@@ -260,6 +261,15 @@ async fn publish(
     headers: HeaderMap,
 ) -> Api<impl IntoResponse> {
     write(repo, user, headers, Command::Publish(id), StatusCode::OK).await
+}
+
+async fn take_over(
+    State(repo): State<IncidentRepo>,
+    Extension(user): Extension<Identity>,
+    Resource(id): Resource<i64>,
+    headers: HeaderMap,
+) -> Api<impl IntoResponse> {
+    write(repo, user, headers, Command::TakeOver(id), StatusCode::OK).await
 }
 
 #[derive(Deserialize)]

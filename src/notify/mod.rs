@@ -20,9 +20,12 @@ use crate::crypto::Key;
 use crate::engine::{cert, Beat, Notify, Status};
 use crate::error::{Context, Error, Result};
 use crate::http::admin::mail::SmtpTransport;
+use crate::http::admin::status_admin::paths;
+use crate::http::console;
 use crate::monitor::valid_web_url;
 use crate::probe::{restricted_client, tls};
 use crate::store::collectors::CollectorEvent;
+use crate::store::incidents::{self, IncidentNotice, NoticeState};
 use crate::store::{quotas, OrgScope, OutboxEvent, PendingDelivery, Store};
 use crate::target_policy::{is_refused, Targets};
 use channel::{Credentials, Field, Kind};
@@ -41,6 +44,9 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const PARALLEL_TURNS: usize = 16;
 /// After this time an organisation leaves its place to the next one.
 const TURN: Duration = Duration::from_secs(10);
+/// How long an outage alert waits for the incident it links to. The observer
+/// reads new beats every 5 s: without it, the alert leaves without a link.
+const INCIDENT_WAIT_S: i64 = 15;
 const TEST_TEXT: &str = "This is a test notification.";
 const TEST_NAME: &str = "Notification test";
 
@@ -55,6 +61,7 @@ pub struct Worker {
     telegram_api: Option<Url>,
     pushover_api: Url,
     targets: Targets,
+    public_url: Option<Url>,
 }
 
 impl Worker {
@@ -68,12 +75,19 @@ impl Worker {
             telegram_api: None,
             pushover_api: Url::parse(pushover::API).or_code("invalid Pushover API base URL")?,
             targets: Targets::default(),
+            public_url: None,
         })
     }
 
     /// Follow the target policy of the process, now and after each change.
     pub fn with_targets(mut self, targets: Targets) -> Self {
         self.targets = targets;
+        self
+    }
+
+    /// Link the alerts to the incidents they announce.
+    pub fn with_public_url(mut self, public_url: Url) -> Self {
+        self.public_url = Some(public_url);
         self
     }
 
@@ -163,6 +177,11 @@ impl Worker {
             let expires_at = job.created_at.saturating_add(clock::DAY);
             let started_at = now();
             let remaining = expires_at.saturating_sub(started_at);
+            let notices = match self.notices(&scope, &job).await? {
+                Some(notices) => notices,
+                None if started_at.saturating_sub(job.created_at) < INCIDENT_WAIT_S => continue,
+                None => vec![],
+            };
             let is_email = job.kind == Kind::Email.code();
             let outcome = if remaining <= 0 {
                 Outcome::Dropped("expired")
@@ -179,7 +198,8 @@ impl Worker {
                 let deadline = SEND_TIMEOUT.min(Duration::from_secs(remaining as u64));
                 time::timeout(
                     deadline,
-                    self.send(&scope, &job).with_subscriber(tracing::Dispatch::none()),
+                    self.send(&scope, &job, &notices)
+                        .with_subscriber(tracing::Dispatch::none()),
                 )
                 .await
                 .unwrap_or(Outcome::Transport("timeout"))
@@ -205,10 +225,34 @@ impl Worker {
         Ok(())
     }
 
-    async fn send(&self, scope: &OrgScope, job: &PendingDelivery) -> Outcome {
-        let Some((event, message)) = DeliveryEvent::from_job(scope, job) else {
+    /// What visitors read or are about to read about this alert.
+    async fn notices(&self, scope: &OrgScope, job: &PendingDelivery) -> Result<Option<Vec<Notice>>> {
+        let (Some(public_url), Some(_)) = (&self.public_url, job.monitor_id) else {
+            return Ok(Some(vec![]));
+        };
+        let Ok(event) = serde_json::from_str::<OutboxEvent>(&job.payload) else {
+            return Ok(Some(vec![]));
+        };
+        let found = incidents::notices(&self.store, *scope, &event.beat, event.notify).await?;
+        Ok(found.map(|found| {
+            found
+                .into_iter()
+                .map(|incident| Notice {
+                    url: incident_url(public_url, &incident, console::enabled()),
+                    incident,
+                })
+                .collect()
+        }))
+    }
+
+    async fn send(&self, scope: &OrgScope, job: &PendingDelivery, notices: &[Notice]) -> Outcome {
+        let Some((event, mut message)) = DeliveryEvent::from_job(scope, job) else {
             return Outcome::Dropped("invalid_event");
         };
+        for notice in notices {
+            message.text.push('\n');
+            message.text.push_str(&notice.text());
+        }
         let Ok(kind) = Kind::from_code(&job.kind) else {
             return Outcome::Dropped("invalid_channel");
         };
@@ -228,7 +272,7 @@ impl Worker {
             Kind::Pushover => pushover::request(client, &self.pushover_api, &credentials, &message.text),
             Kind::Matrix => matrix::request(client, &credentials, job, &message.text),
             Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text, guard.is_some()).await,
-            _ => webhook_request(client, kind, &credentials, &event, &message),
+            _ => webhook_request(client, kind, &credentials, &event, &message, notices),
         };
         let request = match request {
             Ok(request) => request.header(header::CONTENT_TYPE, "application/json").build(),
@@ -273,11 +317,12 @@ fn webhook_request(
     credentials: &Credentials,
     event: &DeliveryEvent<'_>,
     message: &Message,
+    notices: &[Notice],
 ) -> std::result::Result<reqwest::RequestBuilder, Outcome> {
     let url = destination(credentials, Field::Url)?;
     let body = match kind {
         Kind::Webhook => match event {
-            DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message),
+            DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message, notices),
             DeliveryEvent::Collector(event) => webhook::collector_body(event, message),
         },
         Kind::Discord => Ok(discord::payload(&message.text).to_string().into_bytes()),
@@ -476,6 +521,39 @@ impl<'a> DeliveryEvent<'a> {
     }
 }
 
+struct Notice {
+    incident: IncidentNotice,
+    url: Url,
+}
+
+impl Notice {
+    fn text(&self) -> String {
+        let IncidentNotice { page, state, .. } = &self.incident;
+        let state = match state {
+            NoticeState::Draft => format!("A message for “{page}” is ready, not published"),
+            NoticeState::Scheduled(at) => format!("A message goes out on “{page}” at {}", when(*at)),
+            NoticeState::Published => format!("A message is published on “{page}”"),
+        };
+        format!("{state}: {}", self.url)
+    }
+}
+
+/// Opening this address only shows the incident: chat tools open links to build previews.
+fn incident_url(public_url: &Url, incident: &IncidentNotice, console: bool) -> Url {
+    let mut url = public_url.clone();
+    url.set_query(None);
+    if console {
+        url.set_path(console::HOME);
+        url.set_fragment(Some(&format!(
+            "/incidents/{}?organisation={}",
+            incident.incident_id, incident.organisation
+        )));
+    } else {
+        url.set_path(&paths::incident(&incident.organisation, incident.incident_id));
+    }
+    url
+}
+
 struct Message {
     event: &'static str,
     days: Option<u64>,
@@ -516,6 +594,15 @@ impl Message {
                     Some(days),
                 )
             }
+            Notify::Slow { threshold_ms } => (
+                "slow",
+                format!(
+                    "🟠 [{name}] is slow: {} ms, above {threshold_ms} ms ({})",
+                    beat.ping_ms.unwrap_or_default(),
+                    when(beat.time)
+                ),
+                None,
+            ),
         };
         Self { event, days, text }
     }

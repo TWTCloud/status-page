@@ -1,6 +1,6 @@
 /** Incidents: what an organisation writes on its status pages, and the templates it starts from. */
 import { Badge, Banner, Button, Checkbox, Input, InputArea, LinkButton, Radio, Select, Tabs, cn, useSidebar } from "@cloudflare/kumo";
-import { ArrowSquareOutIcon, CalendarBlankIcon, CheckIcon, FileTextIcon, PencilSimpleIcon, PlusIcon, WarningDiamondIcon, WarningIcon } from "@phosphor-icons/react";
+import { ArrowSquareOutIcon, CalendarBlankIcon, CheckIcon, ClockIcon, FileTextIcon, PencilSimpleIcon, PlusIcon, WarningDiamondIcon, WarningIcon } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
 import { ApiError, get, getAll, patch, post, put } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
@@ -38,10 +38,15 @@ interface Incident {
   published_at: number | null;
   resolved_at: number | null;
   components: Affected[];
+  /** Absent once a person has acted on the incident. */
+  automation?: { publish_at: number | null; hold: Hold | null };
 }
+
+type Hold = "maintenance" | "forced_state" | "no_data" | "location";
 
 interface Update {
   id: number;
+  automatic: boolean;
   status: IncidentStatus;
   body_markdown: string;
   display_at: number;
@@ -140,6 +145,13 @@ function IncidentBadge({ incident }: { incident: Incident }) {
   if (incident.published_at === null) return <Badge variant="outline">{t("Brouillon", "Draft")}</Badge>;
   return <StatusBadge tone={STATUS_TONES[incident.status]}>{statuses()[incident.status]}</StatusBadge>;
 }
+
+const holds = (): Record<Hold, string> => ({
+  maintenance: t("Le service est en maintenance.", "The service is under maintenance."),
+  forced_state: t("L’état de ce service est forcé sur la page.", "The state of this service is forced on the page."),
+  no_data: t("Le dernier contrôle est trop ancien pour conclure.", "The last check is too old to tell."),
+  location: t("Tous les moniteurs du même emplacement échouent : c’est peut-être son réseau, pas vos services.", "Every monitor of the same location fails: it may be its network, not your services."),
+});
 
 /* ------------------------------------------------------------------------------- List */
 
@@ -535,19 +547,27 @@ interface Detail {
   updates: Update[];
   page: StatusPage;
   components: PageComponent[];
+  /** The incident the page published by itself at the same moment as this draft. */
+  common: Incident | undefined;
 }
+
+/** The server groups the services that fail within this time of each other. */
+const COMMON_FAILURE = 300;
 
 export function IncidentDetail({ id }: { id: number }) {
   const detail = useCombined<Detail>(
     Number.isInteger(id) ? `incident:${id}` : null,
     async () => {
       const incident = await get<Incident>(`/api/v1/incidents/${id}`);
-      const [updates, page, components] = await Promise.all([
+      const automaticDraft = incident.automatic && incident.published_at === null && !incident.automation;
+      const [updates, page, components, others] = await Promise.all([
         getAll<Update>(`/api/v1/incidents/${id}/updates`),
         get<StatusPage>(`/api/v1/pages/${incident.page_id}`),
         getAll<PageComponent>(`/api/v1/pages/${incident.page_id}/components`),
+        automaticDraft ? getAll<Incident>(`/api/v1/incidents?page_id=${incident.page_id}`) : [],
       ]);
-      return { incident, updates, page, components };
+      const common = others.find((other) => other.automatic && KEEP.active(other) && Math.abs(other.created_at - incident.created_at) <= COMMON_FAILURE);
+      return { incident, updates, page, components, common };
     },
     60_000,
   );
@@ -565,7 +585,7 @@ export function IncidentDetail({ id }: { id: number }) {
 }
 
 function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
-  const { incident, updates, page, components } = data;
+  const { incident, updates, page, components, common } = data;
   const manage = useCan("manage_incidents");
   const [busy, run] = useAction();
   const [dialog, setDialog] = useState<"publish" | "resolve" | "edit" | null>(null);
@@ -591,6 +611,13 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
       <>{t(`« ${componentName(hidden.component)} » est masqué sur la page.`, `“${componentName(hidden.component)}” is hidden on the page.`)} {pageLink(t("Voir les composants", "See the components"))}</>
     ) : null;
 
+  const takeOver = () => void run(() => post(`/api/v1/incidents/${incident.id}/take-over`), t("Messages automatiques arrêtés", "Automatic messages stopped")).then(reload);
+  const join = (target: Incident) =>
+    void run(
+      () => patch(`/api/v1/incidents/${target.id}`, { components: [...target.components, ...incident.components.filter((item) => !target.components.some((known) => known.id === item.id))] }),
+      t("Service ajouté à l’incident", "Service added to the incident"),
+    ).then((added) => added && go(`/incidents/${target.id}`));
+
   return (
     <>
       <Header
@@ -609,7 +636,17 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
       />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_330px]">
         <div className="flex min-w-0 flex-col gap-6">
-          {!published && (
+          {incident.automation && !blocker && <AutomationBanner automation={incident.automation} published={published} stop={manage ? takeOver : undefined} busy={busy} />}
+          {common && manage && (
+            <Banner
+              variant="secondary"
+              icon={<WarningDiamondIcon size={18} />}
+              title={t(`La page a publié « ${common.name} » au même moment`, `The page published “${common.name}” at the same time`)}
+              description={t("Si la cause est la même, ajoutez-y ce service. Vous écrirez ensuite vous-même la suite de cet incident.", "If the cause is the same, add this service to it. You then write the rest of that incident yourself.")}
+              action={<Button size="sm" variant="secondary" disabled={busy} onClick={() => join(common)}>{t("Ajouter à cet incident", "Add to that incident")}</Button>}
+            />
+          )}
+          {!published && (blocker || !incident.automation) && (
             <Banner
               variant={blocker ? "alert" : "secondary"}
               icon={<WarningIcon size={18} />}
@@ -626,7 +663,10 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
                   <span aria-hidden="true" className={cn("mt-1.5 size-2.25 shrink-0 rounded-full", index === 0 ? "bg-kumo-contrast" : "bg-kumo-fill")} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-                      <span className="text-base font-medium text-kumo-default">{statuses()[update.status]}</span>
+                      <span className="flex flex-wrap items-center gap-2 text-base font-medium text-kumo-default">
+                        {statuses()[update.status]}
+                        {update.automatic && <Badge variant="outline">{t("Automatique", "Automatic")}</Badge>}
+                      </span>
                       <span className="chiffres text-sm text-kumo-subtle">{dateTime(update.display_at)}</span>
                     </div>
                     <p className="m-0 mt-1 text-base text-pretty break-words whitespace-pre-line text-kumo-default">{update.body_markdown}</p>
@@ -679,6 +719,36 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
       <ResolveDialog key={`resolve-${opening}`} incident={incident} open={dialog === "resolve"} close={() => setDialog(null)} done={reload} />
       <EditDialog key={`edit-${opening}`} data={data} open={dialog === "edit"} close={() => setDialog(null)} done={reload} />
     </>
+  );
+}
+
+function AutomationBanner({ automation: { publish_at, hold }, published, stop, busy }: { automation: NonNullable<Incident["automation"]>; published: boolean; stop: (() => void) | undefined; busy: boolean }) {
+  const when = publish_at === null ? "" : date(publish_at) === date(Date.now() / 1000) ? t(`à ${time(publish_at)}`, `at ${time(publish_at)}`) : t(`le ${dateTime(publish_at)}`, `on ${dateTime(publish_at)}`);
+  const [title, description, action] = published
+    ? [
+      t("TWT Status suit cet incident", "TWT Status follows this incident"),
+      t("Il annoncera le retour à la normale, puis clora l’incident si la situation reste stable. Il s’arrête dès que vous écrivez ou modifiez quelque chose.", "It will announce the recovery, then close the incident if the situation stays stable. It stops as soon as you write or change something."),
+      t("Arrêter le suivi", "Stop following"),
+    ]
+    : publish_at === null
+      ? [
+        t("Le service répond de nouveau", "The service answers again"),
+        t("Ce message ne sera pas publié. Il reste ici en brouillon.", "This message will not be published. It stays here as a draft."),
+        undefined,
+      ]
+      : [
+        hold ? t("La publication automatique attend", "The automatic publication is on hold") : t(`Ce message sera publié ${when}`, `This message will be published ${when}`),
+        hold ? holds()[hold] : t("Publiez-le maintenant, ou modifiez-le : vous gardez alors la main et rien ne part sans vous.", "Publish it now, or edit it: you then stay in charge and nothing goes out without you."),
+        t("Ne pas publier automatiquement", "Do not publish automatically"),
+      ];
+  return (
+    <Banner
+      variant="secondary"
+      icon={<ClockIcon size={18} />}
+      title={title}
+      description={description}
+      {...(action && stop ? { action: <Button size="sm" variant="secondary" disabled={busy} onClick={stop}>{action}</Button> } : {})}
+    />
   );
 }
 

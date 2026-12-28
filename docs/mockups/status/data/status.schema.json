@@ -101,7 +101,8 @@
         "status": {
           "anyOf": [{ "$ref": "#/$defs/incident_status" }, { "$ref": "#/$defs/maintenance_status" }]
         },
-        "display_at": { "$ref": "#/$defs/timestamp" }
+        "display_at": { "$ref": "#/$defs/timestamp" },
+        "automatic": { "type": "boolean", "description": "Published by the monitoring itself. Absent when a person published the update." }
       }
     },
     "event": {

@@ -256,6 +256,7 @@ impl port::Projection for PublicStatusRepo {
                     event_name: event.event_name,
                     body: event.update.body,
                     display_at: timestamp(&event.update.display_at)?,
+                    automatic: event.update.automatic,
                 })
             })
             .collect::<Result<Vec<_>>>()

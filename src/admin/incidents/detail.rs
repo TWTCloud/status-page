@@ -114,7 +114,7 @@ impl Context {
         let admin = screen.state.status_admin()?;
         let scope = screen.actor.scope();
         let authority = screen.actor.incident_actor().authority;
-        let incident = admin.incidents.get(&scope, &authority, id).await.map_err(resource_problem)?;
+        let incident = admin.incidents.get(&scope, &authority, id, screen.state.now()).await.map_err(resource_problem)?;
         let page = admin.pages.get(&scope, incident.page_id).await.map_err(resource_problem)?;
         let components = admin.pages.list_components(&scope, page.id).await.map_err(resource_problem)?;
         Ok(Self { incident, page, components, href: paths::incident(screen.slug, id) })

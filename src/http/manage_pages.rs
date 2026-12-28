@@ -1,6 +1,7 @@
 //! Page management routes. Phase 2 middleware supplies the request's page grant.
 
 use crate::error::{Error, FieldError};
+use crate::store::incidents::{AutomationSettings, AutomationView};
 use crate::store::pages::{
     page_address, AuditActor, Component, ComponentFields, ComponentOverride, GroupFields, Page, PageFields, PageGroup,
     PageRepo,
@@ -76,6 +77,7 @@ pub fn router(repo: PageRepo) -> Router {
         )
         .route("/api/v1/pages/{page}/publish", post(publish_page))
         .route("/api/v1/pages/{page}/unpublish", post(unpublish_page))
+        .route("/api/v1/pages/{page}/automation", get(automation).put(set_automation))
         .route("/api/v1/pages/{page}/groups", get(list_groups).post(create_group))
         .route("/api/v1/pages/{page}/groups/reorder", put(reorder_groups))
         .route(
@@ -221,6 +223,23 @@ async fn delete_page(
 ) -> ApiResult<StatusCode> {
     repo.delete(&scope, actor, page).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn automation(
+    ReadAccess(scope): ReadAccess,
+    State(repo): State<PageRepo>,
+    Path(page): Path<i64>,
+) -> ApiResult<Json<AutomationView>> {
+    Ok(Json(repo.automation(&scope, page).await?))
+}
+
+async fn set_automation(
+    WriteAccess(scope, actor): WriteAccess,
+    State(repo): State<PageRepo>,
+    Path(page): Path<i64>,
+    Input(settings): Input<AutomationSettings>,
+) -> ApiResult<Json<AutomationView>> {
+    Ok(Json(repo.set_automation(&scope, actor, page, settings).await?))
 }
 
 async fn list_groups(

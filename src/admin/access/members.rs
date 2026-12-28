@@ -307,6 +307,9 @@ pub(super) fn authors(
     let mut tokens = conn.prepare("SELECT name FROM api_token WHERE org_id = ?1 AND id = ?2")?;
     let mut authors = HashMap::new();
     for actor in actors {
+        if actor.0 == "automation" {
+            continue;
+        }
         let name = if actor.0 == "token" {
             tokens.query_row([scope.org_id, actor.1], |row| row.get(0))
         } else {

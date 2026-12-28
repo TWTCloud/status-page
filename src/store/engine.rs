@@ -518,7 +518,13 @@ pub(super) fn record_in(
     Ok(true)
 }
 
-fn enqueue(scope: &OrgScope, tx: &Transaction<'_>, beat: &Beat, notify: Notify, delivered_at: i64) -> Result<()> {
+pub(super) fn enqueue(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    beat: &Beat,
+    notify: Notify,
+    delivered_at: i64,
+) -> Result<()> {
     let payload = serde_json::to_string(&OutboxEvent {
         beat: beat.clone(),
         notify,

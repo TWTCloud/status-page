@@ -334,7 +334,9 @@ function eventTimeline(event, isDetail) {
     const time = timestamp(update.display_at);
     time.className = "meta";
     const step = node("li", "timeline-step");
-    step.append(marker, node(isDetail ? "h3" : "h4", "", copy.event[update.status]), time, node("p", "", update.body));
+    step.append(marker, node(isDetail ? "h3" : "h4", "", copy.event[update.status]), time);
+    if (update.automatic) step.append(node("span", "meta", copy.automatic));
+    step.append(node("p", "", update.body));
     list.append(step);
   }
   sequence.append(list);
