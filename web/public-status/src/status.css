@@ -104,6 +104,8 @@ label:has(> .sr-only:focus-visible) > [aria-hidden] { outline: 2px solid var(--f
 .wrap { inline-size: min(var(--width), 100% - 2 * var(--gutter)); margin-inline: auto; }
 .icon { flex: none; inline-size: 1.15em; block-size: 1.15em; fill: currentColor; }
 .chevron { inline-size: 1em; block-size: 1em; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+/* Kumo cuts what leaves a card: here, the detail of a day and the note of a service do. */
+.surface { overflow: visible; }
 .meta, .affected { color: var(--muted); font-size: var(--small); }
 .affected strong { color: var(--ink); font-weight: 550; }
 /* A date or the name of a service moves to the next line whole. */
@@ -193,6 +195,8 @@ label:has(> .sr-only:focus-visible) > [aria-hidden] { outline: 2px solid var(--f
 .component-group:first-child { border-block-start: 0; }
 .component-group > summary { display: flex; align-items: center; gap: 14px; min-block-size: 60px; padding: 14px 28px; }
 .component-group > summary:hover { background: var(--color-kumo-tint); }
+.component-group:first-child > summary { border-start-start-radius: 8px; border-start-end-radius: 8px; }
+.component-group:last-child:not([open]) > summary { border-end-start-radius: 8px; border-end-end-radius: 8px; }
 .component-group > summary:focus-visible { outline-offset: -3px; }
 summary > .chevron { color: var(--muted); transition: transform 0.16s ease-out; }
 details[open] > summary > .chevron { transform: rotate(90deg); }

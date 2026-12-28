@@ -9,7 +9,8 @@ import { build } from "vite";
 const at = (...path) => resolve(import.meta.dirname, ...path);
 execFileSync(process.execPath, [at("extract.mjs")], { stdio: "inherit" });
 
-const browsers = ["chrome123", "safari17.5", "firefox128"];
+// The oldest that Tailwind supports. A status page is read from old phones too: the colours cannot rely on `light-dark()`.
+const browsers = ["chrome111", "safari16.4", "firefox128"];
 async function bundle(entry, server) {
   const { output } = await build({
     root: at(), configFile: false, logLevel: "warn", publicDir: false,
@@ -49,7 +50,9 @@ if (/ style="/.test(page)) throw new Error("The page as it is served has a style
 const output = await bundle("src/status.tsx", false);
 writeFileSync(resolve(dist, "index.html"), template.replace(placeholder, () => page));
 writeFileSync(resolve(dist, "status.js"), contentOf(output, "status.js"));
-writeFileSync(resolve(dist, "status.css"), contentOf(output, "status.css"));
+const style = contentOf(output, "status.css");
+if (style.includes("light-dark(")) throw new Error("The style still has light-dark(), which browsers before 2024 lack");
+writeFileSync(resolve(dist, "status.css"), style);
 
 // For packaging/third-party-notices.py. The page has the code of Preact, the classes and theme of
 // Kumo, the drawings of Phosphor and the base styles of Tailwind. The other packages only build it.

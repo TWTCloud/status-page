@@ -89,7 +89,7 @@ function Timeline({ event, heading: Heading }: { event: PublicEvent; heading: "h
       {event.incident_updates.map((update) => {
         const [tone, icon] = eventLook[update.status];
         return (
-          <li key={update.id} class="timeline-step">
+          <li key={update.id} class="timeline-step" data-key={`update:${update.id}`}>
             <span class="timeline-marker" data-tone={tone} aria-hidden="true"><Icon name={icon} /></span>
             <Heading>{copy.event[update.status]}</Heading>
             <div class="meta"><Time value={update.display_at} />{update.automatic && <> · {copy.automatic}</>}</div>

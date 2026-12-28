@@ -88,10 +88,13 @@ export function follow({ route, filter, source, hidden, hideFromSearch, show }: 
     }
   }
 
+  // What the announcement reads, before the page is drawn.
+  const incomplete = new Error("Incomplete public data");
   function reading(data: unknown, beside: unknown, frozen?: Frozen): Reading {
     const kept = frozen && { frozen };
     if (route.screen === "summary") {
       const summary = data as Summary;
+      if (!summary.status.description) throw incomplete;
       const history = usableHistory(beside as History | null, summary.page.id);
       if (frozen && !history) throw new Error("Missing frozen history");
       return { screen: "summary", page: summary.page, summary, history, responseTimes: null, ...kept };
@@ -102,6 +105,7 @@ export function follow({ route, filter, source, hidden, hideFromSearch, show }: 
       return { screen: "archive", page: archive.page, archive, ongoing: summary?.page?.id === archive.page.id ? summary.incidents : [], ...kept };
     }
     const { page, incident } = data as Detail;
+    if (!page.id || !incident.status) throw incomplete;
     return { screen: "detail", page, event: incident, ...kept };
   }
 

@@ -177,7 +177,7 @@ function Subscriptions({ components, feeds }: { components: Component[] | null; 
   return (
     <div class="wrap subscriptions" hidden={!components && !feeds}>
       {services && (
-        <section id="email-subscription" tabIndex={-1} aria-labelledby="subscription-title" hidden={!components}>
+        <section id="email-subscription" data-key="subscription" tabIndex={-1} aria-labelledby="subscription-title" hidden={!components}>
           <Surface><SubscriptionForm components={services} feeds={components && <Feeds />} /></Surface>
         </section>
       )}
@@ -212,20 +212,24 @@ function showFavicon(address: string | null): void {
   if (address) document.head.append(Object.assign(document.createElement("link"), { rel: "icon", href: address }));
 }
 
-/** The first block in sight, and what has the focus: elements keep their identity when the data change. */
+/** The first block that starts in sight, or the one that fills the screen, and what has the focus: elements keep their identity when the data change. */
 function readerPlace() {
-  const view = document.getElementById("view")!;
-  const anchor = scrollY > 0 ? [...view.querySelectorAll("[data-key]")].find((element) => element.getBoundingClientRect().top >= 0) : undefined;
-  const focused = view.contains(document.activeElement) ? document.activeElement : null;
-  return { anchor, top: anchor?.getBoundingClientRect().top ?? 0, focused };
+  const main = document.getElementById("main")!;
+  const drawn = [...main.querySelectorAll("[data-key]")].filter((block) => !block.closest("[hidden], details:not([open])"));
+  const blocks = scrollY > 0 ? drawn.map((block) => ({ block, top: block.getBoundingClientRect().top })) : [];
+  const anchor = blocks.find(({ top }) => top >= 0 && top < innerHeight) ?? blocks.findLast(({ top }) => top < 0);
+  const focused = main.contains(document.activeElement) ? document.activeElement : null;
+  return { anchor, focused };
 }
 
 function restorePlace(place: ReturnType<typeof readerPlace> | undefined): void {
   if (!place) return;
-  const { anchor, top, focused } = place;
-  // A group may have folded around the focus, or its element may have left the page.
-  const folded = focused?.closest<HTMLElement>("details:not([open])")?.querySelector<HTMLElement>("summary");
+  const { anchor, focused } = place;
+  // The element may have left the page, or a group may have folded around it.
   if (focused && !focused.isConnected) document.getElementById("main")!.focus({ preventScroll: true });
-  else if (focused && folded && !folded.contains(focused)) folded.focus({ preventScroll: true });
-  if (anchor?.isConnected) scrollBy({ top: anchor.getBoundingClientRect().top - top, behavior: "instant" });
+  for (let fold = focused?.closest("details"); fold; fold = fold.parentElement!.closest("details")) {
+    const summary = fold.querySelector("summary")!;
+    if (!fold.open && !summary.contains(focused)) summary.focus({ preventScroll: true });
+  }
+  if (anchor?.block.isConnected) scrollBy({ top: anchor.block.getBoundingClientRect().top - anchor.top, behavior: "instant" });
 }

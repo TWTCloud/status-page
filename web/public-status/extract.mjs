@@ -35,14 +35,13 @@ const kumo = {
   empty: classes(h(Kumo.Empty, { title: "x", description: "x", ...empty })),
   emptyTitle: classes(h(Kumo.Empty, { title: "x", ...empty })),
 };
-for (const variant of ["primary", "secondary"]) {
-  const look = variant === "primary" ? { variant, className: "accent" } : { variant };
-  const square = { ...look, icon: Phosphor.BellIcon, shape: "square", "aria-label": "x" };
+for (const [variant, look] of Object.entries({ primary: { variant: "primary", className: "accent" }, secondary: { variant: "secondary" } })) {
   kumo[`button-${variant}`] = classes(h(Kumo.Button, look, "x"));
   kumo[`link-${variant}`] = classes(h(Kumo.LinkButton, { ...look, href: "/" }, "x"));
-  kumo[`button-${variant}-square`] = classes(h(Kumo.Button, square));
-  kumo[`link-${variant}-square`] = classes(h(Kumo.LinkButton, { ...square, href: "/" }));
 }
+const square = { variant: "secondary", icon: Phosphor.BellIcon, shape: "square", "aria-label": "x" };
+kumo["button-square"] = classes(h(Kumo.Button, square));
+kumo["link-square"] = classes(h(Kumo.LinkButton, { ...square, href: "/" }));
 // The panel of a popover is not part of a server rendering: its class comes from the module that defines it.
 const chunks = resolve(package_, "chunks");
 const popover = readdirSync(chunks).filter((name) => /^popover-[\w-]+\.js$/.test(name))

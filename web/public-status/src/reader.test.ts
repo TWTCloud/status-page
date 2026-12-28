@@ -144,3 +144,18 @@ test("the history takes the incidents under way from the summary of the same pag
   const reading = last();
   assert.deepEqual(reading.screen === "archive" && reading.ongoing, summary.incidents);
 });
+
+test("an incomplete answer counts as missing data, and the page is read again", async (t) => {
+  for (const [route, name, answers] of [
+    [{ scope: "/p/example", screen: "summary" }, "summary.json", [{}, { page, components: [], incidents: [] }]],
+    [{ scope: "/p/example", screen: "detail", id: "slow" }, "incidents/slow.json", [{}, { page }, { page: {}, incident: { status: "identified" } }]],
+  ] as [Route, string, object[]][]) for (const answer of answers) {
+    await t.test(JSON.stringify(answer), async (t) => {
+      const { following, last, asked, pass } = reader(t, { [name]: answer }, route);
+      await following.start();
+      assert.equal(last().screen, "unavailable");
+      await pass(60_000);
+      assert.equal(asked.filter((file) => file === name).length, 2);
+    });
+  }
+});

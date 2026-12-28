@@ -15,6 +15,9 @@ npm run browser     # needs a build, and BROWSER=chromium, firefox or webkit
 
 A program compiled without `dist/` serves a page that says how to build it.
 
+The page supports the browsers of `build.mjs`: Chrome 111, Safari 16.4 and
+Firefox 128, or later.
+
 | File | Content |
 | --- | --- |
 | `src/reader.ts` | Reads the public data, follows them, and falls back to the frozen copy |

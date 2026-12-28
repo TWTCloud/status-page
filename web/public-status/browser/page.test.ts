@@ -143,6 +143,32 @@ test("a day is read with the keyboard, the pointer and a finger", async () => {
   await touched.context().close();
 });
 
+test("no card cuts the detail of a day or the note of a service", async () => {
+  // Playwright calls visible what an ancestor cuts.
+  const cut = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      const limits = parent.getBoundingClientRect();
+      if (getComputedStyle(parent).overflow !== "visible" && (box.top < limits.top || box.bottom > limits.bottom)) return parent.className;
+    }
+    return null;
+  };
+  for (const name of ["incident", "operational", "outage"]) {
+    const page = await open(site.page(`${name}/`));
+    for (const end of ["first", "last"] as const) {
+      await page.locator(".daily-bars")[end]().scrollIntoViewIfNeeded();
+      await page.locator(".day-input:visible")[end]().focus();
+      await page.keyboard.press("Home");
+      assert.equal(await page.locator(".day-tooltip").evaluate(cut), null, `${name}: ${end} day`);
+      await page.keyboard.press("Escape");
+      await page.locator(".component-info > summary:visible")[end]().click();
+      assert.equal(await page.locator(".component-info[open] .component-popover").evaluate(cut), null, `${name}: ${end} note`);
+      await page.keyboard.press("Escape");
+    }
+    await page.context().close();
+  }
+});
+
 test("the response times open, change of period and are listed", async () => {
   const page = await open(site.page("incident/"));
   await page.getByText("Temps de réponse moyen").click();
@@ -238,6 +264,47 @@ test("a new incident moves neither what is read nor what is typed", async (t) =>
   await page.getByRole("link", { name: "Connexions impossibles" }).first().waitFor();
   assert.ok(Math.abs((await top()) - before) <= 1, `moved from ${before} to ${await top()}`);
   assert.ok(await field.evaluate((input: HTMLInputElement) => input === document.activeElement && input.value === "visiteur@example.com"));
+  await page.context().close();
+});
+
+/** Changes the data of a page, waits for its next reading, and gives how far an element moved. */
+async function moved(page: Page, selector: string, change: () => void, news: string): Promise<number> {
+  const top = () => page.locator(selector).first().evaluate((element) => element.getBoundingClientRect().top);
+  const before = await top();
+  change();
+  await page.clock.runFor(61_000);
+  await page.getByText(news).first().waitFor();
+  return Math.abs((await top()) - before);
+}
+
+test("the form stays in place when an incident starts above it", async (t) => {
+  const page = await open(site.page("incident/#email-subscription"), { viewport: { width: 390, height: 400 } });
+  await page.getByLabel("Adresse e-mail").focus();
+  const { incidents } = situations["incident"]!.summary;
+  t.after(() => incidents.shift());
+  assert.ok(await moved(page, "#email-subscription", () => incidents.unshift({ ...incidents[0]!, id: "new", name: "Connexions impossibles" }), "Connexions impossibles") <= 1);
+  await page.context().close();
+});
+
+test("a new message does not move the timeline that is read", async (t) => {
+  const page = await open(site.page("incident/incidents/lenteurs-api"), { viewport: { width: 390, height: 400 } });
+  await page.locator(".timeline-step").last().evaluate((step) => step.scrollIntoView({ block: "start" }));
+  assert.ok(await page.evaluate(() => scrollY > 0));
+  const messages = situations["incident"]!.summary.incidents[0]!.incident_updates;
+  t.after(() => messages.shift());
+  assert.ok(await moved(page, ".timeline-step:last-child", () => messages.unshift({ ...messages[0]!, id: "new", body: "Un nouveau message." }), "Un nouveau message.") <= 1);
+  await page.context().close();
+});
+
+test("a group that folds around the focus takes it", async (t) => {
+  const page = await open(site.page("operational/"));
+  await page.locator(".component-group").nth(1).locator(".component-info > summary").first().focus();
+  const service = situations["operational"]!.summary.components.find(({ id }) => id === "api")!;
+  t.after(() => { service.status = "operational"; });
+  service.status = "major_outage";
+  await page.clock.runFor(61_000);
+  await page.locator(".component-group:not([open])").waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement!.parentElement!.className), "component-group");
   await page.context().close();
 });
 

@@ -42,7 +42,7 @@ interface ButtonProps extends Children {
   onClick?: () => void;
 }
 export function Button({ primary, id, class: extra, icon, href, rel, submit, onClick, children }: ButtonProps) {
-  const [root, shade, content] = parts(`${href === undefined ? "button" : "link"}-${primary ? "primary" : "secondary"}${icon ? "-square" : ""}`);
+  const [root, shade, content] = parts(`${href === undefined ? "button" : "link"}-${icon ? "square" : primary ? "primary" : "secondary"}`);
   const label = icon ? <Icon name={icon.name} /> : children;
   const inside = primary ? <><span aria-hidden="true" class={shade} /><span class={content}>{label}</span></> : label;
   const common = { id, class: extra ? `${root} ${extra}` : root, "aria-label": icon?.label, title: icon?.label };
@@ -119,13 +119,12 @@ export function DateField({ label, ...input }: InputProps) {
   return <label class="date"><span>{label}</span><input {...(input as object)} type="date" class={parts("field")[3]!.replace("w-full ", "")} /></label>;
 }
 
-export function Empty({ icon, title, text, children }: { icon?: IconName; title: string; text?: string } & Children) {
+export function Empty({ icon, title, text }: { icon?: IconName; title: string; text?: string }) {
   const [root, group, heading, sentence] = parts(text ? "empty" : "emptyTitle");
   return (
     <div class={root}>
       {icon && <Icon name={icon} />}
       <div class={group}><h2 class={heading}>{title}</h2>{text && <p class={sentence}>{text}</p>}</div>
-      {children}
     </div>
   );
 }
