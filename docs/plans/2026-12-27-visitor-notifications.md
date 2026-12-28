@@ -2,7 +2,7 @@
 
 Decided on 2026-12-27. These functions close the gaps listed in
 [automatic incident messages](2026-12-27-automatic-incident-messages.md). Code
-them after that plan, one pull request each, in this order. Nothing is started.
+them after that plan, one pull request each, in this order. The first is built.
 
 | Order | Function |
 | --- | --- |

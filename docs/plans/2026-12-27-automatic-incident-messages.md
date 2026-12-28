@@ -1,9 +1,7 @@
 # Automatic incident messages
 
-Decided on 2026-12-27. Nothing here is started. Begin once the open console pull
-requests are merged, because the settings screen belongs in the new console,
-then continue with [visitor notifications and page
-functions](2026-12-27-visitor-notifications.md).
+Decided on 2026-12-27, built on 2026-12-28. Next: [visitor notifications and
+page functions](2026-12-27-visitor-notifications.md).
 
 ## The gap
 
@@ -23,7 +21,7 @@ Read in its documentation on 2026-12-27.
 | --- | --- | --- |
 | Monitors services itself | No, relies on other tools | Yes |
 | Component state set automatically | Through integrations, API or email | Yes, from the monitor |
-| Incident message without a person | Through an integration or the API | Draft only |
+| Incident message without a person | Through an integration or the API | Yes, chosen per page and per service |
 | Incident stages, updates, templates | Yes | Yes |
 | Announced maintenance | Yes, with reminders | Yes, no reminder |
 | Visitor subscriptions | Email, SMS, webhook | RSS and Atom only |
@@ -58,9 +56,10 @@ page and can be changed on each service.
 | Immediate | The message is published at once and the team is alerted. |
 
 - Each service follows its page unless it has its own mode or delay.
-- Outage and slowdown have separate modes. Slowdown is manual by default.
-- Existing pages stay on manual, exactly as today. A new page suggests "after a
-  delay", 5 minutes.
+- Outage and slowdown have separate modes. A new page starts with drafts for
+  slowdowns.
+- Existing pages stay exactly as before: a draft for an outage, nothing for a
+  slowdown. A new page suggests "after a delay", 5 minutes, for outages.
 - The alert links to the console, where the choice needs a signed-in person with
   the right to manage incidents. Opening the link changes nothing, because chat
   tools open links to build previews.
@@ -108,8 +107,14 @@ Keep a draft, whatever the setting, when:
 - The three draft-only cases above.
 - Existing pages behave exactly as before the migration.
 
-## To decide while coding
+## Values chosen
 
-The grouping window and the quiet period before closing. Pick values from the
-monitors' usual intervals, say why in the pull request, and keep them editable
-only if a real case needs it.
+None is editable: no real case needs it yet.
+
+| Value | Choice | Why |
+| --- | --- | --- |
+| Common failure | 5 minutes | Services checked every minute, with a few retries, confirm the same failure within that time. |
+| Quiet period before closing | 10 minutes, or two intervals of the monitor when longer | Ten checks at the usual interval, and at least two for a slower monitor, confirm the recovery. |
+| Location in doubt | At least two monitors of the location, all failing; wait up to 90 seconds for one that answers | One monitor alone proves nothing about its network. |
+| Slowdown | 3 checks in a row above the threshold | One slow answer is not a slowdown. |
+| Delay | 1 minute to 24 hours, 5 minutes by default | Enough for somebody awake to answer, short for visitors. |

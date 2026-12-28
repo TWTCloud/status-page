@@ -299,9 +299,9 @@ scheduled or in progress.
 - **Incidents:** title, impact (none, minor, major, critical), affected
   components and their state, timeline of updates (investigating,
   identified, monitoring, resolved) in sanitised Markdown; templates;
-  monthly incident history page; optional automatic incident draft when a
-  published component goes down (to be confirmed by a human, never
-  published automatically).
+  monthly incident history page; automatic messages when a published
+  component goes down or slows down: a draft, a publication after a delay
+  or at once, chosen per page and per component.
 - **Scheduled maintenances** from 8.4.
 - **Subscriptions:** RSS and Atom feeds of incidents and maintenances.
 - **Embeds:** badges (SVG: status, uptime, response time) and a small
@@ -471,8 +471,9 @@ mockups validated by William.
 These were not decided by William; each can be changed before the plans:
 
 - Interface and public pages in French and English from the start.
-- Automatic incident *draft* (never auto-published) when a published
-  component goes down.
+- Automatic incident *draft* when a published component goes down. Changed
+  on 2026-12-27: each page can also publish it without a person, see
+  [the plan](../plans/2026-12-27-automatic-incident-messages.md).
 - Component state mapping of 9.1, including "degraded performance" from a
   response-time threshold.
 - Retention defaults (180 days self-hosted) and the suggested free plan.

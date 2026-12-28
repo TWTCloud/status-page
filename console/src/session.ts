@@ -54,7 +54,23 @@ export async function loadSession(): Promise<{ me: Me; account: Account }> {
   return { me: await get<Me>("/api/v1/me"), account };
 }
 
+/** The link of an alert names its organisation: the console opens there, once. */
+function linkedOrganisation(me: Me): MyOrganisation | undefined {
+  const [path = "", query = ""] = window.location.hash.split("?");
+  const params = new URLSearchParams(query);
+  const slug = params.get("organisation");
+  if (slug === null) return undefined;
+  params.delete("organisation");
+  const rest = params.toString();
+  window.history.replaceState(null, "", rest ? `${path}?${rest}` : path);
+  const linked = me.organisations.find((o) => o.slug === slug);
+  if (linked) rememberOrganisation(linked.slug);
+  return linked;
+}
+
 export function pickOrganisation(me: Me): MyOrganisation | null {
+  const linked = linkedOrganisation(me);
+  if (linked) return linked;
   let stored: string | null = null;
   try {
     stored = window.localStorage.getItem(STORED);
