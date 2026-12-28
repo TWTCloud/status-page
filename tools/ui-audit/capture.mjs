@@ -101,13 +101,14 @@ function validateScreens(fixture) {
 
 async function capture(browser, fixture, output, width, viewportHeight, theme) {
   const captures = [];
-  for (const { id, path, session, status = 200, ready, pending_submit } of fixture.screens) {
+  for (const { id, path, session, status = 200, ready, open, pending_submit } of fixture.screens) {
     // Full-page capture temporarily resizes Chromium's surface. Start a new
     // target for each screen so that resize ends with the captured document.
     const page = await browser.page({ width, height: viewportHeight, theme });
     try {
       if (session) await page.setCookie(fixture.sessions[session]);
       await page.visit(path, status, ready);
+      if (open) await page.evaluate(`document.querySelector(${JSON.stringify(open)}).open = true`);
       if (pending_submit) await submitPending(page, pending_submit);
       const { png, height } = await page.screenshot();
       const file = `screens/${id}-${width}-${theme}.png`;
