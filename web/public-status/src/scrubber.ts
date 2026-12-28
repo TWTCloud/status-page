@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 /** One detail at a time on the page: opening one closes the previous one. */
 let closeOther: (() => void) | undefined;
@@ -16,8 +16,8 @@ export function useScrubber(count: number) {
   const close = useRef(() => setOpen(false)).current;
   const index = Math.max(0, count - 1 - fromEnd);
 
-  // Escape and a press elsewhere close the detail: only the document hears them.
-  useEffect(() => {
+  // Escape and a press elsewhere close the detail: only the document hears them, from the moment it opens.
+  useLayoutEffect(() => {
     if (!open) return;
     const listener = (event: Event) => {
       if (event instanceof KeyboardEvent ? event.key === "Escape" : !area.current?.contains(event.target as Node)) close();

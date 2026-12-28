@@ -75,7 +75,20 @@ for (const [viewport, colorScheme] of [[wide, "light"], [phone, "dark"], [phone,
 test("text at 200 % on a small screen does not overflow", async () => {
   const page = await open(site.page("long/"), { viewport: { width: 320, height: 800 } });
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  assert.equal(await width(), 320);
+  for (const note of await page.locator(".component-info > summary:visible").all()) {
+    await note.click();
+    // The scroll bar of a computer takes some of the 320 px: fitting in the window is not enough.
+    const beyond = await page.locator(".component-info[open] .component-popover").evaluate((element) => element.getBoundingClientRect().right - element.closest(".surface")!.getBoundingClientRect().right);
+    assert.ok(beyond <= 0, `the note leaves its card by ${beyond} px`);
+  }
+  for (const days of await page.locator(".day-input:visible").all()) for (const end of ["Home", "End"]) {
+    await days.focus();
+    await page.keyboard.press(end);
+    await page.locator(".day-tooltip").waitFor();
+    assert.equal(await width(), 320, "detail of a day");
+  }
   await page.context().close();
 });
 

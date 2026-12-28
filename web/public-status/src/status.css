@@ -236,7 +236,7 @@ details[open] > summary > .chevron { transform: rotate(90deg); }
 /* Under the name of the service, at the edge of its row: the note never leaves the screen. */
 .component-info > summary { display: grid; place-items: center; inline-size: 24px; block-size: 24px; border-radius: 6px; color: var(--muted); font-size: 15px; }
 .component-info > summary:hover, .component-info[open] > summary { background: var(--color-kumo-tint); color: var(--ink); }
-.component-popover { position: absolute; z-index: 5; inset: calc(100% + 6px) auto auto 0; gap: var(--space-compact); inline-size: max-content; max-inline-size: min(280px, 100vw - 2 * var(--gutter)); font-size: 13px; overflow-wrap: anywhere; }
+.component-popover { position: absolute; z-index: 5; inset: calc(100% + 6px) auto auto 0; gap: var(--space-compact); inline-size: max-content; max-inline-size: 280px; font-size: 13px; overflow-wrap: anywhere; }
 .component-popover p { color: var(--muted); }
 
 /* ---------------------------------------------------------------------------- Bars */
@@ -356,6 +356,7 @@ body > .wrap [lang].heading-row { margin-block-start: var(--space-panel); paddin
 
 @media (max-width: 860px) {
   .component-row { grid-template-columns: minmax(0, 1fr); }
+  .component-popover { max-inline-size: min(280px, 100%); }
   .component-row.is-listed { grid-template-columns: minmax(0, 1fr) auto; }
   .is-listed .component-body { grid-row: 2; grid-column: 1 / -1; }
   .is-listed .availability { padding-block-start: 5px; }
