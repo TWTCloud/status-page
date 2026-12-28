@@ -34,12 +34,14 @@ CREATE TABLE page_subscriber_component (
 );
 CREATE INDEX page_subscriber_component_by_component ON page_subscriber_component(org_id, page_id, component_id);
 
--- Who has been told about an open incident, and so must also hear that it is over.
+-- Who has been told about an open incident, and so must also hear that it is over. The last message
+-- each of them was sent, since the same one is announced again when a service joins the incident.
 CREATE TABLE page_subscriber_incident (
     org_id        INTEGER NOT NULL,
     page_id       INTEGER NOT NULL,
     incident_id   INTEGER NOT NULL,
     subscriber_id INTEGER NOT NULL,
+    update_id     INTEGER NOT NULL,
     PRIMARY KEY (org_id, page_id, incident_id, subscriber_id),
     FOREIGN KEY (org_id, page_id, incident_id) REFERENCES incident(org_id, page_id, id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, page_id, subscriber_id) REFERENCES page_subscriber(org_id, page_id, id) ON DELETE CASCADE

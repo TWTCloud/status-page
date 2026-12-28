@@ -1,10 +1,9 @@
 // Matches the limit of the server for one subscription.
 const maxComponents = 50;
 
-/** What the link of a message asks for. Opening it changes nothing: a press does. */
-export function subscriptionLink(hash) {
-  const [, action, token] = hash.match(/^#(subscribe|unsubscribe)=([A-Za-z0-9_-]{16,4096})$/) ?? [];
-  return action ? { action, token } : null;
+/** The token in the link of a confirmation. Opening it changes nothing: a press does. */
+export function confirmationToken(hash) {
+  return hash.match(/^#subscribe=([A-Za-z0-9_-]{16,4096})$/)?.[1] ?? null;
 }
 
 export function subscriptionRequest({ email, wholePage, components, everyUpdate }) {
@@ -104,10 +103,9 @@ export function subscriptionForm({ node, copy, components, send }) {
   return form;
 }
 
-/** The question that follows the link of a message. `done` runs once the link has served. */
-export function subscriptionPrompt({ node, copy, link, page, send, done }) {
-  const leaving = link.action === "unsubscribe";
-  const text = leaving ? copy.leave : copy.confirm;
+/** The question that follows the link of a confirmation. `done` runs once the link has served. */
+export function subscriptionPrompt({ node, copy, token, page, send, done }) {
+  const text = copy.confirm;
   const heading = node("h2", "", text.title);
   const question = node("p", "", text.question(page));
   const press = node("button", "button button-primary", text.action);
@@ -116,9 +114,7 @@ export function subscriptionPrompt({ node, copy, link, page, send, done }) {
   press.addEventListener("click", async () => {
     press.disabled = true;
     result.textContent = "";
-    const status = await (leaving
-      ? send("subscriptions/" + link.token + "/leave")
-      : send("subscriptions/confirm", { token: link.token })).catch(() => 0);
+    const status = await send("subscriptions/confirm", { token }).catch(() => 0);
     if (status === 204 || status === 404) {
       question.remove();
       press.remove();

@@ -4,7 +4,7 @@ use super::repo::{page_in, require_changed};
 use super::{AuditActor, PageRepo};
 use crate::crypto::open_with_aad;
 use crate::error::{invalid, Result};
-use crate::store::quotas::has_room_for_page_email;
+use crate::store::quotas::{has_room_for_page_email, PageEmail};
 use crate::store::OrgScope;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,8 @@ pub struct SubscriptionView {
     pub email_subscribers: i64,
     /// The messages of the day are held back: the organisation has reached its limit.
     pub email_limit_reached: bool,
+    /// Some messages did not leave at the first attempt and wait for another one.
+    pub email_delayed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -70,7 +72,12 @@ fn view_in(
             params![scope.org_id, page_id],
             |row| row.get(0),
         )?,
-        email_limit_reached: !has_room_for_page_email(tx, *scope, now)?,
+        email_limit_reached: !has_room_for_page_email(tx, *scope, PageEmail::News, now)?,
+        email_delayed: tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND attempts > 1)",
+            params![scope.org_id, page_id],
+            |row| row.get(0),
+        )?,
     })
 }
 

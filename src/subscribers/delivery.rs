@@ -1,14 +1,15 @@
 //! The queue of the messages to subscribers, apart from the one of the team's alerts.
 
 use super::message::{self, Message, News};
-use super::{leave_token, Pending, Subscribers};
+use super::{Pending, Subscribers};
 use crate::crypto::{open_with_aad, Secret};
 use crate::error::{Error, Result};
-use crate::http::admin::mail::SmtpTransport;
+use crate::http::admin::identity::purge_limits;
+use crate::http::admin::mail::{SmtpError, SmtpTransport};
 use crate::public_json::PagePublication;
 use crate::store::pages::{email_aad, email_enabled_in};
 use crate::store::public_status::PublishedPage;
-use crate::store::quotas::admit_page_email;
+use crate::store::quotas::{admit_page_email, return_page_email, PageEmail};
 use crate::store::OrgScope;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::future::join_all;
@@ -17,12 +18,18 @@ use std::time::Duration;
 use tokio::sync::watch;
 use url::Url;
 
-const BATCH: i64 = 8;
+/// The relay may limit its connections, and the alerts of the team need some.
+const BATCH: i64 = 4;
 /// Longer than one attempt: a claim that outlives it was interrupted.
 const LEASE: i64 = 60;
 /// News older than this would mislead more than it would inform.
 const KEEP_FOR: i64 = 6 * 60 * 60;
 const MAX_RETRY_DELAY: i64 = 15 * 60;
+/// How many times one person may receive the same message, when the relay takes it without saying
+/// so, and how many confirmations a stranger may cause.
+const MAX_COPIES: u32 = 5;
+/// Before another attempt on a relay that takes no message at all.
+const RELAY_PAUSE: Duration = Duration::from_secs(30);
 
 pub struct Deliveries {
     subscribers: Subscribers,
@@ -47,9 +54,17 @@ struct Envelope {
 }
 
 enum Outcome {
-    /// Sent, refused for good, or no longer wanted.
-    Done,
-    Again,
+    Sent,
+    /// Refused for good, or no longer wanted.
+    Dropped,
+    Failed(SmtpError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Next {
+    More,
+    Idle,
+    RelayDown,
 }
 
 impl Deliveries {
@@ -63,33 +78,48 @@ impl Deliveries {
             _ = stop.wait_for(|requested| *requested) => {}
             _ = async {
                 loop {
-                    match self.run_once().await {
-                        Ok(true) => continue,
-                        Ok(false) => {}
-                        Err(error) => tracing::warn!(%error, "cannot send the messages to subscribers"),
-                    }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let pause = match self.run_once().await {
+                        Ok(Next::More) => continue,
+                        Ok(Next::RelayDown) => RELAY_PAUSE,
+                        Ok(Next::Idle) => Duration::from_secs(1),
+                        Err(error) => {
+                            tracing::warn!(%error, "cannot send the messages to subscribers");
+                            Duration::from_secs(1)
+                        }
+                    };
+                    tokio::time::sleep(pause).await;
                 }
             } => {}
         }
     }
 
-    /// Sends one batch. True when there may be more.
-    pub(crate) async fn run_once(&self) -> Result<bool> {
+    /// Sends one batch.
+    pub(crate) async fn run_once(&self) -> Result<Next> {
         let now = (self.subscribers.clock)();
         let jobs = self.claim(now).await?;
         let more = jobs.len() as i64 == BATCH;
-        for result in join_all(jobs.into_iter().map(|job| self.process(job, now))).await {
-            result?;
+        let mut failure = None;
+        let mut works = false;
+        for outcome in join_all(jobs.into_iter().map(|job| self.process(job, now))).await {
+            match outcome? {
+                Outcome::Failed(error) if error.is_relay_failure() => failure = Some(error),
+                _ => works = true,
+            }
         }
-        Ok(more)
+        match failure {
+            Some(error) if !works => {
+                tracing::warn!(outcome = error.code(), "the relay takes no message to subscribers");
+                Ok(Next::RelayDown)
+            }
+            _ if more => Ok(Next::More),
+            _ => Ok(Next::Idle),
+        }
     }
 
     async fn claim(&self, now: i64) -> Result<Vec<Job>> {
         self.subscribers
             .store
             .write(move |tx| {
-                tx.execute("DELETE FROM page_delivery WHERE expires_at <= ?1", [now])?;
                 // Somebody waits in front of the screen for a confirmation: it goes first.
                 let mut query = tx.prepare(
                     "UPDATE page_delivery SET attempts = attempts + 1, next_attempt_at = ?2
@@ -117,7 +147,7 @@ impl Deliveries {
             .await
     }
 
-    async fn process(&self, job: Job, now: i64) -> Result<()> {
+    async fn process(&self, job: Job, now: i64) -> Result<Outcome> {
         let outcome = match self.subscribers.envelope(&job, now).await {
             Ok(Some(envelope)) => {
                 let Envelope {
@@ -130,52 +160,73 @@ impl Deliveries {
                     .send_to_subscriber(&recipient, &message.subject, &message.body, leave.as_ref())
                     .await;
                 match sent {
-                    Ok(()) => Outcome::Done,
+                    Ok(()) => Outcome::Sent,
                     Err(error) => {
                         tracing::debug!(outcome = error.code(), page = job.page_id, "message to a subscriber");
-                        if error.is_retryable() {
-                            Outcome::Again
-                        } else {
-                            Outcome::Done
-                        }
+                        Outcome::Failed(error)
                     }
                 }
             }
-            Ok(None) | Err(Error::NotFound) => Outcome::Done,
+            Ok(None) | Err(Error::NotFound) => Outcome::Dropped,
             Err(error) => return Err(error),
         };
+        let retry = match outcome {
+            Outcome::Failed(error) if error.is_retryable() || error.is_relay_failure() => {
+                let copies = job.request.is_some() || error == SmtpError::Timeout;
+                !copies || job.attempts < MAX_COPIES
+            }
+            _ => false,
+        };
+        let failed = matches!(outcome, Outcome::Failed(_));
         self.subscribers
             .store
             .write(move |tx| {
-                match outcome {
-                    Outcome::Done => tx.execute(
+                if failed {
+                    return_page_email(tx, job.scope, job.kind(), now)?;
+                }
+                if retry {
+                    let delay = (30_i64 << job.attempts.saturating_sub(1).min(5)).min(MAX_RETRY_DELAY);
+                    tx.execute(
+                        "UPDATE page_delivery SET next_attempt_at = min(?3, expires_at) WHERE id = ?1 AND attempts = ?2",
+                        params![job.id, job.attempts, now + delay],
+                    )?;
+                } else {
+                    tx.execute(
                         "DELETE FROM page_delivery WHERE id = ?1 AND attempts = ?2",
                         params![job.id, job.attempts],
-                    )?,
-                    Outcome::Again => {
-                        let delay = (30_i64 << job.attempts.saturating_sub(1).min(5)).min(MAX_RETRY_DELAY);
-                        tx.execute(
-                            "UPDATE page_delivery SET next_attempt_at = min(?3, expires_at) WHERE id = ?1 AND attempts = ?2",
-                            params![job.id, job.attempts, now + delay],
-                        )?
-                    }
-                };
+                    )?;
+                }
                 Ok(())
             })
-            .await
+            .await?;
+        Ok(outcome)
+    }
+}
+
+impl Job {
+    fn kind(&self) -> PageEmail {
+        if self.request.is_some() {
+            PageEmail::Confirmation
+        } else {
+            PageEmail::News
+        }
     }
 }
 
 impl Subscribers {
-    /// Queues every message a page has published since the last time, whoever wrote it.
+    /// Queues what the pages have published since the last time, whoever wrote it. Of several messages
+    /// of one incident, only the latest is still true. Also forgets what is too old to be sent.
     pub(crate) async fn announce(&self, now: i64) -> Result<()> {
         let mail = self.mail;
         self.store
             .write(move |tx| {
+                tx.execute("DELETE FROM page_delivery WHERE expires_at <= ?1", [now])?;
+                purge_limits(tx, now)?;
                 let mut query = tx.prepare(
-                    "SELECT u.id, u.org_id, i.page_id, i.id, u.status = 'resolved'
+                    "SELECT max(u.id), u.org_id, i.page_id, i.id, u.status = 'resolved'
                      FROM incident_update AS u JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
-                     WHERE u.announced = 0 AND i.published_at IS NOT NULL ORDER BY u.id LIMIT 100",
+                     WHERE u.announced = 0 AND i.published_at IS NOT NULL
+                     GROUP BY i.id ORDER BY max(u.id) LIMIT 100",
                 )?;
                 let updates = query
                     .query_map([], |row| {
@@ -192,7 +243,11 @@ impl Subscribers {
                     if mail && email_enabled_in(&update.scope, tx, update.page_id)? {
                         update.queue(tx, now)?;
                     }
-                    tx.execute("UPDATE incident_update SET announced = 1 WHERE id = ?1", [update.id])?;
+                    tx.execute(
+                        "UPDATE incident_update SET announced = 1
+                         WHERE org_id = ?1 AND incident_id = ?2 AND id <= ?3 AND announced = 0",
+                        params![update.scope.org_id, update.incident_id, update.id],
+                    )?;
                 }
                 Ok(())
             })
@@ -204,13 +259,14 @@ impl Subscribers {
         let repo = self.clone();
         let (scope, page_id, expires_at) = (job.scope, job.page_id, job.expires_at);
         let (subscriber_id, update_id, request) = (job.subscriber_id, job.update_id, job.request.clone());
+        let kind = job.kind();
         self.store
             .write(move |tx| {
                 let page = repo.pages.page_at_its_address(tx, &scope, page_id)?;
                 if now >= expires_at || !email_enabled_in(&scope, tx, page_id)? {
                     return Ok(None);
                 }
-                if !admit_page_email(tx, scope, now)? {
+                if !admit_page_email(tx, scope, kind, now)? {
                     tracing::warn!(
                         org_id = scope.org_id,
                         page = page_id,
@@ -277,8 +333,7 @@ impl Subscribers {
         let components = query
             .query_map(params![scope.org_id, page.id(), incident], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
-        let token = leave_token(&self.key, &scope, page.id(), subscriber)?;
-        let token = token.expose();
+        let leave = self.leave_url(page, subscriber)?;
         let message = message::news(
             page.locale(),
             &News {
@@ -290,11 +345,9 @@ impl Subscribers {
                 automatic,
                 components: &components,
                 link: &format!("{}incidents/{public_id}", page.canonical_url()),
-                leave: &format!("{}#unsubscribe={token}", page.canonical_url()),
+                leave: leave.as_str(),
             },
         );
-        let leave = Url::parse(&format!("{}subscriptions/{token}/leave", page.data_url()))
-            .map_err(|_| Error::Code("invalid page address"))?;
         Ok(Envelope {
             recipient,
             message,
@@ -321,34 +374,34 @@ struct Update {
 
 impl Update {
     /// By default a subscriber hears about an incident once when it starts for them, and once when
-    /// it is over. The end is never sent to somebody who was not told about the start.
+    /// it is over, even if their service has left it since. The end is never sent to somebody who
+    /// was not told about the start. A message that has not left yet gives way to this one.
     fn queue(&self, tx: &Transaction<'_>, now: i64) -> Result<()> {
         let (org, page, incident) = (self.scope.org_id, self.page_id, self.incident_id);
         tx.execute(
             "INSERT INTO page_delivery
                  (org_id, page_id, subscriber_id, incident_id, update_id, expires_at, next_attempt_at)
              SELECT s.org_id, s.page_id, s.id, ?3, ?4, ?6 + ?7, ?6
-             FROM page_subscriber AS s
-             WHERE s.org_id = ?1 AND s.page_id = ?2
-               AND (s.whole_page = 1 OR EXISTS (
-                   SELECT 1 FROM page_subscriber_component AS c
-                   JOIN incident_component AS x ON (x.org_id, x.page_id, x.component_id) = (c.org_id, c.page_id, c.component_id)
-                   WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id) AND x.incident_id = ?3
-               ))
-               AND CASE WHEN EXISTS (
-                   SELECT 1 FROM page_subscriber_incident AS t
-                   WHERE (t.org_id, t.page_id, t.incident_id, t.subscriber_id) = (s.org_id, s.page_id, ?3, s.id)
-               ) THEN ?5 OR s.every_update ELSE NOT ?5 END",
+             FROM page_subscriber AS s LEFT JOIN page_subscriber_incident AS told
+               ON (told.org_id, told.page_id, told.incident_id, told.subscriber_id) = (s.org_id, s.page_id, ?3, s.id)
+             WHERE s.org_id = ?1 AND s.page_id = ?2 AND CASE
+                 WHEN told.update_id = ?4 THEN 0
+                 WHEN told.update_id IS NOT NULL THEN ?5 OR s.every_update OR EXISTS (
+                     SELECT 1 FROM page_delivery AS d
+                     WHERE (d.org_id, d.page_id, d.subscriber_id, d.incident_id) = (s.org_id, s.page_id, s.id, ?3)
+                 )
+                 ELSE NOT ?5 AND (s.whole_page = 1 OR EXISTS (
+                     SELECT 1 FROM page_subscriber_component AS c
+                     JOIN incident_component AS x
+                       ON (x.org_id, x.page_id, x.component_id) = (c.org_id, c.page_id, c.component_id)
+                     WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id) AND x.incident_id = ?3
+                 ))
+             END",
             params![org, page, incident, self.id, self.resolved, now, KEEP_FOR],
         )?;
-        // News that has not left yet is out of date, except for those who want every message.
         tx.execute(
             "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3 AND update_id <> ?4
-               AND subscriber_id IN (
-                   SELECT d.subscriber_id FROM page_delivery AS d
-                   JOIN page_subscriber AS s ON (s.org_id, s.page_id, s.id) = (d.org_id, d.page_id, d.subscriber_id)
-                   WHERE d.update_id = ?4 AND s.every_update = 0
-               )",
+               AND subscriber_id IN (SELECT subscriber_id FROM page_delivery WHERE update_id = ?4)",
             params![org, page, incident, self.id],
         )?;
         if self.resolved {
@@ -358,8 +411,9 @@ impl Update {
             )?;
         } else {
             tx.execute(
-                "INSERT OR IGNORE INTO page_subscriber_incident (org_id, page_id, incident_id, subscriber_id)
-                 SELECT org_id, page_id, incident_id, subscriber_id FROM page_delivery WHERE update_id = ?1",
+                "INSERT INTO page_subscriber_incident (org_id, page_id, incident_id, subscriber_id, update_id)
+                 SELECT org_id, page_id, incident_id, subscriber_id, update_id FROM page_delivery WHERE update_id = ?1
+                 ON CONFLICT DO UPDATE SET update_id = excluded.update_id",
                 [self.id],
             )?;
         }

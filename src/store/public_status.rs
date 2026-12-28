@@ -1371,6 +1371,11 @@ impl PublicStatusRepo {
         self.read(page, now, |_| Ok(())).await
     }
 
+    /// The public origin of the instance, which keeps its address when a page changes its own.
+    pub(crate) fn path_origin(&self) -> &Url {
+        &self.path_origin
+    }
+
     pub(crate) fn path_authority(&self) -> &str {
         &self.path_origin[url::Position::BeforeHost..url::Position::AfterPort]
     }

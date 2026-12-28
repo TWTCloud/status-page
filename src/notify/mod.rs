@@ -402,6 +402,7 @@ pub(crate) fn known_delivery_outcome(code: &str) -> bool {
             | "smtp_message_too_large"
             | "smtp_deferred"
             | "smtp_rejected"
+            | "smtp_authentication"
             | "smtp_timeout"
             | "smtp_tls"
             | "smtp_protocol"

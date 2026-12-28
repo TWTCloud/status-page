@@ -42,6 +42,16 @@ fn one_line(text: &str) -> String {
     text.split(|c: char| c.is_control()).collect::<Vec<_>>().join(" ")
 }
 
+/// A confirmation reaches people who may not have asked for it. The name of a page must not carry
+/// a message of its own.
+fn short(name: &str) -> String {
+    const MAX: usize = 60;
+    match name.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name.to_owned(),
+    }
+}
+
 pub(super) fn news(locale: Locale, news: &News<'_>) -> Message {
     let status = status(locale, news.status);
     let stamp = clock::stamp(news.at);
@@ -79,8 +89,9 @@ pub(super) fn news(locale: Locale, news: &News<'_>) -> Message {
 
 pub(super) fn confirmation(locale: Locale, page: &str, link: &str) -> Message {
     let subject = format!(
-        "{} {page}",
-        words(locale, "Confirmez votre abonnement à", "Confirm your subscription to")
+        "{} {}",
+        words(locale, "Confirmez votre abonnement à", "Confirm your subscription to"),
+        short(page)
     );
     let body = format!(
         "{}\r\n\r\n{link}\r\n\r\n{}\r\n",

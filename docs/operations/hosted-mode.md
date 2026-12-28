@@ -19,7 +19,7 @@ audit.
 | Status pages | `max_pages` | Every page, drafts included |
 | Private collectors | `max_collectors` | The collectors of the organisation, not the shared ones |
 | Shortest interval | `min_interval_s` | The interval and the retry interval, 20 to 86,400 seconds. Groups are not concerned |
-| Emails a day | `max_emails_per_day` | Invitations, sent again included, and the email channels, tests included. From midnight UTC |
+| Emails a day | `max_emails_per_day` | Invitations, sent again included, and the email channels, tests included. From midnight UTC. Messages to the subscribers of status pages: see below |
 
 An empty field, or `null` in the API, is no limit. `PUT
 /api/v1/platform/organisations/{id}/quota` replaces the five limits at once, so
@@ -47,6 +47,11 @@ An alert above the email limit is dropped, not sent the next day. The channel
 shows **Email limit reached**, and the other channels of the monitor still
 receive the alert. The codes that people ask for to sign in or to verify their
 address are not counted.
+
+The messages to the subscribers of status pages have the same limit, counted
+apart: first the messages about incidents, then the confirmations that visitors
+ask for. An organisation limited to 50 emails a day can therefore send up to 150.
+The usage shown for an organisation only counts the emails to its team.
 
 ## Suspending an organisation
 

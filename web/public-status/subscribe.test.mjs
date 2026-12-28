@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { strings } from "./i18n.js";
-import { serviceChoices, subscriptionLink, subscriptionRequest } from "./subscribe.js";
+import { confirmationToken, serviceChoices, subscriptionRequest } from "./subscribe.js";
 
 const token = "Ab_-0123456789xyz";
 
-test("the link of a message names its action", () => {
-  assert.deepEqual(subscriptionLink("#subscribe=" + token), { action: "subscribe", token });
-  assert.deepEqual(subscriptionLink("#unsubscribe=" + token), { action: "unsubscribe", token });
+test("the link of a confirmation carries its token", () => {
+  assert.equal(confirmationToken("#subscribe=" + token), token);
 });
 
 test("any other address asks for nothing", () => {
-  for (const hash of ["", "#subscriptions", "#subscribe=", "#subscribe=short", "#leave=" + token,
+  for (const hash of ["", "#subscriptions", "#subscribe=", "#subscribe=short", "#unsubscribe=" + token,
     "#subscribe=" + token + "/../x", "#subscribe=" + token + "%2F", "#x#subscribe=" + token]) {
-    assert.equal(subscriptionLink(hash), null, hash);
+    assert.equal(confirmationToken(hash), null, hash);
   }
 });
 

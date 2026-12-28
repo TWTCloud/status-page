@@ -6,20 +6,21 @@
 mod delivery;
 mod message;
 
-pub use delivery::Deliveries;
+pub(crate) use delivery::{Deliveries, Next};
 
-use crate::crypto::{open_with_aad, seal_with_aad, Key, Secret};
+use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{invalid, Context, Error, Result};
-use crate::http::admin::identity::{admit_subscription, valid_email};
+use crate::http::admin::identity::{admit_subscription, valid_email, Admission};
 use crate::public_json::PagePublication;
 use crate::public_snapshot::Clock;
 use crate::store::pages::{
-    email_aad, email_enabled_in, AuditActor, PageRepo, SubscriberList, SubscriptionSettings, SubscriptionView,
+    decode_enum, email_aad, email_enabled_in, AuditActor, Locale, PageRepo, SubscriberList, SubscriptionSettings,
+    SubscriptionView,
 };
 use crate::store::public_status::{PublicStatusRepo, PublishedPage};
 use crate::store::{OrgScope, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use url::Url;
@@ -56,6 +57,19 @@ pub(crate) struct Request {
     components: Option<Vec<String>>,
     #[serde(default)]
     every_update: bool,
+}
+
+/// What the page of a link shows to its reader.
+pub(crate) struct Followed {
+    pub title: String,
+    pub locale: Locale,
+}
+
+struct Leaver {
+    scope: OrgScope,
+    page_id: i64,
+    subscriber: i64,
+    followed: Followed,
 }
 
 /// What a confirmation carries.
@@ -124,10 +138,12 @@ impl Subscribers {
         }
     }
 
-    /// Queues a confirmation unless a limit is reached. The visitor reads the same answer in every
-    /// case, including for an address that is already subscribed.
-    pub(crate) async fn request(&self, visit: Visit, request: Request) -> Result<()> {
-        let email = valid_email(&request.email).ok_or_else(|| invalid("email"))?;
+    /// Queues a confirmation. False when too many people ask at once: nothing about an address may
+    /// change the answer, neither that it is already subscribed nor that it has had its share.
+    pub(crate) async fn request(&self, visit: Visit, request: Request) -> Result<bool> {
+        let email = valid_email(&request.email)
+            .filter(|email| has_public_domain(email))
+            .ok_or_else(|| invalid("email"))?;
         if request
             .components
             .as_ref()
@@ -148,8 +164,11 @@ impl Subscribers {
                             .collect::<Result<_>>()
                     })
                     .transpose()?;
-                if !admit_subscription(tx, visit.client, page.public_id(), &email, now)? {
-                    return Ok(());
+                let mailbox = mailbox(&repo.key, &email);
+                match admit_subscription(tx, visit.client, page.public_id(), &mailbox, now)? {
+                    Admission::Granted => {}
+                    Admission::Silent => return Ok(true),
+                    Admission::Busy => return Ok(false),
                 }
                 let pending = Pending {
                     email,
@@ -163,7 +182,7 @@ impl Subscribers {
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![scope.org_id, page.id(), sealed, pending.expires_at, now],
                 )?;
-                Ok(())
+                Ok(true)
             })
             .await
     }
@@ -219,26 +238,68 @@ impl Subscribers {
         Ok(())
     }
 
+    /// The address, in every message, that lets its reader leave. It stands on the instance, so that
+    /// it still works once the page has another address or is no longer published.
+    fn leave_url(&self, page: &PublishedPage, subscriber: i64) -> Result<Url> {
+        let aad = leave_aad(&page.scope(), page.id());
+        let token = URL_SAFE_NO_PAD.encode(seal_with_aad(&self.key, &subscriber.to_string(), aad.as_bytes())?);
+        self.pages
+            .path_origin()
+            .join(&format!("/p/{}/unsubscribe/{token}", page.public_id()))
+            .map_err(|_| Error::Code("invalid page address"))
+    }
+
+    /// The page a link lets its reader leave, whether or not they already have.
+    pub(crate) async fn followed(&self, page: String, token: String) -> Result<Followed> {
+        let repo = self.clone();
+        self.store
+            .read(move |conn| Ok(repo.leaver(conn, &page, &token)?.followed))
+            .await
+    }
+
     /// Deletes the subscriber. Works while subscriptions are off, and again for a link already used.
-    pub(crate) async fn leave(&self, visit: Visit, token: String) -> Result<()> {
+    pub(crate) async fn leave(&self, page: String, token: String) -> Result<Followed> {
         let repo = self.clone();
         self.store
             .write(move |tx| {
-                let page = repo.pages.page_for_visitor(tx, &visit.host, visit.slug.as_deref())?;
-                let scope = page.scope();
-                let id = URL_SAFE_NO_PAD
-                    .decode(token.trim())
-                    .ok()
-                    .and_then(|sealed| open_with_aad(&repo.key, &sealed, leave_aad(&scope, page.id()).as_bytes()).ok())
-                    .and_then(|id| id.expose().parse::<i64>().ok())
-                    .ok_or(Error::NotFound)?;
+                let leaver = repo.leaver(tx, &page, &token)?;
                 tx.execute(
                     "DELETE FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND id = ?3",
-                    params![scope.org_id, page.id(), id],
+                    params![leaver.scope.org_id, leaver.page_id, leaver.subscriber],
                 )?;
-                Ok(())
+                Ok(leaver.followed)
             })
             .await
+    }
+
+    fn leaver(&self, conn: &Connection, page: &str, token: &str) -> Result<Leaver> {
+        let (scope, page_id, title, locale) = conn
+            .query_row(
+                "SELECT org_id, id, title, locale FROM status_page WHERE public_id = ?1",
+                [page],
+                |row| {
+                    Ok((
+                        OrgScope { org_id: row.get(0)? },
+                        row.get(1)?,
+                        row.get(2)?,
+                        decode_enum(row.get_ref(3)?.as_str()?, 3)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let subscriber = URL_SAFE_NO_PAD
+            .decode(token)
+            .ok()
+            .and_then(|sealed| open_with_aad(&self.key, &sealed, leave_aad(&scope, page_id).as_bytes()).ok())
+            .and_then(|id| id.expose().parse().ok())
+            .ok_or(Error::NotFound)?;
+        Ok(Leaver {
+            scope,
+            page_id,
+            subscriber,
+            followed: Followed { title, locale },
+        })
     }
 
     fn seal_pending(&self, page: &PublishedPage, pending: &Pending) -> Result<Vec<u8>> {
@@ -260,10 +321,18 @@ fn leave_aad(scope: &OrgScope, page_id: i64) -> String {
     format!("page-subscriber:leave:v1:{}:{page_id}", scope.org_id)
 }
 
-/// The proof, in every message, that lets its reader leave.
-fn leave_token(key: &Key, scope: &OrgScope, page_id: i64, subscriber: i64) -> Result<Secret> {
-    let sealed = seal_with_aad(key, &subscriber.to_string(), leave_aad(scope, page_id).as_bytes())?;
-    Ok(Secret::new(URL_SAFE_NO_PAD.encode(sealed)))
+/// Limits the requests for one mailbox: `name+label` usually reaches the same one as `name`.
+fn mailbox(key: &Key, email: &str) -> String {
+    let (local, domain) = email.split_once('@').unwrap_or((email, ""));
+    let local = local.split('+').next().unwrap_or(local);
+    URL_SAFE_NO_PAD.encode(key.digest("page-subscriber:limit", &format!("{local}@{domain}")))
+}
+
+/// A visitor's address has a public domain. The relay may know others, on the network of the instance.
+fn has_public_domain(email: &str) -> bool {
+    email
+        .rsplit_once('.')
+        .is_some_and(|(before, last)| before.contains('@') && last.bytes().any(|byte| byte.is_ascii_alphabetic()))
 }
 
 fn component_in(scope: &OrgScope, tx: &Transaction<'_>, page_id: i64, public_id: &str) -> Result<i64> {

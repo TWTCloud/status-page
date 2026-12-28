@@ -199,6 +199,10 @@ impl Fixture {
     }
 
     async fn closed() -> Self {
+        Self::with_static_host(None).await
+    }
+
+    async fn with_static_host(static_host: Option<&str>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let now = Arc::new(AtomicI64::new(clock::now()));
         let store = Store::open(&directory.path().join("data")).await.unwrap();
@@ -207,7 +211,8 @@ impl Fixture {
         let url = Url::parse(ORIGIN).unwrap();
         let time = now.clone();
         let clock = Arc::new(move || time.load(Ordering::Relaxed));
-        let phase3 = Phase3::new(store.clone(), &key, url.clone(), vec![], None, clock)
+        let static_host = static_host.map(|host| Url::parse(host).unwrap());
+        let phase3 = Phase3::with_shell_origin(store.clone(), &key, url.clone(), static_host, vec![], None, clock)
             .unwrap()
             .with_mail(Some(relay.transport()));
         let mut admin = AdminState::new(store.clone()).with_security(key.clone(), url);
@@ -380,6 +385,39 @@ impl Fixture {
         list["items"].as_array().unwrap().clone()
     }
 
+    async fn sql(&self, statement: &'static str) {
+        self.store
+            .write(move |tx| Ok(tx.execute_batch(statement)?))
+            .await
+            .unwrap();
+    }
+
+    async fn public_id(&self, page: i64) -> String {
+        self.store
+            .read(move |conn| {
+                Ok(
+                    conn.query_row("SELECT public_id FROM status_page WHERE id = ?1", [page], |row| {
+                        row.get(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn affect(&self, id: i64, components: &[i64]) {
+        let components: Vec<_> = components
+            .iter()
+            .map(|id| json!({"id": id, "override_state": null}))
+            .collect();
+        self.manage(
+            Method::PATCH,
+            &format!("/api/v1/incidents/{id}"),
+            json!({"components": components}),
+        )
+        .await;
+    }
+
     async fn count(&self, table: &'static str) -> i64 {
         self.store
             .read(move |conn| Ok(conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))?))
@@ -489,6 +527,12 @@ async fn form_never_tells_whether_an_address_is_known() {
             .await,
         unknown
     );
+    // The same mailbox under another label.
+    assert_eq!(
+        page.visit("subscriptions", "203.0.113.4", json!({"email": "basil+2@example.net"}))
+            .await,
+        unknown
+    );
     assert_eq!(recipients(&page.deliver().await), [ANNA, BASIL]);
 }
 
@@ -497,10 +541,12 @@ async fn one_network_sends_a_limited_number_of_confirmations() {
     let page = Fixture::new().await;
     for number in 0..12 {
         let body = json!({"email": format!("visitor-{number}@example.net")});
-        assert_eq!(
-            page.visit("subscriptions", "203.0.113.1", body).await.0,
+        let expected = if number < 10 {
             StatusCode::ACCEPTED
-        );
+        } else {
+            StatusCode::TOO_MANY_REQUESTS
+        };
+        assert_eq!(page.visit("subscriptions", "203.0.113.1", body).await.0, expected);
     }
     assert_eq!(page.deliver().await.len(), 10);
 }
@@ -510,6 +556,8 @@ async fn wrong_choices_are_refused() {
     let page = Fixture::new().await;
     for body in [
         json!({"email": "nobody"}),
+        json!({"email": "root@localhost"}),
+        json!({"email": "someone@192.0.2.1"}),
         json!({"email": "a\r\nBcc: b@example.net"}),
         json!({"email": ANNA, "components": []}),
         json!({"email": ANNA, "components": ["c-hidden"]}),
@@ -584,6 +632,101 @@ async fn subscriber_of_one_service_hears_about_that_service_only() {
 }
 
 #[tokio::test]
+async fn service_that_joins_or_leaves_an_incident_keeps_its_subscribers_informed() {
+    let page = Fixture::new().await;
+    page.subscribe(ANNA, json!({"components": ["c-shop"]})).await;
+    page.subscribe(BASIL, json!({"every_update": true})).await;
+    let id = page.publish("API errors", &[1]).await;
+    assert_eq!(recipients(&page.deliver().await), [BASIL]);
+
+    page.affect(id, &[1, 2]).await;
+    let mails = page.deliver().await;
+    assert_eq!(recipients(&mails), [ANNA], "nobody receives the same message twice");
+    assert!(mails[0].body.contains("We are looking into it."));
+    assert!(mails[0].body.contains("Affected services: API, Shop"));
+    page.affect(id, &[2, 1]).await;
+    assert!(page.deliver().await.is_empty());
+
+    page.affect(id, &[1]).await;
+    page.resolve(id).await;
+    assert_eq!(recipients(&page.deliver().await), [ANNA, BASIL]);
+}
+
+#[tokio::test]
+async fn only_the_latest_message_of_an_incident_leaves() {
+    let page = Fixture::new().await;
+    page.subscribe(ANNA, json!({})).await;
+    page.subscribe(BASIL, json!({"every_update": true})).await;
+    let body = json!({"page_id": 1, "name": "Draft", "impact": "minor", "components": [], "body_markdown": "Unknown."});
+    let id = page.manage(Method::POST, "/api/v1/incidents", body).await["id"]
+        .as_i64()
+        .unwrap();
+    page.update(id, "identified", "A cable is cut.").await;
+    page.manage(Method::POST, &format!("/api/v1/incidents/{id}/publish"), Value::Null)
+        .await;
+    page.relay.answer("451 try later");
+    page.relay.answer("451 try later");
+    assert!(page.deliver().await.is_empty());
+
+    // The first message could not leave: the next one takes its place, for both.
+    page.update(id, "monitoring", "The cable is repaired.").await;
+    let mails = page.deliver().await;
+    assert_eq!(recipients(&mails), [ANNA, BASIL]);
+    assert!(mails.iter().all(|mail| mail.body.contains("The cable is repaired.")));
+    page.advance(3600);
+    assert!(page.deliver().await.is_empty());
+}
+
+#[tokio::test]
+async fn relay_that_refuses_the_instance_loses_no_message() {
+    let page = Fixture::new().await;
+    page.subscribe(ANNA, json!({})).await;
+    let delayed = |view: Value| view["email_delayed"].as_bool().unwrap();
+    let settings = format!("{PAGE}/subscriptions");
+    page.publish("Outage", &[1]).await;
+    for _ in 0..8 {
+        page.relay.answer("535 authentication failed");
+        assert!(page.deliver().await.is_empty());
+        page.advance(15 * 60);
+    }
+    assert!(delayed(page.manage(Method::GET, &settings, Value::Null).await));
+    assert_eq!(recipients(&page.deliver().await), [ANNA]);
+    assert!(!delayed(page.manage(Method::GET, &settings, Value::Null).await));
+
+    // A stranger may have typed this address: its confirmation is not tried for ever.
+    assert_eq!(page.ask(BASIL, json!({})).await, StatusCode::ACCEPTED);
+    for _ in 0..5 {
+        assert_eq!(page.count("page_delivery").await, 1);
+        page.relay.answer("451 try later");
+        assert!(page.deliver().await.is_empty());
+        page.advance(15 * 60);
+    }
+    assert_eq!(page.count("page_delivery").await, 0);
+}
+
+#[tokio::test]
+async fn unconfirmed_address_is_forgotten_after_a_day_even_without_a_relay() {
+    let page = Fixture::new().await;
+    assert_eq!(page.ask(ANNA, json!({})).await, StatusCode::ACCEPTED);
+    page.advance(24 * 3600);
+    let time = page.now.clone();
+    let clock = Arc::new(move || time.load(Ordering::Relaxed));
+    let key = Key::from_bytes(&[7; 32]);
+    let without_relay = Phase3::new(
+        page.store.clone(),
+        &key,
+        Url::parse(ORIGIN).unwrap(),
+        vec![],
+        None,
+        clock,
+    )
+    .unwrap();
+    without_relay.follow_incidents().await.unwrap();
+    assert_eq!(page.count("page_delivery").await, 0);
+    assert_eq!(page.count("login_throttle").await, 0);
+}
+
+#[tokio::test]
 async fn nobody_hears_about_drafts_or_the_past() {
     let page = Fixture::new().await;
     let old = page.publish("Before the subscription", &[1]).await;
@@ -613,18 +756,33 @@ async fn leaving_takes_one_press_and_erases_the_address() {
         .find_map(|line| line.strip_prefix("List-Unsubscribe:"))
         .unwrap();
     let link = link.trim().trim_matches(['<', '>']);
+    assert!(mails[0].body.contains(link));
     let path = link.strip_prefix(ORIGIN).unwrap();
-    assert!(path.contains(&mails[0].token("#unsubscribe=")));
 
-    let (status, ..) = page.call(Request::get(path), "192.0.2.1", String::new()).await;
-    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(page.subscribers().await.len(), 2);
+    // The page has another address by now, and is no longer published.
+    page.sql("UPDATE status_page SET lifecycle = 'draft', slug = 'renamed' WHERE id = 1")
+        .await;
+    let (status, headers, question) = page.call(Request::get(path), "192.0.2.1", String::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&question).contains("Stop receiving the incident messages of Services?"));
+    assert!(headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .contains("form-action 'self'"));
+    assert_eq!(
+        page.count("page_subscriber").await,
+        2,
+        "opening the link changes nothing"
+    );
+    let elsewhere = path.replace(path.split('/').nth(2).unwrap(), &page.public_id(3).await);
+    let (status, ..) = page.call(Request::post(elsewhere), "192.0.2.1", String::new()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a link works for its own page only");
     for _ in 0..2 {
         let press = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         let (status, ..) = page
             .call(press, "192.0.2.1", "List-Unsubscribe=One-Click".to_owned())
             .await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(status, StatusCode::OK);
     }
     let left = page.subscribers().await;
     assert_eq!(left.len(), 1);
@@ -638,8 +796,9 @@ async fn relay_failure_delays_a_message_and_newer_news_replaces_it() {
     page.relay.answer("451 try later");
     let id = page.publish("Outage", &[1]).await;
     assert!(page.deliver().await.is_empty());
+    page.advance(29);
     assert!(page.deliver().await.is_empty(), "not before the delay");
-    page.advance(60);
+    page.advance(1);
     assert_eq!(recipients(&page.deliver().await), [ANNA]);
 
     page.relay.answer("451 try later");
@@ -706,18 +865,22 @@ async fn daily_limit_of_the_organisation_applies_to_its_pages() {
     let page = Fixture::new().await;
     page.subscribe(ANNA, json!({})).await;
     page.subscribe(BASIL, json!({})).await;
-    page.store
-        .write(|tx| {
-            tx.execute(
-                "INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{\"max_emails_per_day\":3}')",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    page.publish("Outage", &[1]).await;
+    page.sql("INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{\"max_emails_per_day\":2}')")
+        .await;
+    // Strangers have used up the confirmations of the day: the subscribers still hear the news.
+    assert_eq!(page.ask("carl@example.net", json!({})).await, StatusCode::ACCEPTED);
+    assert!(page.deliver().await.is_empty());
+    page.relay.answer("451 try later");
+    let id = page.publish("Outage", &[1]).await;
     assert_eq!(page.deliver().await.len(), 1);
+    page.advance(60);
+    assert_eq!(
+        page.deliver().await.len(),
+        1,
+        "a message that did not leave is not counted"
+    );
+    page.resolve(id).await;
+    assert!(page.deliver().await.is_empty());
     let settings = page
         .manage(Method::GET, &format!("{PAGE}/subscriptions"), Value::Null)
         .await;
@@ -726,9 +889,12 @@ async fn daily_limit_of_the_organisation_applies_to_its_pages() {
 
 #[tokio::test]
 async fn only_the_static_host_may_show_the_form_elsewhere() {
-    let page = Fixture::new().await;
-    let request = Request::options("/p/services/subscriptions").header(header::ORIGIN, "https://other.example.org");
-    let (status, headers, _) = page.call(request, "192.0.2.1", String::new()).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], ORIGIN);
+    let host = "https://pages.example.org";
+    for (static_host, allowed) in [(None, ORIGIN), (Some(host), host)] {
+        let page = Fixture::with_static_host(static_host).await;
+        let request = Request::options("/p/services/subscriptions").header(header::ORIGIN, "https://other.example.net");
+        let (status, headers, _) = page.call(request, "192.0.2.1", String::new()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], allowed);
+    }
 }

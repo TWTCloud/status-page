@@ -1,15 +1,18 @@
 //! The requests a visitor of a status page may send. Each answers the same whether or not the
-//! address is known, and nothing here responds to a GET: mail software opens the links it receives.
+//! address is known, and no GET changes anything: mail software opens the links it receives.
 
 use super::public_pages::Admitted;
 use crate::error::Error;
-use crate::public_json::error_response;
-use crate::subscribers::{Request as Subscription, Subscribers, Visit};
+use crate::page_files::CSP;
+use crate::public_json::{error_response, method_not_allowed, page_error, secure_page};
+use crate::store::pages::Locale;
+use crate::subscribers::{Followed, Request as Subscription, Subscribers, Visit};
+use askama::Template;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Extension, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{post, MethodRouter};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post, MethodRouter};
 use axum::{Json, Router};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -33,19 +36,20 @@ pub(super) fn router(subscribers: Subscribers) -> Router {
     for prefix in ["", "/p/{slug}"] {
         router = router
             .route(&format!("{prefix}/subscriptions"), visitor_route(post(request)))
-            .route(&format!("{prefix}/subscriptions/confirm"), visitor_route(post(confirm)))
-            .route(
-                &format!("{prefix}/subscriptions/{{token}}/leave"),
-                visitor_route(post(leave)),
-            );
+            .route(&format!("{prefix}/subscriptions/confirm"), visitor_route(post(confirm)));
     }
-    router.layer(DefaultBodyLimit::max(MAX_BODY)).with_state(visitors)
+    // Named by the identifier of the page, which outlives its address.
+    let leaving = get(ask_to_leave)
+        .post(leave)
+        .fallback(|| async { method_not_allowed() });
+    router
+        .route("/p/{slug}/unsubscribe/{token}", leaving)
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .with_state(visitors)
 }
 
 fn visitor_route(route: MethodRouter<Visitors>) -> MethodRouter<Visitors> {
-    route
-        .options(preflight)
-        .fallback(|| async { crate::public_json::method_not_allowed() })
+    route.options(preflight).fallback(|| async { method_not_allowed() })
 }
 
 type Params = Path<HashMap<String, String>>;
@@ -67,8 +71,10 @@ async fn request(
     let Ok(Json(body)) = body else {
         return visitors.answer(Err(Error::Validation(Vec::new())), StatusCode::ACCEPTED);
     };
-    let result = visitors.subscribers.request(visit(input, &params), body).await;
-    visitors.answer(result, StatusCode::ACCEPTED)
+    match visitors.subscribers.request(visit(input, &params), body).await {
+        Ok(false) => visitors.answer(Ok(()), StatusCode::TOO_MANY_REQUESTS),
+        result => visitors.answer(result.map(drop), StatusCode::ACCEPTED),
+    }
 }
 
 #[derive(Deserialize)]
@@ -90,15 +96,75 @@ async fn confirm(
     visitors.answer(result, StatusCode::NO_CONTENT)
 }
 
-/// Mail clients call this address themselves (RFC 8058). The body they send adds nothing.
-async fn leave(
-    State(visitors): State<Visitors>,
-    Extension(input): Extension<Admitted>,
-    Path(mut params): Params,
-) -> Response {
-    let token = params.remove("token").unwrap_or_default();
-    let result = visitors.subscribers.leave(visit(input, &params), token).await;
-    visitors.answer(result, StatusCode::NO_CONTENT)
+#[derive(Template)]
+#[template(path = "public/unsubscribe.html")]
+struct LeavePage {
+    language: &'static str,
+    title: &'static str,
+    text: String,
+    done: bool,
+}
+
+impl LeavePage {
+    fn new(followed: Followed, done: bool) -> Self {
+        let Followed { title: page, locale } = followed;
+        match locale {
+            Locale::Fr => Self {
+                language: "fr",
+                title: "Se désabonner",
+                text: if done {
+                    "Votre désabonnement est enregistré et votre adresse supprimée.".into()
+                } else {
+                    format!("Ne plus recevoir les messages d’incident de {page} ?")
+                },
+                done,
+            },
+            Locale::En => Self {
+                language: "en",
+                title: "Unsubscribe",
+                text: if done {
+                    "You are unsubscribed. Your address has been deleted.".into()
+                } else {
+                    format!("Stop receiving the incident messages of {page}?")
+                },
+                done,
+            },
+        }
+    }
+}
+
+/// Mail software opens the links it receives: this only asks.
+async fn ask_to_leave(State(visitors): State<Visitors>, Path((page, token)): Path<(String, String)>) -> Response {
+    leave_page(visitors.subscribers.followed(page, token).await, false)
+}
+
+/// The press on the page. Mail clients also call this address themselves (RFC 8058).
+async fn leave(State(visitors): State<Visitors>, Path((page, token)): Path<(String, String)>) -> Response {
+    leave_page(visitors.subscribers.leave(page, token).await, true)
+}
+
+fn leave_page(followed: crate::error::Result<Followed>, done: bool) -> Response {
+    let html = followed.and_then(|followed| {
+        LeavePage::new(followed, done)
+            .render()
+            .map_err(|_| Error::Code("cannot render a page"))
+    });
+    let html = match html {
+        Ok(html) => html,
+        Err(error) => return page_error(error),
+    };
+    let mut response = Html(html).into_response();
+    let headers = response.headers_mut();
+    secure_page(headers);
+    let policy = CSP.replacen("form-action 'none'", "form-action 'self'", 1);
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_str(&policy).expect("an ASCII policy"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert("cdn-cache-control", HeaderValue::from_static("no-store"));
+    headers.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
+    response
 }
 
 async fn preflight(State(visitors): State<Visitors>) -> Response {

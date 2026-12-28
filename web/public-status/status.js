@@ -1,7 +1,7 @@
 import { appearance, lastDays } from "./appearance.js";
 import { strings } from "./i18n.js";
 import { dataSource, pageAsset, publicId } from "./source.js";
-import { subscriptionForm, subscriptionLink, subscriptionPrompt } from "./subscribe.js";
+import { confirmationToken, subscriptionForm, subscriptionPrompt } from "./subscribe.js";
 
 const view = document.querySelector("#view");
 const loading = document.querySelector("#loading");
@@ -856,11 +856,11 @@ function offerSubscription(result) {
   }
 
   const prompt = document.querySelector("#subscription-link");
-  const link = subscriptionLink(location.hash);
-  if (!live || !link || prompt.dataset.token === link.token) return;
-  prompt.dataset.token = link.token;
+  const token = confirmationToken(location.hash);
+  if (!live || !token || prompt.dataset.token === token) return;
+  prompt.dataset.token = token;
   prompt.replaceChildren(...subscriptionPrompt({
-    node, copy: copy.subscription, link, page: live.page.name, send,
+    node, copy: copy.subscription, token, page: live.page.name, send,
     done: () => history.replaceState(null, "", location.pathname + location.search),
   }));
   prompt.hidden = false;

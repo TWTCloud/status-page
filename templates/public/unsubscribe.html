@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="/public-status/ui-tokens.css">
+  <link rel="stylesheet" href="/public-status/status.css">
+</head>
+<body>
+  <main class="wrap">
+    <div class="heading-row"><h1>{{ title }}</h1></div>
+    <div class="card message">
+      {% if done %}
+      <p role="status">{{ text }}</p>
+      {% else %}
+      <p>{{ text }}</p>
+      <form method="post"><button class="button button-primary" type="submit">{{ title }}</button></form>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

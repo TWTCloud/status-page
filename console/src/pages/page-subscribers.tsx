@@ -17,6 +17,8 @@ interface Subscriptions {
   email_available: boolean;
   email_subscribers: number;
   email_limit_reached: boolean;
+  /** Some messages wait for another attempt. */
+  email_delayed: boolean;
 }
 
 interface Component {
@@ -68,6 +70,14 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
                   size="sm"
                   icon={<WarningIcon size={16} weight="fill" />}
                   description={t("La limite d’e-mails du jour est atteinte. Vos alertes d’équipe ne sont pas concernées.", "The email limit of the day is reached. The alerts of your team are not affected.")}
+                />
+              )}
+              {current.email && current.email_delayed && (
+                <Banner
+                  variant="alert"
+                  size="sm"
+                  icon={<WarningIcon size={16} weight="fill" />}
+                  description={t("Des messages attendent : le serveur d’e-mails ne les a pas encore acceptés. L’envoi reprend tout seul.", "Some messages are waiting: the mail server has not accepted them yet. Sending resumes by itself.")}
                 />
               )}
             </div>

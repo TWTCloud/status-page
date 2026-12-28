@@ -10,7 +10,7 @@ use crate::store::incidents::{DraftObserver, IncidentRepo, Ports};
 use crate::store::pages::{PageRepo, ServedDomains};
 use crate::store::public_status::PublicStatusRepo;
 use crate::store::{Phase3Store, Store};
-use crate::subscribers::{Deliveries, Subscribers};
+use crate::subscribers::{Deliveries, Next, Subscribers};
 use ipnet::IpNet;
 use std::num::NonZeroU16;
 use std::sync::Arc;
@@ -119,7 +119,7 @@ impl Phase3 {
     /// Send the messages that are due to the subscribers of the pages.
     pub async fn deliver_once(&self) -> Result<()> {
         if let Some(deliveries) = self.deliveries() {
-            while deliveries.run_once().await? {}
+            while deliveries.run_once().await? == Next::More {}
         }
         Ok(())
     }

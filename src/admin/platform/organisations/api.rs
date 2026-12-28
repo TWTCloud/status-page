@@ -161,7 +161,7 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
                 "type": ["integer", "null"], "minimum": 20, "maximum": 86400,
                 "description": "Applies to the interval and the retry interval."
             },
-            "max_emails_per_day": limit("Invitations and email channels, from midnight UTC.")
+            "max_emails_per_day": limit("Invitations and email channels, from midnight UTC. The messages about incidents to the subscribers of status pages, then their confirmations, have the same limit, counted apart.")
         },
         "additionalProperties": false
     });

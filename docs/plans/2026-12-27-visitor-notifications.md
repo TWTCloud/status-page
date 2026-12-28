@@ -44,11 +44,13 @@ Values chosen while building it:
 | Question | Choice |
 | --- | --- |
 | Where an unconfirmed address waits | Only in the queue, encrypted, until its message leaves. The link itself carries the request, so nothing is left to delete after a day |
-| What a link of a message does | Opens the page, which asks for a press. Mail software opens links by itself |
-| Confirmation requests | 10 an hour per network, 40 for a whole IPv6 site, one a minute per address and page, 10 a day per address, 200 an hour per page, 1,000 an hour for the instance |
-| News that could not leave | Dropped after 6 hours, or as soon as a later message replaces it |
-| An incident that started before the subscription | No message at its end |
-| Hosted mode | The daily email limit counts these messages apart from the team's alerts |
+| What a link of a message does | Opens a page, which asks for a press. Mail software opens links by itself |
+| Unsubscribe link | On the address of the instance. It still works once the page has another address or is no longer published |
+| Confirmation requests | 10 an hour per network, 40 for a whole IPv6 site, one a minute per address and page, 10 a day per address, 200 an hour per page, 1,000 an hour for the instance. `name+label` counts as `name` |
+| News that could not leave | Dropped after 6 hours, or as soon as a later message replaces it. Sent again at most 4 times when the relay does not say whether it took the message |
+| A service joins an open incident | Those who follow it receive the latest message. Those who follow a service that leaves the incident still hear the end |
+| An incident that started before the subscription | Its next message counts as the start. Nothing if that message is the end |
+| Hosted mode | The daily email limit counts these messages apart from the team's alerts, and the confirmations apart from both |
 | Maintenance announcements | Not sent yet: step 5 adds them with the reminder |
 
 ## 3. Browser notifications
