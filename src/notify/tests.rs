@@ -61,11 +61,21 @@ fn assert_payloads(event: &OutboxEvent, expected_event: &str, expected_text: &st
     }
     let body = webhook::body(event, name, &message).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
-    let discord = discord::body(&message.text).unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&discord).unwrap(),
-        json!({"content": expected_text})
-    );
+    assert_eq!(discord::payload(&message.text), on_discord(expected_text));
+}
+
+fn on_discord(text: &str) -> Value {
+    let content = text.replace('[', "\\[").replace(']', "\\]");
+    json!({"content": content, "allowed_mentions": {"parse": []}, "flags": 4})
+}
+
+#[test]
+fn punctuation_is_shown_as_it_was_written() {
+    let text = "a_b [c](d) <e>";
+    assert_eq!(discord::payload(text)["content"], r"a\_b \[c\](d) \<e\>");
+    assert_eq!(google_chat::payload(text)["text"], "a_b [c](d) <\u{200b}e>");
+    let longest = discord::payload(&"_".repeat(1500));
+    assert_eq!(longest["content"].as_str().unwrap().len(), 2000);
 }
 
 mod down {
@@ -211,7 +221,7 @@ async fn outbox_survives_restart() {
                 let body = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
                 assert_eq!(
                     serde_json::from_slice::<Value>(&body).unwrap(),
-                    json!({"content": "🔴 [Example API] is down: check completed (2026-01-01 10:05 UTC)"})
+                    on_discord("🔴 [Example API] is down: check completed (2026-01-01 10:05 UTC)")
                 );
                 if requests.fetch_add(1, Ordering::SeqCst) == 0 {
                     StatusCode::SERVICE_UNAVAILABLE
