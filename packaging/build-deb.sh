@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Package an already built binary, the one of the image, for Debian 13. Nothing is compiled.
 # Usage: build-deb.sh BINARY VERSION ARCH OUTPUT_DIR
+#   BINARY has beside it, in third-party/, the notices of the image it comes from.
 #   VERSION is what the binary reports, for example 1.5.0-test.42.
 set -euo pipefail
 
-[[ $# == 4 ]] || { sed -n '2,4p' "$0" >&2; exit 2; }
+[[ $# == 4 ]] || { sed -n '2,5p' "$0" >&2; exit 2; }
 binary=$1 version=$2 arch=$3 output=$4
 [[ -f "$binary" ]] || { echo "No binary at $binary" >&2; exit 1; }
+notices="$(dirname -- "$binary")/third-party"
+[[ -f "$notices/NOTICES.txt" ]] || { echo "No third-party notices at $notices" >&2; exit 1; }
 number='(0|[1-9][0-9]*)'
 [[ "$version" =~ ^$number\.$number\.$number(-test\.$number)?$ ]] || { echo "Invalid version: $version" >&2; exit 1; }
 [[ "$arch" == amd64 || "$arch" == arm64 ]] || { echo "Unsupported architecture: $arch" >&2; exit 1; }
@@ -29,7 +32,14 @@ for package in twt-status twt-status-collector; do
   install -m 0644 "$packaging/systemd/$package.service" "$packaging/systemd/twt-status-update.service" \
     "$packaging/systemd/twt-status-update.path" "$root/usr/lib/systemd/system/"
   install -m 0644 "$packaging/systemd/sysusers.conf" "$root/usr/lib/sysusers.d/twt-status.conf"
-  cat "$packaging/../LICENSE-MIT" "$packaging/../LICENSE-APACHE" > "$root/usr/share/doc/$package/copyright"
+  {
+    printf 'Copyright (C) 2026 TWT Cloud\nSource: https://github.com/TWTCloud/twt-status\n\n'
+    cat "$packaging/../LICENSE_ADDITIONAL_TERMS"
+    printf '\n'
+    cat "$packaging/../LICENSE"
+  } > "$root/usr/share/doc/$package/copyright"
+  cp -R "$notices" "$root/usr/share/doc/$package/third-party"
+  install -m 0644 "$packaging/../web/public-status/LICENSE-widget" "$root/usr/share/doc/$package/"
   if [[ "$package" == twt-status ]]; then
     other=twt-status-collector
     summary="monitoring service and status pages"

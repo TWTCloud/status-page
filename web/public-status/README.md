@@ -110,6 +110,8 @@ the event status.
 
 ## Footer widget
 
+`widget.js` is under the [MIT license](LICENSE-widget): it may be placed on any site.
+
 Use the page URL as the fallback link and point the widget to the state
 document of one public component or group.
 

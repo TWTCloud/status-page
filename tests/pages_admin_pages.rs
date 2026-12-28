@@ -447,6 +447,7 @@ async fn appearance_settings_round_trip_through_the_form_and_the_reader_view() {
     assert!(html.contains("name=\"powered_by\" value=\"true\" checked"));
     assert!(html.contains("name=\"github_link\" value=\"true\" checked"));
     assert!(html.contains("Propulsé par <a href=\"https://www.twtcloud.com\""));
+    assert!(html.contains("<a href=\"https://github.com/TWTCloud/twt-status\" target=\"_blank\" rel=\"noopener noreferrer\">Code source</a>"));
     for label in [
         "Pleins",
         "Arrondis",

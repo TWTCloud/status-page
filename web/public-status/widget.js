@@ -1,3 +1,9 @@
+/*!
+ * TWT Status widget. It may be used and copied on any site under the MIT License:
+ * https://github.com/TWTCloud/twt-status/blob/main/web/public-status/LICENSE-widget
+ * Copyright (C) 2026 TWT Cloud
+ * SPDX-License-Identifier: MIT
+ */
 (() => {
   "use strict";
 

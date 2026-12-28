@@ -694,9 +694,31 @@ Use the [interface component guidelines](docs/design/ui-components.md) for
 changes to the administration and public status pages. The [UI audit](tools/ui-audit/README.md)
 runs the screens and keyboard checks against fictitious loopback data.
 
+## Contribute
+
+Reports and ideas are welcome. See [CONTRIBUTING](CONTRIBUTING.md).
+
 ## License
 
-Copyright TWT Cloud. Licensed under either the
-[Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT)
-at your option. The bundled Hanken Grotesk font uses the
-[SIL Open Font License](web/fonts/OFL-hankengrotesk.txt).
+Copyright (C) 2026 TWT Cloud
+
+TWT Status is free software under version 3 of the
+[GNU Affero General Public License](LICENSE) (`AGPL-3.0-only`). You can use it,
+modify it and share it. If you distribute a modified version, or let people use
+one over a network, you must offer them its source code.
+
+- **Attribution:** the [additional terms](LICENSE_ADDITIONAL_TERMS) ask to keep
+  "Powered by TWT Cloud" in the management console. A public status page can
+  still hide it.
+- **Source code:** the console links to the source of the version it runs. To
+  build your own version, pass `--build-arg SOURCE=<address of your repository>`
+  and `--build-arg REVISION=<commit>` to `docker build`.
+- **Widget:** [`widget.js`](web/public-status/widget.js) is under the
+  [MIT license](web/public-status/LICENSE-widget), to be placed on any site.
+- **Earlier versions:** those up to 1.4.0 remain under the MIT license or the
+  Apache License 2.0, at your option. The last commit under these licenses is
+  `99fffde7f0fdb007e838290380ac2e4b59064793`.
+- **Third-party components:** each keeps its own license. The image and the
+  Debian packages carry their texts in
+  `/usr/share/doc/twt-status/third-party/` (`twt-status-collector` for the
+  collector package).
