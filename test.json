@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.714",
-  "revision": "4c8b78b60c941c0177b144cbb10f6e272956093f",
+  "version": "1.6.0-test.715",
+  "revision": "b90b3d23154124a21d6238ebaa3470c2af45d1cf",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:95a44ccb00e17511d5e33b1d9c0df9cc797a4c996e2f0ee8e95d2ae617c50dac",
-  "notes": "Merge pull request #237 from TWTCloud/fix/publication-image-test\n\nPass the test version to the image publication again"
+  "digest": "sha256:76bd6befc4b76afc4e1ef11211d6a73c3e41f36257ce4ebba047476f81bccdd0",
+  "notes": "Merge pull request #238 from TWTCloud/fix/petits-defauts-1.6\n\nName the startup code the same way in logs, setup and guides"
 }
