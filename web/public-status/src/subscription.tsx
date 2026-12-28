@@ -1,6 +1,7 @@
-/** Updates by email. A visitor asks here, then confirms from the link they receive. */
+/** The service choices and message frequency are shared by both channels. */
 import type { ComponentChildren } from "preact";
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { changeBrowser, savedSubscription, type BrowserOffer } from "./browser.ts";
 import { useKept, usePage } from "./context.ts";
 import { Button, Checkbox, Choice, EmailField, Icon } from "./kit.tsx";
 import { maxComponents, serviceChoices, subscriptionRequest } from "./subscribe.ts";
@@ -13,7 +14,9 @@ const Result = ({ id, answer }: { id?: string; answer: Answer }) => (
   </p>
 );
 
-export function SubscriptionForm({ components, feeds }: { components: Component[]; feeds: ComponentChildren }) {
+export function SubscriptionForm({ components, feeds, browser }: {
+  components: Component[]; feeds: ComponentChildren; browser?: BrowserOffer;
+}) {
   const { copy: { subscription: copy }, send } = usePage();
   const services = serviceChoices(components);
   const [email, setEmail] = useState("");
@@ -23,16 +26,44 @@ export function SubscriptionForm({ components, feeds }: { components: Component[
   const [sending, setSending] = useState(false);
   const [answer, setAnswer] = useState<Answer>(null);
   const [refused, setRefused] = useState(false);
+  const [current, setCurrent] = useState<PushSubscription | null | undefined>(browser && !browser.install ? undefined : null);
+  const [showInstall, setShowInstall] = useState(false);
+  const [denied, setDenied] = useState(() => !!browser && !browser.install && Notification.permission === "denied");
+  useEffect(() => {
+    if (!browser || browser.install) return;
+    let active = true;
+    void savedSubscription(browser.page).catch(() => null).then((value) => { if (active) setCurrent(value); });
+    return () => { active = false; };
+  }, [browser?.page, browser?.install]);
 
   // The button stays enabled while sending: disabled, it would lose the keyboard focus.
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    if (sending) return;
+    if (sending || (browser && current === undefined)) return;
+    if (browser?.install) return setShowInstall(!showInstall);
+    if (browser && denied && !current) return;
     const wholePage = scope === "all";
-    if (!wholePage && (!chosen.length || chosen.length > maxComponents)) return setAnswer({ good: false, text: copy.serviceCount(maxComponents) });
+    if (!current && !wholePage && (!chosen.length || chosen.length > maxComponents)) return setAnswer({ good: false, text: copy.serviceCount(maxComponents) });
     setSending(true);
     setAnswer(null);
-    const status = await send("subscriptions", subscriptionRequest({ email, wholePage, components: chosen, everyUpdate })).catch(() => 0);
+    const request = subscriptionRequest({ email, wholePage, components: chosen, everyUpdate });
+    if (browser) {
+      const { email: _, ...choices } = request;
+      try {
+        const next = await changeBrowser(browser, current ?? null, choices);
+        if (next === "permission") setDenied(Notification.permission === "denied");
+        else {
+          setCurrent(next);
+          setAnswer({ good: true, text: next ? copy.browser.on : copy.browser.off });
+        }
+      } catch {
+        setAnswer({ good: false, text: copy.failed });
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+    const status = await send("subscriptions", request).catch(() => 0);
     setSending(false);
     setRefused(status === 400);
     if (status === 202) {
@@ -45,23 +76,28 @@ export function SubscriptionForm({ components, feeds }: { components: Component[
   };
   const changeScope = (value: "all" | "some") => { setScope(value); setAnswer(null); };
   const toggle = (id: string, checked: boolean) => { choose(checked ? [...chosen, id] : chosen.filter((other) => other !== id)); setAnswer(null); };
+  const choices = !browser || (!browser.install && !denied && current === null);
   return (
     <form class="subscription" onSubmit={submit}>
-      <div class="subscription-intro"><h2 id="subscription-title">{copy.title}</h2><p>{copy.explanation}</p>{feeds}</div>
+      <div class="subscription-intro"><h2 id={browser ? "browser-subscription-title" : "subscription-title"}>{browser ? copy.browser.title : copy.title}</h2><p>{copy.explanation}</p>{feeds}</div>
       <div class="subscription-fields">
-        <EmailField label={copy.email} name="email" autoComplete="email" maxLength={254} required value={email}
+        {!browser && <EmailField label={copy.email} name="email" autoComplete="email" maxLength={254} required value={email}
           aria-invalid={refused || undefined} aria-describedby={refused ? "subscription-result" : undefined}
-          onInput={(event) => { setEmail(event.currentTarget.value); setRefused(false); }} />
-        {services.length > 1 && <Choice name="scope" legend={copy.scope} value={scope} onChange={changeScope} options={[{ value: "all", label: copy.allServices }, { value: "some", label: copy.someServices }]} />}
-        {scope === "some" && (
+          onInput={(event) => { setEmail(event.currentTarget.value); setRefused(false); }} />}
+        {choices && services.length > 1 && <Choice name={browser ? "browser-scope" : "scope"} legend={copy.scope} value={scope} onChange={changeScope} options={[{ value: "all", label: copy.allServices }, { value: "some", label: copy.someServices }]} />}
+        {choices && scope === "some" && (
           <div class="subscription-services" role="group" aria-label={copy.someServices}>
             {services.map(({ id, name }) => <Checkbox key={id} label={name} checked={chosen.includes(id)} onChange={(checked) => toggle(id, checked)} />)}
           </div>
         )}
-        <Checkbox label={copy.everyUpdate} checked={everyUpdate} onChange={setEveryUpdate} />
-        <Button primary submit>{copy.submit}</Button>
-        <Result id="subscription-result" answer={answer} />
-        <p class="meta">{copy.privacy}</p>
+        {choices && <Checkbox label={copy.everyUpdate} checked={everyUpdate} onChange={setEveryUpdate} />}
+        {(!browser || current !== undefined) && (!denied || current) && <Button primary submit>
+          {browser?.install ? copy.browser.title : current ? copy.browser.stop : copy.submit}
+        </Button>}
+        <Result id={browser ? undefined : "subscription-result"} answer={answer} />
+        {denied && <p role="status">{copy.browser.denied}</p>}
+        {showInstall && <p role="status">{copy.browser.install}</p>}
+        {!browser && <p class="meta">{copy.privacy}</p>}
       </div>
     </form>
   );

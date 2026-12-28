@@ -30,7 +30,7 @@ fn words(locale: Locale, french: &'static str, english: &'static str) -> &'stati
     }
 }
 
-fn status(locale: Locale, status: IncidentStatus) -> &'static str {
+pub(super) fn status(locale: Locale, status: IncidentStatus) -> &'static str {
     match status {
         IncidentStatus::Investigating => words(locale, "En cours d’analyse", "Investigating"),
         IncidentStatus::Identified => words(locale, "Cause identifiée", "Cause identified"),

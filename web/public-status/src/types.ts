@@ -23,6 +23,7 @@ export interface Page {
   powered_by?: boolean;
   github_link?: boolean;
   email_subscriptions?: boolean;
+  browser_subscriptions?: boolean;
   response_times?: boolean;
 }
 

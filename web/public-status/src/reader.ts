@@ -208,12 +208,11 @@ export function follow({ route, filter, source, hidden, hideFromSearch, show }: 
   };
 }
 
-export async function send(source: Source, scope: string, endpoint: string, body: object): Promise<number> {
-  const response = await fetch(`${source.origin}${scope || source.scope}/${endpoint}`, {
+export async function send(source: Source, scope: string, endpoint: string, body: object, referrerPolicy?: ReferrerPolicy): Promise<Response> {
+  return fetch(`${source.origin}${scope || source.scope}/${endpoint}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    credentials: "omit", mode: source.mode, redirect: "error", signal: AbortSignal.timeout(8000),
+    credentials: "omit", mode: source.mode, redirect: "error", signal: AbortSignal.timeout(8000), referrerPolicy,
   });
-  return response.status;
 }

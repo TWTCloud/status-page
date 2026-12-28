@@ -15,15 +15,28 @@ pub(crate) use built::INDEX;
 
 pub(crate) const NOT_FOUND: &str = include_str!("../web/public-status/not-found.html");
 pub(crate) const UI_TOKENS: &[u8] = include_bytes!("../web/public-status/ui-tokens.css");
-pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; manifest-src 'self'; worker-src 'self'; form-action 'none'; frame-ancestors 'none'";
+
+pub(crate) const PUSH_WORKER: &str = "push-worker.js";
+pub(crate) const MANIFEST: &str = r#"{"name":"TWT Status","short_name":"TWT Status","id":"./","scope":"./","start_url":"./","display":"standalone","icons":[{"src":"/public-status/push-icon.png","sizes":"192x192","type":"image/png"}]}"#;
 
 pub(crate) const FONT: &str = "font/woff2";
 
 /// Files served under `/public-status/`: name, media type, content.
-pub(crate) const ASSETS: [(&str, &str, &[u8]); 7] = [
+pub(crate) const ASSETS: [(&str, &str, &[u8]); 9] = [
     ("ui-tokens.css", "text/css; charset=utf-8", UI_TOKENS),
     ("status.css", "text/css; charset=utf-8", built::STYLE),
     ("status.js", "application/javascript", built::SCRIPT),
+    (
+        PUSH_WORKER,
+        "application/javascript",
+        include_bytes!("../web/public-status/push-worker.js"),
+    ),
+    (
+        "push-icon.png",
+        "image/png",
+        include_bytes!("../web/public-status/push-icon.png"),
+    ),
     (
         "widget.js",
         "application/javascript",
@@ -54,7 +67,7 @@ const OWN_IMAGES: &str = "img-src 'self'";
 pub fn export(api: &str, page: Option<&str>, out: &Path) -> Result<()> {
     let index = index_html(api, page)?;
     let headers = format!(
-        "/*\n  Content-Security-Policy: {}\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n",
+        "/*\n  Content-Security-Policy: {}\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n/public-status/{PUSH_WORKER}\n  Service-Worker-Allowed: /\n",
         reading_from(CSP, &data_origin(api)?)
     );
     match std::fs::read_dir(out).map(|mut entries| entries.next().is_none()) {
@@ -69,6 +82,12 @@ pub fn export(api: &str, page: Option<&str>, out: &Path) -> Result<()> {
     std::fs::create_dir(&assets).or_code("cannot create output directory")?;
     for (name, _, content) in ASSETS {
         std::fs::write(assets.join(name), content).or_code("cannot write page files")?;
+    }
+    std::fs::write(out.join("manifest.webmanifest"), MANIFEST).or_code("cannot write page files")?;
+    if let Some(page) = page {
+        let path = out.join("p").join(page);
+        std::fs::create_dir_all(&path).or_code("cannot create output directory")?;
+        std::fs::write(path.join("manifest.webmanifest"), MANIFEST).or_code("cannot write page files")?;
     }
     std::fs::write(out.join("index.html"), index).or_code("cannot write page files")?;
     std::fs::write(out.join("_headers"), headers).or_code("cannot write page files")
@@ -129,5 +148,20 @@ mod tests {
         assert_eq!(CSP.matches(OWN_DATA).count(), 1);
         assert_eq!(INDEX.matches(OWN_IMAGES).count(), 1);
         assert_eq!(CSP.matches(OWN_IMAGES).count(), 1);
+    }
+    #[test]
+    fn export_has_a_worker_and_an_installable_manifest_at_the_page_address() {
+        let directory = tempfile::tempdir().unwrap();
+        super::export("https://data.example.org", Some("test"), directory.path()).unwrap();
+        let headers = std::fs::read_to_string(directory.path().join("_headers")).unwrap();
+        assert!(headers.contains("manifest-src 'self'; worker-src 'self'"));
+        assert!(headers.contains("/public-status/push-worker.js\n  Service-Worker-Allowed: /"));
+        let worker = directory.path().join("public-status/push-worker.js");
+        assert!(worker.is_file());
+        let manifest = std::fs::read_to_string(directory.path().join("p/test/manifest.webmanifest")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(manifest["start_url"], "./");
+        assert_eq!(manifest["scope"], "./");
+        assert_eq!(manifest["display"], "standalone");
     }
 }

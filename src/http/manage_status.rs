@@ -113,7 +113,7 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
         ),
         (
             "/api/v1/pages/{page}/subscribers",
-            &[(Method::GET, "List the subscribers of a page", 200)],
+            &[(Method::GET, "List the email subscribers of a page", 200)],
         ),
         (
             "/api/v1/pages/{page}/subscribers/{subscriber}",
@@ -301,6 +301,32 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
         && !path.ends_with("/take-over")
     {
         operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object"}}}});
+    }
+    if path.ends_with("/subscriptions") {
+        let properties = json!({
+            "email": {"type": "boolean"},
+            "browser": {"type": "boolean", "description": "Allow browser notifications. Off for new pages."}
+        });
+        if method == Method::PUT {
+            operation["requestBody"] = json!({"required": true, "content": {"application/json": {"schema": {
+                "type": "object", "additionalProperties": false, "properties": properties,
+                "description": "An omitted channel keeps its current setting."
+            }}}});
+        }
+        let mut view = properties;
+        for field in [
+            "email_available",
+            "email_limit_reached",
+            "confirmation_limit_reached",
+            "email_delayed",
+        ] {
+            view[field] = json!({"type": "boolean"});
+        }
+        for field in ["email_subscribers", "browser_subscribers"] {
+            view[field] = json!({"type": "integer", "minimum": 0});
+        }
+        operation["responses"]["200"]["content"]["application/json"]["schema"] =
+            json!({"type": "object", "properties": view});
     }
     if path.ends_with("/report/publish") {
         operation["requestBody"] = json!({"required": false, "content": {"application/json": {"schema": {

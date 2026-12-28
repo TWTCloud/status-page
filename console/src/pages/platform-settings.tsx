@@ -199,7 +199,7 @@ function Address(props: Tab) {
             onChange={(event) => setUrl(event.target.value)}
             {...(problem("public_url")
               ? fieldError(problem("public_url"))
-              : { description: urlLocked ? lockedText(data.public_url.source) : t("Les e-mails et les collecteurs l’utilisent. Si vous la changez, il faudra peut-être vous reconnecter.", "Emails and collectors use it. If you change it, you may have to sign in again.") })}
+              : { description: urlLocked ? lockedText(data.public_url.source) : t("Les e-mails et les collecteurs l’utilisent. Si vous la changez, il faudra peut-être vous reconnecter. Les visiteurs des pages qui changent d’adresse devront se réabonner aux notifications du navigateur.", "Emails and collectors use it. If you change it, you may have to sign in again. Visitors of pages whose addresses change will need to subscribe again for browser notifications.") })}
           />
           <Expandable key={problem("trusted_proxies") ?? ""} open={Boolean(problem("trusted_proxies"))} title={t("Proxys de confiance", "Trusted proxies")} summary={networks || t("aucun", "none")}>
             <InputArea

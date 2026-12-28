@@ -1,5 +1,6 @@
 //! The queue of the messages to subscribers, apart from the one of the team's alerts.
 
+use super::browser::{Address, Notice, Push};
 use super::maintenance;
 use super::message::{self, Message, News};
 use super::{Pending, Subscribers};
@@ -9,10 +10,12 @@ use crate::http::admin::identity::purge_limits;
 use crate::http::admin::mail::{SmtpError, SmtpTransport};
 use crate::public_json::PagePublication;
 use crate::store::incidents::{IncidentStatus, ReportFields};
-use crate::store::pages::{email_aad, email_enabled_in};
+use crate::store::pages::{email_aad, email_enabled_in, subscription_enabled_in};
 use crate::store::public_status::PublishedPage;
 use crate::store::quotas::{admit_page_email, page_email_allowance, return_page_email, PageEmail};
 use crate::store::OrgScope;
+use crate::target_policy::Targets;
+use aws_lc_rs::signature::EcdsaKeyPair;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::future::join_all;
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -38,7 +41,8 @@ const INCIDENTS_AT_ONCE: usize = 100;
 
 pub struct Deliveries {
     subscribers: Subscribers,
-    smtp: SmtpTransport,
+    smtp: Option<SmtpTransport>,
+    targets: Targets,
     /// The last organisation served: the next batch starts after it.
     turn: AtomicI64,
 }
@@ -68,6 +72,18 @@ enum Outcome {
     /// Refused for good, or no longer wanted.
     Dropped,
     Failed(SmtpError),
+    RetryPush,
+    Gone(Vec<u8>),
+}
+
+enum Delivery {
+    Email(Envelope),
+    Browser {
+        address: Address,
+        sealed: Vec<u8>,
+        notice: Notice,
+        key: EcdsaKeyPair,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,10 +94,11 @@ pub(crate) enum Next {
 }
 
 impl Deliveries {
-    pub(crate) fn new(subscribers: Subscribers, smtp: SmtpTransport) -> Self {
+    pub(crate) fn new(subscribers: Subscribers, smtp: Option<SmtpTransport>, targets: Targets) -> Self {
         Self {
             subscribers,
             smtp,
+            targets,
             turn: AtomicI64::new(0),
         }
     }
@@ -132,6 +149,7 @@ impl Deliveries {
     /// messages of the others. Somebody waits in front of the screen for a confirmation: it goes first.
     async fn claim(&self, now: i64) -> Result<Vec<Job>> {
         let last = self.turn.load(Ordering::Relaxed);
+        let mail = self.smtp.is_some();
         let jobs = self
             .subscribers
             .store
@@ -142,7 +160,9 @@ impl Deliveries {
                              PARTITION BY d.org_id, d.request IS NULL ORDER BY d.next_attempt_at, d.id
                          ) AS place
                          FROM organization AS o JOIN page_delivery AS d ON d.id IN (
-                             SELECT id FROM page_delivery WHERE org_id = o.id AND next_attempt_at <= ?1
+                             SELECT queued.id FROM page_delivery AS queued WHERE queued.org_id = o.id AND queued.next_attempt_at <= ?1
+                             AND (?4 OR EXISTS (SELECT 1 FROM page_subscriber AS s
+                                               WHERE s.id = queued.subscriber_id AND s.kind = 'browser'))
                              ORDER BY request IS NULL, next_attempt_at, id LIMIT ?2
                          )
                          WHERE o.suspended_at IS NULL
@@ -154,7 +174,7 @@ impl Deliveries {
                                announcement_id, maintenance_message",
                 )?;
                 let ids = due
-                    .query_map(params![now, BATCH, last], |row| row.get(0))?
+                    .query_map(params![now, BATCH, last, mail], |row| row.get(0))?
                     .collect::<rusqlite::Result<Vec<i64>>>()?;
                 let jobs = ids.into_iter().map(|id| {
                     claim.query_row([id, now + LEASE], |row| {
@@ -184,14 +204,16 @@ impl Deliveries {
 
     async fn process(&self, job: Job, now: i64) -> Result<Outcome> {
         let outcome = match self.subscribers.envelope(&job, now).await {
-            Ok(Some(envelope)) => {
+            Ok(Some(Delivery::Email(envelope))) => {
                 let Envelope {
                     recipient,
                     message,
                     leave,
                 } = envelope;
-                let sent = self
-                    .smtp
+                let Some(smtp) = &self.smtp else {
+                    return Err(Error::Code("missing mail relay"));
+                };
+                let sent = smtp
                     .send_to_subscriber(&recipient, &message.subject, &message.body, leave.as_ref())
                     .await;
                 match sent {
@@ -202,6 +224,22 @@ impl Deliveries {
                     }
                 }
             }
+            Ok(Some(Delivery::Browser {
+                address,
+                sealed,
+                notice,
+                key,
+            })) => {
+                match address
+                    .send(&notice, &key, &self.targets, now, job.expires_at - now)
+                    .await?
+                {
+                    Push::Sent => Outcome::Sent,
+                    Push::Gone => Outcome::Gone(sealed),
+                    Push::Retry => Outcome::RetryPush,
+                    Push::Drop => Outcome::Dropped,
+                }
+            }
             Ok(None) | Err(Error::NotFound) => Outcome::Dropped,
             Err(error) => return Err(error),
         };
@@ -210,13 +248,24 @@ impl Deliveries {
                 let copies = job.request.is_some() || error == SmtpError::Timeout;
                 !copies || job.attempts < MAX_COPIES
             }
+            Outcome::RetryPush => job.attempts < MAX_COPIES,
             _ => false,
         };
         let failed = matches!(outcome, Outcome::Failed(_));
         let accepted_at = matches!(outcome, Outcome::Sent).then(|| (self.subscribers.clock)());
+        let gone = match &outcome {
+            Outcome::Gone(sealed) => Some(sealed.clone()),
+            _ => None,
+        };
         self.subscribers
             .store
             .write(move |tx| {
+                if let Some(sealed) = gone {
+                    tx.execute(
+                        "DELETE FROM page_subscriber WHERE id = ?1 AND kind = 'browser' AND address = ?2",
+                        params![job.subscriber_id, sealed],
+                    )?;
+                }
                 if failed {
                     return_page_email(tx, job.scope, job.kind(), now)?;
                 }
@@ -312,7 +361,10 @@ impl Subscribers {
                         resolved,
                     };
                     if mail {
-                        update.queue(tx, now)?;
+                        update.queue(tx, now, "email")?;
+                    }
+                    if subscription_enabled_in(&scope, tx, page_id, "browser")? {
+                        update.queue(tx, now, "browser")?;
                     }
                     tx.execute(
                         "UPDATE incident_update SET announced = 1
@@ -334,7 +386,7 @@ impl Subscribers {
     }
 
     /// Nothing for a message that no longer concerns anybody.
-    async fn envelope(&self, job: &Job, now: i64) -> Result<Option<Envelope>> {
+    async fn envelope(&self, job: &Job, now: i64) -> Result<Option<Delivery>> {
         let repo = self.clone();
         let (scope, page_id, expires_at) = (job.scope, job.page_id, job.expires_at);
         let (subscriber_id, update_id, request) = (job.subscriber_id, job.update_id, job.request.clone());
@@ -345,11 +397,56 @@ impl Subscribers {
             .write(move |tx| {
                 let page = repo.pages.page_at_its_address(tx, &scope, page_id)?;
                 if now >= expires_at
-                    || !email_enabled_in(&scope, tx, page_id)?
                     || !tx
                         .prepare("SELECT 1 FROM page_delivery WHERE id = ?1 AND attempts = ?2")?
                         .exists(params![id, attempts])?
                 {
+                    return Ok(None);
+                }
+                if let (Some(subscriber), Some(update)) = (subscriber_id, update_id) {
+                    let sealed: Option<Vec<u8>> = tx.query_row(
+                        "SELECT address FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND id = ?3 AND kind = 'browser'",
+                        params![scope.org_id, page_id, subscriber], |row| row.get(0),
+                    ).optional()?;
+                    if let Some(sealed) = sealed {
+                        if !subscription_enabled_in(&scope, tx, page_id, "browser")? || report {
+                            return Ok(None);
+                        }
+                        let address = repo.browser_address(&page, &sealed)?;
+                        let url = Url::parse(&address.page_url).map_err(|_| Error::NotFound)?;
+                        let host = &url[url::Position::BeforeHost..url::Position::AfterPort];
+                        let matching = if url.path() == "/" {
+                            repo.pages.page_for_visitor(tx, host, None).ok()
+                                .is_some_and(|served| served.id() == page_id && served.canonical_url() == address.page_url)
+                        } else {
+                            repo.pages.page_origin().join(&format!("p/{}/", page.slug())).ok().as_ref() == Some(&url)
+                        };
+                        if !matching {
+                            tx.execute("DELETE FROM page_subscriber WHERE id = ?1", [subscriber])?;
+                            return Ok(None);
+                        }
+                        let notice = tx.query_row(
+                            "SELECT i.name, i.public_id, u.status, u.body_text, i.push_topic
+                             FROM incident_update AS u JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
+                             WHERE u.org_id = ?1 AND i.page_id = ?2 AND u.id = ?3 AND i.published_at IS NOT NULL",
+                            params![scope.org_id, page_id, update],
+                            |row| {
+                                let name: String = row.get(0)?;
+                                let public_id: String = row.get(1)?;
+                                let status = message::status(page.locale(), row.get(2)?);
+                                let body: String = row.get(3)?;
+                                Ok(Notice {
+                                    title: format!("{} · {status}", name.chars().take(120).collect::<String>()),
+                                    body: body.chars().take(380).collect(),
+                                    url: format!("{}incidents/{public_id}", address.page_url),
+                                    tag: row.get(4)?,
+                                })
+                            },
+                        ).optional()?.ok_or(Error::NotFound)?;
+                        return Ok(Some(Delivery::Browser { address, sealed, notice, key: repo.vapid(tx)? }));
+                    }
+                }
+                if !repo.mail || !email_enabled_in(&scope, tx, page_id)? {
                     return Ok(None);
                 }
                 let envelope = match (subscriber_id, update_id, request, announcement, message) {
@@ -373,7 +470,7 @@ impl Subscribers {
                     );
                     return Ok(None);
                 }
-                Ok(envelope)
+                Ok(envelope.map(Delivery::Email))
             })
             .await
     }
@@ -499,8 +596,10 @@ pub(super) fn title(tx: &Transaction<'_>, page: &PublishedPage) -> Result<String
 /// The messages of one kind that wait for their turn, without those that `update` replaces.
 pub(super) fn waiting(tx: &Transaction<'_>, scope: OrgScope, kind: PageEmail, update: Option<&Update>) -> Result<i64> {
     Ok(tx.query_row(
-        "SELECT count(*) FROM page_delivery WHERE org_id = ?1 AND (request IS NULL) = ?2
-           AND NOT coalesce(incident_id = ?3 AND update_id <> ?4, 0)",
+        "SELECT count(*) FROM page_delivery AS d WHERE org_id = ?1 AND (request IS NULL) = ?2
+           AND NOT coalesce(incident_id = ?3 AND update_id <> ?4, 0)
+           AND (subscriber_id IS NULL OR EXISTS (SELECT 1 FROM page_subscriber AS s
+                WHERE s.id = d.subscriber_id AND s.kind = 'email'))",
         params![
             scope.org_id,
             kind == PageEmail::News,
@@ -530,7 +629,7 @@ fn queue_report(tx: &Transaction<'_>, scope: OrgScope, page: i64, incident: i64,
                  SELECT max(u.id) FROM incident_update AS u WHERE u.org_id = i.org_id AND u.incident_id = i.id
              ), 1, ?4 + ?5, ?4
          FROM page_subscriber AS s JOIN incident AS i ON i.org_id = s.org_id AND i.page_id = s.page_id
-         WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.id = ?3 AND s.created_at <= i.resolved_at
+         WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.id = ?3 AND s.kind = 'email' AND s.created_at <= i.resolved_at
            AND (s.whole_page = 1 OR EXISTS (
                SELECT 1 FROM page_subscriber_component AS c
                JOIN incident_component AS x
@@ -556,16 +655,20 @@ impl Update {
     /// it is over, even if their service has left it since. The end is never sent to somebody who
     /// was not told about the start, even when the daily limit is the reason. A message that has
     /// not left yet gives way to this one.
-    fn queue(&self, tx: &Transaction<'_>, now: i64) -> Result<()> {
+    fn queue(&self, tx: &Transaction<'_>, now: i64, kind: &str) -> Result<()> {
         let (org, page, incident) = (self.scope.org_id, self.page_id, self.incident_id);
-        let room = room(tx, self.scope, Some(self), now)?;
+        let room = if kind == "email" {
+            room(tx, self.scope, Some(self), now)?
+        } else {
+            -1
+        };
         tx.execute(
             "INSERT INTO page_delivery
                  (org_id, page_id, subscriber_id, incident_id, update_id, expires_at, next_attempt_at)
              SELECT s.org_id, s.page_id, s.id, ?3, ?4, ?6 + ?7, ?6
              FROM page_subscriber AS s LEFT JOIN page_subscriber_incident AS told
                ON (told.org_id, told.page_id, told.incident_id, told.subscriber_id) = (s.org_id, s.page_id, ?3, s.id)
-             WHERE s.org_id = ?1 AND s.page_id = ?2 AND CASE
+             WHERE s.org_id = ?1 AND s.page_id = ?2 AND s.kind = ?9 AND CASE
                  WHEN told.update_id = ?4 THEN 0
                  WHEN told.update_id IS NOT NULL THEN ?5 OR s.every_update OR EXISTS (
                      SELECT 1 FROM page_delivery AS d
@@ -579,8 +682,15 @@ impl Update {
                  ))
              END
              ORDER BY told.update_id IS NULL, s.id LIMIT ?8",
-            params![org, page, incident, self.id, self.resolved, now, KEEP_FOR, room],
+            params![org, page, incident, self.id, self.resolved, now, KEEP_FOR, room, kind],
         )?;
+        if kind == "browser" {
+            tx.execute(
+                "UPDATE incident SET push_topic = lower(hex(randomblob(16))) WHERE org_id = ?1 AND id = ?2 AND push_topic IS NULL
+                 AND EXISTS (SELECT 1 FROM page_delivery AS d WHERE d.update_id = ?3)",
+                params![org, incident, self.id],
+            )?;
+        }
         tx.execute(
             "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3 AND update_id <> ?4
                AND subscriber_id IN (SELECT subscriber_id FROM page_delivery WHERE update_id = ?4)",
@@ -588,8 +698,9 @@ impl Update {
         )?;
         if self.resolved {
             tx.execute(
-                "DELETE FROM page_subscriber_incident WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3",
-                params![org, page, incident],
+                "DELETE FROM page_subscriber_incident WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3
+                   AND subscriber_id IN (SELECT id FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = ?4)",
+                params![org, page, incident, kind],
             )?;
         } else {
             tx.execute(

@@ -9,7 +9,7 @@ built.
 | --- | --- |
 | 1 | Automatic messages (the other plan) |
 | 2 | Email subscriptions |
-| 3 | Browser notifications |
+| 3 | Browser notifications — implemented, real-device checks pending |
 | 4 | SMS for people added by the organisation |
 | 5 | Reminder before a maintenance — implemented |
 | 6 | Report after an incident |

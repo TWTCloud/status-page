@@ -54,8 +54,15 @@ const PHASE5_REBUILD: M<'_> = M::up(include_str!("migrations/0011_phase5_monitor
 const NOTIFICATION_REBUILD: M<'_> = M::up(include_str!("migrations/0023_notification_kinds.sql")).foreign_key_check();
 const MONITOR_REBUILD: M<'_> = M::up(include_str!("migrations/0024_monitor_kinds.sql")).foreign_key_check();
 const COMPONENT_REBUILD: M<'_> = M::up(include_str!("migrations/0031_supplier_status.sql")).foreign_key_check();
+const SUBSCRIBER_REBUILD: M<'_> = M::up(include_str!("migrations/0035_browser_notifications.sql")).foreign_key_check();
 /// Steps that drop a table others refer to. They run with foreign keys off, then checked.
-const REBUILDS: &[M<'_>] = &[PHASE5_REBUILD, NOTIFICATION_REBUILD, MONITOR_REBUILD, COMPONENT_REBUILD];
+const REBUILDS: &[M<'_>] = &[
+    PHASE5_REBUILD,
+    NOTIFICATION_REBUILD,
+    MONITOR_REBUILD,
+    COMPONENT_REBUILD,
+    SUBSCRIBER_REBUILD,
+];
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
     M::up(CERT_NOTICE),
@@ -92,6 +99,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0032_domain_expiry.sql")),
     M::up(include_str!("migrations/0033_domain_settings.sql")),
     M::up(include_str!("migrations/0034_maintenance_email.sql")),
+    SUBSCRIBER_REBUILD,
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -914,5 +922,58 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+    #[tokio::test]
+    async fn browser_migration_preserves_email_and_retires_subscriptions_on_address_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let before = Store::open_with_migrations(&data, &MIGRATION_STEPS[..34])
+            .await
+            .unwrap();
+        before.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                 VALUES (1, 1, 'example', 'published', 'public', 'Status', '', 'en', '[]');
+                 INSERT INTO page_subscription VALUES (1, 1, 'email');
+                 INSERT INTO page_subscriber VALUES (1, 1, 1, 'email', X'01', zeroblob(32), 1, 0, 0),
+                                                    (50, 1, 1, 'email', X'01', randomblob(32), 1, 0, 0);
+                 DELETE FROM page_subscriber WHERE id = 50;
+                 INSERT INTO incident (id, org_id, page_id, name, impact, status, automatic, created_at, updated_at, published_at)
+                 VALUES (1, 1, 1, 'Test', 'minor', 'investigating', 0, 1, 1, 1);
+                 INSERT INTO incident_update (id, org_id, incident_id, status, body_markdown, body_text, display_at)
+                 VALUES (1, 1, 1, 'investigating', 'Started', 'Started', 1);
+                 INSERT INTO page_delivery (org_id, page_id, subscriber_id, incident_id, update_id, expires_at, next_attempt_at)
+                 VALUES (1, 1, 1, 1, 1, 10, 1);",
+            )?;
+            Ok(())
+        }).await.unwrap();
+        drop(before);
+        let current = Store::open(&data).await.unwrap();
+        current.write(|tx| {
+            assert_eq!(tx.query_row("SELECT kind FROM page_subscription", [], |row| row.get::<_, String>(0))?, "email");
+            assert_eq!(tx.query_row("SELECT subscriber_id FROM page_delivery", [], |row| row.get::<_, i64>(0))?, 1);
+            let add = "INSERT INTO page_subscriber (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+                       VALUES (1, 1, 'browser', X'02', zeroblob(32), 1, 0, 2)";
+            tx.execute(add, [])?;
+            assert_eq!(tx.last_insert_rowid(), 51);
+            tx.execute(
+                "INSERT INTO page_delivery (org_id, page_id, subscriber_id, incident_id, update_id, expires_at, next_attempt_at)
+                 VALUES (1, 1, 51, 1, 1, 10, 1)",
+                [],
+            )?;
+            tx.execute("UPDATE status_page SET slug = 'new' WHERE id = 1", [])?;
+            assert_eq!(tx.query_row("SELECT subscriber_id FROM page_delivery", [], |row| row.get::<_, i64>(0))?, 1);
+            tx.execute(add, [])?;
+            tx.execute_batch(
+                "INSERT INTO page_domain (org_id, page_id, hostname, token, created_at)
+                 VALUES (1, 1, 'status.example.org', 'fixture', 0);
+                 UPDATE page_domain SET active = 1;"
+            )?;
+            assert_eq!(tx.query_row("SELECT kind FROM page_subscriber", [], |row| row.get::<_, String>(0))?, "email");
+            tx.execute(add, [])?;
+            tx.execute("DELETE FROM status_page WHERE id = 1", [])?;
+            assert_eq!(tx.query_row("SELECT count(*) FROM page_subscriber", [], |row| row.get::<_, i64>(0))?, 0);
+            Ok(())
+        }).await.unwrap();
     }
 }

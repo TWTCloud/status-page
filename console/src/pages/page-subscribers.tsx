@@ -16,6 +16,8 @@ export interface Subscriptions {
   /** Whether the instance can send email. */
   email_available: boolean;
   email_subscribers: number;
+  browser: boolean;
+  browser_subscribers: number;
   email_limit_reached: boolean;
   /** No visitor can subscribe before tomorrow. */
   confirmation_limit_reached: boolean;
@@ -34,14 +36,14 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
   const settings = useResource<Subscriptions>(`${path}/subscriptions`);
   const [busy, run] = useAction();
 
-  const offer = async (email: boolean) => {
-    if (await run(() => put(`${path}/subscriptions`, { email }), email ? t("Abonnement proposé aux visiteurs", "Subscription offered to visitors") : t("Abonnement arrêté", "Subscription stopped"))) settings.reload();
+  const offer = async (channel: "email" | "browser", checked: boolean) => {
+    if (await run(() => put(`${path}/subscriptions`, { [channel]: checked }), checked ? t("Abonnement proposé aux visiteurs", "Subscription offered to visitors") : t("Abonnement arrêté", "Subscription stopped"))) settings.reload();
   };
 
   return (
     <Card
-      title={t("Abonnés par e-mail", "Email subscribers")}
-      text={t("Vos visiteurs laissent leur adresse sur la page. Ils reçoivent un message au début et à la fin de chaque incident.", "Your visitors leave their address on the page. They receive a message when each incident starts and ends.")}
+      title={t("Abonnements des visiteurs", "Visitor subscriptions")}
+      text={t("Vos visiteurs peuvent recevoir un message au début et à la fin de chaque incident.", "Your visitors can receive a message when each incident starts and ends.")}
       bodyClassName="p-0"
       className="max-w-[760px]"
     >
@@ -51,16 +53,18 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
             <div className="flex flex-col gap-4 p-5">
               {manage ? (
                 <Switch
-                  label={t("Proposer l’abonnement sur la page", "Offer the subscription on the page")}
+                  label={t("Proposer les abonnements par e-mail", "Offer email subscriptions")}
                   checked={current.email}
                   disabled={busy || (!current.email && !current.email_available)}
-                  onCheckedChange={(checked) => void offer(checked)}
+                  onCheckedChange={(checked) => void offer("email", checked)}
                 />
               ) : (
                 <DetailList
                   rows={[
-                    { label: t("Abonnement", "Subscription"), value: current.email ? t("Proposé", "Offered") : t("Non proposé", "Not offered") },
-                    { label: t("Abonnés", "Subscribers"), value: current.email_subscribers },
+                    { label: t("Abonnement par e-mail", "Email subscription"), value: current.email ? t("Proposé", "Offered") : t("Non proposé", "Not offered") },
+                    { label: t("Abonnés par e-mail", "Email subscribers"), value: current.email_subscribers },
+                    { label: t("Notifications du navigateur", "Browser notifications"), value: current.browser ? t("Proposées", "Offered") : t("Non proposées", "Not offered") },
+                    { label: t("Navigateurs abonnés", "Subscribed browsers"), value: current.browser_subscribers },
                   ]}
                 />
               )}
@@ -91,6 +95,19 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
                 />
               )}
             </div>
+            {manage && (
+              <div className="flex flex-col gap-4 border-t border-kumo-hairline p-5">
+                <Switch
+                  label={t("Proposer les notifications du navigateur", "Offer browser notifications")}
+                  checked={current.browser}
+                  disabled={busy}
+                  onCheckedChange={(checked) => void offer("browser", checked)}
+                />
+                <p className="m-0 text-sm text-kumo-subtle">
+                  {count(current.browser_subscribers, t("navigateur abonné", "subscribed browser"), t("navigateurs abonnés", "subscribed browsers"))}
+                </p>
+              </div>
+            )}
             {manage && current.email_subscribers > 0 && (
               <div className="border-t border-kumo-hairline p-5">
                 <Expandable title={count(current.email_subscribers, t("abonné", "subscriber"), t("abonnés", "subscribers"))}>

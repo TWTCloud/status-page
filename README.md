@@ -428,6 +428,20 @@ encrypted at rest, and people who manage the page can list, export and delete
 them. In hosted mode, `max_emails_per_day` counts these messages apart from the
 alerts of the team, so that a large page cannot use up their share.
 
+Visitors can also subscribe to browser notifications from an HTTPS status page.
+Open the page’s subscription settings in the console and turn on **Offer browser
+notifications**, or send `{"browser":true}` to
+`PUT /api/v1/pages/{page}/subscriptions`. Visitors choose the whole page or
+specific services and receive the start and end of an incident by default.
+They can opt into intermediate updates or unsubscribe from the same form.
+On iPhone and iPad, add the page to the Home Screen, then open it from its icon.
+
+Browser notifications use the browser’s push service. The instance encrypts
+each message for the device and signs it with a key stored encrypted in SQLite.
+Keep the instance key and the SQLite backup together for restoration. If you
+change the page address or activate or remove a custom domain, visitors must
+subscribe again. The worker displays notifications and opens their incidents.
+
 When publishing a maintenance announcement on a page with email subscriptions,
 choose whether to email the subscribers of the affected services and those
 following the whole page. You can also schedule one reminder, with a suggested
@@ -538,6 +552,9 @@ The directory holds `index.html`, the files under `public-status/`, and a
   }
 }
 ```
+
+See the [public page guide](web/public-status/README.md#browser-notifications)
+for the worker and manifests used by browser notifications.
 
 Cloudflare applies `_headers` to the files it serves and does not publish it.
 When the server's machine is down, the page still loads and says that the

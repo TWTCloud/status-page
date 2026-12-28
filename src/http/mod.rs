@@ -121,6 +121,7 @@ fn phase3_router(
         phase3.snapshots.as_ref().map(|job| job.reader()),
     );
     operations.extend(manage_status::openapi());
+    operations.extend(public_subscriptions::openapi());
     base_router(state)
         .merge(admin::router_with_operations(
             admin.with_status_admin(phase3),

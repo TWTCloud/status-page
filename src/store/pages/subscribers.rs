@@ -17,7 +17,8 @@ pub(crate) fn email_aad(scope: &OrgScope, page_id: i64) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubscriptionSettings {
-    pub email: bool,
+    pub email: Option<bool>,
+    pub browser: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -25,6 +26,9 @@ pub struct SubscriptionView {
     pub email: bool,
     /// Whether the instance can send email.
     pub email_available: bool,
+    pub browser: bool,
+    pub browser_subscribers: i64,
+
     pub email_subscribers: i64,
     /// The messages of the day are held back: the organisation has reached its limit.
     pub email_limit_reached: bool,
@@ -51,9 +55,13 @@ pub struct SubscriberList {
 }
 
 pub(crate) fn email_enabled_in(scope: &OrgScope, conn: &Connection, page_id: i64) -> Result<bool> {
+    subscription_enabled_in(scope, conn, page_id, "email")
+}
+
+pub(crate) fn subscription_enabled_in(scope: &OrgScope, conn: &Connection, page_id: i64, kind: &str) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM page_subscription WHERE org_id = ?1 AND page_id = ?2 AND kind = 'email')",
-        params![scope.org_id, page_id],
+        "SELECT EXISTS (SELECT 1 FROM page_subscription WHERE org_id = ?1 AND page_id = ?2 AND kind = ?3)",
+        params![scope.org_id, page_id, kind],
         |row| row.get(0),
     )?)
 }
@@ -69,6 +77,12 @@ fn view_in(
     Ok(SubscriptionView {
         email: email_enabled_in(scope, tx, page_id)?,
         email_available: available,
+        browser: subscription_enabled_in(scope, tx, page_id, "browser")?,
+        browser_subscribers: tx.query_row(
+            "SELECT count(*) FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'browser'",
+            params![scope.org_id, page_id],
+            |row| row.get(0),
+        )?,
         email_subscribers: tx.query_row(
             "SELECT count(*) FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'email'",
             params![scope.org_id, page_id],
@@ -77,7 +91,9 @@ fn view_in(
         email_limit_reached: !has_room_for_page_email(tx, *scope, PageEmail::News, now)?,
         confirmation_limit_reached: !has_room_for_page_email(tx, *scope, PageEmail::Confirmation, now)?,
         email_delayed: tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND attempts > 1)",
+            "SELECT EXISTS (SELECT 1 FROM page_delivery AS d WHERE org_id = ?1 AND page_id = ?2 AND attempts > 1
+                 AND (subscriber_id IS NULL OR EXISTS (SELECT 1 FROM page_subscriber AS s
+                      WHERE s.id = d.subscriber_id AND s.kind = 'email')))",
             params![scope.org_id, page_id],
             |row| row.get(0),
         )?,
@@ -111,26 +127,36 @@ impl PageRepo {
         available: bool,
         now: i64,
     ) -> Result<SubscriptionView> {
-        if settings.email && !available {
+        if settings.email == Some(true) && !available {
             return Err(invalid("email"));
         }
         self.write(scope, actor, "page.subscriptions.update", move |_, scope, tx| {
             page_in(scope, tx, page_id)?;
-            let changed = if settings.email {
-                tx.execute(
-                    "INSERT OR IGNORE INTO page_subscription (org_id, page_id, kind) VALUES (?1, ?2, 'email')",
-                    params![scope.org_id, page_id],
-                )?
-            } else {
-                tx.execute(
-                    "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2",
-                    params![scope.org_id, page_id],
-                )?;
-                tx.execute(
-                    "DELETE FROM page_subscription WHERE org_id = ?1 AND page_id = ?2 AND kind = 'email'",
-                    params![scope.org_id, page_id],
-                )?
-            };
+            let mut changed = 0;
+            for (kind, enabled) in [("email", settings.email), ("browser", settings.browser)] {
+                match enabled {
+                    Some(true) => {
+                        changed += tx.execute(
+                            "INSERT OR IGNORE INTO page_subscription (org_id, page_id, kind) VALUES (?1, ?2, ?3)",
+                            params![scope.org_id, page_id, kind],
+                        )?
+                    }
+                    Some(false) => {
+                        tx.execute(
+                            "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2
+                             AND ((subscriber_id IS NULL AND ?3 = 'email') OR subscriber_id IN (
+                                 SELECT id FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = ?3
+                             ))",
+                            params![scope.org_id, page_id, kind],
+                        )?;
+                        changed += tx.execute(
+                            "DELETE FROM page_subscription WHERE org_id = ?1 AND page_id = ?2 AND kind = ?3",
+                            params![scope.org_id, page_id, kind],
+                        )?;
+                    }
+                    None => {}
+                }
+            }
             if changed != 0 {
                 // The public documents say whether the page takes subscriptions.
                 tx.execute(
