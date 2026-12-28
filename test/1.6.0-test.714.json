@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.714",
+  "revision": "4c8b78b60c941c0177b144cbb10f6e272956093f",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:95a44ccb00e17511d5e33b1d9c0df9cc797a4c996e2f0ee8e95d2ae617c50dac",
+  "notes": "Merge pull request #237 from TWTCloud/fix/publication-image-test\n\nPass the test version to the image publication again"
+}
