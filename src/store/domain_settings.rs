@@ -112,6 +112,7 @@ pub(crate) fn settings_in(scope: &OrgScope, conn: &Connection, id: i64) -> Resul
 }
 
 pub(crate) fn configure_in(scope: &OrgScope, tx: &Transaction<'_>, id: i64, config: Option<Config>) -> Result<bool> {
+    let config_enabled = config.is_some();
     let changed = match config {
         Some(config) => tx.execute(
             "INSERT INTO monitor_domain_settings (org_id, monitor_id, generation, config)
@@ -132,6 +133,12 @@ pub(crate) fn configure_in(scope: &OrgScope, tx: &Transaction<'_>, id: i64, conf
         )?,
     };
     if changed > 0 {
+        if config_enabled {
+            tx.execute(
+                "UPDATE monitor_domain_check SET refresh_pending = 1 WHERE org_id = ?1 AND monitor_id = ?2",
+                params![scope.org_id, id],
+            )?;
+        }
         tx.execute(
             "DELETE FROM notification_outbox WHERE org_id = ?1 AND monitor_id = ?2
              AND json_type(payload, '$.domain_alert.settings_changed') IS NOT NULL",
