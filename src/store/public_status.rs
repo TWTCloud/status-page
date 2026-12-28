@@ -1,7 +1,10 @@
 //! SQLite adapter for the public publication gate and projections.
 
 use crate::clock::{self, DAY};
-use crate::engine::{stats::Stats, Status};
+use crate::engine::{
+    stats::{Bucket, Stats},
+    Status,
+};
 use crate::error::{Error, FieldError, Result};
 use crate::public_extras::automatic_mark;
 use crate::public_json::{self as wire, history, policy, PagePublication, PublicProjection};
@@ -14,7 +17,7 @@ use incidents::{
 };
 use policy::{Cadence, Observation, Sample};
 use rusqlite::{params, Connection, OptionalExtension, Params, Row, Transaction};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use url::Url;
 use wire::{ComponentStatus as State, EventStatus, Indicator};
@@ -29,6 +32,9 @@ const PAGE_SIZE: usize = 20;
 const MAX_FEED_UPDATES: u16 = 100;
 const MAX_MONITOR_GROUP_DEPTH: u8 = 5;
 const END_OF_RFC3339_RANGE: i64 = 253_402_300_800;
+const HOUR: i64 = 3_600;
+const CHART_HOURS: usize = 7 * 24;
+const CHART_DAYS: usize = 90;
 
 pub struct HostBinding {
     pub origin: Url,
@@ -334,6 +340,11 @@ impl PublicProjection for PublicStatusRepo {
         self.read(page, now, |view| view.history()).await
     }
 
+    async fn response_times(&self, page: &PublishedPage, now: i64) -> Result<wire::ResponseTimes> {
+        self.read(page, now, |view| view.response_times()?.ok_or(Error::NotFound))
+            .await
+    }
+
     async fn incident_list(
         &self,
         page: &PublishedPage,
@@ -389,6 +400,10 @@ fn origin(mut url: Url) -> Option<Url> {
     url.set_query(None);
     url.set_fragment(None);
     Some(url)
+}
+
+fn shows_response_times(entry: &pages::PublishedComponent) -> bool {
+    !entry.monitor_is_group && entry.component.fields.public_response_times == Some(true)
 }
 
 fn matches_authority(origin: &Url, authority: &Authority) -> bool {
@@ -601,6 +616,7 @@ impl View<'_> {
             powered_by: fields.powered_by,
             github_link: fields.github_link,
             email_subscriptions: self.email_subscriptions,
+            response_times: self.layout.components.iter().any(shows_response_times),
         }
     }
 
@@ -1013,6 +1029,59 @@ impl View<'_> {
                 ))
             },
         )
+    }
+
+    fn response_times(&self) -> Result<Option<wire::ResponseTimes>> {
+        let hourly_start = Bucket::Hour.start(self.now) - (CHART_HOURS as i64 - 1) * HOUR;
+        let daily_start = Bucket::Day.start(self.now) - (CHART_DAYS as i64 - 1) * DAY;
+        let mut components = BTreeMap::new();
+        for entry in &self.layout.components {
+            let component = &entry.component;
+            if !shows_response_times(entry) {
+                continue;
+            }
+            let monitor = component.fields.monitor_id;
+            components.insert(
+                component.public_id.clone(),
+                wire::ResponseTimeSeries {
+                    hourly: self.response_time_buckets(monitor, "stat_hourly", hourly_start, HOUR, CHART_HOURS)?,
+                    daily: self.response_time_buckets(monitor, "stat_daily", daily_start, DAY, CHART_DAYS)?,
+                },
+            );
+        }
+        Ok((!components.is_empty()).then(|| wire::ResponseTimes {
+            page_id: self.page.public_id.clone(),
+            hourly_start,
+            daily_start,
+            components,
+        }))
+    }
+
+    fn response_time_buckets(
+        &self,
+        monitor: i64,
+        table: &str,
+        start: i64,
+        width: i64,
+        count: usize,
+    ) -> Result<Vec<Option<u32>>> {
+        let mut values = vec![None; count];
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT timestamp, ping_avg FROM {table}
+             WHERE org_id = ?1 AND monitor_id = ?2 AND timestamp BETWEEN ?3 AND ?4
+             AND up > 0 AND ping_avg > 0"
+        ))?;
+        let end = start + (count as i64 - 1) * width;
+        let mut rows = statement.query(params![self.page.scope.org_id, monitor, start, end])?;
+        while let Some(row) = rows.next()? {
+            let offset = row.get::<_, i64>(0)? - start;
+            let average: f64 = row.get(1)?;
+            // Existing rollups use zero for successful checks without a duration.
+            if offset % width == 0 && average <= f64::from(u32::MAX) {
+                values[(offset / width) as usize] = Some(average.round().max(1.0) as u32);
+            }
+        }
+        Ok(values)
     }
 
     fn history(&self) -> Result<wire::History> {
@@ -1555,6 +1624,9 @@ impl View<'_> {
         }
         snapshot_json(&mut documents, "summary.json", &summary)?;
         snapshot_json(&mut documents, "history.json", &self.history()?)?;
+        if let Some(response_times) = self.response_times()? {
+            snapshot_json(&mut documents, "response-times.json", &response_times)?;
+        }
         Ok(documents)
     }
 

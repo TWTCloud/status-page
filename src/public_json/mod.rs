@@ -36,6 +36,7 @@ pub trait PublicProjection: Send + Sync {
     /// pages and resources all return `Error::NotFound`.
     async fn summary(&self, page: &Self::Page, now: i64) -> Result<Summary>;
     async fn history(&self, page: &Self::Page, now: i64) -> Result<History>;
+    async fn response_times(&self, page: &Self::Page, now: i64) -> Result<ResponseTimes>;
     async fn incident_list(
         &self,
         page: &Self::Page,

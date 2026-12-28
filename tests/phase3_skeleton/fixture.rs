@@ -276,6 +276,17 @@ async fn respond(fixture: &Fixture, uri: &Uri) -> Response {
         "/snapshot/00000000-0000-4000-8000-000000000001/history.json" => {
             Json(fixture.data["history"].clone()).into_response()
         }
+        "/response-times.json" | "/snapshot/00000000-0000-4000-8000-000000000001/response-times.json" => {
+            let key = if path.starts_with("/snapshot/") {
+                "frozen_response_times"
+            } else {
+                "response_times"
+            };
+            fixture.data.get(key).map_or_else(
+                || StatusCode::NOT_FOUND.into_response(),
+                |document| Json(document.clone()).into_response(),
+            )
+        }
         "/components/produit.json" | "/components/api.json" => (
             [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
             Json(fixture.embed.clone()),

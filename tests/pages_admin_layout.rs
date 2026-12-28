@@ -336,6 +336,43 @@ fn location(response: &Response) -> &str {
 }
 
 #[tokio::test]
+async fn response_times_require_an_explicit_choice_for_each_monitor() {
+    let f = Fixture::new().await;
+    let base = format!("/api/v1/pages/{}/components", f.page);
+    let fields = |monitor| json!({"monitor_id":monitor,"name":"Example service","published":true});
+    let created = f.api(Method::POST, "default", &base, fields(f.monitor)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let component = json_body(created).await;
+    assert_eq!(component["public_response_times"], false);
+    let path = format!("{base}/{}", component["id"]);
+    let revision = f.layout().await.page.revision;
+
+    for (org, monitor, status) in [
+        ("default", f.monitor_group, StatusCode::UNPROCESSABLE_ENTITY),
+        ("default", f.foreign_monitor, StatusCode::NOT_FOUND),
+        ("other", f.monitor, StatusCode::NOT_FOUND),
+        ("default", f.monitor, StatusCode::OK),
+    ] {
+        let mut body = fields(monitor);
+        body["public_response_times"] = json!(true);
+        let response = f.api(Method::PUT, org, &path, body).await;
+        assert_eq!(response.status(), status);
+        if status == StatusCode::OK {
+            assert_eq!(json_body(response).await["public_response_times"], true);
+        }
+    }
+    assert_eq!(f.layout().await.page.revision, revision + 1);
+
+    let same_monitor = f.api(Method::PUT, "default", &path, fields(f.monitor)).await;
+    assert_eq!(same_monitor.status(), StatusCode::OK);
+    assert_eq!(json_body(same_monitor).await["public_response_times"], true);
+
+    let changed_monitor = f.api(Method::PUT, "default", &path, fields(f.monitor_group)).await;
+    assert_eq!(changed_monitor.status(), StatusCode::OK);
+    assert_eq!(json_body(changed_monitor).await["public_response_times"], false);
+}
+
+#[tokio::test]
 async fn scoped_source_crud_publication_confirmation_and_reader() {
     let f = Fixture::new().await;
     let base = f.base();

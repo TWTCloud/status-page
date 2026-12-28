@@ -168,5 +168,6 @@ pub(super) fn document_key(path: &str, query: Option<&str>) -> Option<String> {
         .strip_prefix("incidents/")
         .or_else(|| path.strip_prefix("components/"))
         .and_then(|path| path.strip_suffix(".json"));
-    (matches!(path, "summary.json" | "history.json") || nested_id.is_some_and(public_id)).then(|| path.to_owned())
+    (matches!(path, "summary.json" | "history.json" | "response-times.json") || nested_id.is_some_and(public_id))
+        .then(|| path.to_owned())
 }

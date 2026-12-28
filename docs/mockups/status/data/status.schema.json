@@ -66,6 +66,10 @@
               "url": { "type": "string", "format": "uri", "pattern": "^https?://" }
             }
           }
+        },
+        "response_times": {
+          "description": "Present when response-times.json exists for this page.",
+          "const": true
         }
       }
     },

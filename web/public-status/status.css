@@ -137,7 +137,7 @@ h4 { font-size: var(--text-body); }
 p { max-width: 72ch; }
 a { color: var(--accent); text-underline-offset: .2em; }
 a:hover { color: var(--accent-hover); }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 ::selection { color: var(--on-accent); background: var(--accent); }
 
@@ -458,6 +458,49 @@ main:focus { outline: none; }
   font-size: var(--text-label);
 }
 .chart-footer hr { flex: 1; margin: 0; border: 0; border-top: 1px solid var(--line); }
+.response-time {
+  margin-block-start: var(--space-stack);
+  padding-block-start: var(--space-inline);
+  border-top: 1px solid var(--line);
+}
+.response-time summary { inline-size: fit-content; max-inline-size: 100%; padding-block: var(--space-compact); cursor: pointer; }
+.response-time > summary { font-weight: 600; }
+.response-time-period, .response-time-dates, .response-time-measurements li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-compact) var(--space-inline);
+}
+.response-time-period { margin-block: var(--space-inline); color: var(--muted); font-size: var(--text-label); }
+.response-time-period select {
+  min-block-size: 36px;
+  max-inline-size: 100%;
+  padding: var(--space-compact) var(--space-inline);
+  border: 1px solid var(--line-control);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.response-time-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-compact) var(--space-inline);
+}
+.response-time-scale { display: flex; flex-direction: column; justify-content: space-between; text-align: end; }
+.response-time-chart svg { inline-size: 100%; block-size: 100px; border-block-end: 1px solid var(--line-control); }
+.response-time-chart path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.response-time-dates { grid-column: 2; justify-content: space-between; max-inline-size: none; }
+.response-time-measurements { margin-block-start: var(--space-inline); color: var(--muted); font-size: var(--text-label); }
+.response-time-measurements ul { margin-block: var(--space-compact) 0; padding-inline-start: 0; }
+.response-time-measurements li { justify-content: space-between; padding-block: var(--space-compact); }
+.response-time-measurements li + li { border-top: 1px solid var(--line); }
 .day-input {
   appearance: none;
   position: absolute;
@@ -617,6 +660,7 @@ main:focus { outline: none; }
 }
 
 @media (forced-colors: active) {
+  .response-time-chart path { stroke: CanvasText; }
   .day-bar::before, .state-dot, .legend i { border: 1px solid CanvasText; }
   [data-bars="markers"] .day-bar.has-incident::after { background: CanvasText; }
   .component-info > summary, .button, .event-tag, .timeline-marker { border: 1px solid currentColor; }

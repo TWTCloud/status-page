@@ -1059,6 +1059,57 @@ async fn page_hosted_on_a_shell_origin_gets_links_and_redirects() {
 }
 
 #[tokio::test]
+async fn frozen_response_times_match_live_and_are_revoked_when_disabled() {
+    let fixture = Fixture::new(Some(Arc::new(MemorySnapshots::default()))).await;
+    let (page, _) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let manifest = "/p/example/snapshot/manifest.json";
+    let frozen_path = |generation: &Value| {
+        let generation = generation.as_str().unwrap();
+        format!("/p/example/snapshot/{generation}/response-times.json")
+    };
+    fixture.phase3.publish_snapshots_once().await.unwrap();
+    let disabled = frozen_path(&fixture.get_json(manifest).await["generation"]);
+    assert_eq!(
+        fixture.request(Method::GET, &disabled, None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE page_component SET public_response_times = 1 WHERE org_id = 1 AND page_id = ?1",
+                [page],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    fixture.phase3.publish_snapshots_once().await.unwrap();
+    let enabled = frozen_path(&fixture.get_json(manifest).await["generation"]);
+    assert_eq!(
+        fixture.get(&enabled).await,
+        fixture.get("/p/example/response-times.json").await
+    );
+
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE page_component SET public_response_times = 0 WHERE org_id = 1 AND page_id = ?1",
+                [page],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.request(Method::GET, &enabled, None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn full_frozen_copy_and_restore_drill() {
     let storage = Arc::new(MemorySnapshots::default());
     let fixture = Fixture::new(Some(storage.clone())).await;
