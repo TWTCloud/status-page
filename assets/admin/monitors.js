@@ -24,7 +24,7 @@
       const timeZone = node.dataset.zone;
       const locale = document.documentElement.lang;
       const day = new Intl.DateTimeFormat(locale, { timeZone, day: "numeric", month: "short" });
-      const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit", minute: "2-digit" });
+      const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
       const showHours = timestamps.at(-1) - timestamps[0] <= 86_400;
       const labels = (_plot, ticks) => ticks.map((tick, index) => {
         const label = day.format(tick * 1000);
