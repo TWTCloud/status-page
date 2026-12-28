@@ -228,6 +228,32 @@ fn domain_outbox_uses_team_webhook_without_an_availability_state() {
     assert!(DeliveryEvent::from_job(&OrgScope { org_id: 2 }, &job).is_none());
 }
 
+#[test]
+fn dns_change_alert_includes_both_values_in_team_channels() {
+    let before = "10 mail-old.example.test.";
+    let after = "20 mail-new.example.test.";
+    let event = DomainEvent {
+        org_id: SCOPE.org_id,
+        monitor_id: 1,
+        time: WHEN,
+        host: "example.test".into(),
+        domain_alert: DomainAlert::SettingsChanged(crate::store::domain_settings::Change {
+            id: WHEN,
+            before: [("MX".into(), vec![before.into()])].into(),
+            after: [("MX".into(), vec![after.into()])].into(),
+        }),
+    };
+    let message = Message::domain("Website", &event);
+    assert_eq!(
+        message.text,
+        "⚠️ [Website] DNS settings changed for example.test\nMX\nBefore: 10 mail-old.example.test.\nAfter: 20 mail-new.example.test."
+    );
+    let payload: Value = serde_json::from_slice(&webhook::domain_body(&event, "Website", &message).unwrap()).unwrap();
+    assert_eq!(payload["event"], "domain_settings_changed");
+    assert_eq!(payload["alert"]["settings_changed"]["before"]["MX"], json!([before]));
+    assert_eq!(payload["alert"]["settings_changed"]["after"]["MX"], json!([after]));
+}
+
 struct Endpoint {
     addr: SocketAddr,
     task: JoinHandle<()>,

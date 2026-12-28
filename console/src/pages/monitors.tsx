@@ -18,6 +18,7 @@ import {
 } from "../ui.tsx";
 import { causeText, type Cause } from "./cause.ts";
 import { Measures, ResponseChart, latency, periodName, ratio, type Bucket, type Period, type Summary } from "./chart.tsx";
+import { DomainSettings } from "./domain-settings.tsx";
 import { locationReason } from "./monitor-spec.ts";
 
 const REFRESH = 15_000;
@@ -660,7 +661,12 @@ function Sheet({ monitor, tab, reload }: { monitor: Detail; tab: string; reload:
           </>
         }
       />
-      {domain ? <DomainOverview monitor={monitor} /> : (
+      {domain ? (
+        <div className="flex flex-col gap-4">
+          <DomainOverview monitor={monitor} />
+          <DomainSettings key={monitor.id} id={monitor.id} />
+        </div>
+      ) : (
         <>
           <div className="mb-6">
             <RouteTabs base={`/monitors/${monitor.id}`} tabs={[{ id: "", title: t("Aperçu", "Overview") }, { id: "verifications", title: t("Vérifications", "Checks") }]} />

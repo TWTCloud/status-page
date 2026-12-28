@@ -589,6 +589,45 @@ impl Message {
                 text: format!("⚠️ [{name}] Domain {host}: {}", status.code().replace('-', " ")),
                 days: None,
             },
+            DomainAlert::SettingsChanged(change) => {
+                let name: String = name.chars().take(80).collect();
+                let mut text = format!("⚠️ [{name}] DNS settings changed for {host}");
+                let more = "\nSee the monitor for all values.";
+                for (record, before) in &change.before {
+                    let Some(after) = change.after.get(record) else {
+                        continue;
+                    };
+                    let label = format!("\n{record}");
+                    let budget =
+                        1024usize.saturating_sub(text.chars().count() + label.chars().count() + more.len() + 20);
+                    if budget < 2 {
+                        text.push_str(more);
+                        break;
+                    }
+                    let values = |values: &[String]| {
+                        if values.is_empty() {
+                            "(none)".into()
+                        } else {
+                            values.join(", ")
+                        }
+                    };
+                    let before = values(before);
+                    let after = values(after);
+                    if before.chars().count() + after.chars().count() <= budget {
+                        text.push_str(&format!("{label}\nBefore: {before}\nAfter: {after}"));
+                    } else {
+                        let before: String = before.chars().take(budget / 2 - 1).collect();
+                        let after: String = after.chars().take(budget / 2 - 1).collect();
+                        text.push_str(&format!("{label}\nBefore: {before}…\nAfter: {after}…{more}"));
+                        break;
+                    }
+                }
+                Self {
+                    event: "domain_settings_changed",
+                    text,
+                    days: None,
+                }
+            }
         }
     }
 
