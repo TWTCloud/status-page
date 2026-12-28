@@ -578,10 +578,14 @@ certificate chain and hostname.
 
 A `domain` monitor reads the registration of a domain once a day and warns the
 team 60, 30, 14, 7 and 1 days before it expires, or at once when the registry
-suspends it. Some registries, such as those of `.eu` and `.de`, publish no date:
-type it in the console. A registry that cannot be read shows as unknown, without
-an alert. Domains never appear on a public page. The server needs
-[some outbound connections](docs/operations/phase5-monitors.md#domain-names).
+suspends it. Some registries, such as those of `.eu` and `.de`, publish no
+date: type it in the console. A registry that cannot be read shows as unknown,
+without an alert. The same monitor can follow the DNS settings of the domain:
+name servers, mail servers, SPF, DMARC and the DKIM selectors you name. A
+change confirmed by a second resolver alerts the team with the values before
+and after, and a person accepts it or corrects the domain. Domains never appear
+on a public page. The server needs [some outbound
+connections](docs/operations/phase5-monitors.md#domain-names).
 
 ## Import, export and backup
 

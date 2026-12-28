@@ -141,10 +141,12 @@ needs these outbound connections:
 | --- | --- |
 | `data.iana.org`, HTTPS | The list of registries |
 | The registry of the domain, HTTPS | The expiry date and the status |
+| `1.1.1.1`, then `9.9.9.9`, UDP and TCP port 53 | DNS settings, only on the monitors that follow them |
 
-Without them the console shows the registry as unread, and no alert leaves.
-When the instance restricts the addresses it may contact, the same rules apply
-here.
+Without them the console shows the registry as unread and the DNS reading as
+unconfirmed, and no alert leaves. When the instance restricts the addresses it
+may contact, the same rules apply here: a resolver in a denied network is not
+asked.
 
 ## Certificate expiry
 

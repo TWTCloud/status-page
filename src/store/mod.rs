@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 pub mod collectors;
 pub(crate) mod configuration;
 pub(crate) mod domain;
+pub(crate) mod domain_settings;
 mod engine;
 pub mod incidents;
 #[path = "../admin/monitors/repo.rs"]
@@ -89,6 +90,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0030_public_response_times.sql")),
     COMPONENT_REBUILD,
     M::up(include_str!("migrations/0032_domain_expiry.sql")),
+    M::up(include_str!("migrations/0033_domain_settings.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -773,12 +775,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn domain_expiry_migration_preserves_published_status_and_existing_data() {
+    async fn domain_migrations_preserve_published_status_and_existing_data() {
         use crate::crypto::Key;
         use crate::phase3::Phase3;
         use crate::public_json::PublicProjection;
 
-        async fn summary(store: &Store) -> serde_json::Value {
+        async fn summary(store: &Store) -> Vec<u8> {
             let now = 1_800_000_000;
             let app = Phase3::new(
                 store.clone(),
@@ -794,7 +796,7 @@ mod tests {
                 .resolve_page("status.example.test", Some("example"))
                 .await
                 .unwrap();
-            serde_json::to_value(app.public.summary(&page, now).await.unwrap()).unwrap()
+            serde_json::to_vec(&app.public.summary(&page, now).await.unwrap()).unwrap()
         }
 
         let directory = tempfile::tempdir().unwrap();
@@ -821,15 +823,40 @@ mod tests {
         let before = summary(&previous).await;
         drop(previous);
 
+        let expiry = Store::open_with_migrations(&data, &MIGRATION_STEPS[..32])
+            .await
+            .unwrap();
+        assert_eq!(summary(&expiry).await, before);
+        expiry
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO monitor (
+                         id, org_id, name, active, location_id, kind, spec, interval, retry_interval, max_retries,
+                         timeout, resend_interval, upside_down, expiry_notification
+                     ) VALUES (2, 1, 'Domain monitor', 1, 1, 'domain', x'00', 86400, 86400, 0, 30, 0, 0, 0);
+                     INSERT INTO monitor_domain_check (org_id, monitor_id, attempted_at, rdap_expires_on)
+                     VALUES (1, 2, 5, '2030-01-01');",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(expiry);
         let current = Store::open(&data).await.unwrap();
         assert_eq!(summary(&current).await, before);
         current
             .read(|conn| {
                 let stored: Vec<u8> = conn.query_row("SELECT spec FROM monitor WHERE id = 1", [], |row| row.get(0))?;
                 assert_eq!(stored, [0]);
+                let expiry: String = conn.query_row(
+                    "SELECT rdap_expires_on FROM monitor_domain_check WHERE org_id = 1 AND monitor_id = 2",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(expiry, "2030-01-01");
                 for sql in [
-                    "SELECT count(*) FROM monitor_domain_check",
                     "SELECT count(*) FROM monitor_domain_notice",
+                    "SELECT count(*) FROM monitor_domain_settings",
                 ] {
                     let count: i64 = conn.query_row(sql, [], |row| row.get(0))?;
                     assert_eq!(count, 0);

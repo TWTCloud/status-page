@@ -1,6 +1,7 @@
 //! Authenticated administration of Phase 1 monitors and groups.
 
 pub(crate) mod cause;
+mod domain_settings;
 mod getting_started;
 pub(crate) mod model;
 mod web;
@@ -49,6 +50,7 @@ pub fn routes() -> Router<AdminState> {
         .route("/api/v1/monitors/{id}/heartbeats", get(heartbeats))
         .route("/api/v1/monitors/{id}/stats", get(stats))
         .route("/assets/admin/monitors.js", get(asset))
+        .merge(domain_settings::routes())
         .merge(getting_started::routes())
         .merge(web::routes())
 }
@@ -180,6 +182,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         }
         OpenApiOperation { method, path, operation }
     })
+    .chain(domain_settings::openapi())
     .chain(getting_started::openapi())
     .collect()
 }

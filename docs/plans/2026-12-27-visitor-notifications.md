@@ -218,7 +218,9 @@ servers, SPF, DMARC and the DKIM selectors it names. A difference raises an aler
 with the value before and after, and a person accepts the new reference or fixes
 the domain.
 
-- A difference is confirmed by a second read from another resolver.
+- Cloudflare (`1.1.1.1`) gives the first read, Quad9 (`9.9.9.9`) confirms a
+  difference. A failed read or two different answers keep the reference and are
+  shown as unconfirmed, without an alert.
 - Website addresses (`A`, `AAAA`) are optional: some hosts change them often.
 
 Neither check opens an incident on a public page. The tool never buys, renews,

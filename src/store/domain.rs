@@ -1,4 +1,4 @@
-use super::{engine::enqueue_monitor, monitors, OrgScope, Store};
+use super::{domain_settings, engine::enqueue_monitor, monitors, OrgScope, Store};
 use crate::clock::{self, DAY};
 use crate::crypto::Key;
 use crate::error::{Context, Result};
@@ -67,6 +67,7 @@ impl Observation {
 pub(crate) enum Alert {
     Expiry { expires_on: String, days: u16 },
     Status(DomainStatus),
+    SettingsChanged(domain_settings::Change),
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -106,6 +107,7 @@ pub(super) fn configuration_changed(scope: &OrgScope, tx: &Transaction<'_>, id: 
         params![scope.org_id, id, host_changed],
     )?;
     if host_changed {
+        domain_settings::configure_in(scope, tx, id, None)?;
         tx.execute(
             "DELETE FROM monitor_domain_notice WHERE org_id = ?1 AND monitor_id = ?2",
             params![scope.org_id, id],
@@ -278,20 +280,38 @@ pub(crate) async fn run(store: &Store, key: &Key, ctx: &ProbeCtx, clock: &Clock,
                 for (scope, id) in due {
                     let now = clock();
                     let key_for_claim = key.clone();
-                    let spec = match store.write(move |tx| claim(tx, scope, &key_for_claim, id, now)).await {
-                        Ok(Some(spec)) => spec,
+                    let claimed = store.write(move |tx| {
+                        let Some(spec) = claim(tx, scope, &key_for_claim, id, now)? else {
+                            return Ok(None);
+                        };
+                        let watch = domain_settings::watch_in(&scope, tx, id)?;
+                        Ok(Some((spec, watch)))
+                    }).await;
+                    let (spec, watch) = match claimed {
+                        Ok(Some(claimed)) => claimed,
                         Ok(None) => continue,
                         Err(_) => {
                             tracing::warn!("cannot claim domain check");
                             continue;
                         }
                     };
-                    let registry = rdap.lookup(scope.org_id, &spec.host, ctx, store, now).await;
-                    let observation = Observation::new(now, &spec, registry);
-                    let key = key.clone();
-                    if store.write(move |tx| record(tx, scope, &key, id, &spec, observation)).await.is_err() {
-                        tracing::warn!("cannot save domain check");
-                    }
+                    let expiry = async {
+                        let registry = rdap.lookup(scope.org_id, &spec.host, ctx, store, now).await;
+                        let observation = Observation::new(now, &spec, registry);
+                        let key = key.clone();
+                        let spec = spec.clone();
+                        if store.write(move |tx| record(tx, scope, &key, id, &spec, observation)).await.is_err() {
+                            tracing::warn!("cannot save domain check");
+                        }
+                    };
+                    let dns = async {
+                        if let Some(watch) = watch {
+                            if domain_settings::check(store, &ctx.targets, scope, id, &spec.host, now, watch).await.is_err() {
+                                tracing::warn!("cannot save domain DNS settings");
+                            }
+                        }
+                    };
+                    tokio::join!(expiry, dns);
                 }
             }
         } => {}

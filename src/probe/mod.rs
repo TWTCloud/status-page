@@ -10,6 +10,7 @@ use url::Url;
 
 pub mod dns;
 pub mod docker;
+pub(crate) mod domain_settings;
 pub mod game_server;
 pub mod globalping;
 pub mod grpc_keyword;
@@ -46,7 +47,7 @@ pub struct ProbeCtx {
     location: LocationKind,
     unverified_client: reqwest::Client,
     certificates: tls::CertificateProbe,
-    targets: Targets,
+    pub(crate) targets: Targets,
     /// Where the last HTTP check was redirected, so that the next one waits for room there too.
     redirects: Mutex<Vec<String>>,
 }
