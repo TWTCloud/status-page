@@ -8,7 +8,7 @@ import { copyExact } from "./copy.ts";
 import type { Resource } from "./data.ts";
 import { describe } from "./errors.ts";
 import { percent } from "./format.ts";
-import { t } from "./i18n.ts";
+import { t, tabsLabels } from "./i18n.ts";
 import { go, href, replace, useRoute } from "./route.ts";
 
 export { percent };
@@ -170,6 +170,7 @@ export function RouteTabs({ base, tabs }: { base: string; tabs: { id: string; ti
     <Tabs
       variant="segmented"
       className="w-fit"
+      labels={tabsLabels()}
       tabs={tabs.map((tab) => ({ value: tab.id || "default", label: tab.title }))}
       value={active || "default"}
       onValueChange={(value) => replace(value === "default" ? base : `${base}/${value}`)}

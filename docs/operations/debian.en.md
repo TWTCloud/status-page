@@ -75,7 +75,7 @@ when the keyring is unavailable.
 The service starts right away and listens on every interface: HTTP on port
 8787, HTTPS on port 8788. Filter those ports to suit your network.
 
-Read the setup code and the certificate fingerprint, then open
+Read the startup code and the certificate fingerprint, then open
 `https://server-address:8788/` and follow
 [the setup](onboarding.en.md#open-the-assistant).
 

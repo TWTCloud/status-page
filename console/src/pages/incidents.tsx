@@ -7,7 +7,7 @@ import { useCrumb } from "../crumbs.ts";
 import { useCombined, useList } from "../data.ts";
 import { fieldErrors } from "../errors.ts";
 import { count, date, dateTime, duration, time } from "../format.ts";
-import { t } from "../i18n.ts";
+import { t, tabsLabels } from "../i18n.ts";
 import { go, href, replace, useRoute } from "../route.ts";
 import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
@@ -244,6 +244,7 @@ export function Incidents() {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <Tabs
                   className="w-fit"
+                  labels={tabsLabels()}
                   value={view}
                   onValueChange={(value) => replace(address(value as View, pageFilter))}
                   tabs={(Object.keys(titles) as View[]).map((key) => {
@@ -956,7 +957,7 @@ function NewsForm({ incident, done }: { incident: Incident; done: () => void }) 
         {isMobile ? (
           <Select label={question} className="w-full" value={status} onValueChange={(value) => setPicked(String(value) as IncidentStatus)} items={choices} />
         ) : (
-          <Radio.Group legend={question} appearance="segmented" value={status} onValueChange={(value) => setPicked(String(value) as IncidentStatus)}>
+          <Radio.Group legend={question} orientation="horizontal" value={status} onValueChange={(value) => setPicked(String(value) as IncidentStatus)}>
             {allowed.map((value) => <Radio.Item key={value} value={value} label={statuses()[value]} />)}
           </Radio.Group>
         )}
