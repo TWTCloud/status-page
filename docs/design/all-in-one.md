@@ -44,7 +44,7 @@ instance with 20 monitors: under 100 MB of RAM, image under 40 MB).
 
 **Non-goals (for now):** billing and payment; checking one monitor from
 several collectors with a consensus; a real-browser monitor; per-page editor
-roles; email subscriptions for page visitors (RSS and Atom are in).
+roles.
 
 **Anti-goals (failure even if it works):**
 - The hosted service can be used to scan or attack private networks, or to

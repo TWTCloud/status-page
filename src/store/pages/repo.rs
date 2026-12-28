@@ -586,6 +586,10 @@ impl PageRepo {
         &self.store
     }
 
+    pub(super) fn key(&self) -> &Key {
+        &self.key
+    }
+
     pub(super) async fn write<T: Send + 'static>(
         &self,
         scope: &OrgScope,
@@ -971,7 +975,7 @@ fn decode_component(row: &Row<'_>) -> rusqlite::Result<Component> {
     })
 }
 
-fn decode_enum<T: DeserializeOwned>(text: &str, index: usize) -> rusqlite::Result<T> {
+pub(crate) fn decode_enum<T: DeserializeOwned>(text: &str, index: usize) -> rusqlite::Result<T> {
     T::deserialize(value::StrDeserializer::<value::Error>::new(text))
         .map_err(|error| rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, Box::new(error)))
 }

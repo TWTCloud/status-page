@@ -36,6 +36,8 @@
   "access.audit.action.page.group.reorder": "Groups reordered",
   "access.audit.action.page.group.update": "Group updated",
   "access.audit.action.page.publish": "Published",
+  "access.audit.action.page.subscriber.delete": "Subscriber removed",
+  "access.audit.action.page.subscriptions.update": "Subscriptions changed",
   "access.audit.action.page.unpublish": "Unpublished",
   "access.audit.action.page.update": "Updated",
   "access.audit.action.paused": "Paused",

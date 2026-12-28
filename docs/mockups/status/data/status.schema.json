@@ -56,6 +56,7 @@
         "logo_url": { "$ref": "#/$defs/page_image" },
         "favicon_url": { "$ref": "#/$defs/page_image" },
         "accent_color": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" },
+        "email_subscriptions": { "type": "boolean" },
         "footer_links": {
           "type": "array", "items": {
             "type": "object", "additionalProperties": false,

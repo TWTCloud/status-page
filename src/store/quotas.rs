@@ -52,6 +52,28 @@ fn emails_key(scope: OrgScope) -> String {
     format!("quota.emails.{}", scope.org_id)
 }
 
+/// What the pages of an organisation send. Confirmations have a limit of their own: strangers ask
+/// for them, and must not use up what the subscribers wait for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageEmail {
+    News,
+    Confirmation,
+}
+
+/// The messages of one kind that an organisation may send in the day, and those it has left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PageEmailAllowance {
+    pub limit: u32,
+    pub left: u32,
+}
+
+fn page_emails_key(scope: OrgScope, kind: PageEmail) -> String {
+    match kind {
+        PageEmail::News => format!("quota.page_emails.{}", scope.org_id),
+        PageEmail::Confirmation => format!("quota.page_confirmations.{}", scope.org_id),
+    }
+}
+
 fn stored<T: DeserializeOwned>(conn: &Connection, key: &str) -> Result<Option<T>> {
     conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |row| {
         row.get::<_, String>(0)
@@ -117,30 +139,76 @@ impl Quota {
 /// For the deletion of the organisation, whose identifier may be given again.
 pub(crate) fn forget(tx: &Transaction<'_>, scope: OrgScope) -> Result<()> {
     tx.execute(
-        "DELETE FROM setting WHERE key IN (?1, ?2)",
-        [key(scope), emails_key(scope)],
+        "DELETE FROM setting WHERE key IN (?1, ?2, ?3, ?4)",
+        [
+            key(scope),
+            emails_key(scope),
+            page_emails_key(scope, PageEmail::News),
+            page_emails_key(scope, PageEmail::Confirmation),
+        ],
     )?;
     Ok(())
 }
 
 impl Emails {
-    fn load(conn: &Connection, scope: OrgScope, now: i64) -> Result<Self> {
+    fn load(conn: &Connection, key: &str, now: i64) -> Result<Self> {
         let day = now.div_euclid(clock::DAY);
-        let last: Option<Self> = stored(conn, &emails_key(scope))?;
+        let last: Option<Self> = stored(conn, key)?;
         Ok(last.filter(|emails| emails.day == day).unwrap_or(Self { day, sent: 0 }))
     }
 }
 
 pub(crate) fn has_room_for_email(conn: &Connection, scope: OrgScope, now: i64) -> Result<bool> {
     let limit = Quota::load(conn, scope)?.max_emails_per_day;
-    let sent = Emails::load(conn, scope, now)?.sent;
+    let sent = Emails::load(conn, &emails_key(scope), now)?.sent;
     Ok(limit.is_none_or(|limit| sent < limit))
 }
 
+/// The emails to the subscribers of its pages have the same daily limit, counted apart: they must
+/// not use up what the organisation needs for its own alerts.
+pub(crate) fn page_email_allowance(
+    conn: &Connection,
+    scope: OrgScope,
+    kind: PageEmail,
+    now: i64,
+) -> Result<Option<PageEmailAllowance>> {
+    let Some(limit) = Quota::load(conn, scope)?.max_emails_per_day else {
+        return Ok(None);
+    };
+    let sent = Emails::load(conn, &page_emails_key(scope, kind), now)?.sent;
+    let left = limit.saturating_sub(sent);
+    Ok(Some(PageEmailAllowance { limit, left }))
+}
+
+pub(crate) fn has_room_for_page_email(conn: &Connection, scope: OrgScope, kind: PageEmail, now: i64) -> Result<bool> {
+    Ok(page_email_allowance(conn, scope, kind, now)?.is_none_or(|allowance| allowance.left > 0))
+}
+
+/// Counted before the message leaves, since several leave at once.
+pub(crate) fn admit_page_email(tx: &Transaction<'_>, scope: OrgScope, kind: PageEmail, now: i64) -> Result<bool> {
+    if !has_room_for_page_email(tx, scope, kind, now)? {
+        return Ok(false);
+    }
+    add_one(tx, &page_emails_key(scope, kind), now)?;
+    Ok(true)
+}
+
+/// The message counted at `now` has not left.
+pub(crate) fn return_page_email(tx: &Transaction<'_>, scope: OrgScope, kind: PageEmail, now: i64) -> Result<()> {
+    let key = page_emails_key(scope, kind);
+    let mut emails = Emails::load(tx, &key, now)?;
+    emails.sent = emails.sent.saturating_sub(1);
+    store(tx, &key, &emails)
+}
+
 pub(crate) fn count_email(tx: &Transaction<'_>, scope: OrgScope, now: i64) -> Result<()> {
-    let mut emails = Emails::load(tx, scope, now)?;
+    add_one(tx, &emails_key(scope), now)
+}
+
+fn add_one(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
+    let mut emails = Emails::load(tx, key, now)?;
     emails.sent = emails.sent.saturating_add(1);
-    store(tx, &emails_key(scope), &emails)
+    store(tx, key, &emails)
 }
 
 /// Counts an email that a member asks for, or refuses it.
@@ -162,7 +230,7 @@ impl Usage {
                 [scope.org_id],
                 |row| row.get(0),
             )?,
-            emails_today: Emails::load(conn, scope, now)?.sent,
+            emails_today: Emails::load(conn, &emails_key(scope), now)?.sent,
         })
     }
 }

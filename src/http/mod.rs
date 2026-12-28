@@ -21,7 +21,9 @@ mod manage_domains;
 pub mod manage_incidents;
 pub mod manage_pages;
 mod manage_status;
+mod manage_subscribers;
 mod public_pages;
+mod public_subscriptions;
 mod push;
 pub mod setup;
 
@@ -109,9 +111,11 @@ fn phase3_router(
         phase3.incidents.clone(),
         phase3.public.page_origin().clone(),
         phase3.domains.clone(),
+        phase3.subscribers(),
     );
     let public = public_pages::router(
         phase3.public.clone(),
+        phase3.subscribers(),
         phase3.ingress.clone(),
         phase3.snapshots.as_ref().map(|job| job.reader()),
     );

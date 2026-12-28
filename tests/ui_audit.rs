@@ -44,11 +44,14 @@ mod scenarios;
 mod setup;
 #[path = "ui_audit/snapshots.rs"]
 mod snapshots;
+#[path = "ui_audit/subscriptions.rs"]
+mod subscriptions;
 #[path = "ui_audit/updates.rs"]
 mod updates;
 #[path = "ui_audit/users.rs"]
 mod users;
 
+const KEY: [u8; 32] = [13; 32];
 const NOW_ISO: &str = "2026-12-14T10:00:00Z";
 const NOW: i64 = 1_797_242_400;
 const ADMIN: &str = "/app/o/default";
@@ -368,7 +371,7 @@ async fn serve_ui_audit() {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let data = temp.path().join("data");
     let store = Store::open(&data).await.unwrap();
-    let key = Key::from_bytes(&[13; 32]);
+    let key = Key::from_bytes(&KEY);
     let password = Uuid::new_v4().to_string();
     accounts(&store, &key, &password).await;
 
@@ -444,6 +447,7 @@ async fn serve_ui_audit() {
     let guest = fixture.open_pre_session().await;
     fixture.sessions.insert("guest", guest);
     scenarios::install(&mut fixture, &pairing, &store, &key, &password).await;
+    subscriptions::prepare(&mut fixture, &store).await;
     roles::prepare(&mut fixture, &store, &password).await;
     users::prepare(&mut fixture, &store).await;
     groups::prepare(&mut fixture, &store).await;

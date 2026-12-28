@@ -104,6 +104,59 @@ pub(super) fn admit_sign_up(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Resul
     Ok(None)
 }
 
+pub(crate) enum Admission {
+    Granted,
+    /// Too many requests, whatever the address typed.
+    Busy,
+    /// This address has had its share. Saying so would tell that somebody asked for it.
+    Silent,
+}
+
+/// One confirmation by email for the subscription to a page. An address is protected across every
+/// page: a stranger may have typed it. `email` is a keyed digest, and so is not the address.
+pub(crate) fn admit_subscription(
+    tx: &Transaction<'_>,
+    ip: IpAddr,
+    page: &str,
+    email: &str,
+    now: i64,
+) -> Result<Admission> {
+    let sources = [
+        (format!("subscription/{}", network(ip, SUBSCRIBER)), 10),
+        (format!("subscription/site/{}", network(ip, SITE)), 40),
+        (format!("subscription/page/{page}"), 200),
+        ("subscription/instance".to_owned(), 1000),
+    ];
+    for (subject, quota) in sources {
+        if bucket(tx, "address", &subject, now, HOUR, quota)?.is_some() {
+            return Ok(Admission::Busy);
+        }
+    }
+    let addresses = [
+        (format!("subscription/minute/{page}/{email}"), 60, 1),
+        (format!("subscription/day/{email}"), DAY, 10),
+    ];
+    for (subject, window, quota) in addresses {
+        if bucket(tx, "account", &subject, now, window, quota)?.is_some() {
+            return Ok(Admission::Silent);
+        }
+    }
+    Ok(Admission::Granted)
+}
+
+/// The part of the daily confirmations of an organisation that one network may ask for: a single
+/// visitor must not leave none to the others.
+pub(crate) fn admit_subscription_share(
+    tx: &Transaction<'_>,
+    ip: IpAddr,
+    org_id: i64,
+    share: u32,
+    now: i64,
+) -> Result<bool> {
+    let subject = format!("subscription/organisation/{org_id}/{}", network(ip, SITE));
+    Ok(bucket(tx, "address", &subject, now, DAY, share.into())?.is_none())
+}
+
 /// The network of an IPv6 address. An IPv4 address stands for itself.
 fn network(ip: IpAddr, prefix: u32) -> IpAddr {
     match ip {
@@ -203,7 +256,7 @@ impl LoginFailures {
     }
 }
 
-pub(super) fn purge(tx: &Transaction<'_>, now: i64) -> Result<()> {
+pub(crate) fn purge(tx: &Transaction<'_>, now: i64) -> Result<()> {
     tx.execute(
         "DELETE FROM login_throttle WHERE window_start <= ?1 AND next_attempt_at <= ?2",
         params![now.saturating_sub(WINDOW), now],

@@ -19,6 +19,7 @@ import {
 import { DEFAULT_DELAY, type Mode } from "./automation-rules.ts";
 import { OutageChoice, PageAutomation } from "./page-automation.tsx";
 import { PageDomains } from "./page-domains.tsx";
+import { PageSubscribers } from "./page-subscribers.tsx";
 import { settingsOf } from "./page-settings.ts";
 
 type Visibility = "public" | "unlisted";
@@ -423,6 +424,7 @@ function PageView({ page, content, reload }: { page: StatusPage; content: Resour
         <div className="flex flex-col gap-6">
           {canManage ? <Settings key={page.id} page={page} reload={reload} /> : <SettingsDetails page={page} />}
           <PageAutomation pageId={page.id} />
+          <PageSubscribers pageId={page.id} />
           <PageDomains pageId={page.id} published={published} />
         </div>
       ) : (

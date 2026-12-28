@@ -44,6 +44,7 @@ struct ClientLimits {
 
 pub struct PublicRequest<'a> {
     pub host: &'a str,
+    pub client: IpAddr,
     pub now: i64,
 }
 
@@ -95,7 +96,7 @@ impl PublicIngress {
         self.consume(client, now)?;
 
         let host = request_host(request)?;
-        Ok(PublicRequest { host, now })
+        Ok(PublicRequest { host, client, now })
     }
 
     fn client_address(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {

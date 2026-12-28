@@ -192,11 +192,9 @@ struct Instance {
 impl Instance {
     async fn prepare(&self, candidate: &PlatformSettings) -> Result<Prepared> {
         let config = self.control.source().resolve(candidate)?;
-        let phase3 = Arc::new(super::configure_phase3(
-            self.store.clone(),
-            &self.key,
-            &config.settings,
-        )?);
+        let phase3 = Arc::new(
+            super::configure_phase3(self.store.clone(), &self.key, &config.settings)?.with_mail(config.smtp.clone()),
+        );
         let (stop, requested) = watch::channel(false);
         let runtime = Runtime::new_with_auth(
             self.store.clone(),

@@ -5,7 +5,7 @@
 //! action on an incident deletes its rows in the same transaction, so that the
 //! automation cannot speak after them.
 
-use super::repo::{incident_in, insert_update, rows, set_components, Draft, IncidentRepo};
+use super::repo::{announce_again, incident_in, insert_update, rows, set_components, Draft, IncidentRepo};
 use super::*;
 use crate::engine::{Beat, Notify, Status};
 use crate::http::admin::maintenance::active_in;
@@ -658,11 +658,14 @@ fn add_component(
     incident_id: i64,
     component_id: i64,
 ) -> Result<()> {
-    tx.execute(
+    let added = tx.execute(
         "INSERT INTO incident_component (org_id, page_id, incident_id, component_id)
          VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
         params![scope.org_id, page_id, incident_id, component_id],
     )?;
+    if added == 1 {
+        announce_again(scope, tx, incident_id)?;
+    }
     Ok(())
 }
 

@@ -15,7 +15,7 @@ pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src '
 pub(crate) const FONT: &str = "font/woff2";
 
 /// Files served under `/public-status/`: name, media type, content.
-pub(crate) const ASSETS: [(&str, &str, &[u8]); 10] = [
+pub(crate) const ASSETS: [(&str, &str, &[u8]); 11] = [
     ("ui-tokens.css", "text/css; charset=utf-8", UI_TOKENS),
     (
         "status.css",
@@ -36,6 +36,11 @@ pub(crate) const ASSETS: [(&str, &str, &[u8]); 10] = [
         "source.js",
         "application/javascript",
         include_bytes!("../web/public-status/source.js"),
+    ),
+    (
+        "subscribe.js",
+        "application/javascript",
+        include_bytes!("../web/public-status/subscribe.js"),
     ),
     (
         "widget.js",

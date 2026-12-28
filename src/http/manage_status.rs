@@ -1,7 +1,8 @@
 use super::admin::{self, ActorId, AdminState, OpenApiOperation, OrgRequest, Permission};
-use super::{manage_domains, manage_incidents, manage_pages};
+use super::{manage_domains, manage_incidents, manage_pages, manage_subscribers};
 use crate::page_domains::PageDomains;
 use crate::store::{incidents, pages};
+use crate::subscribers::Subscribers;
 use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -16,10 +17,12 @@ pub(crate) fn router(
     incidents: incidents::IncidentRepo,
     page_origin: Url,
     domains: Option<PageDomains>,
+    subscribers: Subscribers,
 ) -> Router {
     manage_pages::router(pages)
         .layer(Extension(manage_pages::PageOrigin(page_origin)))
         .merge(manage_domains::router(domains))
+        .merge(manage_subscribers::router(subscribers))
         .merge(manage_incidents::router(incidents))
         .route_layer(middleware::from_fn_with_state(state.clone(), authorize))
         .route_layer(middleware::from_fn(admin::admin_headers))
@@ -87,6 +90,21 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
                 (Method::GET, "Read the automatic incident messages of a page", 200),
                 (Method::PUT, "Replace the automatic incident messages of a page", 200),
             ],
+        ),
+        (
+            "/api/v1/pages/{page}/subscriptions",
+            &[
+                (Method::GET, "Read how visitors may subscribe to a page", 200),
+                (Method::PUT, "Choose how visitors may subscribe to a page", 200),
+            ],
+        ),
+        (
+            "/api/v1/pages/{page}/subscribers",
+            &[(Method::GET, "List the subscribers of a page", 200)],
+        ),
+        (
+            "/api/v1/pages/{page}/subscribers/{subscriber}",
+            &[(Method::DELETE, "Delete a subscriber", 204)],
         ),
         (
             "/api/v1/pages/{page}/groups",

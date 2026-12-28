@@ -516,6 +516,29 @@ main:focus { outline: none; }
   color: var(--ink);
   background: var(--surface);
 }
+.subscription { margin-block: var(--space-panel); padding: var(--space-stack) var(--panel-inset); scroll-margin-block: var(--space-panel); }
+#subscription-link { margin-block-start: 0; }
+.subscription form { display: grid; justify-items: start; gap: var(--space-control); }
+.subscription h2 { font-size: var(--text-body); }
+#subscription-link > * + * { margin-block-start: var(--space-inline); }
+.subscription fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.subscription legend { padding: 0; font-size: var(--text-label); font-weight: 600; }
+.subscription-address { display: grid; gap: var(--space-compact); inline-size: min(100%, 360px); font-size: var(--text-label); font-weight: 600; }
+.subscription-address input {
+  min-block-size: 38px;
+  inline-size: 100%;
+  padding: var(--space-compact) var(--space-inline);
+  border: 1px solid var(--line-control);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.choice { display: flex; align-items: center; gap: var(--space-inline); min-block-size: 28px; font-size: var(--text-label); overflow-wrap: anywhere; }
+.choice input { flex: none; inline-size: 16px; block-size: 16px; margin: 0; accent-color: var(--accent); }
+.subscription-services { padding-inline-start: var(--space-stack); }
+.subscription-outcome:empty { display: none; }
+.subscription-outcome { font-size: var(--text-label); font-weight: 600; }
+
 .archive-pager { display: flex; flex-wrap: wrap; gap: var(--space-inline); margin-block-start: var(--space-panel); }
 :is(.page-section, .day-group) + :is(.day-group, .message) { margin-block-start: var(--space-panel); }
 .day-heading {

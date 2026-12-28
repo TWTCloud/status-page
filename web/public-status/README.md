@@ -10,7 +10,7 @@ host uses the corresponding paths without the `/p/example` prefix.
 | Event timeline | `/p/example/incidents/example-event` | `incidents/example-event.json` |
 
 Mount `ui-tokens.css`, `status.css`, `status.js`, `appearance.js`, `theme.js`,
-`i18n.js`, `source.js` and `widget.js` under `/public-status/`, with
+`i18n.js`, `source.js`, `subscribe.js` and `widget.js` under `/public-status/`, with
 `hanken-grotesk-latin.woff2` and its licence `OFL-hankengrotesk.txt` from
 `web/fonts/`.
 Serve the JSON routes and RSS and Atom feeds under the same page prefix.

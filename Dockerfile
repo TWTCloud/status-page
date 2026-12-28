@@ -22,6 +22,7 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
 COPY src ./src
 COPY build.rs ./
 COPY templates/admin ./templates/admin
+COPY templates/public ./templates/public
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
 COPY web/fonts ./web/fonts

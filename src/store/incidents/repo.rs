@@ -563,6 +563,12 @@ pub(super) fn set_components(
     id: i64,
     components: &[AffectedComponent],
 ) -> Result<()> {
+    let before: Vec<i64> = rows(
+        tx,
+        "SELECT component_id FROM incident_component WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3",
+        params![scope.org_id, page_id, id],
+        |row| row.get(0),
+    )?;
     tx.execute(
         "DELETE FROM incident_component WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3",
         params![scope.org_id, page_id, id],
@@ -574,6 +580,20 @@ pub(super) fn set_components(
             params![scope.org_id, page_id, id, component.id, component.override_state],
         )?;
     }
+    if components.iter().any(|component| !before.contains(&component.id)) {
+        announce_again(scope, tx, id)?;
+    }
+    Ok(())
+}
+
+/// The latest message starts the incident for those who only follow a service that has just joined
+/// it. Nobody receives the same message twice.
+pub(super) fn announce_again(scope: &OrgScope, tx: &Transaction<'_>, id: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE incident_update SET announced = 0
+         WHERE id = (SELECT max(id) FROM incident_update WHERE org_id = ?1 AND incident_id = ?2)",
+        params![scope.org_id, id],
+    )?;
     Ok(())
 }
 

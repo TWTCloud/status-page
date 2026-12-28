@@ -82,6 +82,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     NOTIFICATION_REBUILD,
     MONITOR_REBUILD,
     M::up(include_str!("migrations/0027_incident_automation.sql")).foreign_key_check(),
+    M::up(include_str!("migrations/0028_page_subscribers.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -345,6 +346,53 @@ pub(crate) fn backup_to(source: &Connection, path: &Path, replace: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn messages_published_before_the_subscriptions_are_never_announced() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..27])
+            .await
+            .unwrap();
+        let publish = |tx: &rusqlite::Transaction<'_>, id: i64| -> Result<()> {
+            tx.execute(
+                "INSERT INTO incident (id, org_id, page_id, name, impact, status, automatic, created_at, updated_at,
+                                       published_at)
+                 VALUES (?1, 1, 7, 'Outage', 'major', 'investigating', 0, 100, 100, 100)",
+                [id],
+            )?;
+            tx.execute(
+                "INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at)
+                 VALUES (1, ?1, 'investigating', 'Outage', 'Outage', 100)",
+                [id],
+            )?;
+            Ok(())
+        };
+        previous
+            .write(move |tx| {
+                tx.execute(
+                    "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                     VALUES (7, 1, 'example', 'published', 'public', 'Example', '', 'en', '[]')",
+                    [],
+                )?;
+                publish(tx, 8)
+            })
+            .await
+            .unwrap();
+        drop(previous);
+
+        let upgraded = Store::open(&data).await.unwrap();
+        upgraded.write(move |tx| publish(tx, 9)).await.unwrap();
+        let waiting: Vec<i64> = upgraded
+            .read(|conn| {
+                let mut query = conn.prepare("SELECT incident_id FROM incident_update WHERE announced = 0")?;
+                let rows = query.query_map([], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(waiting, [9]);
+    }
 
     #[tokio::test]
     async fn organisation_roles_migration_preserves_members_invites_and_tokens() {

@@ -1,9 +1,10 @@
 use crate::crypto::Secret;
 use crate::error::{invalid, Context, Result};
 use crate::files;
-use lettre::message::header::{ContentTransferEncoding, ContentType};
+use lettre::message::header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
+use lettre::transport::smtp::response::{Category, Code};
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
 use std::error::Error as _;
@@ -14,12 +15,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::instrument::WithSubscriber;
+use url::Url;
 use zeroize::Zeroizing;
 
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 const MAX_CREDENTIAL_BYTES: usize = 4096;
 const MAX_CA_BYTES: u64 = 1024 * 1024;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// A relay may inspect a message before it answers. Giving up earlier sends the message again.
+const SUBSCRIBER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A configured instance relay. The application can deserialize an optional
 /// `smtp` section and validate it before opening the database.
@@ -82,7 +86,7 @@ impl SmtpSettings {
         let mut relay = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
             .port(port)
             .tls(tls)
-            .timeout(Some(SEND_TIMEOUT));
+            .timeout(Some(SUBSCRIBER_TIMEOUT));
         let password = match (&self.password_file, inline_password) {
             (Some(path), None)
                 if self
@@ -177,6 +181,17 @@ impl SmtpTransport {
         self.send_with_limit(recipient, subject, body, SEND_TIMEOUT).await
     }
 
+    /// Mail clients show their own button for the address in `leave`, which they call with a POST.
+    pub(crate) async fn send_to_subscriber(
+        &self,
+        recipient: &Secret,
+        subject: &str,
+        body: &str,
+        leave: Option<&Url>,
+    ) -> std::result::Result<(), SmtpError> {
+        self.transmit(recipient, subject, body, leave, SUBSCRIBER_TIMEOUT).await
+    }
+
     pub(super) async fn send_with_limit(
         &self,
         recipient: &Secret,
@@ -184,7 +199,19 @@ impl SmtpTransport {
         body: &str,
         limit: Duration,
     ) -> std::result::Result<(), SmtpError> {
-        let deadline = tokio::time::Instant::now() + limit.min(SEND_TIMEOUT);
+        self.transmit(recipient, subject, body, None, limit.min(SEND_TIMEOUT))
+            .await
+    }
+
+    async fn transmit(
+        &self,
+        recipient: &Secret,
+        subject: &str,
+        body: &str,
+        leave: Option<&Url>,
+        limit: Duration,
+    ) -> std::result::Result<(), SmtpError> {
+        let deadline = tokio::time::Instant::now() + limit;
         let recipient = address(recipient).ok_or(SmtpError::InvalidRecipient)?;
         if subject.len().saturating_add(body.len()) > MAX_MESSAGE_BYTES {
             return Err(SmtpError::MessageTooLarge);
@@ -192,7 +219,7 @@ impl SmtpTransport {
         if subject.is_empty() || subject.contains(char::is_control) {
             return Err(SmtpError::InvalidMessage);
         }
-        let message = Message::builder()
+        let mut message = Message::builder()
             .from(self.from.clone().into())
             .to(recipient.into())
             .subject(subject)
@@ -200,6 +227,15 @@ impl SmtpTransport {
             .header(ContentTransferEncoding::Base64)
             .body(body.to_owned())
             .map_err(|_| SmtpError::InvalidMessage)?;
+        if let Some(leave) = leave {
+            for (name, value) in [
+                ("List-Unsubscribe", format!("<{leave}>")),
+                ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click".to_owned()),
+            ] {
+                let name = HeaderName::new_from_ascii_str(name);
+                message.headers_mut().insert_raw(HeaderValue::new(name, value));
+            }
+        }
         let bytes = Zeroizing::new(message.formatted());
         if bytes.len() > MAX_MESSAGE_BYTES {
             return Err(SmtpError::MessageTooLarge);
@@ -229,6 +265,8 @@ pub enum SmtpError {
     MessageTooLarge,
     Deferred,
     Rejected,
+    /// The relay refuses the account of the instance, whoever the recipient is.
+    Authentication,
     Timeout,
     Tls,
     Protocol,
@@ -243,6 +281,7 @@ impl SmtpError {
             Self::MessageTooLarge => "smtp_message_too_large",
             Self::Deferred => "smtp_deferred",
             Self::Rejected => "smtp_rejected",
+            Self::Authentication => "smtp_authentication",
             Self::Timeout => "smtp_timeout",
             Self::Tls => "smtp_tls",
             Self::Protocol => "smtp_protocol",
@@ -254,9 +293,20 @@ impl SmtpError {
         matches!(self, Self::Deferred | Self::Timeout | Self::Network)
     }
 
+    /// The next message would fail in the same way.
+    pub(crate) const fn is_relay_failure(self) -> bool {
+        matches!(
+            self,
+            Self::Authentication | Self::Timeout | Self::Tls | Self::Protocol | Self::Network
+        )
+    }
+
     fn from_relay(error: lettre::transport::smtp::Error) -> Self {
+        let authentication = |code: Code| matches!(code.category, Category::Unspecified3);
         if error.is_transient() {
             Self::Deferred
+        } else if error.is_permanent() && error.status().is_some_and(authentication) {
+            Self::Authentication
         } else if error.is_permanent() {
             Self::Rejected
         } else if error.is_timeout() {
