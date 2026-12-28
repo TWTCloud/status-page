@@ -1,0 +1,7 @@
+{
+  "version": "1.5.0-test.664",
+  "revision": "d0c6e1b41d195365befe402f17e78243a5610dcc",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:24fa9e482b69b908e7646f256e696ff7dde5ad716caa7cd70d9dc5f0dcfa769e",
+  "notes": "Publier les messages d'incident automatiquement (#218)\n\nUne page peut annoncer une panne confirmée et son retour à la normale sans attendre qu'une personne écrive. Par défaut, rien n'est publié : un brouillon est préparé, comme avant."
+}

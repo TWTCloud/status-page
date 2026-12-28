@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0-test.646",
-  "revision": "6cb8bc25d1a1f79abbf5885a7b9669b3bd3a4456",
+  "version": "1.5.0-test.664",
+  "revision": "d0c6e1b41d195365befe402f17e78243a5610dcc",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:2ba625beda2856314156f085f5573eec7492d16e6e04c3ef6e2fbc640412243f",
-  "notes": "Suivre la console dans l'essai du premier démarrage (#222)\n\nL'essai attendait l'ancien écran, alors que le premier démarrage mène à la console dès qu'elle est compilée."
+  "digest": "sha256:24fa9e482b69b908e7646f256e696ff7dde5ad716caa7cd70d9dc5f0dcfa769e",
+  "notes": "Publier les messages d'incident automatiquement (#218)\n\nUne page peut annoncer une panne confirmée et son retour à la normale sans attendre qu'une personne écrive. Par défaut, rien n'est publié : un brouillon est préparé, comme avant."
 }
