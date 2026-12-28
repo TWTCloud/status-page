@@ -46,6 +46,7 @@ pub(crate) fn cancel(tx: &Transaction<'_>, id: i64, now: i64) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn queue(
     tx: &Transaction<'_>,
     scope: OrgScope,
