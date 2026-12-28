@@ -30,6 +30,7 @@ jobs:
       - id: record
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TEST_VERSION: ${{ inputs.test_version }}
         run: |
           source .github/scripts/image-channels.sh
@@ -39,6 +40,14 @@ jobs:
           [[ -n "$record" ]] || fail "$TEST_VERSION was not published to Test."
           revision="$(jq -er '.revision' <<< "$record")"
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid revision in the Test record."
+          # GitHub forbids GITHUB_TOKEN to release a commit whose workflows differ from main.
+          # Say so now, not after an hour of probes.
+          tag="v${TEST_VERSION%-test.*}"
+          git fetch --quiet --depth 1 origin "$revision"
+          if ! git diff --quiet "$revision" HEAD -- .github/workflows &&
+            ! gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            fail "The workflows changed since $TEST_VERSION. Create the release first, with the same notes: gh release create $tag --target $revision --title $tag --latest --notes-file NOTES.md"
+          fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
 
   # Pull requests and main only run the probes they touch. All of them pass before Stable.
