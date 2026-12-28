@@ -124,9 +124,8 @@ label:has(> .sr-only:focus-visible) > [aria-hidden] { outline: 2px solid var(--f
 .site-actions, .site-actions > span { display: flex; align-items: center; gap: var(--space-inline); }
 
 .site-footer { padding-block: 20px 28px; border-block-start: 1px solid var(--rule); color: var(--muted); font-size: var(--small); }
-.footer-inner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-inline) var(--space-panel); }
-.footer-links { display: flex; flex-wrap: wrap; gap: var(--space-inline) 20px; margin-inline-start: auto; overflow-wrap: anywhere; }
-#powered-by { margin-block-start: var(--space-stack); text-align: center; }
+.footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-inline) var(--space-panel); }
+.footer-links { display: flex; flex-wrap: wrap; gap: var(--space-inline) 20px; overflow-wrap: anywhere; }
 .feeds { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 14px; color: var(--muted); font-size: var(--small); }
 .feeds > span { display: inline-flex; align-items: center; gap: var(--space-inline); }
 .feeds a { padding-block: var(--space-compact); }
@@ -378,7 +377,8 @@ body > .wrap [lang].heading-row { margin-block-start: var(--space-panel); paddin
   .site-actions { display: contents; }
   .site-actions > .text-actions { flex-basis: 100%; }
   .text-actions > * { flex: 1; justify-content: center; }
-  .footer-links { margin-inline-start: 0; }
+  .footer-inner { justify-content: flex-start; }
+  #powered-by { flex-basis: 100%; order: 1; margin-block-start: var(--space-inline); text-align: center; }
 
   .hero { padding-block: 28px; }
   .status-line { gap: var(--space-control); font-size: 28px; }

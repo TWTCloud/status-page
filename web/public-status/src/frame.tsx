@@ -75,11 +75,11 @@ export function Footer({ page, feeds }: { page: Page | null; feeds: boolean }) {
       <div class="footer-inner">
         {page && <span data-public-host>{safeHttpUrl(page.url)?.host}</span>}
         {feeds && <Feeds />}
+        {page && appearance(page).poweredBy && (
+          <p id="powered-by"><a href={repository} rel="noreferrer">TWT Status</a> · {copy.poweredBy} <a href="https://www.twtcloud.com" rel="noreferrer">TWT Cloud</a></p>
+        )}
         {links.length > 0 && <nav class="footer-links" aria-label={copy.footerLinks}>{links.map(({ label, href }) => <a key={label + href} href={href} rel="noreferrer">{label}</a>)}</nav>}
       </div>
-      {page && appearance(page).poweredBy && (
-        <p id="powered-by"><a href={repository} rel="noreferrer">TWT Status</a> · {copy.poweredBy} <a href="https://www.twtcloud.com" rel="noreferrer">TWT Cloud</a></p>
-      )}
     </footer>
   );
 }
