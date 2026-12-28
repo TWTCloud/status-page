@@ -247,53 +247,77 @@ impl Job {
 impl Subscribers {
     /// Queues what the pages have published since the last time, whoever wrote it. Of several messages
     /// of one incident, only the latest is still true. Also forgets what is too old to be sent.
-    pub(crate) async fn announce(&self, now: i64) -> Result<()> {
+    pub(crate) async fn announce(&self, now: i64, turn: &AtomicI64) -> Result<()> {
         // One incident at a time: the other writes of the instance pass in between.
         for _ in 0..INCIDENTS_AT_ONCE {
-            if !self.announce_next(now).await? {
-                break;
+            match self.announce_next(now, turn.load(Ordering::Relaxed)).await? {
+                Some(org) => turn.store(org, Ordering::Relaxed),
+                None => break,
             }
         }
         Ok(())
     }
 
-    /// False once there is nothing left to queue.
-    async fn announce_next(&self, now: i64) -> Result<bool> {
+    /// Queue one incident of the organisation that comes after `last`, and name that organisation.
+    /// Its reports wait for its updates: a report comes after the end of its incident.
+    async fn announce_next(&self, now: i64, last: i64) -> Result<Option<i64>> {
         let mail = self.mail;
         self.store
             .write(move |tx| {
                 tx.execute("DELETE FROM page_delivery WHERE expires_at <= ?1", [now])?;
                 purge_limits(tx, now)?;
-                let update = tx
+                let next: Option<(_, i64, i64, Option<i64>, bool)> = tx
                     .query_row(
-                        "SELECT max(u.id), u.org_id, i.page_id, i.id, u.status = 'resolved'
-                         FROM incident_update AS u JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
-                         WHERE u.announced = 0 AND i.published_at IS NOT NULL
-                         GROUP BY i.id ORDER BY max(u.id) LIMIT 1",
-                        [],
+                        "SELECT org_id, page_id, incident_id, update_id, resolved FROM (
+                             SELECT u.org_id, i.page_id, i.id AS incident_id, max(u.id) AS update_id,
+                                    u.status = 'resolved' AS resolved
+                             FROM incident_update AS u
+                             JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
+                             WHERE u.announced = 0 AND i.published_at IS NOT NULL
+                             GROUP BY i.id
+                             UNION ALL
+                             SELECT r.org_id, i.page_id, i.id, NULL, 1
+                             FROM incident_report AS r
+                             JOIN incident AS i ON i.org_id = r.org_id AND i.id = r.incident_id
+                             WHERE r.to_announce = 1
+                         ) ORDER BY org_id <= ?1, org_id, update_id IS NULL, update_id, incident_id LIMIT 1",
+                        [last],
                         |row| {
-                            Ok(Update {
-                                id: row.get(0)?,
-                                scope: OrgScope { org_id: row.get(1)? },
-                                page_id: row.get(2)?,
-                                incident_id: row.get(3)?,
-                                resolved: row.get(4)?,
-                            })
+                            let scope = OrgScope { org_id: row.get(0)? };
+                            Ok((scope, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
                         },
                     )
                     .optional()?;
-                let Some(update) = update else {
-                    return queue_next_report(tx, mail, now);
+                let Some((scope, page_id, incident_id, update_id, resolved)) = next else {
+                    return Ok(None);
                 };
-                if mail && email_enabled_in(&update.scope, tx, update.page_id)? {
-                    update.queue(tx, now)?;
+                let mail = mail && email_enabled_in(&scope, tx, page_id)?;
+                if let Some(id) = update_id {
+                    let update = Update {
+                        id,
+                        scope,
+                        page_id,
+                        incident_id,
+                        resolved,
+                    };
+                    if mail {
+                        update.queue(tx, now)?;
+                    }
+                    tx.execute(
+                        "UPDATE incident_update SET announced = 1
+                         WHERE org_id = ?1 AND incident_id = ?2 AND id <= ?3 AND announced = 0",
+                        params![scope.org_id, incident_id, id],
+                    )?;
+                } else {
+                    if mail {
+                        queue_report(tx, scope, page_id, incident_id, now)?;
+                    }
+                    tx.execute(
+                        "UPDATE incident_report SET to_announce = 0 WHERE org_id = ?1 AND incident_id = ?2",
+                        params![scope.org_id, incident_id],
+                    )?;
                 }
-                tx.execute(
-                    "UPDATE incident_update SET announced = 1
-                     WHERE org_id = ?1 AND incident_id = ?2 AND id <= ?3 AND announced = 0",
-                    params![update.scope.org_id, update.incident_id, update.id],
-                )?;
-                Ok(true)
+                Ok(Some(scope.org_id))
             })
             .await
     }
@@ -462,30 +486,6 @@ fn room(tx: &Transaction<'_>, scope: OrgScope, update: Option<&Update>, now: i64
         Some(allowance) => Ok((i64::from(allowance.left) - waiting(tx, scope, PageEmail::News, update)?).max(0)),
         None => Ok(-1),
     }
-}
-
-/// Once the updates have left: a report comes after the end of its incident.
-fn queue_next_report(tx: &Transaction<'_>, mail: bool, now: i64) -> Result<bool> {
-    let report: Option<(_, i64, i64)> = tx
-        .query_row(
-            "SELECT r.org_id, i.page_id, i.id
-             FROM incident_report AS r JOIN incident AS i ON i.org_id = r.org_id AND i.id = r.incident_id
-             WHERE r.to_announce = 1 LIMIT 1",
-            [],
-            |row| Ok((OrgScope { org_id: row.get(0)? }, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((scope, page, incident)) = report else {
-        return Ok(false);
-    };
-    if mail && email_enabled_in(&scope, tx, page)? {
-        queue_report(tx, scope, page, incident, now)?;
-    }
-    tx.execute(
-        "UPDATE incident_report SET to_announce = 0 WHERE org_id = ?1 AND incident_id = ?2",
-        params![scope.org_id, incident],
-    )?;
-    Ok(true)
 }
 
 /// The report goes to those the incident concerned and who followed the page before it was over.

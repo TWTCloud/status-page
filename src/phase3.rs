@@ -18,6 +18,7 @@ use futures_util::StreamExt;
 use ipnet::IpNet;
 use std::collections::HashSet;
 use std::num::NonZeroU16;
+use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -34,6 +35,8 @@ pub struct Phase3 {
     store: Store,
     key: Key,
     smtp: Option<SmtpTransport>,
+    /// The last organisation whose news was queued: the next round starts after it.
+    announced: Arc<AtomicI64>,
     clock: Clock,
 }
 
@@ -94,6 +97,7 @@ impl Phase3 {
             store,
             key: key.clone(),
             smtp: None,
+            announced: Arc::default(),
             clock,
         })
     }
@@ -173,7 +177,7 @@ impl Phase3 {
                 tracing::warn!(%error, page, "cannot advance the automatic incidents of a page");
             }
         }
-        self.subscribers().announce(now).await
+        self.subscribers().announce(now, &self.announced).await
     }
 
     pub async fn publish_snapshots_once(&self) -> Result<()> {
