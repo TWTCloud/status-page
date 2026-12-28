@@ -52,6 +52,8 @@ mod setup;
 mod snapshots;
 #[path = "ui_audit/subscriptions.rs"]
 mod subscriptions;
+#[path = "ui_audit/suppliers.rs"]
+mod suppliers;
 #[path = "ui_audit/updates.rs"]
 mod updates;
 #[path = "ui_audit/users.rs"]
@@ -465,6 +467,7 @@ async fn serve_ui_audit() {
     subscriptions::prepare(&mut fixture, &store).await;
     incident_report::prepare(&mut fixture).await;
     response_times::prepare(&mut fixture).await;
+    suppliers::prepare(&mut fixture).await;
     roles::prepare(&mut fixture, &store, &password).await;
     users::prepare(&mut fixture, &store).await;
     groups::prepare(&mut fixture, &store).await;
