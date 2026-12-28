@@ -424,14 +424,12 @@ export function FormDialog({ open, close, title, text, action, submit, children,
 /** An error under a field, spread on a Kumo input. */
 export const fieldError = (message: string | undefined | false) => (message ? { error: message, "aria-invalid": true as const } : {});
 
-/** The TWT Status mark: the three bars of `assets/admin/admin.css`. */
+/** The TWT Status mark, drawn as in `assets/marque.svg`. */
 export function Brand({ size = 26 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 27 27" aria-hidden="true" className="shrink-0 text-kumo-default">
-      <rect x="0.5" y="0.5" width="26" height="26" rx="6" fill="none" stroke="currentColor" strokeOpacity="0.45" />
-      <rect x="7.5" y="10.5" width="2" height="6" rx="1" fill="currentColor" />
-      <rect x="12.5" y="7" width="2" height="13" rx="1" fill="currentColor" />
-      <rect x="17.5" y="9" width="2" height="9" rx="1" fill="currentColor" />
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="shrink-0" fill="none" stroke="#056dff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="16" cy="16" r="13" />
+      <path d="M3 16h6.2l3.6-6.6 5.6 13.2 3.9-6.6H29" />
     </svg>
   );
 }

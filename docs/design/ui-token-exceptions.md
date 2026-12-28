@@ -9,7 +9,7 @@ unitless line heights are valid CSS values in their usual roles.
 | Sheet and selector | Value | Reason |
 | --- | --- | --- |
 | `assets/admin/admin.css` `html` and `.field [aria-invalid="true"]` | `60px` scroll padding and `80px` scroll margin | Clear the sticky header and expose the focused invalid control and its label. |
-| `assets/admin/admin.css` `.brand-mark`, `.org-arrow` and `.monitor-link > .dot` | `3px` brand and chevron spacing, `7px` dot offset | Align the strokes of the mark and chevron and align the dot with the first line of a wrapped monitor name. |
+| `assets/admin/admin.css` `.org-arrow` and `.monitor-link > .dot` | `3px` chevron spacing, `7px` dot offset | Align the strokes of the chevron and align the dot with the first line of a wrapped monitor name. |
 | `assets/admin/admin.css` checkbox and radio input rules | `3px` top margin | Align the top of the native controls with a text line. |
 | `assets/admin/admin.css` `.monitor-mini` and `.beat-strip` | `2px` bar gap | Fit the fixed number of checks in narrow cards and preserve the visible separation of statuses. |
 | `assets/admin/admin.css` `.simple-shell`, `.simple-top`, `.auth-wrap` and `.setup-wizard` | `960px` alignment width and `8vh` vertical position | Align the desktop setup wizard with the authentication header and let the form rise on shorter viewports. The form's fluid margin is bounded by the spacing scale. |

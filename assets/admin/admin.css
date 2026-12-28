@@ -160,18 +160,15 @@ small, .small { font-size: var(--text-caption); }
   text-decoration: none;
 }
 .brand-mark {
-  display: inline-flex;
-  flex: 0 0 27px;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
+  flex: none;
+  inline-size: 27px;
   block-size: 27px;
-  border: 1px solid var(--line-control);
-  border-radius: 6px;
+  fill: none;
+  stroke: #056dff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.brand-mark span { inline-size: 2px; block-size: 6px; border-radius: 1px; background: currentColor; }
-.brand-mark span:nth-child(2) { block-size: 13px; }
-.brand-mark span:nth-child(3) { block-size: 9px; }
 .org-link {
   display: flex;
   align-items: center;
