@@ -668,15 +668,21 @@ async fn audit_screen_names_every_action_and_its_author() {
     let quoted = |source: &'static str, families: &'static [&'static str]| {
         source.split('"').filter(move |text| {
             families.iter().any(|family| text.starts_with(family))
-                && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'.')
+                && text.bytes().all(|b| b.is_ascii_lowercase() || b"._".contains(&b))
         })
     };
-    let pages = quoted(include_str!("../src/store/pages/repo.rs"), &["page."]);
-    let incidents = quoted(
+    let mut codes: Vec<_> = [
+        include_str!("../src/store/pages/repo.rs"),
+        include_str!("../src/store/pages/domains.rs"),
+        include_str!("../src/store/pages/subscribers.rs"),
         include_str!("../src/store/incidents/repo.rs"),
-        &["incident.", "maintenance."],
-    );
-    let codes: Vec<_> = pages.chain(incidents).collect();
+        include_str!("../src/store/incidents/automation.rs"),
+    ]
+    .into_iter()
+    .flat_map(|source| quoted(source, &["page.", "incident.", "maintenance."]))
+    .collect();
+    codes.sort_unstable();
+    codes.dedup();
     assert!(codes.len() > 20, "{codes:?}");
     let (token, _) = f.issue("read", json!({})).await;
     let written = codes.clone();
