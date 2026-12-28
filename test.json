@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0-test.590",
-  "revision": "99fffde7f0fdb007e838290380ac2e4b59064793",
+  "version": "1.5.0-test.594",
+  "revision": "ed6e5d4083e0d7b8299af4765f30766513ab2b92",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:c61278dc744793d5e8701d34d16ab884775a8c4973fbbbc9c0ff50211806c066",
-  "notes": "Limiter les suivis en direct ouverts en même temps (#216)\n\nChaque suivi ouvert lit la base toutes les deux secondes : leur nombre doit\nrester borné avant d'accueillir plusieurs organisations."
+  "digest": "sha256:ab1c587bd910772a106638114cb130b2c9c0c6db739f6d1457d844766c6e2e73",
+  "notes": "Passer sous licence AGPL-3.0 (#217)\n\nL'outil reste libre. Une version modifiée doit être partagée avec les personnes qui la reçoivent ou l'utilisent par le réseau. Les versions jusqu'à la 1.4.0 gardent leur licence."
 }
