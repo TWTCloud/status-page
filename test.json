@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.587",
-  "revision": "0cc116ee60fd44ca1ef80b4c45b16e0ca7956420",
+  "version": "1.5.0-test.590",
+  "revision": "99fffde7f0fdb007e838290380ac2e4b59064793",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:3f4946d45b4871dbf29b402043c5bdf7c0e6f0205dc2f390f512f451baa89e7c",
-  "notes": "Merge pull request #200 from TWTCloud/docs/lien-site\n\nLien du site en haut du README"
+  "digest": "sha256:c61278dc744793d5e8701d34d16ab884775a8c4973fbbbc9c0ff50211806c066",
+  "notes": "Limiter les suivis en direct ouverts en même temps (#216)\n\nChaque suivi ouvert lit la base toutes les deux secondes : leur nombre doit\nrester borné avant d'accueillir plusieurs organisations."
 }

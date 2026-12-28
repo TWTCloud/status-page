@@ -1,0 +1,7 @@
+{
+  "version": "1.5.0-test.590",
+  "revision": "99fffde7f0fdb007e838290380ac2e4b59064793",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:c61278dc744793d5e8701d34d16ab884775a8c4973fbbbc9c0ff50211806c066",
+  "notes": "Limiter les suivis en direct ouverts en même temps (#216)\n\nChaque suivi ouvert lit la base toutes les deux secondes : leur nombre doit\nrester borné avant d'accueillir plusieurs organisations."
+}
