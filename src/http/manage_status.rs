@@ -31,6 +31,7 @@ pub(crate) fn router(
         .merge(manage_domains::router(domains))
         .merge(manage_subscribers::router(subscribers))
         .merge(manage_incidents::router(incidents))
+        .layer(Extension(state.targets.clone()))
         .route_layer(middleware::from_fn_with_state(state.clone(), authorize))
         .route_layer(middleware::from_fn(admin::admin_headers))
 }
@@ -43,6 +44,9 @@ async fn authorize(
 ) -> Result<Response, admin::ApiProblem> {
     let actor = user.actor();
     actor.require(Permission::Read)?;
+    if request.uri().path() == "/api/v1/sms-gateway" {
+        actor.require(Permission::ManageChannels)?;
+    }
     let scope = actor.scope();
     let writer = match actor.id() {
         ActorId::Account(id) => pages::AuditActor::Account(id),
@@ -113,7 +117,17 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
         ),
         (
             "/api/v1/pages/{page}/subscribers",
-            &[(Method::GET, "List the email subscribers of a page", 200)],
+            &[
+                (Method::GET, "List the email or SMS subscribers of a page", 200),
+                (Method::POST, "Invite a number to confirm SMS delivery", 202),
+            ],
+        ),
+        (
+            "/api/v1/sms-gateway",
+            &[
+                (Method::GET, "Read the organisation's SMS gateway and quota state", 200),
+                (Method::PUT, "Configure the organisation's HTTPS SMS gateway", 204),
+            ],
         ),
         (
             "/api/v1/pages/{page}/subscribers/{subscriber}",
@@ -267,7 +281,7 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             parameters.push(parameter(name, "path", true));
         }
     }
-    let page_operation = path.starts_with("/api/v1/pages");
+    let page_operation = path.starts_with("/api/v1/pages") || path == "/api/v1/sms-gateway";
     if !method.is_safe() {
         parameters.push(json!({"$ref":"#/components/parameters/CsrfToken"}));
         if !page_operation {
@@ -305,7 +319,8 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
     if path.ends_with("/subscriptions") {
         let properties = json!({
             "email": {"type": "boolean"},
-            "browser": {"type": "boolean", "description": "Allow browser notifications. Off for new pages."}
+            "browser": {"type": "boolean", "description": "Allow browser notifications. Off for new pages."},
+            "sms": {"type": "boolean", "description": "Enable organisation-managed SMS invitations and messages. Off by default."}
         });
         if method == Method::PUT {
             operation["requestBody"] = json!({"required": true, "content": {"application/json": {"schema": {
@@ -319,14 +334,68 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             "email_limit_reached",
             "confirmation_limit_reached",
             "email_delayed",
+            "sms_available",
         ] {
             view[field] = json!({"type": "boolean"});
         }
-        for field in ["email_subscribers", "browser_subscribers"] {
+        for field in ["email_subscribers", "browser_subscribers", "sms_subscribers"] {
             view[field] = json!({"type": "integer", "minimum": 0});
         }
         operation["responses"]["200"]["content"]["application/json"]["schema"] =
             json!({"type": "object", "properties": view});
+    }
+    if path.ends_with("/subscribers") {
+        if method == Method::GET {
+            operation["parameters"].as_array_mut().unwrap().extend([
+                json!({"name":"kind","in":"query","schema":{"enum":["email","sms"],"default":"email"}}),
+                parameter("cursor", "query", false),
+                parameter("limit", "query", false),
+            ]);
+            operation["responses"]["200"]["content"]["application/json"]["schema"] = json!({
+                "type":"object", "properties":{
+                    "items":{"type":"array","items":{"type":"object","properties":{
+                        "id":{"type":"integer"}, "email":{"type":"string"}, "phone_suffix":{"type":"string"},
+                        "sms_purpose":{"enum":["incidents","team"]}, "confirmed":{"type":"boolean"},
+                        "every_update":{"type":"boolean"}, "created_at":{"type":"integer"},
+                        "component_ids":{"type":["array","null"],"items":{"type":"integer"}}
+                    }}},
+                    "next_cursor":{"type":["string","null"]}
+                }
+            });
+        } else {
+            operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+                "type":"object","additionalProperties":false,"required":["number","purpose"],"properties":{
+                    "number":{"type":"string","pattern":"^\\+[1-9][0-9]{3,14}$"},
+                    "purpose":{"enum":["incidents","team","test"]}
+                }
+            }}}});
+            operation["responses"]["429"] = json!({"description":"Invitation or daily SMS limit reached"});
+        }
+    }
+    if path == "/api/v1/sms-gateway" {
+        let settings = json!({
+            "type":"object","additionalProperties":false,
+            "required":["url","country_prefixes","daily_limit","recipient_field","message_field","idempotency_header"],
+            "properties":{
+                "url":{"type":"string","format":"uri","description":"HTTPS POST endpoint without credentials or a query."},
+                "country_prefixes":{"type":"array","minItems":1,"items":{"type":"string","pattern":"^\\+[1-9][0-9]{0,2}$"}},
+                "daily_limit":{"type":"integer","minimum":1,"maximum":u32::MAX},
+                "recipient_field":{"type":"string"},"message_field":{"type":"string"},
+                "extra_fields":{"type":"object","description":"Fixed JSON fields without confidential values."},
+                "idempotency_header":{"type":"string"}
+            }
+        });
+        if method == Method::PUT {
+            operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+                "type":"object","additionalProperties":false,"required":["settings"],"properties":{
+                    "settings":settings,"key":{"type":"string","writeOnly":true,"description":"Bearer key. Required for a new URL."}
+                }
+            }}}});
+        } else {
+            operation["responses"]["200"]["content"]["application/json"]["schema"] = json!({
+                "type":["object","null"],"properties":{"settings":settings,"limit_reached":{"type":"boolean"}}
+            });
+        }
     }
     if path.ends_with("/report/publish") {
         operation["requestBody"] = json!({"required": false, "content": {"application/json": {"schema": {

@@ -606,6 +606,40 @@ async fn test_delivery_uses_scoped_outbox() {
 }
 
 #[tokio::test]
+async fn sms_channels_require_a_confirmed_team_contact_in_their_organisation() {
+    let fixture = Fixture::open().await;
+    fixture.store.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+             VALUES (1, 1, 'example', 'published', 'public', 'Status', '', 'en', '[]');
+             INSERT INTO page_subscriber (id, org_id, page_id, kind, address, address_digest, whole_page,
+                every_update, created_at, sms_purpose, sms_code, sms_until)
+             VALUES (7, 1, 1, 'sms', X'00', zeroblob(32), 1, 0, 0, 'team', zeroblob(32), 1);",
+        )?;
+        Ok(())
+    }).await.unwrap();
+    let fields = json!({"name": "Team SMS", "type": "sms", "secrets": {"sms_contact": "7"}});
+    assert_eq!(
+        fixture.json(Method::POST, API, ADMIN, None, fields.clone()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    fixture.store.write(|tx| {
+        tx.execute("UPDATE page_subscriber SET sms_code = NULL, sms_until = NULL WHERE id = 7", [])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(
+        fixture.json(Method::POST, API, FOREIGN, None, fields.clone()).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (status, channel) = fixture.json(Method::POST, API, ADMIN, None, fields).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = fixture.queue_test(channel["id"].as_i64().unwrap(), ADMIN, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "sms_test_requires_confirmation");
+    assert!(fixture.pending().await.is_empty());
+}
+
+#[tokio::test]
 async fn channel_pages_render_write_only_fields_and_require_csrf() {
     let fixture = Fixture::open().await;
     let id = fixture

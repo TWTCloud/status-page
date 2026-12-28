@@ -11,7 +11,9 @@ mod signup;
 mod web;
 
 pub(crate) use password::MIN_CHARS as PASSWORD_MIN_CHARS;
-pub(crate) use rate::{admit_subscription, admit_subscription_share, purge as purge_limits, Admission};
+pub(crate) use rate::{
+    admit_sms_code, admit_sms_request, admit_subscription, admit_subscription_share, purge as purge_limits, Admission,
+};
 pub use providers::Providers;
 pub(crate) use signup::SignUp;
 pub(super) use web::remember_browser_locale;

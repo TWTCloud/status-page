@@ -10,7 +10,7 @@ built.
 | 1 | Automatic messages (the other plan) |
 | 2 | Email subscriptions |
 | 3 | Browser notifications — implemented, real-device checks pending |
-| 4 | SMS for people added by the organisation |
+| 4 | SMS for people added by the organisation — HTTPS gateway implemented |
 | 5 | Reminder before a maintenance — implemented |
 | 6 | Report after an incident |
 | 7 | Public charts |
@@ -135,7 +135,12 @@ Each organisation chooses how messages are sent:
 Start with the HTTP connection, which covers most gateways, then the three others
 as separate modules. A test button sends one message to a number confirmed by the
 person testing. A retry uses the same idempotency key, so a timeout never sends
-the message twice.
+the message twice when the gateway enforces that key.
+
+The HTTPS connection uses a JSON POST with Bearer authentication. Its daily
+limit is shared by invitations, tests, incident messages and team alerts. The
+gateway must enforce idempotency for the supplied header.
+[Setup and use](../operations/sms.md).
 
 ## 5. Reminder before a maintenance
 

@@ -3,18 +3,19 @@
 
 use super::admin::OpenApiOperation;
 use super::public_pages::Admitted;
+use crate::crypto::Secret;
 use crate::error::Error;
 use crate::page_files::CSP;
 use crate::public_json::{error_response, method_not_allowed, page_error, secure_page};
 use crate::store::pages::Locale;
 use crate::subscribers::{BrowserReply, BrowserRequest, Followed, Request as Subscription, Subscribers, Visit};
 use askama::Template;
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::{FormRejection, JsonRejection};
 use axum::extract::{DefaultBodyLimit, Extension, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, MethodRouter};
-use axum::{Json, Router};
+use axum::{Form, Json, Router};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -46,6 +47,7 @@ pub(super) fn router(subscribers: Subscribers) -> Router {
         .fallback(|| async { method_not_allowed() });
     router
         .route("/p/{slug}/unsubscribe/{token}", leaving)
+        .route("/p/{slug}/unsubscribe/{token}/confirm", get(ask_sms_code).post(confirm_sms))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(visitors)
 }
@@ -135,6 +137,9 @@ struct LeavePage {
     title: &'static str,
     text: String,
     done: bool,
+    code_label: Option<&'static str>,
+    code_error: Option<&'static str>,
+    stop: Option<(String, &'static str)>,
 }
 
 impl LeavePage {
@@ -150,6 +155,9 @@ impl LeavePage {
                     format!("Ne plus recevoir les messages d’incident de {page} ?")
                 },
                 done,
+                code_label: None,
+                code_error: None,
+                stop: None,
             },
             Locale::En => Self {
                 language: "en",
@@ -160,6 +168,9 @@ impl LeavePage {
                     format!("Stop receiving the incident messages of {page}?")
                 },
                 done,
+                code_label: None,
+                code_error: None,
+                stop: None,
             },
         }
     }
@@ -176,11 +187,72 @@ async fn leave(State(visitors): State<Visitors>, Path((page, token)): Path<(Stri
 }
 
 fn leave_page(followed: crate::error::Result<Followed>, done: bool) -> Response {
-    let html = followed.and_then(|followed| {
-        LeavePage::new(followed, done)
-            .render()
-            .map_err(|_| Error::Code("cannot render a page"))
+    link_page(followed.map(|followed| LeavePage::new(followed, done)))
+}
+
+#[derive(Deserialize)]
+struct SmsCode {
+    code: Secret,
+}
+
+async fn ask_sms_code(State(visitors): State<Visitors>, Path((page, token)): Path<(String, String)>) -> Response {
+    let stop = format!("/p/{page}/unsubscribe/{token}");
+    sms_code_page(visitors.subscribers.sms_confirmation(page, token, None).await, false, stop)
+}
+
+async fn confirm_sms(
+    State(visitors): State<Visitors>,
+    Path((page, token)): Path<(String, String)>,
+    form: std::result::Result<Form<SmsCode>, FormRejection>,
+) -> Response {
+    let code = form.ok().map(|Form(form)| form.code);
+    let stop = format!("/p/{page}/unsubscribe/{token}");
+    sms_code_page(visitors.subscribers.sms_confirmation(page, token, code).await, true, stop)
+}
+
+fn sms_code_page(challenge: crate::error::Result<(Followed, String, bool)>, submitted: bool, stop: String) -> Response {
+    let mut invalid_code = false;
+    let page = challenge.map(|(followed, purpose, done)| {
+        invalid_code = submitted && !done;
+        let fr = followed.locale == Locale::Fr;
+        let words = |french, english| if fr { french } else { english };
+        let text = if done {
+            if purpose == "test" {
+                words("Votre SMS d’essai a été mis en file d’attente.", "Your test SMS has been queued.").to_owned()
+            } else {
+                words("Votre numéro est confirmé. Vous pourrez arrêter les SMS depuis chaque message.",
+                    "Your number is confirmed. You can stop SMS from each message.").to_owned()
+            }
+        } else {
+            let action = match purpose.as_str() {
+                "team" => words("Recevez les alertes d’équipe de l’organisation.", "Receive the organisation’s team alerts."),
+                "test" => words("Recevez un SMS d’essai.", "Receive a test SMS."),
+                _ => words("Recevez les messages d’incident de cette page.", "Receive incident messages for this page."),
+            };
+            format!("{} · {action}", followed.title)
+        };
+        LeavePage {
+            language: if fr { "fr" } else { "en" },
+            title: words("Confirmer le numéro", "Confirm the number"),
+            text,
+            done,
+            code_label: Some(words("Code à six chiffres reçu par SMS", "Six-digit code received by SMS")),
+            code_error: invalid_code.then(|| words(
+                "Le code est incorrect ou la limite d’essais est atteinte.",
+                "The code is incorrect or the attempt limit has been reached.",
+            )),
+            stop: Some((stop, words("Arrêter les SMS", "Stop SMS"))),
+        }
     });
+    let mut response = link_page(page);
+    if invalid_code && response.status().is_success() {
+        *response.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+    }
+    response
+}
+
+fn link_page(page: crate::error::Result<LeavePage>) -> Response {
+    let html = page.and_then(|page| page.render().map_err(|_| Error::Code("cannot render a page")));
     let html = match html {
         Ok(html) => html,
         Err(error) => return page_error(error),
@@ -272,5 +344,26 @@ pub(super) fn openapi() -> impl Iterator<Item = OpenApiOperation> {
                 }
             }),
         }
-    })
+    }).chain([Method::GET, Method::POST].into_iter().map(|method| {
+        let mut operation = json!({
+            "summary": "Confirm an SMS invitation from its link",
+            "tags": ["Status pages"],
+            "security": [],
+            "parameters": [
+                {"name":"slug","in":"path","required":true,"schema":{"type":"string"},"description":"Public page identifier."},
+                {"name":"token","in":"path","required":true,"schema":{"type":"string"}}
+            ],
+            "responses": {
+                "200":{"description":"Confirmation form or result","content":{"text/html":{"schema":{"type":"string"}}}},
+                "404":{"description":"Invitation expired, used or unavailable"},
+                "422":{"description":"Code rejected"}
+            }
+        });
+        if method == Method::POST {
+            operation["requestBody"] = json!({"required":true,"content":{"application/x-www-form-urlencoded":{
+                "schema":{"type":"object","required":["code"],"properties":{"code":{"type":"string","pattern":"^[0-9]{6}$"}}}
+            }}});
+        }
+        OpenApiOperation { path: "/p/{slug}/unsubscribe/{token}/confirm", method, operation }
+    }))
 }

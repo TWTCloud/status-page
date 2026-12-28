@@ -3,11 +3,13 @@
 use super::browser::{Address, Notice, Push};
 use super::maintenance;
 use super::message::{self, Message, News};
+use super::sms::{Sent, Sms};
 use super::{Pending, Subscribers};
 use crate::crypto::{open_with_aad, Secret};
-use crate::error::{Error, Result};
+use crate::error::{Context, Error, Result};
 use crate::http::admin::identity::purge_limits;
 use crate::http::admin::mail::{SmtpError, SmtpTransport};
+use crate::probe::{restricted_client, tls};
 use crate::public_json::PagePublication;
 use crate::store::incidents::{IncidentStatus, ReportFields};
 use crate::store::pages::{email_aad, email_enabled_in, subscription_enabled_in};
@@ -20,9 +22,14 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::future::join_all;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::watch;
 use url::Url;
+
+#[cfg(test)]
+#[path = "sms_tests.rs"]
+mod sms_tests;
 
 /// The relay may limit its connections, and the alerts of the team need some.
 const BATCH: i64 = 4;
@@ -43,20 +50,22 @@ pub struct Deliveries {
     subscribers: Subscribers,
     smtp: Option<SmtpTransport>,
     targets: Targets,
+    sms_client: OnceLock<Result<reqwest::Client>>,
     /// The last organisation served: the next batch starts after it.
     turn: AtomicI64,
 }
 
-struct Job {
-    id: i64,
+#[derive(Clone)]
+pub(super) struct Job {
+    pub(super) id: i64,
     scope: OrgScope,
     page_id: i64,
-    subscriber_id: Option<i64>,
-    update_id: Option<i64>,
+    pub(super) subscriber_id: Option<i64>,
+    pub(super) update_id: Option<i64>,
     report: bool,
     announcement_id: Option<i64>,
     maintenance_message: Option<String>,
-    request: Option<Vec<u8>>,
+    pub(super) request: Option<Vec<u8>>,
     expires_at: i64,
     attempts: u32,
 }
@@ -73,11 +82,13 @@ enum Outcome {
     Dropped,
     Failed(SmtpError),
     RetryPush,
+    RetrySms,
     Gone(Vec<u8>),
 }
 
 enum Delivery {
     Email(Envelope),
+    Sms(Sms),
     Browser {
         address: Address,
         sealed: Vec<u8>,
@@ -99,6 +110,7 @@ impl Deliveries {
             subscribers,
             smtp,
             targets,
+            sms_client: OnceLock::new(),
             turn: AtomicI64::new(0),
         }
     }
@@ -162,7 +174,7 @@ impl Deliveries {
                          FROM organization AS o JOIN page_delivery AS d ON d.id IN (
                              SELECT queued.id FROM page_delivery AS queued WHERE queued.org_id = o.id AND queued.next_attempt_at <= ?1
                              AND (?4 OR EXISTS (SELECT 1 FROM page_subscriber AS s
-                                               WHERE s.id = queued.subscriber_id AND s.kind = 'browser'))
+                                               WHERE s.id = queued.subscriber_id AND s.kind IN ('browser', 'sms')))
                              ORDER BY request IS NULL, next_attempt_at, id LIMIT ?2
                          )
                          WHERE o.suspended_at IS NULL
@@ -240,6 +252,16 @@ impl Deliveries {
                     Push::Drop => Outcome::Dropped,
                 }
             }
+            Ok(Some(Delivery::Sms(sms))) => {
+                let client = self.sms_client.get_or_init(|| {
+                    restricted_client(tls::client_config(false)).or_code("cannot initialize SMS client")
+                }).as_ref().map_err(Clone::clone)?;
+                match sms.send(&self.targets, client).await? {
+                    Sent::Accepted => Outcome::Sent,
+                    Sent::Refused => Outcome::Dropped,
+                    Sent::Retry => Outcome::RetrySms,
+                }
+            }
             Ok(None) | Err(Error::NotFound) => Outcome::Dropped,
             Err(error) => return Err(error),
         };
@@ -248,7 +270,7 @@ impl Deliveries {
                 let copies = job.request.is_some() || error == SmtpError::Timeout;
                 !copies || job.attempts < MAX_COPIES
             }
-            Outcome::RetryPush => job.attempts < MAX_COPIES,
+            Outcome::RetryPush | Outcome::RetrySms => job.attempts < MAX_COPIES,
             _ => false,
         };
         let failed = matches!(outcome, Outcome::Failed(_));
@@ -285,6 +307,14 @@ impl Deliveries {
                         "DELETE FROM page_delivery WHERE id = ?1 AND attempts = ?2",
                         params![job.id, job.attempts],
                     )?;
+                    if let Some(subscriber) = job.subscriber_id.filter(|_| job.request.is_some()) {
+                        tx.execute(
+                            "DELETE FROM page_subscriber WHERE id = ?1 AND sms_purpose = 'test'
+                             AND sms_code IS NULL AND NOT EXISTS (SELECT 1 FROM page_delivery
+                                 WHERE org_id = ?2 AND page_id = ?3 AND subscriber_id = ?1)",
+                            params![subscriber, job.scope.org_id, job.page_id],
+                        )?;
+                    }
                 }
                 Ok(())
             })
@@ -325,6 +355,13 @@ impl Subscribers {
         self.store
             .write(move |tx| {
                 tx.execute("DELETE FROM page_delivery WHERE expires_at <= ?1", [now])?;
+                tx.execute(
+                    "DELETE FROM page_subscriber WHERE kind = 'sms' AND (sms_until <= ?1 OR
+                     (sms_purpose = 'test' AND sms_code IS NULL AND NOT EXISTS
+                         (SELECT 1 FROM page_delivery AS d WHERE (d.org_id, d.page_id, d.subscriber_id) =
+                             (page_subscriber.org_id, page_subscriber.page_id, page_subscriber.id))))",
+                    [now],
+                )?;
                 purge_limits(tx, now)?;
                 let next: Option<(_, i64, i64, Option<i64>, bool)> = tx
                     .query_row(
@@ -366,6 +403,9 @@ impl Subscribers {
                     if subscription_enabled_in(&scope, tx, page_id, "browser")? {
                         update.queue(tx, now, "browser")?;
                     }
+                    if subscription_enabled_in(&scope, tx, page_id, "sms")? {
+                        update.queue(tx, now, "sms")?;
+                    }
                     tx.execute(
                         "UPDATE incident_update SET announced = 1
                          WHERE org_id = ?1 AND incident_id = ?2 AND id <= ?3 AND announced = 0",
@@ -393,6 +433,7 @@ impl Subscribers {
         let (kind, report) = (job.kind(), job.report);
         let (announcement, message) = (job.announcement_id, job.maintenance_message.clone());
         let (id, attempts) = (job.id, job.attempts);
+        let job = job.clone();
         self.store
             .write(move |tx| {
                 let page = repo.pages.page_at_its_address(tx, &scope, page_id)?;
@@ -402,6 +443,11 @@ impl Subscribers {
                         .exists(params![id, attempts])?
                 {
                     return Ok(None);
+                }
+                if let Some(subscriber) = subscriber_id {
+                    if tx.prepare("SELECT 1 FROM page_subscriber WHERE id = ?1 AND kind = 'sms'")?.exists([subscriber])? {
+                        return Ok(repo.sms_envelope(tx, &page, &job, now)?.map(Delivery::Sms));
+                    }
                 }
                 if let (Some(subscriber), Some(update)) = (subscriber_id, update_id) {
                     let sealed: Option<Vec<u8>> = tx.query_row(
@@ -668,7 +714,8 @@ impl Update {
              SELECT s.org_id, s.page_id, s.id, ?3, ?4, ?6 + ?7, ?6
              FROM page_subscriber AS s LEFT JOIN page_subscriber_incident AS told
                ON (told.org_id, told.page_id, told.incident_id, told.subscriber_id) = (s.org_id, s.page_id, ?3, s.id)
-             WHERE s.org_id = ?1 AND s.page_id = ?2 AND s.kind = ?9 AND CASE
+             WHERE s.org_id = ?1 AND s.page_id = ?2 AND s.kind = ?9
+               AND (s.kind <> 'sms' OR (s.sms_purpose = 'incidents' AND s.sms_code IS NULL)) AND CASE
                  WHEN told.update_id = ?4 THEN 0
                  WHEN told.update_id IS NOT NULL THEN ?5 OR s.every_update OR EXISTS (
                      SELECT 1 FROM page_delivery AS d

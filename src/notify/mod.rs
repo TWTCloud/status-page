@@ -199,7 +199,7 @@ impl Worker {
                 let deadline = SEND_TIMEOUT.min(Duration::from_secs(remaining as u64));
                 time::timeout(
                     deadline,
-                    self.send(&scope, &job, &notices)
+                    self.send(&scope, &job, &notices, started_at)
                         .with_subscriber(tracing::Dispatch::none()),
                 )
                 .await
@@ -246,7 +246,7 @@ impl Worker {
         }))
     }
 
-    async fn send(&self, scope: &OrgScope, job: &PendingDelivery, notices: &[Notice]) -> Outcome {
+    async fn send(&self, scope: &OrgScope, job: &PendingDelivery, notices: &[Notice], started_at: i64) -> Outcome {
         let Some((event, mut message)) = DeliveryEvent::from_job(scope, job) else {
             return Outcome::Dropped("invalid_event");
         };
@@ -273,6 +273,38 @@ impl Worker {
             Kind::Pushover => pushover::request(client, &self.pushover_api, &credentials, &message.text),
             Kind::Matrix => matrix::request(client, &credentials, job, &message.text),
             Kind::Email => return email::send(self.smtp.as_ref(), &credentials, &message.text, guard.is_some()).await,
+            Kind::Sms => {
+                use crate::subscribers::sms::{Sent, Sms};
+                if matches!(message.event, "test" | crate::subscribers::sms::LIMIT_EVENT) {
+                    return Outcome::Dropped("invalid_event");
+                }
+                let Some(id) = credentials.get(Field::SmsContact).and_then(|value| value.expose().parse().ok()) else {
+                    return Outcome::Dropped("invalid_channel");
+                };
+                let Some(origin) = self.public_url.clone() else {
+                    return Outcome::Dropped("invalid_channel");
+                };
+                let scope = *scope;
+                let key = self.key.clone();
+                let idempotency = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                    key.digest("sms:team-delivery", &format!("{}:{}:{}:{}", scope.org_id, job.id, job.created_at, job.payload)));
+                let name = match event {
+                    DeliveryEvent::Monitor(_, name) | DeliveryEvent::Domain(_, name) => name.to_owned(),
+                    DeliveryEvent::Collector(event) => event.name,
+                };
+                let sms = self.store.write(move |tx| {
+                    Sms::for_team(tx, scope, &key, id, &origin, (&name, message.event, idempotency), started_at)
+                }).await;
+                return match sms {
+                    Ok(Some(sms)) => match sms.send(&self.targets, &self.client).await {
+                        Ok(Sent::Accepted) => Outcome::Sent,
+                        Ok(Sent::Retry) => Outcome::Transport("network_error"),
+                        _ => Outcome::Dropped("sms_refused"),
+                    },
+                    Ok(None) => Outcome::Dropped("sms_limit_reached"),
+                    Err(_) => Outcome::Dropped("sms_refused"),
+                };
+            }
             _ => webhook_request(client, kind, &credentials, &event, &message, notices),
         };
         let request = match request {
@@ -413,6 +445,8 @@ pub(crate) fn known_delivery_outcome(code: &str) -> bool {
             | "telegram_unavailable"
             | "target_refused"
             | "mail_limit_reached"
+            | "sms_limit_reached"
+            | "sms_refused"
     )
 }
 
@@ -520,14 +554,15 @@ impl<'a> DeliveryEvent<'a> {
                 let message = Message::new(name, &event);
                 Some((Self::Monitor(event, name), message))
             }
-            (None, None) if event.beat.monitor_id == 0 && event.beat.time == job.created_at => Some((
-                Self::Monitor(event, TEST_NAME),
-                Message {
-                    event: "test",
-                    days: None,
-                    text: TEST_TEXT.into(),
-                },
-            )),
+            (None, None) if event.beat.monitor_id == 0 && event.beat.time == job.created_at => {
+                let (name, code, text) = if event.beat.msg == crate::subscribers::sms::LIMIT_EVENT {
+                    ("SMS", crate::subscribers::sms::LIMIT_EVENT,
+                        "La limite quotidienne de SMS est atteinte.\nThe daily SMS limit has been reached.")
+                } else {
+                    (TEST_NAME, "test", TEST_TEXT)
+                };
+                Some((Self::Monitor(event, name), Message { event: code, days: None, text: text.into() }))
+            }
             _ => None,
         }
     }

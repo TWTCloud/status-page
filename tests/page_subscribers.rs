@@ -1380,3 +1380,85 @@ async fn browser_notifications_use_the_shared_queue_and_the_canonical_origin() {
     assert_eq!(page.count("page_subscriber").await, 0);
     assert_eq!(page.count("page_delivery").await, 0);
 }
+
+#[tokio::test]
+async fn sms_configuration_and_invitations_are_scoped_and_leave_public_pages_unchanged() {
+    const GATEWAY_ADMIN: &str = "fixture-gateway-admin";
+    const OTHER_GATEWAY_ADMIN: &str = "fixture-other-gateway-admin";
+    let page = Fixture::build(None, None).await;
+    page.store.write(|tx| {
+        tx.execute("UPDATE membership SET role = 'admin' WHERE account_id = 1", [])?;
+        for (org, secret) in [(1, GATEWAY_ADMIN), (2, OTHER_GATEWAY_ADMIN)] {
+            tx.execute(
+                "INSERT INTO api_token (org_id, hash, name, scope, issued_by, created_at)
+                 VALUES (?1, ?2, 'Fixture gateway', 'admin', 1, 0)",
+                params![org, credential_digest(secret).as_slice()],
+            )?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let gateway = "/api/v1/sms-gateway";
+    let subscriptions = format!("{PAGE}/subscriptions");
+    let subscribers = format!("{PAGE}/subscribers");
+    let view = page.manage(Method::GET, &subscriptions, Value::Null).await;
+    assert_eq!(view["sms"], false);
+    assert_eq!(view["sms_available"], false);
+    assert_eq!(page.api(Method::GET, gateway, READER, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(page.api(Method::GET, gateway, WRITER, Value::Null).await.0, StatusCode::FORBIDDEN);
+    let (status, body) = page.api(Method::GET, gateway, GATEWAY_ADMIN, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"null");
+    let public = "/p/services/summary.json";
+    let snapshot = page.call(Request::get(public), "192.0.2.1", String::new()).await;
+    let mut config = json!({
+        "key": "fixture-key",
+        "settings": {
+            "url": "https://gateway.example.net/send", "country_prefixes": ["+1"], "daily_limit": 10,
+            "recipient_field": "to", "message_field": "text", "idempotency_header": "Idempotency-Key"
+        }
+    });
+    assert_eq!(page.api(Method::PUT, gateway, GATEWAY_ADMIN, config.clone()).await.0, StatusCode::NO_CONTENT);
+    let (status, body) = page.api(Method::GET, gateway, GATEWAY_ADMIN, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(saved["settings"]["country_prefixes"], json!(["+1"]));
+    assert!(saved.get("key").is_none());
+    let (status, body) = page.api(Method::GET, gateway, OTHER_GATEWAY_ADMIN, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"null");
+    config["settings"]["url"] = json!("https://second.example.net/send");
+    config.as_object_mut().unwrap().remove("key");
+    assert_eq!(page.api(Method::PUT, gateway, GATEWAY_ADMIN, config).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let invite = json!({"number": "+12025550100", "purpose": "incidents"});
+    assert_eq!(page.api(Method::POST, &subscribers, WRITER, invite.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(page.manage(Method::PUT, &subscriptions, json!({"sms": true})).await["sms"], true);
+    assert_eq!(page.api(Method::POST, &subscribers, READER, invite.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(page.api(Method::POST, &subscribers, OTHER, invite.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(page.api(Method::POST, &subscribers, WRITER, invite.clone()).await.0, StatusCode::ACCEPTED);
+    let list = page.manage(Method::GET, &format!("{subscribers}?kind=sms"), Value::Null).await;
+    assert_eq!(list["items"][0]["phone_suffix"], "0100");
+    assert_eq!(list["items"][0]["confirmed"], false);
+    assert!(page.subscribers().await.is_empty());
+    assert_eq!(page.count("page_delivery").await, 1);
+    let (page_id, token): (String, String) = page.store.read(|conn| {
+        Ok(conn.query_row(
+            "SELECT p.public_id, s.sms_token FROM page_subscriber AS s JOIN status_page AS p ON p.id = s.page_id",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }).await.unwrap();
+    let confirmation = format!("/p/{page_id}/unsubscribe/{token}/confirm");
+    let (status, headers, _) = page.call(Request::get(&confirmation), "192.0.2.1", String::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let request = Request::post(&confirmation).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    assert_eq!(page.call(request, "192.0.2.1", "code=wrong".into()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(page.count("page_subscriber WHERE sms_code IS NULL").await, 0);
+    assert_ne!(page.visit("subscriptions", "192.0.2.1", invite).await.0, StatusCode::ACCEPTED);
+    let updated = page.call(Request::get(public), "192.0.2.1", String::new()).await;
+    assert_eq!(updated.0, StatusCode::OK);
+    assert_eq!(updated.2, snapshot.2);
+    page.manage(Method::PUT, &subscriptions, json!({"sms": false})).await;
+    assert_eq!(page.count("page_delivery").await, 0);
+    assert_eq!(page.count("page_subscriber").await, 0);
+}

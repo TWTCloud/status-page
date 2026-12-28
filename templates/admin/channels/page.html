@@ -64,7 +64,7 @@
             {% if form.is_some() %}
             <td role="cell">
               <span class="mobile-label" aria-hidden="true">{{ shell.page.text("channels.action") }}</span>
-              {% if shell.page.csrf_token.is_some() %}
+              {% if shell.page.csrf_token.is_some() && row.can_test %}
               <form method="post" action="{{ base }}/{{ row.id }}/test">
                 {% call ui::csrf(shell.page) %}{% endcall %}
                 <button type="submit" class="{% call ui::button_class("", true) %}{% endcall %}" aria-label="{{ shell.page.text("channels.send_test") }} · {{ row.name }}"{% if !row.enabled %} disabled{% endif %}>{{ shell.page.text("channels.test") }}</button>

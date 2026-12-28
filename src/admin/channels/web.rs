@@ -196,6 +196,7 @@ struct ChannelRow {
     default: bool,
     assignments: String,
     enabled: bool,
+    can_test: bool,
     outcome: &'static str,
     status_class: &'static str,
     timestamp: Option<DisplayDate>,
@@ -263,6 +264,7 @@ async fn render(
             "validation_failed" => "channels.feedback.invalid",
             "channel_disabled" => "channels.feedback.disabled",
             "channel_test_rate_limited" => "channels.feedback.rate_limited",
+            "sms_test_requires_confirmation" => "channels.feedback.sms_test",
             _ => return Err(error),
         }))),
         None => (StatusCode::OK, None),
@@ -306,6 +308,7 @@ fn channel_row(locale: Locale, zone: Zone, channel: repo::Channel) -> ChannelRow
         Some("disabled") => ("channels.disabled", "paused"),
         Some("target_refused") => ("channels.delivery.refused", "down"),
         Some("mail_limit_reached") => ("channels.delivery.limited", "down"),
+        Some("sms_limit_reached") => ("channels.delivery.sms_limited", "down"),
         Some(code) if is_retry(code) => ("channels.delivery.retry", "pending"),
         Some(_) => ("channels.delivery.failed", "down"),
     };
@@ -316,7 +319,7 @@ fn channel_row(locale: Locale, zone: Zone, channel: repo::Channel) -> ChannelRow
     ChannelRow {
         id: channel.id, name: channel.name, kind: type_label(locale, channel.kind), default: channel.is_default,
         assignments: format!("{} {}", locale.format_count(count), locale.text(unit)),
-        enabled: channel.enabled, outcome: locale.text(outcome), status_class, timestamp,
+        enabled: channel.enabled, can_test: channel.kind != Kind::Sms, outcome: locale.text(outcome), status_class, timestamp,
     }
 }
 
@@ -359,6 +362,7 @@ fn form_view(locale: Locale, channel: Option<repo::Channel>, monitors: Vec<repo:
     };
     let groups = vec![
         group("email", "channels.destination.email", &[Field::Recipient]),
+        group("sms", "channels.destination.sms", &[Field::SmsContact]),
         group("slack teams webhook discord google_chat mattermost", "channels.destination.url", &[Field::Url]),
         group("telegram", "channels.destination.telegram", &[Field::BotToken, Field::ChatId]),
         // A field appears once in the form: without the script, every group is submitted.

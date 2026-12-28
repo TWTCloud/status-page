@@ -19,6 +19,7 @@ pub(crate) fn email_aad(scope: &OrgScope, page_id: i64) -> String {
 pub struct SubscriptionSettings {
     pub email: Option<bool>,
     pub browser: Option<bool>,
+    pub sms: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -28,6 +29,9 @@ pub struct SubscriptionView {
     pub email_available: bool,
     pub browser: bool,
     pub browser_subscribers: i64,
+    pub sms: bool,
+    pub sms_available: bool,
+    pub sms_subscribers: i64,
 
     pub email_subscribers: i64,
     /// The messages of the day are held back: the organisation has reached its limit.
@@ -41,7 +45,14 @@ pub struct SubscriptionView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Subscriber {
     pub id: i64,
-    pub email: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_suffix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sms_purpose: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<bool>,
     pub every_update: bool,
     /// Null for the whole page.
     pub component_ids: Option<Vec<i64>>,
@@ -78,6 +89,13 @@ fn view_in(
         email: email_enabled_in(scope, tx, page_id)?,
         email_available: available,
         browser: subscription_enabled_in(scope, tx, page_id, "browser")?,
+        sms: subscription_enabled_in(scope, tx, page_id, "sms")?,
+        sms_available: tx.prepare("SELECT 1 FROM sms_gateway WHERE org_id = ?1")?.exists([scope.org_id])?,
+        sms_subscribers: tx.query_row(
+            "SELECT count(*) FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'sms'
+             AND sms_purpose <> 'test' AND (sms_until IS NULL OR sms_until > ?3)",
+            params![scope.org_id, page_id, now], |row| row.get(0),
+        )?,
         browser_subscribers: tx.query_row(
             "SELECT count(*) FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'browser'",
             params![scope.org_id, page_id],
@@ -133,10 +151,13 @@ impl PageRepo {
         self.write(scope, actor, "page.subscriptions.update", move |_, scope, tx| {
             page_in(scope, tx, page_id)?;
             let mut changed = 0;
-            for (kind, enabled) in [("email", settings.email), ("browser", settings.browser)] {
-                match enabled {
+            for (kind, enabled) in [("email", settings.email), ("browser", settings.browser), ("sms", settings.sms)] {
+                let affected = match enabled {
                     Some(true) => {
-                        changed += tx.execute(
+                        if kind == "sms" && !tx.prepare("SELECT 1 FROM sms_gateway WHERE org_id = ?1")?.exists([scope.org_id])? {
+                            return Err(invalid("sms"));
+                        }
+                        tx.execute(
                             "INSERT OR IGNORE INTO page_subscription (org_id, page_id, kind) VALUES (?1, ?2, ?3)",
                             params![scope.org_id, page_id, kind],
                         )?
@@ -149,12 +170,22 @@ impl PageRepo {
                              ))",
                             params![scope.org_id, page_id, kind],
                         )?;
-                        changed += tx.execute(
+                        if kind == "sms" {
+                            tx.execute(
+                                "DELETE FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'sms'
+                                 AND (sms_code IS NOT NULL OR sms_purpose = 'test')",
+                                params![scope.org_id, page_id],
+                            )?;
+                        }
+                        tx.execute(
                             "DELETE FROM page_subscription WHERE org_id = ?1 AND page_id = ?2 AND kind = ?3",
                             params![scope.org_id, page_id, kind],
-                        )?;
+                        )?
                     }
-                    None => {}
+                    None => 0,
+                };
+                if kind != "sms" {
+                    changed += affected;
                 }
             }
             if changed != 0 {
@@ -175,6 +206,7 @@ impl PageRepo {
         page_id: i64,
         after: i64,
         limit: usize,
+        sms: bool,
     ) -> Result<SubscriberList> {
         let (scope, key) = (*scope, self.key().clone());
         self.store()
@@ -184,21 +216,26 @@ impl PageRepo {
                 let mut query = tx.prepare(
                     "SELECT s.id, s.address, s.every_update, s.created_at, s.whole_page,
                             (SELECT json_group_array(c.component_id) FROM page_subscriber_component AS c
-                             WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id))
+                             WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id)),
+                            s.sms_purpose, s.sms_code IS NULL
                      FROM page_subscriber AS s
-                     WHERE s.org_id = ?1 AND s.page_id = ?2 AND s.kind = 'email' AND s.id > ?3
+                     WHERE s.org_id = ?1 AND s.page_id = ?2 AND s.kind = ?5 AND s.id > ?3
+                       AND s.sms_purpose IS NOT 'test'
                      ORDER BY s.id LIMIT ?4",
                 )?;
-                let mut rows = query.query(params![scope.org_id, page_id, after, limit as i64 + 1])?;
-                let aad = email_aad(&scope, page_id);
+                let kind = if sms { "sms" } else { "email" };
+                let mut rows = query.query(params![scope.org_id, page_id, after, limit as i64 + 1, kind])?;
+                let aad = if sms { crate::subscribers::sms::address_aad(scope, page_id) } else { email_aad(&scope, page_id) };
                 let mut items = Vec::new();
                 while let Some(row) = rows.next()? {
                     let components: String = row.get(5)?;
+                    let address = open_with_aad(&key, &row.get::<_, Vec<u8>>(1)?, aad.as_bytes())?;
                     items.push(Subscriber {
                         id: row.get(0)?,
-                        email: open_with_aad(&key, &row.get::<_, Vec<u8>>(1)?, aad.as_bytes())?
-                            .expose()
-                            .to_owned(),
+                        email: (!sms).then(|| address.expose().to_owned()),
+                        phone_suffix: sms.then(|| address.expose()[address.expose().len() - 4..].to_owned()),
+                        sms_purpose: row.get(6)?,
+                        confirmed: if sms { Some(row.get(7)?) } else { None },
                         every_update: row.get(2)?,
                         created_at: row.get(3)?,
                         component_ids: if row.get(4)? {

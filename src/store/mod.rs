@@ -55,6 +55,7 @@ const NOTIFICATION_REBUILD: M<'_> = M::up(include_str!("migrations/0023_notifica
 const MONITOR_REBUILD: M<'_> = M::up(include_str!("migrations/0024_monitor_kinds.sql")).foreign_key_check();
 const COMPONENT_REBUILD: M<'_> = M::up(include_str!("migrations/0031_supplier_status.sql")).foreign_key_check();
 const SUBSCRIBER_REBUILD: M<'_> = M::up(include_str!("migrations/0035_browser_notifications.sql")).foreign_key_check();
+const SMS_REBUILD: M<'_> = M::up(include_str!("migrations/0036_sms.sql")).foreign_key_check();
 /// Steps that drop a table others refer to. They run with foreign keys off, then checked.
 const REBUILDS: &[M<'_>] = &[
     PHASE5_REBUILD,
@@ -62,6 +63,7 @@ const REBUILDS: &[M<'_>] = &[
     MONITOR_REBUILD,
     COMPONENT_REBUILD,
     SUBSCRIBER_REBUILD,
+    SMS_REBUILD,
 ];
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
@@ -100,6 +102,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0033_domain_settings.sql")),
     M::up(include_str!("migrations/0034_maintenance_email.sql")),
     SUBSCRIBER_REBUILD,
+    SMS_REBUILD,
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

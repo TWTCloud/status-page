@@ -442,6 +442,11 @@ Keep the instance key and the SQLite backup together for restoration. If you
 change the page address or activate or remove a custom domain, visitors must
 subscribe again. The worker displays notifications and opens their incidents.
 
+An organisation can invite people to receive SMS for a page. A person confirms
+the number with a code and can stop from a link in each message. Configure the
+organisation’s HTTPS gateway under **Notifications**, then enable SMS in the
+page’s subscription settings. See [the SMS guide](docs/operations/sms.md).
+
 When publishing a maintenance announcement on a page with email subscriptions,
 choose whether to email the subscribers of the affected services and those
 following the whole page. You can also schedule one reminder, with a suggested
