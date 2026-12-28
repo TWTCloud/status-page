@@ -1,0 +1,7 @@
+{
+  "version": "1.5.0-test.690",
+  "revision": "6576909b49e06a4e127ec486e8208a514073d6a8",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:fb3642dfc11b13e80221f551925b1e43a501a652f96ca23de3fd5a44c6405878",
+  "notes": "Prévenir par e-mail les visiteurs d'une page (#219)\n\nUn visiteur laisse son adresse sur la page, la confirme, puis reçoit un message au début et à la fin de chaque incident. Les organisations envoient chacune à leur tour, dans leur limite du jour."
+}
