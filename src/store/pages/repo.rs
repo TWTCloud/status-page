@@ -586,6 +586,10 @@ impl PageRepo {
         &self.store
     }
 
+    pub(super) fn key(&self) -> &Key {
+        &self.key
+    }
+
     pub(super) async fn write<T: Send + 'static>(
         &self,
         scope: &OrgScope,

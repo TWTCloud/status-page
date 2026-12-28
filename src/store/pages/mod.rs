@@ -3,6 +3,7 @@
 mod branding;
 mod domains;
 mod repo;
+mod subscribers;
 
 use super::OrgScope;
 use crate::error::Result;
@@ -16,6 +17,8 @@ pub use domains::{DomainProblem, PageDomain, DOMAINS_PER_PAGE, RELEASE_AFTER};
 pub(crate) use domains::{Proof, ServedDomains};
 pub use repo::PageRepo;
 pub(crate) use repo::{is_asset_path, list_in};
+pub(crate) use subscribers::{email_aad, email_enabled_in};
+pub use subscribers::{Subscriber, SubscriberList, SubscriptionSettings, SubscriptionView};
 
 /// Apply after the Phase 1 monitor schema.
 pub const SCHEMA: &str = include_str!("../migrations/0005_status_pages.sql");

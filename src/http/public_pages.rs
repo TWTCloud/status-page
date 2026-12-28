@@ -1,3 +1,4 @@
+use super::public_subscriptions;
 use crate::clock;
 use crate::error::{Error, Result};
 use crate::page_files::{ASSETS, FONT, INDEX};
@@ -8,6 +9,7 @@ use crate::public_json::{
 use crate::public_snapshot::{SnapshotReader, TrustedHost};
 use crate::store::pages::{BrandingKind, ComponentStatus, Locale};
 use crate::store::public_status::{PublicStatusRepo, PublishedPage};
+use crate::subscribers::Subscribers;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::{rejection::PathRejection, Path, Request, State};
@@ -17,10 +19,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use url::Url;
 
-pub(crate) fn router(repo: PublicStatusRepo, ingress: PublicIngress, snapshot: Option<Arc<SnapshotReader>>) -> Router {
+pub(crate) fn router(
+    repo: PublicStatusRepo,
+    subscribers: Subscribers,
+    ingress: PublicIngress,
+    snapshot: Option<Arc<SnapshotReader>>,
+) -> Router {
     let state = Arc::new(repo.clone());
     let mut html = Router::new();
     for path in ["/", "/history", "/p/{slug}", "/p/{slug}/", "/p/{slug}/history"] {
@@ -34,7 +42,9 @@ pub(crate) fn router(repo: PublicStatusRepo, ingress: PublicIngress, snapshot: O
         )
         .route("/branding/{kind}/{hash}", get(branding).fallback(method_not_allowed))
         .with_state(state.clone());
-    let mut derivatives = html.merge(public_extras::derivatives(state));
+    let mut derivatives = html
+        .merge(public_extras::derivatives(state))
+        .merge(public_subscriptions::router(subscribers));
     if let Some(snapshot) = snapshot {
         derivatives = derivatives.merge(snapshot.router());
     }
@@ -49,8 +59,9 @@ pub(super) fn snapshot_gateway(snapshot: Arc<SnapshotReader>, ingress: PublicIng
 }
 
 #[derive(Clone)]
-struct Admitted {
-    host: String,
+pub(super) struct Admitted {
+    pub(super) host: String,
+    pub(super) client: IpAddr,
     now: i64,
 }
 
@@ -58,6 +69,7 @@ async fn admit(State(ingress): State<PublicIngress>, mut request: Request, next:
     let input = match ingress.admit(&request) {
         Ok(input) => Admitted {
             host: input.host.into(),
+            client: input.client,
             now: input.now,
         },
         Err(error) => return error.into_response(),

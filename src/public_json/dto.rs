@@ -80,6 +80,9 @@ pub struct Page {
     pub powered_by: bool,
     #[serde(default = "shown", skip_serializing_if = "Clone::clone")]
     pub github_link: bool,
+    /// The page has a form to follow its incidents by email.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub email_subscriptions: bool,
 }
 
 /// Default pages keep the documents they had before these settings existed.

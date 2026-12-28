@@ -82,6 +82,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     NOTIFICATION_REBUILD,
     MONITOR_REBUILD,
     M::up(include_str!("migrations/0027_incident_automation.sql")).foreign_key_check(),
+    M::up(include_str!("migrations/0028_page_subscribers.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);

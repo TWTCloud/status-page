@@ -57,6 +57,14 @@ pub struct PublishedPage {
 }
 
 impl PublishedPage {
+    pub(crate) fn scope(&self) -> OrgScope {
+        self.scope
+    }
+
+    pub(crate) fn id(&self) -> i64 {
+        self.id
+    }
+
     /// The page's URL on the public origin, which serves its data and feeds.
     pub(crate) fn data_url(&self) -> &str {
         &self.data_url
@@ -107,6 +115,7 @@ pub struct PublicStatusRepo {
     path_origin: Url,
     shell_origin: Option<Url>,
     hosts: Option<Arc<dyn HostBindings>>,
+    mail: bool,
 }
 
 impl PublicStatusRepo {
@@ -137,6 +146,7 @@ impl PublicStatusRepo {
             path_origin,
             shell_origin: None,
             hosts: None,
+            mail: false,
         })
     }
 
@@ -147,6 +157,11 @@ impl PublicStatusRepo {
             .map(|url| origin(url).ok_or(Error::Code("invalid shell origin")))
             .transpose()?;
         Ok(self)
+    }
+
+    pub(crate) fn with_mail(mut self, mail: bool) -> Self {
+        self.mail = mail;
+        self
     }
 
     pub fn with_host_bindings(mut self, hosts: Arc<dyn HostBindings>) -> Self {
@@ -226,6 +241,44 @@ impl PublicStatusRepo {
         Ok(page)
     }
 
+    fn takes_email(&self, tx: &Transaction<'_>, page: &PublishedPage) -> Result<bool> {
+        Ok(self.mail && pages::email_enabled_in(&page.scope, tx, page.id)?)
+    }
+
+    /// The page a visitor writes to, checked in the transaction that serves the request.
+    pub(crate) fn page_for_visitor(
+        &self,
+        tx: &Transaction<'_>,
+        host: &str,
+        slug: Option<&str>,
+    ) -> Result<PublishedPage> {
+        self.resolve_in(tx, host, slug)
+    }
+
+    /// A page at the address its visitors know: its own domain when it has one.
+    pub(crate) fn page_at_its_address(
+        &self,
+        tx: &Transaction<'_>,
+        scope: &OrgScope,
+        page_id: i64,
+    ) -> Result<PublishedPage> {
+        let (slug, domain): (String, Option<String>) = tx
+            .query_row(
+                "SELECT slug, (SELECT hostname FROM page_domain AS d
+                               WHERE d.org_id = p.org_id AND d.page_id = p.id AND d.active = 1
+                               ORDER BY d.activated_at, d.id LIMIT 1)
+                 FROM status_page AS p WHERE p.org_id = ?1 AND p.id = ?2",
+                params![scope.org_id, page_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        match domain.filter(|_| self.hosts.is_some()) {
+            Some(domain) => self.resolve_in(tx, &domain, None),
+            None => self.resolve_in(tx, self.path_authority(), Some(&slug)),
+        }
+    }
+
     async fn read<T: Send + 'static>(
         &self,
         page: &PublishedPage,
@@ -250,6 +303,7 @@ impl PublicStatusRepo {
                     page: &current,
                     layout,
                     incidents: &repo.incidents,
+                    email_subscriptions: repo.takes_email(&tx, &current)?,
                     now,
                 })
             })
@@ -489,6 +543,7 @@ struct View<'a> {
     page: &'a PublishedPage,
     layout: pages::PublishedLayout,
     incidents: &'a IncidentRepo,
+    email_subscriptions: bool,
     now: i64,
 }
 
@@ -542,6 +597,7 @@ impl View<'_> {
             theme: fields.theme,
             powered_by: fields.powered_by,
             github_link: fields.github_link,
+            email_subscriptions: self.email_subscriptions,
         }
     }
 
@@ -1395,6 +1451,7 @@ impl crate::public_snapshot::SnapshotProjection for PublicStatusRepo {
                     page: &page,
                     layout,
                     incidents: &repo.incidents,
+                    email_subscriptions: repo.takes_email(&tx, &page)?,
                     now: generated_at,
                 };
                 let documents = view.capture_documents()?;

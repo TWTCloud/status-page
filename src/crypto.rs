@@ -1,6 +1,7 @@
 use crate::error::{Context, Result};
 use crate::files;
 use aws_lc_rs::aead::{Aad, Nonce, RandomizedNonceKey, AES_256_GCM, NONCE_LEN};
+use aws_lc_rs::hmac;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::fmt;
@@ -11,13 +12,24 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// An instance key, loaded from exactly 32 raw bytes in a private file.
 #[derive(Clone)]
-pub struct Key(Arc<RandomizedNonceKey>);
+pub struct Key {
+    sealing: Arc<RandomizedNonceKey>,
+    digests: hmac::Key,
+}
 
 impl Key {
     pub fn from_bytes(bytes: &[u8; 32]) -> Self {
-        Self(Arc::new(
-            RandomizedNonceKey::new(&AES_256_GCM, bytes).expect("fixed-size AES-256 key"),
-        ))
+        let derived = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, bytes), b"twt-status digests v1");
+        Self {
+            sealing: Arc::new(RandomizedNonceKey::new(&AES_256_GCM, bytes).expect("fixed-size AES-256 key")),
+            digests: hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref()),
+        }
+    }
+
+    /// Finds a sealed value again without opening every one. Useless to somebody without the key.
+    pub(crate) fn digest(&self, purpose: &str, value: &str) -> [u8; 32] {
+        let tag = hmac::sign(&self.digests, format!("{purpose}\0{value}").as_bytes());
+        tag.as_ref().try_into().expect("a SHA-256 tag has 32 bytes")
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -85,7 +97,7 @@ pub fn open(key: &Key, sealed: &[u8]) -> Result<Secret> {
 pub(crate) fn seal_with_aad(key: &Key, plain: &str, aad: &[u8]) -> Result<Vec<u8>> {
     let mut buffer = Zeroizing::new(plain.as_bytes().to_vec());
     let nonce = key
-        .0
+        .sealing
         .seal_in_place_append_tag(Aad::from(aad), &mut *buffer)
         .or_code("cannot seal secret")?;
     let mut sealed = Vec::with_capacity(NONCE_LEN + buffer.len());
@@ -101,7 +113,7 @@ pub(crate) fn open_with_aad(key: &Key, sealed: &[u8], aad: &[u8]) -> Result<Secr
     let nonce = Nonce::try_assume_unique_for_key(nonce).or_code("invalid sealed secret")?;
     let mut data = Zeroizing::new(ciphertext.to_vec());
     let plain = key
-        .0
+        .sealing
         .open_in_place(nonce, Aad::from(aad), &mut data)
         .or_code("cannot open sealed secret")?;
     let plain = std::str::from_utf8(plain).or_code("invalid sealed secret")?;

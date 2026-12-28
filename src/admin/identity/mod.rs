@@ -11,6 +11,7 @@ mod signup;
 mod web;
 
 pub(crate) use password::MIN_CHARS as PASSWORD_MIN_CHARS;
+pub(crate) use rate::admit_subscription;
 pub use providers::Providers;
 pub(crate) use signup::SignUp;
 pub(super) use web::remember_browser_locale;
@@ -366,7 +367,7 @@ fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 
-pub(super) fn valid_email(email: &str) -> Option<String> {
+pub(crate) fn valid_email(email: &str) -> Option<String> {
     let email = normalize_email(email);
     let (local, domain) = email.split_once('@')?;
     let atom = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_{}|~.".contains(&byte);

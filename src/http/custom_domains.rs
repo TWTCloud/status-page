@@ -35,7 +35,13 @@ pub(super) fn sort_by_host(instance: Router, store: Store, phase3: &crate::phase
     let question = Router::new()
         .route(ALLOWED_PATH, get(allowed))
         .with_state(store.clone());
-    let pages = public_pages::router(phase3.public.clone(), phase3.ingress.clone(), None).fallback(unknown);
+    let pages = public_pages::router(
+        phase3.public.clone(),
+        phase3.subscribers(),
+        phase3.ingress.clone(),
+        None,
+    )
+    .fallback(unknown);
     Router::new().fallback(dispatch).with_state(Arc::new(Hosts {
         store,
         custom: domains.custom().clone(),

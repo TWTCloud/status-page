@@ -2,6 +2,7 @@
 
 use crate::crypto::Key;
 use crate::error::{Error, Result};
+use crate::http::admin::mail::SmtpTransport;
 use crate::page_domains::{CustomDomains, PageDomains};
 use crate::public_json::PublicIngress;
 use crate::public_snapshot::{Clock, SnapshotJob, SnapshotProjection, SnapshotReport, SnapshotStorage};
@@ -9,6 +10,7 @@ use crate::store::incidents::{DraftObserver, IncidentRepo, Ports};
 use crate::store::pages::{PageRepo, ServedDomains};
 use crate::store::public_status::PublicStatusRepo;
 use crate::store::{Phase3Store, Store};
+use crate::subscribers::{Deliveries, Subscribers};
 use ipnet::IpNet;
 use std::num::NonZeroU16;
 use std::sync::Arc;
@@ -25,6 +27,8 @@ pub struct Phase3 {
     pub(crate) domains: Option<PageDomains>,
     observer: DraftObserver,
     store: Store,
+    key: Key,
+    smtp: Option<SmtpTransport>,
     clock: Clock,
 }
 
@@ -83,8 +87,41 @@ impl Phase3 {
             domains: None,
             observer,
             store,
+            key: key.clone(),
+            smtp: None,
             clock,
         })
+    }
+
+    /// Let visitors subscribe by email. Without a relay, no page offers it.
+    pub fn with_mail(mut self, smtp: Option<SmtpTransport>) -> Self {
+        self.public = self.public.with_mail(smtp.is_some());
+        self.smtp = smtp;
+        self
+    }
+
+    pub(crate) fn subscribers(&self) -> Subscribers {
+        Subscribers::new(
+            self.store.clone(),
+            self.key.clone(),
+            self.public.clone(),
+            self.pages.clone(),
+            self.clock.clone(),
+            self.smtp.is_some(),
+        )
+    }
+
+    fn deliveries(&self) -> Option<Deliveries> {
+        let smtp = self.smtp.clone()?;
+        Some(Deliveries::new(self.subscribers(), smtp))
+    }
+
+    /// Send the messages that are due to the subscribers of the pages.
+    pub async fn deliver_once(&self) -> Result<()> {
+        if let Some(deliveries) = self.deliveries() {
+            while deliveries.run_once().await? {}
+        }
+        Ok(())
     }
 
     /// Serve pages on the names their organisations have proved, and nothing on any other.
@@ -128,7 +165,7 @@ impl Phase3 {
                 tracing::warn!(%error, page, "cannot advance the automatic incidents of a page");
             }
         }
-        Ok(())
+        self.subscribers().announce(now).await
     }
 
     pub async fn publish_snapshots_once(&self) -> Result<()> {
@@ -153,7 +190,12 @@ impl Phase3 {
                 domains.run(shutdown.clone()).await;
             }
         };
-        tokio::join!(self.run_observer(shutdown.clone()), snapshots, domains);
+        let deliveries = async {
+            if let Some(deliveries) = self.deliveries() {
+                deliveries.run(shutdown.clone()).await;
+            }
+        };
+        tokio::join!(self.run_observer(shutdown.clone()), snapshots, domains, deliveries);
     }
 
     async fn run_observer(&self, mut shutdown: watch::Receiver<bool>) {

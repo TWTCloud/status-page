@@ -104,6 +104,25 @@ pub(super) fn admit_sign_up(tx: &Transaction<'_>, ip: IpAddr, now: i64) -> Resul
     Ok(None)
 }
 
+/// One confirmation by email for the subscription to a page. The narrowest limits come first, and an
+/// address is protected across every page: a stranger may have typed it.
+pub(crate) fn admit_subscription(tx: &Transaction<'_>, ip: IpAddr, page: &str, email: &str, now: i64) -> Result<bool> {
+    let limits = [
+        ("address", format!("subscription/{}", network(ip, SUBSCRIBER)), HOUR, 10),
+        ("address", format!("subscription/site/{}", network(ip, SITE)), HOUR, 40),
+        ("account", format!("subscription/minute/{page}/{email}"), 60, 1),
+        ("account", format!("subscription/day/{email}"), DAY, 10),
+        ("address", format!("subscription/page/{page}"), HOUR, 200),
+        ("address", "subscription/instance".to_owned(), HOUR, 1000),
+    ];
+    for (subject_type, subject, window, quota) in limits {
+        if bucket(tx, subject_type, &subject, now, window, quota)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The network of an IPv6 address. An IPv4 address stands for itself.
 fn network(ip: IpAddr, prefix: u32) -> IpAddr {
     match ip {
