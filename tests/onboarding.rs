@@ -456,7 +456,7 @@ async fn guides_page_paths_on_both_listeners_until_setup_finishes() {
         (&fixture.plain, PUBLIC, false),
     ];
     let paths = [
-        ("/", StatusCode::SEE_OTHER, Some("/app")),
+        ("/", StatusCode::SEE_OTHER, None),
         ("/app", StatusCode::SEE_OTHER, Some("/app/sign-in")),
         ("/app/settings", StatusCode::NOT_FOUND, None),
         ("/p/statut", StatusCode::NOT_FOUND, None),
@@ -469,6 +469,11 @@ async fn guides_page_paths_on_both_listeners_until_setup_finishes() {
     fixture.review(&browser).await;
 
     for pending in [true, false] {
+        // The console is only part of a build made after its own.
+        let home = match get(&fixture.app, PUBLIC, "/console/", None).await.status() {
+            StatusCode::OK => "/console/",
+            _ => "/app",
+        };
         for (app, origin, https) in ingress {
             for (path, status, location) in paths {
                 for method in [Method::GET, Method::HEAD] {
@@ -476,6 +481,7 @@ async fn guides_page_paths_on_both_listeners_until_setup_finishes() {
                     let response = app.clone().oneshot(request).await.unwrap();
                     let (status, location) = match (pending, path) {
                         (true, "/api/v1/openapi.json") => (StatusCode::SERVICE_UNAVAILABLE, None),
+                        (false, "/") => (status, Some(home)),
                         (true, "/healthz") | (false, _) => (status, location),
                         (true, _) if https => (StatusCode::SEE_OTHER, Some("/setup")),
                         (true, _) => (StatusCode::FORBIDDEN, None),
