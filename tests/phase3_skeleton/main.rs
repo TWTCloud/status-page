@@ -198,10 +198,15 @@ async fn response_charts_offer_measurements_and_use_the_current_copy() {
         assert!(!site.fixture.has_credentials("/p/exemple/response-times.json"));
         browser.eval("document.querySelector('.response-time > summary').focus();").await;
         browser.key("Enter", 13).await;
-        browser.until("document.querySelector('.response-time[open]')").await;
+        browser.until("document.querySelector('.response-time[open] input')").await;
         browser.key("Tab", 9).await;
         assert_eq!(
             browser.eval("return document.activeElement.matches('.response-time input[value=\"24h\"]:focus-visible');").await,
+            true
+        );
+        browser.key("Tab", 9).await;
+        assert_eq!(
+            browser.eval("return document.activeElement.matches('.response-time-chart .day-input:focus-visible');").await,
             true
         );
         browser.key("Tab", 9).await;
@@ -212,7 +217,7 @@ async fn response_charts_offer_measurements_and_use_the_current_copy() {
             json!(["17 ms", "Aucune mesure", "24 ms"])
         );
         assert_eq!(
-            browser.eval("return document.querySelector('.response-time-chart path').getAttribute('d').match(/M/g).length;").await,
+            browser.eval("return document.querySelector('.response-time-chart .line').getAttribute('d').match(/M/g).length;").await,
             2
         );
         browser.eval("document.querySelector('.response-time input[value=\"7d\"]').click();").await;
@@ -300,15 +305,16 @@ async fn daily_tooltip_is_available_by_pointer_and_keyboard() {
             .eval("return document.activeElement.getAttribute('aria-valuetext');")
             .await;
         assert!(accessible.as_str().unwrap().contains("Opérationnel"));
-        let failed_day = browser
+        browser
             .eval(
                 "const days = document.activeElement;
                  days.value = '75';
-                 days.dispatchEvent(new Event('input'));
-                 return days.getAttribute('aria-valuetext');",
+                 days.dispatchEvent(new Event('input'));",
             )
             .await;
-        assert!(failed_day.as_str().unwrap().contains("Panne · 8 min"), "{failed_day}");
+        browser
+            .until("document.activeElement.getAttribute('aria-valuetext').includes('Panne · 8 min')")
+            .await;
         browser.key("Escape", 27).await;
         browser.until(&format!("!{tooltip}")).await;
 
