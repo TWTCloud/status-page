@@ -269,6 +269,8 @@ const actionName = (action: string): string =>
     "page.unpublish": t("Dépublication", "Unpublication"),
     "page.delete": t("Suppression", "Deletion"),
     "page.automation.update": t("Réglage des messages automatiques", "Automatic messages change"),
+    "page.subscriptions.update": t("Réglage des abonnements", "Subscriptions change"),
+    "page.subscriber.delete": t("Suppression d’un abonné", "Subscriber deletion"),
     "page.domain.create": t("Ajout d’un domaine", "Domain added"),
     "page.domain.delete": t("Retrait d’un domaine", "Domain removed"),
     "page.group.create": t("Création d’un groupe", "Group creation"),
