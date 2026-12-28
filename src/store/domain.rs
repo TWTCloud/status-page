@@ -17,6 +17,7 @@ mod tests;
 const THRESHOLDS: [u16; 5] = [60, 30, 14, 7, 1];
 // A stable UTC minute, spread across the day even for consecutive monitor IDs.
 const SCHEDULE: &str = "?1 + ((m.id % 1440) * 557 % 1440) * 60";
+const REFRESH_DUE: &str = "c.refresh_pending = 1 AND (c.refresh_attempted_at IS NULL OR c.refresh_attempted_at < ?1)";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,7 +96,7 @@ pub(crate) fn observation_in(scope: &OrgScope, conn: &Connection, id: i64) -> Re
 
 pub(super) fn configuration_changed(scope: &OrgScope, tx: &Transaction<'_>, id: i64, host_changed: bool) -> Result<()> {
     tx.execute(
-        "UPDATE monitor_domain_check SET observation = NULL,
+        "UPDATE monitor_domain_check SET observation = NULL, refresh_pending = 1,
                 alerted_statuses = CASE WHEN ?3 THEN '[]' ELSE alerted_statuses END,
                 rdap_expires_on = CASE WHEN ?3 THEN NULL ELSE rdap_expires_on END
          WHERE org_id = ?1 AND monitor_id = ?2",
@@ -116,16 +117,24 @@ pub(super) fn configuration_changed(scope: &OrgScope, tx: &Transaction<'_>, id: 
     Ok(())
 }
 
+fn eligible_monitors() -> String {
+    format!(
+        "FROM monitor AS m
+         JOIN organization AS o ON o.id = m.org_id AND o.suspended_at IS NULL
+         LEFT JOIN monitor_domain_check AS c ON c.org_id = m.org_id AND c.monitor_id = m.id
+         WHERE m.kind = 'domain' AND m.active = 1 AND m.created_at <= ?2
+           AND (c.attempted_at IS NULL OR (c.attempted_at < ?2
+             AND (({REFRESH_DUE}) OR (c.attempted_at < ?1 AND {SCHEDULE} <= ?2))))"
+    )
+}
+
 async fn due(store: &Store, now: i64) -> Result<Vec<(OrgScope, i64)>> {
     store
         .read(move |conn| {
             let mut query = conn.prepare(&format!(
-                "SELECT m.org_id, m.id FROM monitor AS m
-                 JOIN organization AS o ON o.id = m.org_id AND o.suspended_at IS NULL
-                 LEFT JOIN monitor_domain_check AS c ON c.org_id = m.org_id AND c.monitor_id = m.id
-                 WHERE m.kind = 'domain' AND m.active = 1 AND (c.attempted_at IS NULL OR c.attempted_at < ?1)
-                   AND {SCHEDULE} BETWEEN m.created_at AND ?2
-                 ORDER BY {SCHEDULE}, m.id LIMIT 16"
+                "SELECT m.org_id, m.id {}
+                 ORDER BY (c.attempted_at IS NOT NULL AND c.refresh_pending = 0), {SCHEDULE}, m.id LIMIT 16",
+                eligible_monitors()
             ))?;
             let rows = query.query_map(params![clock::day_start(now), now], |row| {
                 Ok((OrgScope { org_id: row.get(0)? }, row.get(1)?))
@@ -136,16 +145,15 @@ async fn due(store: &Store, now: i64) -> Result<Vec<(OrgScope, i64)>> {
 }
 
 fn claim(tx: &Transaction<'_>, scope: OrgScope, key: &Key, id: i64, now: i64) -> Result<Option<DomainSpec>> {
-    // Reserve the day's request before any I/O, even if the server stops during it.
+    // Reserve before I/O, including the one extra refresh allowed after an edit each UTC day.
     let claimed = tx.execute(
         &format!(
-            "INSERT INTO monitor_domain_check (org_id, monitor_id, attempted_at)
-             SELECT m.org_id, m.id, ?2 FROM monitor AS m
-             JOIN organization AS o ON o.id = m.org_id AND o.suspended_at IS NULL
-             WHERE m.org_id = ?3 AND m.id = ?4 AND m.kind = 'domain' AND m.active = 1
-               AND {SCHEDULE} BETWEEN m.created_at AND ?2
-             ON CONFLICT (org_id, monitor_id) DO UPDATE SET attempted_at = excluded.attempted_at
-             WHERE attempted_at < ?1"
+            "INSERT INTO monitor_domain_check (org_id, monitor_id, attempted_at, refresh_attempted_at)
+             SELECT m.org_id, m.id, ?2, CASE WHEN {REFRESH_DUE} THEN ?2 END {}
+               AND m.org_id = ?3 AND m.id = ?4
+             ON CONFLICT (org_id, monitor_id) DO UPDATE SET attempted_at = excluded.attempted_at, refresh_pending = 0,
+               refresh_attempted_at = coalesce(excluded.refresh_attempted_at, monitor_domain_check.refresh_attempted_at)",
+            eligible_monitors()
         ),
         params![clock::day_start(now), now, scope.org_id, id],
     )?;

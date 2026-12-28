@@ -719,7 +719,9 @@ function DomainOverview({ monitor }: { monitor: Detail }) {
         },
         {
           label: t("Dernière vérification", "Last check"),
-          value: domain ? <time dateTime={new Date(domain.checked_at * 1000).toISOString()}>{dateTime(domain.checked_at)}</time> : t("Aucune", "None"),
+          value: domain
+            ? <time dateTime={new Date(domain.checked_at * 1000).toISOString()}>{dateTime(domain.checked_at)}</time>
+            : monitor.active ? t("Lecture en attente", "Read pending") : t("Aucune", "None"),
         },
         {
           label: t("Canaux d’alerte", "Alert channels"),

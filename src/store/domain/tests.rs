@@ -39,14 +39,45 @@ async fn add(store: &Store, name: &str, manual_expiry: Option<String>) -> i64 {
     .await
     .unwrap();
     let id = monitor.id;
+    created_at(store, id, 1).await;
+    id
+}
+
+async fn created_at(store: &Store, id: i64, time: i64) {
     store
         .write(move |tx| {
-            tx.execute("UPDATE monitor SET created_at = 1 WHERE id = ?1", [id])?;
+            tx.execute("UPDATE monitor SET created_at = ?2 WHERE id = ?1", params![id, time])?;
             Ok(())
         })
         .await
         .unwrap();
-    id
+}
+
+async fn edit(store: &Store, id: i64, host: &str, manual_expiry: Option<&str>) {
+    let mut monitor = monitors::get(&SCOPE, store, &key(), id).await.unwrap();
+    let Kind::Domain(spec) = &mut monitor.kind else {
+        unreachable!();
+    };
+    spec.host = host.into();
+    spec.manual_expiry = manual_expiry.map(str::to_owned);
+    monitors::update(&SCOPE, store, &key(), monitor).await.unwrap();
+}
+
+async fn configure_dns(store: &Store, id: i64, include_addresses: bool) -> bool {
+    store
+        .write(move |tx| {
+            domain_settings::configure_in(
+                &SCOPE,
+                tx,
+                id,
+                Some(domain_settings::Config {
+                    selectors: Vec::new(),
+                    include_addresses,
+                }),
+            )
+        })
+        .await
+        .unwrap()
 }
 
 async fn team_channel(store: &Store) {
@@ -100,6 +131,8 @@ async fn domain_checks_are_spread_and_claimed_once_per_day_across_restarts() {
     let today = midnight();
     let first_slot = today + (9 * 60 + 17) * 60;
     let second_slot = today + (18 * 60 + 34) * 60;
+    check(&store, first, today - 1, None).await;
+    check(&store, second, today - 1, None).await;
     assert!(due(&store, first_slot - 1).await.unwrap().is_empty());
     assert_eq!(due(&store, first_slot).await.unwrap(), [(SCOPE, first)]);
     let attempt = move |tx: &mut Transaction<'_>| claim(tx, SCOPE, &key(), first, first_slot);
@@ -111,6 +144,95 @@ async fn domain_checks_are_spread_and_claimed_once_per_day_across_restarts() {
     let store = Store::open(&db).await.unwrap();
     assert!(store.write(attempt).await.unwrap().is_none());
     assert_eq!(due(&store, first_slot + DAY).await.unwrap(), [(SCOPE, first)]);
+}
+
+#[tokio::test]
+async fn first_domain_reads_are_due_before_and_after_the_daily_slot() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(&data.path().join("data")).await.unwrap();
+    let first = add(&store, "First", None).await;
+    let second = add(&store, "Second", None).await;
+    let now = midnight() + 10 * 3600;
+    // At 10:00 the first monitor's slot (09:17) has passed, but the second's (18:34) has not.
+    created_at(&store, first, now).await;
+    created_at(&store, second, now + 40).await;
+
+    assert_eq!(due(&store, now + 30).await.unwrap(), [(SCOPE, first)]);
+    check(&store, first, now + 30, None).await;
+    assert_eq!(due(&store, now + 60).await.unwrap(), [(SCOPE, second)]);
+    check(&store, second, now + 60, None).await;
+    assert!(due(&store, now + 90).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn host_edits_are_due_once_per_day_even_across_restarts() {
+    let data = tempfile::tempdir().unwrap();
+    let db = data.path().join("data");
+    let store = Store::open(&db).await.unwrap();
+    let id = add(&store, "Domain", None).await;
+    let today = midnight();
+    let now = today + 10 * 3600;
+    check(&store, id, now, None).await;
+    edit(&store, id, "example.net", None).await;
+    let next = now + 30;
+    assert_eq!(due(&store, next).await.unwrap(), [(SCOPE, id)]);
+    let attempt = move |tx: &mut Transaction<'_>| claim(tx, SCOPE, &key(), id, next);
+    let (a, b) = tokio::join!(store.write(attempt), store.write(attempt));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_ne!(a.is_some(), b.is_some());
+    assert_eq!(a.or(b).unwrap().host, "example.net");
+
+    // Simulate a stop after reservation, before either result is saved.
+    drop(store);
+    let store = Store::open(&db).await.unwrap();
+    assert!(due(&store, next + 30).await.unwrap().is_empty());
+    edit(&store, id, "example.org", None).await;
+    edit(&store, id, "example.com", None).await;
+    assert!(due(&store, today + DAY - 1).await.unwrap().is_empty());
+    assert_eq!(due(&store, today + DAY).await.unwrap(), [(SCOPE, id)]);
+    check(&store, id, today + DAY, None).await;
+    assert!(due(&store, today + DAY + 30).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_manual_date_edit_is_due_with_the_dns_watch_and_failure_waits_for_the_slot() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(&data.path().join("data")).await.unwrap();
+    let id = add(&store, "Domain", None).await;
+    assert!(configure_dns(&store, id, false).await);
+    let slot = midnight() + (9 * 60 + 17) * 60;
+    check(&store, id, slot - DAY, None).await;
+    edit(&store, id, "example.com", Some("2030-07-01")).await;
+    let next = midnight() + 30;
+    assert_eq!(due(&store, next).await.unwrap(), [(SCOPE, id)]);
+    store
+        .write(move |tx| {
+            let spec = claim(tx, SCOPE, &key(), id, next)?.expect("manual date edit is due");
+            assert_eq!(spec.manual_expiry.as_deref(), Some("2030-07-01"));
+            assert!(domain_settings::watch_in(&SCOPE, tx, id)?.is_some());
+            record(tx, SCOPE, &key(), id, &spec, Observation::new(next, &spec, None))
+        })
+        .await
+        .unwrap();
+    assert!(due(&store, slot).await.unwrap().is_empty());
+    assert!(due(&store, slot + DAY - 1).await.unwrap().is_empty());
+    assert_eq!(due(&store, slot + DAY).await.unwrap(), [(SCOPE, id)]);
+}
+
+#[tokio::test]
+async fn enabling_or_changing_dns_settings_requests_a_read() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(&data.path().join("data")).await.unwrap();
+    let id = add(&store, "Domain", None).await;
+    let now = midnight() + 10 * 3600;
+    check(&store, id, now, None).await;
+    assert!(configure_dns(&store, id, false).await);
+    assert_eq!(due(&store, now + 30).await.unwrap(), [(SCOPE, id)]);
+    check(&store, id, now + 30, None).await;
+    assert!(!configure_dns(&store, id, false).await);
+    assert!(due(&store, midnight() + DAY).await.unwrap().is_empty());
+    assert!(configure_dns(&store, id, true).await);
+    assert_eq!(due(&store, midnight() + DAY + 30).await.unwrap(), [(SCOPE, id)]);
 }
 
 #[tokio::test]

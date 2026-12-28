@@ -103,6 +103,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0034_maintenance_email.sql")),
     SUBSCRIBER_REBUILD,
     SMS_REBUILD,
+    M::up(include_str!("migrations/0037_domain_refresh.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
