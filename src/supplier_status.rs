@@ -137,25 +137,16 @@ impl SupplierStatus {
             .entry(org_id)
             .or_insert_with(|| Arc::new(Semaphore::new(PREVIEWS_PER_ORGANIZATION)))
             .clone();
-        let deadline = Deadline::new(READ_TIMEOUT);
-        let reading = deadline.run(async {
+        let reading = Deadline::new(READ_TIMEOUT).run(async {
             let _place = places.acquire().await.ok()?;
-            self.wait(&url, org_id).await?;
-            self.load(&url, deadline, targets).await
+            self.load(&url, org_id, targets).await
         });
         reading.await.ok().flatten().map(Arc::new)
     }
 
     /// Reads an address again when its last reading is no longer recent.
     pub(crate) async fn refresh(&self, url: &str, org_id: i64, targets: &Targets) {
-        if self
-            .entry(url)
-            .is_none_or(|entry| entry.recent(READ_INTERVAL).is_some())
-            || self.wait(url, org_id).await.is_none()
-        {
-            return;
-        }
-        self.read_using(url, async |deadline| self.load(url, deadline, targets).await)
+        self.read_using(url, async || self.load(url, org_id, targets).await)
             .await;
     }
 
@@ -168,25 +159,61 @@ impl SupplierStatus {
             .retain(|url, entry| shown.contains(url) || Arc::strong_count(entry) > 1);
     }
 
-    /// Waits for room on the host, in turn with the other organisations.
-    async fn wait(&self, url: &str, org_id: i64) -> Option<()> {
-        let host = host_key(Url::parse(url).ok()?.host_str()?);
-        self.public_targets()?.wait(&host, org_id).await;
-        Some(())
+    async fn load(&self, url: &str, org_id: i64, targets: &Targets) -> Option<SupplierRead> {
+        let resolve = async |deadline: Deadline, host: &str| deadline.resolve(host, 443).await.ok();
+        self.fetch(Url::parse(url).ok()?, org_id, targets, resolve, request)
+            .with_subscriber(tracing::Dispatch::none())
+            .await
     }
 
-    async fn load(&self, url: &str, deadline: Deadline, targets: &Targets) -> Option<SupplierRead> {
-        let resolve = async |deadline: Deadline, host: &str| deadline.resolve(host, 443).await.ok();
-        fetch(
-            Url::parse(url).ok()?,
-            deadline,
-            targets,
-            self.public_targets()?,
-            resolve,
-            request,
-        )
-        .with_subscriber(tracing::Dispatch::none())
-        .await
+    async fn fetch(
+        &self,
+        mut url: Url,
+        org_id: i64,
+        targets: &Targets,
+        resolve: impl AsyncFn(Deadline, &str) -> Option<Vec<SocketAddr>>,
+        request: impl AsyncFn(Url, Vec<SocketAddr>) -> Option<Response>,
+    ) -> Option<SupplierRead> {
+        let public_targets = self.public_targets()?;
+        let mut contacted = HashSet::new();
+        for _ in 0..=MAX_REDIRECTS {
+            let host = url.host_str()?.to_owned();
+            let key = host_key(&host);
+            if !contacted.contains(&key) {
+                // In turn with the other organisations, also on a host it is redirected to.
+                public_targets.wait(&key, org_id).await;
+                contacted.insert(key);
+            }
+            let _permit = self.permits.acquire().await.ok()?;
+            // The deadline starts afterwards: waiting for a place says nothing about the supplier.
+            let deadline = Deadline::new(READ_TIMEOUT);
+            let answer = deadline.run(async {
+                let addresses = resolve(deadline, &host).await?;
+                let guard = targets.guard().or_else(|| public_targets.guard())?;
+                if !guard.allows_url(&url) {
+                    return None;
+                }
+                let addresses = guard.keep(addresses).ok()?;
+                let response = request(url.clone(), addresses).await?;
+                if !matches!(
+                    response.status(),
+                    StatusCode::MOVED_PERMANENTLY
+                        | StatusCode::FOUND
+                        | StatusCode::SEE_OTHER
+                        | StatusCode::TEMPORARY_REDIRECT
+                        | StatusCode::PERMANENT_REDIRECT
+                ) {
+                    return read_summary(response).await.map(Answer::Read);
+                }
+                let location = response.headers().get(header::LOCATION)?.to_str().ok()?;
+                safe_url(url.join(location).ok()?).map(Answer::Moved)
+            });
+            match answer.await.ok().flatten()? {
+                Answer::Read(reading) => return Some(reading),
+                Answer::Moved(next) => url = next,
+            }
+        }
+        None
     }
 
     /// Counts the reads of each host apart from the monitors, which would otherwise use up its limit.
@@ -224,17 +251,14 @@ impl SupplierStatus {
     async fn read_using(
         &self,
         url: &str,
-        load: impl AsyncFnOnce(Deadline) -> Option<SupplierRead>,
+        load: impl AsyncFnOnce() -> Option<SupplierRead>,
     ) -> Option<Arc<SupplierRead>> {
         let entry = self.entry(url)?;
         let _turn = entry.turn.lock().await;
         if let Some(value) = entry.recent(READ_INTERVAL) {
             return value;
         }
-        // The deadline starts afterwards: waiting for a place says nothing about the supplier.
-        let _permit = self.permits.acquire().await.ok()?;
-        let deadline = Deadline::new(READ_TIMEOUT);
-        let value = deadline.run(load(deadline)).await.ok().flatten().map(Arc::new);
+        let value = load().await.map(Arc::new);
         entry.set(value.clone());
         value
     }
@@ -263,47 +287,9 @@ impl Entry {
     }
 }
 
-async fn fetch(
-    mut url: Url,
-    deadline: Deadline,
-    targets: &Targets,
-    public_targets: &Targets,
-    resolve: impl AsyncFn(Deadline, &str) -> Option<Vec<SocketAddr>>,
-    request: impl AsyncFn(Url, Vec<SocketAddr>) -> Option<Response>,
-) -> Option<SupplierRead> {
-    // The caller waited for room on the first host.
-    let mut contacted = HashSet::from([host_key(url.host_str()?)]);
-    for hop in 0..=MAX_REDIRECTS {
-        let host = url.host_str()?;
-        let key = host_key(host);
-        if contacted.insert(key.clone()) && !public_targets.try_start(&key) {
-            return None;
-        }
-        let addresses = resolve(deadline, host).await?;
-        let guard = targets.guard().or_else(|| public_targets.guard())?;
-        if !guard.allows_url(&url) {
-            return None;
-        }
-        let addresses = guard.keep(addresses).ok()?;
-        let response = request(url.clone(), addresses).await?;
-        if matches!(
-            response.status(),
-            StatusCode::MOVED_PERMANENTLY
-                | StatusCode::FOUND
-                | StatusCode::SEE_OTHER
-                | StatusCode::TEMPORARY_REDIRECT
-                | StatusCode::PERMANENT_REDIRECT
-        ) {
-            if hop == MAX_REDIRECTS {
-                return None;
-            }
-            let location = response.headers().get(header::LOCATION)?.to_str().ok()?;
-            url = safe_url(url.join(location).ok()?)?;
-        } else {
-            return read_summary(response).await;
-        }
-    }
-    None
+enum Answer {
+    Read(SupplierRead),
+    Moved(Url),
 }
 
 struct Pinned {
@@ -488,14 +474,16 @@ mod tests {
         cache.seed(URL, parse_summary(SUMMARY.as_bytes()));
         tokio::time::advance(READ_INTERVAL).await;
         let start = Instant::now();
-        assert!(cache
-            .read_using(URL, async |_| std::future::pending().await)
-            .await
-            .is_none());
+        let url = Url::parse(URL).unwrap();
+        let unresponsive = async || {
+            let resolve = async |_: Deadline, _: &str| std::future::pending().await;
+            cache.fetch(url, 1, &Targets::default(), resolve, request).await
+        };
+        assert!(cache.read_using(URL, unresponsive).await.is_none());
         assert_eq!(start.elapsed(), READ_TIMEOUT);
         assert!(cache.cached(URL).is_none());
         assert!(cache
-            .read_using(URL, async |_| panic!("the failed read is cached"))
+            .read_using(URL, async || panic!("the failed read is cached"))
             .await
             .is_none());
     }
@@ -504,7 +492,7 @@ mod tests {
     async fn concurrent_reads_share_one_result_until_refresh() {
         let cache = SupplierStatus::default();
         let calls = Cell::new(0);
-        let load = async |_| {
+        let load = async || {
             calls.set(calls.get() + 1);
             tokio::task::yield_now().await;
             parse_summary(SUMMARY.as_bytes())
@@ -532,19 +520,31 @@ mod tests {
         assert_eq!(cache.entries.lock().unwrap().len(), 1);
         cache.seed(URL, None);
 
-        // The first organisation uses all the room of the host, then keeps asking.
+        // The first organisation uses all the room of a host, then keeps asking. The page that the
+        // other one follows leads there.
+        const BUSY: &str = "https://busy.example.test/summary.json";
+        let read = async |org_id: i64, url: &str| {
+            let request = async |url: Url, _| {
+                Some(match url.as_str() {
+                    BUSY => response(200, SUMMARY),
+                    _ => redirect(BUSY),
+                })
+            };
+            let resolve = async |_: Deadline, _: &str| Some(vec!["1.1.1.1:443".parse().unwrap()]);
+            let url = Url::parse(url).unwrap();
+            cache.fetch(url, org_id, &Targets::default(), resolve, request).await
+        };
         for _ in 0..CHECKS_PER_MINUTE {
-            cache.wait(URL, 1).await.unwrap();
+            assert!(read(1, BUSY).await.is_some());
         }
         let start = Instant::now();
         let greedy = async {
             for _ in 0..3 {
-                cache.wait(URL, 1).await.unwrap();
+                assert!(read(1, BUSY).await.is_some());
             }
-            start.elapsed()
         };
         let other = async {
-            cache.wait(URL, 2).await.unwrap();
+            assert!(read(2, URL).await.is_some());
             start.elapsed()
         };
         let (_, waited) = tokio::join!(greedy, other);
@@ -557,8 +557,7 @@ mod tests {
             tokio::time::sleep(READ_TIMEOUT * 2).await;
             drop(places);
         };
-        let read = cache.read_using(URL, async |_| parse_summary(SUMMARY.as_bytes()));
-        assert!(tokio::join!(read, release).0.is_some());
+        assert!(tokio::join!(read(2, URL), release).0.is_some());
     }
 
     #[tokio::test]
@@ -567,28 +566,28 @@ mod tests {
         let private: SocketAddr = "127.0.0.1:443".parse().unwrap();
         let lookups = Cell::new(0);
         let requests = Cell::new(0);
-        let result = fetch(
-            Url::parse(URL).unwrap(),
-            Deadline::new(READ_TIMEOUT),
-            &Targets::default(),
-            &targets(vec![]),
-            async |_, host| {
-                assert_eq!(host, "status.example.test");
-                lookups.set(lookups.get() + 1);
-                Some(if lookups.get() == 1 {
-                    vec![private, public]
-                } else {
-                    vec![private]
-                })
-            },
-            async |url, addresses| {
-                requests.set(requests.get() + 1);
-                assert_eq!(url.as_str(), URL);
-                assert_eq!(addresses, vec![public]);
-                Some(redirect("/changed/summary.json"))
-            },
-        )
-        .await;
+        let result = SupplierStatus::default()
+            .fetch(
+                Url::parse(URL).unwrap(),
+                1,
+                &Targets::default(),
+                async |_, host| {
+                    assert_eq!(host, "status.example.test");
+                    lookups.set(lookups.get() + 1);
+                    Some(if lookups.get() == 1 {
+                        vec![private, public]
+                    } else {
+                        vec![private]
+                    })
+                },
+                async |url, addresses| {
+                    requests.set(requests.get() + 1);
+                    assert_eq!(url.as_str(), URL);
+                    assert_eq!(addresses, vec![public]);
+                    Some(redirect("/changed/summary.json"))
+                },
+            )
+            .await;
         assert!(result.is_none());
         assert_eq!(lookups.get(), 2);
         assert_eq!(requests.get(), 1);
@@ -599,25 +598,24 @@ mod tests {
         let allowed: SocketAddr = "1.1.1.1:443".parse().unwrap();
         let denied: SocketAddr = "8.8.4.4:443".parse().unwrap();
         let operator = targets(vec!["8.8.4.4/32".parse().unwrap()]);
-        let public = targets(vec![]);
         for location in [
             "https://other.example.test/summary.json",
             "https://127.0.0.1/summary.json",
             "http://status.example.test/summary.json",
         ] {
             let requests = Cell::new(0);
-            let result = fetch(
-                Url::parse(URL).unwrap(),
-                Deadline::new(READ_TIMEOUT),
-                &operator,
-                &public,
-                async |_, host| Some(vec![if host == "other.example.test" { denied } else { allowed }]),
-                async |_, _| {
-                    requests.set(requests.get() + 1);
-                    Some(redirect(location))
-                },
-            )
-            .await;
+            let result = SupplierStatus::default()
+                .fetch(
+                    Url::parse(URL).unwrap(),
+                    1,
+                    &operator,
+                    async |_, host| Some(vec![if host == "other.example.test" { denied } else { allowed }]),
+                    async |_, _| {
+                        requests.set(requests.get() + 1);
+                        Some(redirect(location))
+                    },
+                )
+                .await;
             assert!(result.is_none());
             assert_eq!(requests.get(), 1);
         }
