@@ -1,7 +1,7 @@
 # TWT Status
 
 **[twtstatus.com](https://twtstatus.com)**: overview, live demo and
-installation (in French).
+installation, in five languages.
 
 TWT Status is a self-hosted monitoring service and status page, written in
 Rust and shipped as one container image and as Debian packages.
@@ -129,7 +129,8 @@ Releases up to 1.3.0 were named `status-page`:
 
 The `twt-status` and `twt-status-collector` packages run as systemd services.
 The Debian 13 guides show how to install from the signed APT repository,
-choose a channel and finish server setup or collector pairing.
+choose a channel and finish server setup or collector pairing. The repository
+opens with version 1.6.0. Until then, use Docker.
 [English guide](docs/operations/debian.en.md) · [Guide en français](docs/operations/debian.fr.md)
 
 ## Settings and storage

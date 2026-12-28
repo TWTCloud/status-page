@@ -2,6 +2,8 @@
 
 [Read the English guide](debian.en.md)
 
+> Le dépôt APT ouvre avec la version 1.6.0. D’ici là, [utilisez Docker](onboarding.fr.md).
+
 ```bash
 curl -fsSL https://www.twtstatus.com/install.sh | sudo bash
 ```
