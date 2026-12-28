@@ -74,7 +74,8 @@ async fn skeleton_renders_contract_fixture_without_third_parties() {
         assert_eq!(
             browser
                 .eval(
-                    "return [...document.querySelector('#view').children].map(el => el.classList[1] ?? el.className);"
+                    "return [...document.querySelectorAll('.status-banner, .page-section, .system-panel')]
+                        .map(el => el.className);"
                 )
                 .await,
             json!(["status-banner", "page-section", "page-section", "system-panel"])
@@ -86,9 +87,13 @@ async fn skeleton_renders_contract_fixture_without_third_parties() {
         );
         assert_eq!(
             browser
-                .eval("return document.querySelectorAll('.component-group[open]').length;")
+                .eval(
+                    "return [...document.querySelectorAll('.component-group')]
+                        .map(group => [group.open, group.querySelector('summary').innerText.includes('Notifications')]);"
+                )
                 .await,
-            2
+            json!([[true, false], [false, true]]),
+            "during an incident, a healthy group folds and names its services"
         );
         assert_eq!(
             browser
@@ -196,7 +201,7 @@ async fn response_charts_offer_measurements_and_use_the_current_copy() {
         browser.until("document.querySelector('.response-time[open]')").await;
         browser.key("Tab", 9).await;
         assert_eq!(
-            browser.eval("return document.activeElement.matches('.response-time select:focus-visible');").await,
+            browser.eval("return document.activeElement.matches('.response-time input[value=\"24h\"]:focus-visible');").await,
             true
         );
         browser.key("Tab", 9).await;
@@ -210,9 +215,9 @@ async fn response_charts_offer_measurements_and_use_the_current_copy() {
             browser.eval("return document.querySelector('.response-time-chart path').getAttribute('d').match(/M/g).length;").await,
             2
         );
-        browser.eval("const select = document.querySelector('.response-time select'); select.value = '7d'; select.dispatchEvent(new Event('change'));").await;
+        browser.eval("document.querySelector('.response-time input[value=\"7d\"]').click();").await;
         browser.until("document.querySelectorAll('.response-time-measurements li').length === 168").await;
-        browser.eval("const select = document.querySelector('.response-time select'); select.value = '90d'; select.dispatchEvent(new Event('change')); select.focus();").await;
+        browser.eval("const period = document.querySelector('.response-time input[value=\"90d\"]'); period.click(); period.focus();").await;
         browser.until("document.querySelectorAll('.response-time-measurements li').length === 90").await;
 
         let no_overflow = "return innerWidth === 390 && document.documentElement.scrollWidth <= document.documentElement.clientWidth;";
@@ -232,7 +237,7 @@ async fn response_charts_offer_measurements_and_use_the_current_copy() {
         site.fixture.summary_fails(503);
         browser.eval("window.fixtureAdvance(60_000);").await;
         browser.until("document.querySelector('.frozen') && document.querySelector('.response-time-measurements li:last-child span')?.textContent.startsWith('49')").await;
-        assert_eq!(browser.eval("return document.querySelector('.response-time select').value;").await, "90d");
+        assert_eq!(browser.eval("return document.querySelector('.response-time input:checked').value;").await, "90d");
         assert!(site.fixture.paths().contains(&"/p/exemple/snapshot/00000000-0000-4000-8000-000000000001/response-times.json".to_owned()));
 
         site.fixture.summary_fails(200);
@@ -358,9 +363,7 @@ async fn timeline_deep_link_and_archive_paging() {
         browser
             .until("document.querySelectorAll('.day-heading').length === 3")
             .await;
-        browser
-            .eval("document.querySelector('#subscribe-link').click();")
-            .await;
+        browser.eval("document.querySelector('#subscribe-link').click();").await;
         browser.until("document.querySelector('.status-banner')").await;
         browser
             .until(
@@ -373,7 +376,7 @@ async fn timeline_deep_link_and_archive_paging() {
             .await;
         assert_eq!(
             browser
-                .eval("return document.querySelector('#view > .page-section:first-child .event-card a').getAttribute('href');")
+                .eval("return document.querySelector('.page-section .event-card a').getAttribute('href');")
                 .await,
             "/p/exemple/incidents/lenteurs-api",
             "an ongoing incident stays reachable from the history"
@@ -603,9 +606,9 @@ const LOOK: &str = "return (() => {
         bars: panel.dataset.bars, layout: panel.dataset.layout,
         scheme: getComputedStyle(document.documentElement).colorScheme,
         canvas: getComputedStyle(document.body).backgroundColor,
-        choice: !document.querySelector('#theme-toggle').hidden,
-        mention: !document.querySelector('#powered-by').hidden,
-        source: !document.querySelector('#github-link').hidden,
+        choice: document.querySelector('#theme-toggle') !== null,
+        mention: document.querySelector('#powered-by') !== null,
+        source: document.querySelector('#github-link') !== null,
     };
 })();";
 
@@ -632,7 +635,7 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
             .await;
         browser.visit(&files.url("/")).await;
         browser.until("document.querySelector('.day-bar')").await;
-        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": true, "mention": true, "source": true});
+        let default = json!({"bars": "solid", "layout": "legend", "scheme": "light", "canvas": "oklch(0.9875 0 0)", "choice": true, "mention": true, "source": true});
         assert_eq!(browser.eval(LOOK).await, default);
         let navigation = browser.eval("return performance.timeOrigin;").await;
 
@@ -646,11 +649,11 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
         for (settings, expected) in [
             (
                 json!({"theme": "dark", "bar_style": "rounded", "layout": "cards", "powered_by": false, "github_link": false}),
-                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "canvas": "rgb(22, 22, 22)", "choice": false, "mention": false, "source": false}),
+                json!({"bars": "rounded", "layout": "cards", "scheme": "dark", "canvas": "oklch(0.1 0 0)", "choice": false, "mention": false, "source": false}),
             ),
             (
                 json!({"theme": "light", "bar_style": "markers", "layout": "list"}),
-                json!({"bars": "markers", "layout": "list", "scheme": "light", "canvas": "rgb(250, 250, 250)", "choice": false, "mention": true, "source": true}),
+                json!({"bars": "markers", "layout": "list", "scheme": "light", "canvas": "oklch(0.9875 0 0)", "choice": false, "mention": true, "source": true}),
             ),
             // A newer server: a setting and values that these page files do not know.
             (
@@ -663,7 +666,7 @@ async fn an_exported_page_follows_the_settings_of_the_server() {
             browser
                 .until(&format!(
                     "document.querySelector('.system-panel')?.dataset.layout === {} &&
-                     document.querySelector('#theme-toggle').hidden === {}",
+                     (document.querySelector('#theme-toggle') === null) === {}",
                     expected["layout"],
                     expected["choice"] == false
                 ))
@@ -709,7 +712,7 @@ async fn a_forced_theme_is_painted_before_the_data_on_the_next_visit() {
         assert_eq!(browser.eval(scheme).await, "dark");
         assert_eq!(
             browser
-                .eval("return document.querySelector('#theme-toggle').hidden;")
+                .eval("return document.querySelector('#theme-toggle') === null;")
                 .await,
             true
         );
@@ -721,7 +724,7 @@ async fn a_forced_theme_is_painted_before_the_data_on_the_next_visit() {
         assert_eq!(browser.eval(scheme).await, "light");
         assert_eq!(
             browser
-                .eval("return document.querySelector('#powered-by').hidden;")
+                .eval("return document.querySelector('#powered-by') === null;")
                 .await,
             true,
             "no mention before the settings are known"
@@ -745,21 +748,21 @@ async fn the_visitor_switches_an_automatic_theme() {
         let state =
             format!("return [getComputedStyle(document.body).backgroundColor, {toggle}.getAttribute('aria-label')];");
         browser.visit(&site.url("/p/exemple/")).await;
-        browser.until(&format!("!{toggle}.hidden")).await;
+        browser.until(toggle).await;
         assert_eq!(
             browser.eval(&state).await,
-            json!(["rgb(22, 22, 22)", "Passer au thème clair"])
+            json!(["oklch(0.1 0 0)", "Passer au thème clair"])
         );
         browser.eval(&format!("{toggle}.click();")).await;
         assert_eq!(
             browser.eval(&state).await,
-            json!(["rgb(250, 250, 250)", "Passer au thème sombre"])
+            json!(["oklch(0.9875 0 0)", "Passer au thème sombre"])
         );
         browser.visit(&site.url("/p/exemple/history")).await;
-        browser.until(&format!("!{toggle}.hidden")).await;
+        browser.until(toggle).await;
         assert_eq!(
             browser.eval(&state).await,
-            json!(["rgb(250, 250, 250)", "Passer au thème sombre"])
+            json!(["oklch(0.9875 0 0)", "Passer au thème sombre"])
         );
     })
     .await;
@@ -974,12 +977,11 @@ async fn open_overview_follows_the_origin_without_reloading() {
         let navigation = browser.eval("return performance.timeOrigin;").await;
         assert_eq!(browser.eval(&format!("return {ANNOUNCEMENT}.textContent;")).await, "");
 
-        // The reader closed a group, opened a component note, moved the
-        // keyboard onto a chart and scrolled down to the components.
+        // The reader opened a component note, moved the keyboard onto a chart
+        // and scrolled down to the components. The healthy group is folded.
         let anchor = browser
             .eval(
-                "document.querySelectorAll('.component-group')[1].open = false;
-             document.querySelector('[data-component=api] .component-info').open = true;
+                "document.querySelector('[data-component=api] .component-info').open = true;
              const input = document.querySelector('[data-component=api] .day-input');
              input.focus();
              input.value = '42';

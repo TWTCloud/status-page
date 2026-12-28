@@ -722,17 +722,18 @@ the feature flags, certificate expiry coverage and image settings.
 Use stable Rust and a C compiler for the bundled libraries.
 
 ```bash
+(cd web/public-status && npm ci && npm run build && npm run typecheck && npm test)
+(cd console && npm ci && npm run typecheck && npm test && npm run build)
 cargo build --release --locked
 ./target/release/twt-status check-settings --settings examples/settings.example.json
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-(cd web && node --test)
-(cd console && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-The console is embedded when `console/dist` exists at compile time: build it
-before `cargo build` to serve it.
+The public page and the console are embedded when `web/public-status/dist` and
+`console/dist` exist at compile time: build them before `cargo build` to serve
+them. The tests of the public page need it built.
 
 The container build uses static musl and a distroless runtime. The image workflow
 tests the running container on native amd64 and arm64 runners. See the

@@ -52,6 +52,7 @@ jobs:
             ':!src/former_name.rs' ':!src/settings.rs' ':!src/update_docker.rs'
       - name: Format
         run: cargo fmt --all --check
+      - uses: ./.github/actions/public-page
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
@@ -124,15 +125,37 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.web != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/public-status
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26.15.0'
-          package-manager-cache: false
-      - name: Page tests
-        working-directory: web
-        run: node --test
+      - uses: ./.github/actions/public-page
+      - name: Weight
+        run: npm run weigh
+      - name: Types and tests
+        run: |
+          npm run typecheck
+          npm test
+          node --test ../test/*.test.js
+      - name: Install the three browser engines
+        run: npx playwright-core install --with-deps chromium firefox webkit
+      # An engine that fails does not hide what the next ones find.
+      - name: Chromium
+        id: engines
+        env:
+          BROWSER: chromium
+        run: npm run browser
+      - name: Firefox
+        if: ${{ !cancelled() && steps.engines.conclusion != 'skipped' }}
+        env:
+          BROWSER: firefox
+        run: npm run browser
+      - name: WebKit
+        if: ${{ !cancelled() && steps.engines.conclusion != 'skipped' }}
+        env:
+          BROWSER: webkit
+        run: npm run browser

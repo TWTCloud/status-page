@@ -1,4 +1,30 @@
-# Public status page assets
+# Public status page
+
+The page is written with Preact and looks like the console: `extract.mjs` reads
+the classes, the icons and the theme of Kumo when the page is built, so that
+visitors receive neither React nor Kumo.
+
+~~~sh
+npm ci
+npm run build       # writes dist/, which the next cargo build embeds
+npm run typecheck   # after a build, which generates what the types need
+npm test
+npm run weigh       # fails when the page gets too heavy
+npm run browser     # needs a build, and BROWSER=chromium, firefox or webkit
+~~~
+
+A program compiled without `dist/` serves a page that says how to build it.
+
+| File | Content |
+| --- | --- |
+| `src/reader.ts` | Reads the public data, follows them, and falls back to the frozen copy |
+| `src/app.tsx` | Chooses the screen and keeps what the page changes outside itself |
+| `src/overview.tsx`, `events.tsx`, `charts.tsx`, `subscription.tsx`, `frame.tsx` | The screens |
+| `src/kit.tsx` | Buttons, tags and fields, with the classes of Kumo |
+| `src/shell.tsx` | The page as it is served, before its script |
+| `theme.js`, `widget.js` | Small scripts served as they are |
+
+## Routes and data
 
 Serve the same `index.html` at the three public HTML routes. A bound status
 host uses the corresponding paths without the `/p/example` prefix.
@@ -16,8 +42,8 @@ show the last 24 or 168 hourly buckets, or the last 90 daily buckets.
 Missing measurements leave gaps. With JavaScript disabled, the shell shows
 its usual prompt to enable it to view service status.
 
-Mount `ui-tokens.css`, `status.css`, `status.js`, `appearance.js`, `theme.js`,
-`i18n.js`, `source.js`, `subscribe.js` and `widget.js` under `/public-status/`, with
+Mount `status.css` and `status.js` from `dist/`, `ui-tokens.css`, `theme.js` and
+`widget.js` under `/public-status/`, with
 `hanken-grotesk-latin.woff2` and its licence `OFL-hankengrotesk.txt` from
 `web/fonts/`.
 Serve the JSON routes and RSS and Atom feeds under the same page prefix.
@@ -79,6 +105,12 @@ administration. The server omits a setting at its default value.
 | `powered_by` | `true`, `false` |
 | `github_link` | `true`, `false` |
 
+`accent_color` colours the main buttons as it is, under black or white text.
+Links take a darker or lighter shade of it when the theme needs one to stay
+readable. Without a colour, the page is black and white.
+
+A group whose services all work folds during an incident, and names them.
+
 The page files hold no setting. A change on the server reaches a deployed
 page at its next read, without exporting again. Only a new version with new
 features needs new files. Older files ignore fields they do not know, and an
@@ -112,9 +144,8 @@ replaces the copy and removes the notice. A 404 or a 429 shows data
 unavailable without requesting the copy, and a later read can bring the
 page back. The frozen copy still stops at its expiry.
 
-The page rebuilds the view only when the data change. Open or closed
-groups and component notes, keyboard focus and the reading position
-survive the rebuild. A polite live region announces a change of the global
+Only what changed is drawn again. Open or closed groups and component notes,
+keyboard focus and the reading position survive a reading. A polite live region announces a change of the global
 state once: live, frozen or unavailable data, with the overview status or
 the event status.
 
@@ -139,6 +170,10 @@ cross-origin access with omitted credentials. If the embedding site sets a
 CSP, its script and connection policies must allow the status origin.
 
 ## Browser verification
+
+`browser/page.test.ts` opens every screen in Chromium, Firefox and WebKit, in both
+themes and at two widths. It checks accessibility, overflow, the keyboard, the
+subscription and the policy of the program.
 
 The existing `cargo test` step on the GitHub Linux runner discovers
 `tests/phase3_skeleton/main.rs`. It serves the checked-in JSON examples over

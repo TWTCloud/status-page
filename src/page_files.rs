@@ -7,7 +7,12 @@ use std::io::ErrorKind;
 use std::path::Path;
 use url::{Host, Url};
 
-pub(crate) const INDEX: &str = include_str!("../web/public-status/index.html");
+/// What `npm run build` writes in `web/public-status/dist`.
+mod built {
+    include!(concat!(env!("OUT_DIR"), "/page_files.rs"));
+}
+pub(crate) use built::INDEX;
+
 pub(crate) const NOT_FOUND: &str = include_str!("../web/public-status/not-found.html");
 pub(crate) const UI_TOKENS: &[u8] = include_bytes!("../web/public-status/ui-tokens.css");
 pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -15,33 +20,10 @@ pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src '
 pub(crate) const FONT: &str = "font/woff2";
 
 /// Files served under `/public-status/`: name, media type, content.
-pub(crate) const ASSETS: [(&str, &str, &[u8]); 11] = [
+pub(crate) const ASSETS: [(&str, &str, &[u8]); 7] = [
     ("ui-tokens.css", "text/css; charset=utf-8", UI_TOKENS),
-    (
-        "status.css",
-        "text/css; charset=utf-8",
-        include_bytes!("../web/public-status/status.css"),
-    ),
-    (
-        "status.js",
-        "application/javascript",
-        include_bytes!("../web/public-status/status.js"),
-    ),
-    (
-        "i18n.js",
-        "application/javascript",
-        include_bytes!("../web/public-status/i18n.js"),
-    ),
-    (
-        "source.js",
-        "application/javascript",
-        include_bytes!("../web/public-status/source.js"),
-    ),
-    (
-        "subscribe.js",
-        "application/javascript",
-        include_bytes!("../web/public-status/subscribe.js"),
-    ),
+    ("status.css", "text/css; charset=utf-8", built::STYLE),
+    ("status.js", "application/javascript", built::SCRIPT),
     (
         "widget.js",
         "application/javascript",
@@ -51,11 +33,6 @@ pub(crate) const ASSETS: [(&str, &str, &[u8]); 11] = [
         "theme.js",
         "application/javascript",
         include_bytes!("../web/public-status/theme.js"),
-    ),
-    (
-        "appearance.js",
-        "application/javascript",
-        include_bytes!("../web/public-status/appearance.js"),
     ),
     (
         "hanken-grotesk-latin.woff2",
@@ -98,7 +75,7 @@ pub fn export(api: &str, page: Option<&str>, out: &Path) -> Result<()> {
 }
 
 /// The page's `index.html` for a static host: the two `<meta>` tags that
-/// `source.js` reads, and a CSP that lets the page read from `api`.
+/// the page reads, and a CSP that lets the page read from `api`.
 pub fn index_html(api: &str, page: Option<&str>) -> Result<String> {
     let api = data_origin(api)?;
     let mut tags = format!(r#"<meta name="status-api" content="{api}">"#);
@@ -118,7 +95,7 @@ fn reading_from(policy: &str, api: &str) -> String {
         .replacen(OWN_IMAGES, &format!("{OWN_IMAGES} {api}"), 1)
 }
 
-/// The rule of `source.js`: `https`, or `http` on a loopback address, a
+/// The rule of `web/public-status/src/source.ts`: `https`, or `http` on a loopback address, a
 /// host name or IP address, and nothing after the origin. URL parsing keeps
 /// characters such as `"` and `,` in host names, which would break the
 /// attribute and the CSP the origin is written into.

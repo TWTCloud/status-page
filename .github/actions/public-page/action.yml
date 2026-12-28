@@ -1,0 +1,14 @@
+name: Public page
+description: Builds the public status page, which the program embeds and its tests read.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '26.15.0'
+        package-manager-cache: false
+    - shell: bash
+      working-directory: web/public-status
+      run: |
+        npm ci --no-audit --no-fund
+        npm run build

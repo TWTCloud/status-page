@@ -1,6 +1,7 @@
 # UI audit captures
 
-Run the audit from the repository root with Node.js 26 and the Rust toolchain.
+Run the audit from the repository root with Node.js 26 and the Rust toolchain,
+after building the [public page](../../web/public-status/README.md).
 The installer verifies the archive for the pinned Chromium Headless Shell.
 
 ```sh

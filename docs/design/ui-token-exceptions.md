@@ -16,10 +16,11 @@ unitless line heights are valid CSS values in their usual roles.
 | `assets/admin/admin.css` `.setup-wizard` and `.setup-fields` | `220px` step column and `560px` field width | Fit the step names next to the setup card and limit input width for readability. |
 | `assets/admin/admin.css` setup media query | `760px` breakpoint | Keep the step list and two-column review visible when there is room for the card and the step column. |
 | `assets/admin/incidents.css` `.status-timeline > li` and its marker | `5px` rail margin and `5px`/`-5px` marker offsets | Center the 9px timeline marker over the 1px rail. |
-| `web/public-status/status.css` `.event-tag` | `2px` vertical padding | Preserve the compact event badge baseline in wrapping metadata rows. |
-| `web/public-status/status.css` `.daily-bars` | `2px` gap, `1px` up to `640px` | Keep each of the ninety days, or forty-five on a narrow screen, visibly separate. |
-| `web/public-status/status.css` `.bar-tooltip` | `130px` anchor and `260px` clamp | Align the tooltip with the selected history cell and keep the tooltip within its chart. |
-| `web/public-status/status.css` `.timeline-card`, `.timeline-step::before`, and `.timeline-marker .icon` | Marker and rail dimensions of `20px`/`26px` and `15px`/`21px`, `1px` rail adjustments and an icon ratio of `.63` | Keep the dashed rail and its icon aligned at both responsive sizes. |
+| `web/public-status/src/status.css` | `36px`, `44px` and `28px` titles, `17px`, `18px` and `21px` to `22px` text, `12.5px` legend and tags | One page is read from a distance during an outage: the state and the messages are larger than in the console, whose Kumo sizes the rest keeps. |
+| `web/public-status/src/status.css` `.component-row`, `.event-card`, `.timeline-card` and `.system-panel` | `14px` to `28px` insets and `40px` columns | Align the names, bars and messages of every card on the same two edges. |
+| `web/public-status/src/status.css` `.daily-bars` | `2px` gap, `1px` up to `640px` | Keep each of the ninety days, or forty-five on a narrow screen, visibly separate. |
+| `web/public-status/src/status.css` `.tooltip` | `130px` anchor and `260px` clamp | Align the tooltip with the selected history cell and keep the tooltip within its chart. |
+| `web/public-status/src/status.css` `.timeline-step` and `.timeline-marker` | `27px` marker, `13px` rail and `40px` inset | Center the rail under the marker. |
 
 Border widths, radii, shadows and focus outlines use their stroke dimensions.
 Control hit areas, chart and indicator dimensions, media breakpoints and grid

@@ -498,9 +498,9 @@ pub(super) async fn install(fixture: &mut Fixture, pairing: &Fixture, store: &St
             "public-history-empty",
             format!("{PUBLIC}/history?from=2026-11-01&to=2026-11-30"),
         )
-        .ready("#view .message"),
-        Screen::new("public-incident", format!("{PUBLIC}/incidents/i-portal-latency")).ready(".timeline-card"),
-        Screen::new("public-maintenance", format!("{PUBLIC}/incidents/m-portal-update")).ready(".timeline-card"),
+        .ready("#view .archive-empty"),
+        Screen::new("public-incident", format!("{PUBLIC}/incidents/i-portal-latency")).ready(".event-timeline"),
+        Screen::new("public-maintenance", format!("{PUBLIC}/incidents/m-portal-update")).ready(".event-timeline"),
         Screen::new("public-not-found", "/p/missing/").status(StatusCode::NOT_FOUND),
         Screen::new("public-incident-not-found", format!("{PUBLIC}/incidents/i-missing")).status(StatusCode::NOT_FOUND),
     ]);

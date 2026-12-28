@@ -9,6 +9,14 @@ COPY console ./
 COPY web/fonts ../web/fonts
 RUN npm run build
 
+# So is the public status page.
+FROM --platform=$BUILDPLATFORM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS page
+WORKDIR /src/web/public-status
+COPY web/public-status/package.json web/public-status/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/public-status ./
+RUN npm run build
+
 # rust:1.99.1-alpine3.24: musl is the native target, so the binary is static.
 FROM rust:1.99.1-alpine3.24@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383 AS build
 RUN apk add --no-cache musl-dev cmake python3
@@ -25,6 +33,7 @@ COPY templates/admin ./templates/admin
 COPY templates/public ./templates/public
 COPY assets/admin ./assets/admin
 COPY web/public-status ./web/public-status
+COPY --from=page /src/web/public-status/dist ./web/public-status/dist
 COPY web/fonts ./web/fonts
 COPY --from=console /src/console/dist ./console/dist
 COPY console/src/assets/fonts/OFL-jetbrainsmono.txt ./console/src/assets/fonts/

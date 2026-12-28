@@ -1,5 +1,7 @@
 /target
 node_modules/
+/web/public-status/dist/
+/web/public-status/src/generated/
 # Real configuration and credentials never belong in the repository.
 /config.json
 *.db-uri
