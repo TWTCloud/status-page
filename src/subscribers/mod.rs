@@ -10,7 +10,7 @@ pub(crate) use delivery::{Deliveries, Next};
 
 use crate::crypto::{open_with_aad, seal_with_aad, Key};
 use crate::error::{invalid, Context, Error, Result};
-use crate::http::admin::identity::{admit_subscription, valid_email, Admission};
+use crate::http::admin::identity::{admit_subscription, admit_subscription_share, valid_email, Admission};
 use crate::public_json::PagePublication;
 use crate::public_snapshot::Clock;
 use crate::store::pages::{
@@ -18,6 +18,7 @@ use crate::store::pages::{
     SubscriptionView,
 };
 use crate::store::public_status::{PublicStatusRepo, PublishedPage};
+use crate::store::quotas::{page_email_allowance, PageEmail};
 use crate::store::{OrgScope, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -29,6 +30,8 @@ use zeroize::Zeroizing;
 const CONFIRM_WITHIN: i64 = 24 * 60 * 60;
 /// Keeps the link of a confirmation short enough for every mail client.
 const MAX_COMPONENTS: usize = 50;
+/// Of the confirmations an organisation may send in a day, one network asks for a quarter at most.
+const NETWORKS_PER_DAY: u32 = 4;
 
 #[derive(Clone)]
 pub struct Subscribers {
@@ -164,6 +167,14 @@ impl Subscribers {
                             .collect::<Result<_>>()
                     })
                     .transpose()?;
+                if let Some(allowance) = page_email_allowance(tx, scope, PageEmail::Confirmation, now)? {
+                    let share = (allowance.limit / NETWORKS_PER_DAY).max(1);
+                    if delivery::waiting(tx, scope, PageEmail::Confirmation, None)? >= allowance.left.into()
+                        || !admit_subscription_share(tx, visit.client, scope.org_id, share, now)?
+                    {
+                        return Ok(false);
+                    }
+                }
                 let mailbox = mailbox(&repo.key, &email);
                 match admit_subscription(tx, visit.client, page.public_id(), &mailbox, now)? {
                     Admission::Granted => {}
@@ -321,10 +332,16 @@ fn leave_aad(scope: &OrgScope, page_id: i64) -> String {
     format!("page-subscriber:leave:v1:{}:{page_id}", scope.org_id)
 }
 
-/// Limits the requests for one mailbox: `name+label` usually reaches the same one as `name`.
+/// Limits the requests for one mailbox: `name+label` usually reaches the same one as `name`. Gmail
+/// also ignores the dots and has a second domain. Elsewhere, dots may tell two people apart.
 fn mailbox(key: &Key, email: &str) -> String {
     let (local, domain) = email.split_once('@').unwrap_or((email, ""));
-    let local = local.split('+').next().unwrap_or(local);
+    let mut local = local.split('+').next().unwrap_or(local).to_owned();
+    let mut domain = domain;
+    if matches!(domain, "gmail.com" | "googlemail.com") {
+        local.retain(|character| character != '.');
+        domain = "gmail.com";
+    }
     URL_SAFE_NO_PAD.encode(key.digest("page-subscriber:limit", &format!("{local}@{domain}")))
 }
 

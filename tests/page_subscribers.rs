@@ -537,6 +537,30 @@ async fn form_never_tells_whether_an_address_is_known() {
 }
 
 #[tokio::test]
+async fn spellings_of_one_mailbox_share_its_limit() {
+    let page = Fixture::new().await;
+    for email in [
+        "anna.smith@gmail.com",
+        "a.n.n.a.smith@gmail.com",
+        "annasmith+status@googlemail.com",
+    ] {
+        assert_eq!(page.ask(email, json!({})).await, StatusCode::ACCEPTED);
+    }
+    // Elsewhere, dots may tell two people apart.
+    for email in ["anna.smith@example.net", "annasmith@example.net"] {
+        assert_eq!(page.ask(email, json!({})).await, StatusCode::ACCEPTED);
+    }
+    assert_eq!(
+        recipients(&page.deliver().await),
+        [
+            "anna.smith@example.net",
+            "anna.smith@gmail.com",
+            "annasmith@example.net"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn one_network_sends_a_limited_number_of_confirmations() {
     let page = Fixture::new().await;
     for number in 0..12 {
@@ -868,7 +892,10 @@ async fn daily_limit_of_the_organisation_applies_to_its_pages() {
     page.sql("INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{\"max_emails_per_day\":2}')")
         .await;
     // Strangers have used up the confirmations of the day: the subscribers still hear the news.
-    assert_eq!(page.ask("carl@example.net", json!({})).await, StatusCode::ACCEPTED);
+    assert_eq!(
+        page.ask("carl@example.net", json!({})).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
     assert!(page.deliver().await.is_empty());
     page.relay.answer("451 try later");
     let id = page.publish("Outage", &[1]).await;
@@ -885,6 +912,105 @@ async fn daily_limit_of_the_organisation_applies_to_its_pages() {
         .manage(Method::GET, &format!("{PAGE}/subscriptions"), Value::Null)
         .await;
     assert_eq!(settings["email_limit_reached"], true);
+    assert_eq!(settings["confirmation_limit_reached"], true);
+}
+
+#[tokio::test]
+async fn message_beyond_the_daily_limit_is_not_queued() {
+    let page = Fixture::new().await;
+    for email in [ANNA, BASIL, "carl.smith@example.net"] {
+        page.subscribe(email, json!({})).await;
+    }
+    page.sql("INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{\"max_emails_per_day\":2}')")
+        .await;
+    page.relay.answer("451 try later");
+    page.relay.answer("451 try later");
+    let id = page.publish("Outage", &[1]).await;
+    page.publish("Second outage", &[1]).await;
+    assert!(page.deliver().await.is_empty());
+    assert_eq!(page.count("page_delivery").await, 2);
+    assert_eq!(page.count("page_subscriber_incident").await, 2);
+
+    // The end takes the place of the start, for those who were to hear about it.
+    page.resolve(id).await;
+    let mails = page.deliver().await;
+    assert_eq!(recipients(&mails), [ANNA, BASIL]);
+    assert!(mails.iter().all(|mail| mail.body.contains("Everything works again.")));
+}
+
+#[tokio::test]
+async fn one_network_leaves_confirmations_to_the_others() {
+    let page = Fixture::new().await;
+    page.sql("INSERT INTO setting (key, value) VALUES ('quota.organisation.1', '{\"max_emails_per_day\":20}')")
+        .await;
+    let ask = async |number: usize, client: &str| {
+        let body = json!({"email": format!("visitor-{number}@example.net")});
+        page.visit("subscriptions", client, body).await.0
+    };
+    for number in 0..5 {
+        assert_eq!(ask(number, "203.0.113.1").await, StatusCode::ACCEPTED);
+    }
+    page.advance(3 * 3600);
+    assert_eq!(ask(5, "203.0.113.1").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(ask(6, "203.0.113.2").await, StatusCode::ACCEPTED);
+    assert_eq!(page.deliver().await.len(), 6);
+}
+
+#[tokio::test]
+async fn organisations_take_turns_in_the_queue() {
+    let page = Fixture::new().await;
+    for number in 0..6 {
+        let email = format!("{}@example.net", "a".repeat(number + 1));
+        page.subscribe(&email, json!({})).await;
+    }
+    page.sql(
+        "INSERT INTO status_page (org_id, id, slug, lifecycle, visibility, title, description, locale, footer_links)
+         VALUES (2, 4, 'small', 'published', 'public', 'Small', '', 'en', '[]');",
+    )
+    .await;
+    let manage = async |method, path: &str, body: Value| {
+        let (status, bytes) = page.api(method, path, OTHER, body).await;
+        assert!(status.is_success(), "{path}: {status}");
+        serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null)
+    };
+    let visit = async |path: &str, body: Value| {
+        let request = Request::post(format!("/p/small/{path}")).header(header::CONTENT_TYPE, "application/json");
+        page.call(request, "203.0.113.1", body.to_string()).await.0
+    };
+    manage(Method::PUT, "/api/v1/pages/4/subscriptions", json!({"email": true})).await;
+    assert_eq!(
+        visit("subscriptions", json!({"email": BASIL})).await,
+        StatusCode::ACCEPTED
+    );
+    let token = page.deliver().await[0].token("#subscribe=");
+    let confirmed = visit("subscriptions/confirm", json!({"token": token})).await;
+    assert_eq!(confirmed, StatusCode::NO_CONTENT);
+
+    page.publish("Large outage", &[1]).await;
+    let small = json!({"page_id": 4, "name": "Small outage", "impact": "major", "components": [],
+                       "body_markdown": "We are looking into it."});
+    let id = manage(Method::POST, "/api/v1/incidents", small).await["id"].clone();
+    manage(Method::POST, &format!("/api/v1/incidents/{id}/publish"), Value::Null).await;
+
+    // The relay stops after the first batch, which is smaller than the queue of the large page.
+    for _ in 0..4 {
+        page.relay.answer("535 authentication failed");
+    }
+    assert!(page.deliver().await.is_empty());
+    let tried: i64 = page
+        .store
+        .read(|conn| {
+            Ok(
+                conn.query_row("SELECT attempts FROM page_delivery WHERE org_id = 2", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(tried, 1);
+    page.advance(60);
+    assert_eq!(page.deliver().await.len(), 7);
 }
 
 #[tokio::test]

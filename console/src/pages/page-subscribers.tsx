@@ -17,6 +17,8 @@ interface Subscriptions {
   email_available: boolean;
   email_subscribers: number;
   email_limit_reached: boolean;
+  /** No visitor can subscribe before tomorrow. */
+  confirmation_limit_reached: boolean;
   /** Some messages wait for another attempt. */
   email_delayed: boolean;
 }
@@ -70,6 +72,14 @@ export function PageSubscribers({ pageId }: { pageId: number }) {
                   size="sm"
                   icon={<WarningIcon size={16} weight="fill" />}
                   description={t("La limite d’e-mails du jour est atteinte. Vos alertes d’équipe ne sont pas concernées.", "The email limit of the day is reached. The alerts of your team are not affected.")}
+                />
+              )}
+              {current.email && current.confirmation_limit_reached && (
+                <Banner
+                  variant="alert"
+                  size="sm"
+                  icon={<WarningIcon size={16} weight="fill" />}
+                  description={t("La limite de confirmations du jour est atteinte. Vos visiteurs pourront de nouveau s’abonner demain.", "The confirmation limit of the day is reached. Your visitors can subscribe again tomorrow.")}
                 />
               )}
               {current.email && current.email_delayed && (
