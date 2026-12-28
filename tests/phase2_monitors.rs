@@ -542,6 +542,129 @@ async fn all_eight_kinds_use_phase_one_validation() {
 }
 
 #[tokio::test]
+async fn domain_monitor_has_scoped_settings_and_no_immediate_probe() {
+    let fixture = Fixture::new().await;
+    let created = fixture
+        .json(
+            Method::POST,
+            API,
+            json!({
+                "name": "Registration",
+                "interval": 20,
+                "kind": {"type": "domain", "spec": {"host": "www.Example.COM.", "manual_expiry": "2032-02-29"}}
+            }),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let saved = response_json(created).await;
+    assert_eq!(saved["kind"]["spec"]["host"], "example.com");
+    assert_eq!(saved["interval"], 86_400);
+    assert_eq!(saved["retry_interval"], 86_400);
+    let id = saved["id"].as_i64().unwrap();
+    let path = format!("{API}/{id}");
+    let details = response_json(fixture.json(Method::GET, &path, Value::Null).await).await;
+    assert_eq!(details["kind"]["spec"]["manual_expiry"], "2032-02-29");
+    assert_eq!(details["status"], "unknown");
+    assert_eq!(details.get("domain"), Some(&Value::Null));
+    let listed = response_json(
+        fixture
+            .json(Method::GET, &format!("{API}?kind=domain"), Value::Null)
+            .await,
+    )
+    .await;
+    assert_eq!(listed["items"][0]["id"], id);
+
+    let probe = fixture.json(Method::POST, &format!("{path}/test"), Value::Null).await;
+    assert_eq!(probe.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(fixture.adapters.tests.lock().unwrap().is_empty());
+    let group = fixture
+        .json(
+            Method::POST,
+            API,
+            json!({"name": "Group", "kind": {"type": "group"}, "children": [id]}),
+        )
+        .await;
+    assert_eq!(group.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let outside = create_monitor(
+        &fixture.store,
+        OTHER,
+        "Other registration",
+        Kind::Domain(twt_status::monitor::DomainSpec {
+            host: "example.org".into(),
+            manual_expiry: None,
+            confirm_registered_domain: false,
+        }),
+    )
+    .await;
+    let outside = format!("{API}/{}", outside.id);
+    for (method, body) in [
+        (Method::GET, Value::Null),
+        (Method::PUT, json!({"name": "Updated", "kind": saved["kind"]})),
+        (Method::DELETE, Value::Null),
+    ] {
+        assert_eq!(
+            fixture.json(method, &outside, body).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    *fixture.adapters.role.lock().unwrap() = Some(Role::Viewer);
+    assert_eq!(
+        fixture
+            .json(Method::PUT, &path, json!({"name": "Updated", "kind": saved["kind"]}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn domain_monitor_validates_dates_and_confirmation() {
+    let fixture = Fixture::new().await;
+    for (spec, field, code) in [
+        (
+            json!({"host": "example.com", "manual_expiry": "2031-02-29"}),
+            "manual_expiry",
+            "invalid",
+        ),
+        (
+            json!({"host": "example.com", "manual_expiry": "2032-02-29T00:00:00Z"}),
+            "manual_expiry",
+            "invalid",
+        ),
+        (json!({"host": "https://example.com"}), "host", "invalid"),
+        (json!({"host": "example.co.uk"}), "host", "confirm_registered_domain"),
+    ] {
+        let response = fixture
+            .json(
+                Method::POST,
+                API,
+                json!({"name": "Registration", "kind": {"type": "domain", "spec": spec}}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{field}");
+        let body = response_json(response).await;
+        assert_eq!(body["errors"][0]["field"], field);
+        assert_eq!(body["errors"][0]["code"], code);
+    }
+    let response = fixture
+        .json(
+            Method::POST,
+            API,
+            json!({"name": "Registration", "kind": {"type": "domain", "spec": {
+                "host": "example.co.uk",
+                "confirm_registered_domain": true
+            }}}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let saved = response_json(response).await;
+    assert_eq!(saved["kind"]["spec"]["host"], "example.co.uk");
+    assert_eq!(saved["kind"]["spec"]["confirm_registered_domain"], true);
+}
+
+#[tokio::test]
 async fn batch_rejects_foreign_ids_atomically() {
     let fixture = Fixture::new().await;
     let own = create_monitor(&fixture.store, DEFAULT, "Website", http_kind()).await;

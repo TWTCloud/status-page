@@ -1,6 +1,8 @@
 use crate::crypto::Secret;
+use crate::error::Error;
 pub use crate::error::FieldError;
 use crate::json_path::JsonPath;
+use crate::probe::rdap::{registered_domain, DomainNameError};
 use http::{HeaderName, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,6 +52,16 @@ impl Default for Timing {
     }
 }
 
+impl Timing {
+    pub(crate) const DOMAIN: Self = Self {
+        interval: 86_400,
+        retry_interval: 86_400,
+        max_retries: 0,
+        timeout: 15,
+        resend_interval: 0,
+    };
+}
+
 pub(crate) fn timeout_limit(interval: u32) -> u32 {
     (u64::from(interval) * 4 / 5) as u32
 }
@@ -62,6 +74,7 @@ pub enum Kind {
     Dns(DnsSpec),
     Port(PortSpec),
     Ping(PingSpec),
+    Domain(DomainSpec),
     Push,
     Group,
     Snmp(SnmpSpec),
@@ -103,6 +116,7 @@ impl Kind {
             Self::Dns(_) => "dns",
             Self::Port(_) => "port",
             Self::Ping(_) => "ping",
+            Self::Domain(_) => "domain",
             Self::Push => "push",
             Self::Group => "group",
             Self::Snmp(_) => "snmp",
@@ -320,6 +334,39 @@ fn ping_packets() -> u8 {
     3
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DomainSpec {
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_expiry: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_registered_domain: bool,
+}
+
+impl DomainSpec {
+    fn registered_host(&self) -> Result<String, FieldError> {
+        registered_domain(&self.host, self.confirm_registered_domain).map_err(|error| FieldError {
+            field: "host",
+            code: match error {
+                DomainNameError::Invalid => "invalid",
+                DomainNameError::Ambiguous => "confirm_registered_domain",
+            },
+        })
+    }
+
+    pub(crate) fn normalize(&mut self) -> crate::error::Result<()> {
+        self.host = self.registered_host().map_err(|error| Error::Validation(vec![error]))?;
+        Ok(())
+    }
+
+    pub(crate) fn manual_date(&self) -> Option<jiff::civil::Date> {
+        let text = self.manual_expiry.as_deref()?;
+        let date = text.parse::<jiff::civil::Date>().ok()?;
+        (text.len() == 10 && text == date.to_string()).then_some(date)
+    }
+}
+
 pub fn validate(m: &Monitor) -> Result<(), Vec<FieldError>> {
     let mut errors = Vec::new();
     let mut check = |valid: bool, field: &'static str| {
@@ -360,6 +407,18 @@ pub fn validate(m: &Monitor) -> Result<(), Vec<FieldError>> {
         Kind::Ping(ping) => {
             check(valid_host(&ping.host), "host");
             check(ping.packet_count != 0, "packet_count");
+        }
+        Kind::Domain(domain) => {
+            check(
+                domain.manual_expiry.is_none() || domain.manual_date().is_some(),
+                "manual_expiry",
+            );
+            check(m.parent.is_none(), "parent");
+            check(!m.upside_down, "upside_down");
+            check(!m.expiry_notification, "expiry_notification");
+            if let Err(error) = domain.registered_host() {
+                errors.push(error);
+            }
         }
         Kind::Push | Kind::Group => {}
         kind => phase5::validate(kind, &mut check),

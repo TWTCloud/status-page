@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
 use twt_status::engine::{Beat, Sink, Status};
+use twt_status::monitor::{repo as monitors, DomainSpec, Kind, Monitor, Timing};
 use twt_status::{clock, error};
 use url::Url;
 
@@ -26,7 +27,9 @@ use public_json::{
     EmbedState, History, IncidentDetail, IncidentList, PagePublication, PublicIngress, PublicProjection, Summary,
 };
 use public_status::{HostBinding, HostBindings, PublicStatusRepo};
+use store::pages::{AuditActor, PageAudit, PageAuditEvent, PageRepo};
 use store::{OrgScope, Store, StoreSink};
+use twt_status::crypto::Key;
 
 const PATH_HOST: &str = "pages.example.com";
 const BOUND_HOST: &str = "bound.example.net";
@@ -144,6 +147,12 @@ impl PageCatalog for TestPorts {
 
 impl AuditSink for TestPorts {
     fn record(&self, _: &OrgScope, _: &Transaction<'_>, _: AuditEvent<'_>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl PageAudit for TestPorts {
+    fn record(&self, _: &OrgScope, _: &Transaction<'_>, _: AuditActor, _: PageAuditEvent) -> Result<()> {
         Ok(())
     }
 }
@@ -409,6 +418,53 @@ fn conditional(method: Method, host: &str, path: &str, etag: HeaderValue) -> Req
     let mut req = request(method, host, path);
     req.headers_mut().insert(header::IF_NONE_MATCH, etag);
     req
+}
+
+#[tokio::test]
+async fn domain_expiry_monitors_cannot_change_public_status() {
+    let fixture = Fixture::new().await;
+    let before = send(&fixture.router, request(Method::GET, PATH_HOST, SUMMARY)).await;
+    assert_eq!(before.status, StatusCode::OK);
+    let scope = OrgScope { org_id: 1 };
+    let key = Key::from_bytes(&[7; 32]);
+    let monitor = monitors::create(
+        &scope,
+        &fixture.store,
+        &key,
+        Monitor {
+            id: 0,
+            org_id: scope.org_id,
+            name: "Registration".into(),
+            description: None,
+            kind: Kind::Domain(DomainSpec {
+                host: "example.com".into(),
+                manual_expiry: None,
+                confirm_registered_domain: false,
+            }),
+            active: true,
+            location_id: 1,
+            timing: Timing::default(),
+            parent: None,
+            upside_down: false,
+            expiry_notification: false,
+            notifications: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let repo = PageRepo::new(fixture.store.clone(), key, Arc::new(TestPorts));
+    let mut fields = repo.get_component(&scope, 101, 401).await.unwrap().fields;
+    fields.monitor_id = Some(monitor.id);
+    let actor = AuditActor::Account(1);
+    for rejected in [
+        repo.create_component(&scope, actor, 101, fields.clone()).await,
+        repo.update_component(&scope, actor, 101, 401, fields).await,
+    ] {
+        assert!(matches!(rejected, Err(Error::Validation(fields)) if fields[0].field == "monitor_id"));
+    }
+
+    let after = send(&fixture.router, request(Method::GET, PATH_HOST, SUMMARY)).await;
+    assert_eq!(after, before);
 }
 
 #[tokio::test]

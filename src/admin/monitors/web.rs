@@ -406,6 +406,7 @@ impl ProbeView {
             crate::monitor::Kind::Dns(spec) => (spec.host.clone(), false),
             crate::monitor::Kind::Port(spec) => (format!("{} · {}", spec.host, spec.port), spec.tls),
             crate::monitor::Kind::Ping(spec) => (spec.host.clone(), false),
+            crate::monitor::Kind::Domain(spec) => (spec.host.clone(), false),
             crate::monitor::Kind::Group => {
                 let count = ws.locale.format_count(detail.children.len() as u64);
                 (format!("{count} {}", ws.text("monitors.children")), false)
@@ -423,7 +424,7 @@ impl ProbeView {
             class: health.class(),
             href,
             active: monitor.active,
-            testable: !remote && reason.is_none() && !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group),
+            testable: !remote && reason.is_none() && !matches!(monitor.kind, crate::monitor::Kind::Push | crate::monitor::Kind::Group | crate::monitor::Kind::Domain(_)),
             last,
             recent: detail.recent.iter().rev().map(beat).collect(),
             events: detail.events.iter().map(beat).collect(),
@@ -720,6 +721,18 @@ impl FormMode {
             Self::Clone(_) => "monitors.clone",
         }
     }
+
+    fn domain_console(self) -> Result<Response, ApiProblem> {
+        if !crate::http::console::enabled() {
+            return Err(crate::error::invalid("kind").into());
+        }
+        let path = match self {
+            Self::New => "/console/#/monitors/new?type=domain".into(),
+            Self::Edit(id) => format!("/console/#/monitors/{id}/edit"),
+            Self::Clone(id) => format!("/console/#/monitors/{id}/clone"),
+        };
+        Ok(Redirect::to(&path).into_response())
+    }
 }
 
 struct ChoiceView {
@@ -823,6 +836,11 @@ async fn initial_form(
     let ws = Workspace::new(state, org)?;
     let data = previous(state, &ws, mode).await?;
     let query = uri.map(query::<FormQuery>).transpose()?.unwrap_or_default();
+    if data.as_ref().is_some_and(|detail| detail.monitor.kind.name() == "domain")
+        || query.kind.as_deref() == Some("domain")
+    {
+        return mode.domain_console();
+    }
     let mut data = data.map(|detail| (detail.monitor, detail.tags, detail.children));
     if let (FormMode::Clone(_), Some((source, _, children))) = (mode, &mut data) {
         *source = clone_configuration(source.clone());
@@ -936,7 +954,9 @@ fn render_form(
         test, remote, remote_source, collectors: &ws.collectors, locations, location_reason, phase_fields,
         title,
         submit: if is_new { ws.text("monitors.create") } else { ws.text("monitors.save") },
-        type_focus, kinds: kinds(ws), parents, children, channels, min_interval, draft, errors, variant, http,
+        type_focus,
+        kinds: kinds(ws).into_iter().filter(|kind| kind.value != "domain").collect(),
+        parents, children, channels, min_interval, draft, errors, variant, http,
         tls: http || matches!(variant, "port" | "smtp" | "grpc-keyword" | "mqtt" | "rabbitmq" | "sip-options" | "websocket-upgrade"), push_path,
     }, status)
 }
@@ -967,6 +987,9 @@ async fn save(
     let previous = previous(state, &ws, mode).await?;
     let options = repo::form_options(&state.store, ws.actor().scope()).await?;
     let kind = parse_kind(form::value(&form, "kind"))?;
+    if kind == MonitorType::Domain || previous.as_ref().is_some_and(|detail| detail.monitor.kind.name() == "domain") {
+        return mode.domain_console();
+    }
     let choosing_type = form::value(&form, "intent") == "choose_type"
         || form.get("display_kind").is_some_and(|original| original.expose() != kind.code());
     let mut draft = match &previous {

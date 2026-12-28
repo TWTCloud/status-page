@@ -24,6 +24,7 @@ pub mod postgres;
 pub mod proxy;
 pub mod rabbitmq;
 pub mod radius;
+pub(crate) mod rdap;
 pub mod redis;
 pub mod sip_options;
 pub mod smtp;

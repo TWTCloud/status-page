@@ -22,6 +22,7 @@ const specs: Record<TypeId, Json | undefined> = {
   keyword: { http: request, check: { keyword: " Sign in ", inverted: false } },
   "json-query": { http: request, check: { path: "$.status", operator: "==", expected: "ok" } },
   dns: { host: "example.com", record_type: "MX", servers: "192.0.2.53, 2001:db8::53", port: 53, conditions: [{ operator: "contains", value: "mail" }] },
+  domain: { host: "example.net", manual_expiry: "2030-07-14" },
   port: { host: "192.0.2.20", port: 443, tls: true },
   ping: { host: "192.0.2.1", packet_count: 5 },
   "websocket-upgrade": { url: "wss://live.example.com/ws", subprotocol: "json", authorization: set, query: set },
@@ -101,7 +102,13 @@ test("saving an untouched monitor changes nothing, whatever its type", () => {
     const draft = editDraft(server);
     assert.ok(draft, id);
     assert.deepEqual(validate(draft), {}, id);
-    assert.deepEqual(toRequest(draft), unchanged(server), id);
+    if (id === "domain") {
+      assert.deepEqual(toRequest(draft), {
+        kind: server["kind"], name: "Example", description: "Internal", location_id: LOCAL, notifications: [1, 2], tags: ["public"],
+      });
+    } else {
+      assert.deepEqual(toRequest(draft), unchanged(server), id);
+    }
   }
 });
 
@@ -210,6 +217,7 @@ const filled: Record<TypeId, Record<string, string>> = {
   keyword: { url: "www.example.com", keyword: "Sign in" },
   "json-query": { url: "www.example.com", json_path: "$.status", expected: "\"ok\"" },
   dns: { host: "example.com", servers: "192.0.2.53" },
+  domain: { host: "example.net" },
   port: { host: "192.0.2.20" },
   ping: { host: "192.0.2.1" },
   "websocket-upgrade": { websocket_url: "live.example.com/ws" },
@@ -252,6 +260,29 @@ test("a new web monitor takes its name and scheme from the address", () => {
   assert.equal(body["name"], "www.example.com");
   assert.deepEqual(body["kind"], { type: "http", spec: { url: "https://www.example.com", method: "GET", accepted_status_codes: ["200-299"], max_redirects: 10 } });
   assert.deepEqual(body["notifications"], [2]);
+});
+
+test("a domain monitor uses the built-in location and can add or clear a manual date", () => {
+  const draft = newDraft("domain", { local: LOCAL, location: 9, notifications: [2] });
+  const entered = fill(draft, { host: "exämple.net", manual_expiry: "2030-07-14" });
+  const body = toRequest(entered);
+  assert.equal(body["location_id"], LOCAL);
+  assert.deepEqual(specOf(entered), { host: "exämple.net", manual_expiry: "2030-07-14" });
+  assert.deepEqual(body["notifications"], [2]);
+  assert.equal("interval" in body, false);
+  assert.equal("parent" in body, false);
+  assert.deepEqual(specOf(setText(open("domain"), "manual_expiry", "")), { host: "example.net" });
+});
+
+test("the server can ask for confirmation of the registered name", () => {
+  const draft = fill(newDraft("domain", { local: LOCAL, notifications: [] }), { host: "example.co.uk" });
+  const refused = serverErrors(draft, toRequest(draft), [{ field: "host", code: "confirm_registered_domain" }]);
+  assert.ok(refused.fields["confirm_registered_domain"]);
+  const confirmed = setText(draft, "confirm_registered_domain", "true");
+  assert.equal(specOf(confirmed).confirm_registered_domain, true);
+  assert.equal(specOf(setText(confirmed, "host", "another.co.uk")).confirm_registered_domain, undefined);
+  const savedConfirmed = open("domain", { kind: { type: "domain", spec: { host: "example.co.uk", confirm_registered_domain: true } } });
+  assert.equal(specOf(setText(savedConfirmed, "host", "another.co.uk")).confirm_registered_domain, false);
 });
 
 test("a new address with its own query replaces the saved one", () => {

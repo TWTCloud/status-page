@@ -2,12 +2,12 @@
  * Turns the monitor form into the body of the API and back.
  *
  * The body starts as a copy of what the server returned, and only what was typed is written into it:
- * settings the form does not show go back unchanged. Secrets are read as `{"set": true}`; that marker
+ * settings the form does not show normally go back unchanged. Secrets are read as `{"set": true}`; that marker
  * keeps the value, a string replaces it, and an absent setting erases it.
  */
 import { quotaRefusal } from "../errors.ts";
 import { t } from "../i18n.ts";
-import { commonFields, HTTP_TYPES, isTypeId, LOCAL_TYPES, monitorType, specFields, type Field, type TypeId } from "./monitor-types.ts";
+import { commonFields, HTTP_TYPES, isTypeId, monitorType, specFields, type Field, type TypeId } from "./monitor-types.ts";
 
 export type Json = Record<string, unknown>;
 
@@ -80,7 +80,7 @@ const draftOf = (source: Json, type: TypeId, creating: boolean): Draft => ({
 
 function newKind(type: TypeId): Json {
   const root: Json = { kind: { type } };
-  if (!LOCAL_TYPES.includes(type)) {
+  if (type !== "push" && type !== "group") {
     writeAt(root, ["kind", "spec"], {});
     const fields = specFields(type);
     const shown = (field: Field): boolean => {
@@ -96,7 +96,7 @@ function newKind(type: TypeId): Json {
 
 export function newDraft(type: TypeId, { local, location, notifications }: { local: number; location?: number | undefined; notifications: number[] }): Draft {
   const source: Json = {
-    name: "", description: null, active: true, location_id: location ?? local, kind: newKind(type),
+    name: "", description: null, active: true, location_id: type === "domain" ? local : location ?? local, kind: newKind(type),
     interval: 60, retry_interval: 60, max_retries: 0, timeout: 48, resend_interval: 0, parent: null, upside_down: false,
     expiry_notification: monitorType(type).certificate === true, notifications, tags: [], children: [],
   };
@@ -220,6 +220,11 @@ export function setText(draft: Draft, key: string, value: string): Draft {
   delete texts[key];
   // Typing what the field would show anyway is no change.
   if (value !== text({ ...draft, texts }, key)) texts[key] = value;
+  if (draft.type === "domain" && key === "host" && value !== text(draft, key)) {
+    delete texts["confirm_registered_domain"];
+    if (texts["host"] !== undefined && text({ ...draft, texts }, "confirm_registered_domain") === "true")
+      texts["confirm_registered_domain"] = "false";
+  }
   return { ...draft, texts, cleared: draft.cleared.filter((other) => other !== key) };
 }
 
@@ -427,6 +432,10 @@ export function toRequest(draft: Draft): Json {
   // Absent, the server keeps them: sending them back would undo a pause or a move made meanwhile.
   if (!draft.creating && draft.texts["active"] === undefined) delete body["active"];
   if (draft.type !== "group" || (!draft.creating && draft.texts["children"] === undefined)) delete body["children"];
+  if (draft.type === "domain") {
+    for (const field of ["interval", "retry_interval", "max_retries", "timeout", "resend_interval", "parent", "upside_down", "expiry_notification"])
+      delete body[field];
+  }
   return body;
 }
 
@@ -642,6 +651,10 @@ export function serverErrors(draft: Draft, body: Json, errors: { field: string; 
   const refusal: Refusal = { fields: {}, other: [] };
   const shown = allFields(draft.type).filter((field) => visible(draft, field));
   for (const { field, code } of errors) {
+    if (draft.type === "domain" && field === "host" && code === "confirm_registered_domain") {
+      refusal.fields["confirm_registered_domain"] = t("Vérifiez le nom de domaine, puis confirmez-le.", "Check the domain name, then confirm it.");
+      continue;
+    }
     const targets = shown.filter((candidate) => (candidate.server ?? candidate.key) === field);
     const first = targets[0];
     if (!first) {
@@ -651,7 +664,9 @@ export function serverErrors(draft: Draft, body: Json, errors: { field: string; 
     }
     // The server refuses a marker when the secret belongs to another target than the one sent.
     const kept = targets.some((target) => (target.codec === "secret" || target.codec === "headers") && holdsSecret(valueAt(body, target.path)));
-    if (!kept) refusal.fields[first.key] = serverMessage(field, code);
+    if (draft.type === "domain" && field === "host") refusal.fields[first.key] = t("Saisissez le nom de domaine enregistré.", "Enter the registered domain name.");
+    else if (draft.type === "domain" && field === "manual_expiry") refusal.fields[first.key] = t("Saisissez une date valide.", "Enter a valid date.");
+    else if (!kept) refusal.fields[first.key] = serverMessage(field, code);
     else if (first.codec === "headers")
       refusal.fields[first.key] = t("Les en-têtes enregistrés ne peuvent pas être conservés, par exemple parce que la cible a changé : retirez-les ou saisissez-les de nouveau.", "The saved headers cannot be kept, for instance because the target changed: remove them or type them again.");
     else

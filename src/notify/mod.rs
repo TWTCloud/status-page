@@ -25,6 +25,7 @@ use crate::http::console;
 use crate::monitor::valid_web_url;
 use crate::probe::{restricted_client, tls};
 use crate::store::collectors::CollectorEvent;
+use crate::store::domain::{Alert as DomainAlert, Event as DomainEvent};
 use crate::store::incidents::{self, IncidentNotice, NoticeState};
 use crate::store::{quotas, OrgScope, OutboxEvent, PendingDelivery, Store};
 use crate::target_policy::{is_refused, Targets};
@@ -324,6 +325,7 @@ fn webhook_request(
         Kind::Webhook => match event {
             DeliveryEvent::Monitor(event, name) => webhook::body(event, name, message, notices),
             DeliveryEvent::Collector(event) => webhook::collector_body(event, message),
+            DeliveryEvent::Domain(event, name) => webhook::domain_body(event, name, message),
         },
         Kind::Discord => Ok(discord::payload(&message.text).to_string().into_bytes()),
         Kind::Slack => Ok(slack::payload(&message.text).to_string().into_bytes()),
@@ -484,6 +486,7 @@ impl RetryAfter {
 enum DeliveryEvent<'a> {
     Monitor(OutboxEvent, &'a str),
     Collector(CollectorEvent),
+    Domain(DomainEvent, &'a str),
 }
 
 impl<'a> DeliveryEvent<'a> {
@@ -499,6 +502,14 @@ impl<'a> DeliveryEvent<'a> {
                 text: event.message(),
             };
             return Some((Self::Collector(event), message));
+        }
+        if let Ok(event) = serde_json::from_str::<DomainEvent>(&job.payload) {
+            let name = job.monitor_name.as_deref()?;
+            if event.org_id != scope.org_id || Some(event.monitor_id) != job.monitor_id {
+                return None;
+            }
+            let message = Message::domain(name, &event);
+            return Some((Self::Domain(event, name), message));
         }
         let event: OutboxEvent = serde_json::from_str(&job.payload).ok()?;
         if event.beat.org_id != scope.org_id {
@@ -562,6 +573,25 @@ struct Message {
 }
 
 impl Message {
+    fn domain(name: &str, event: &DomainEvent) -> Self {
+        let host = &event.host;
+        match &event.domain_alert {
+            DomainAlert::Expiry { expires_on, days } => Self {
+                event: "domain_expiry",
+                text: format!(
+                    "⚠️ [{name}] Domain {host} expires in {days} {} ({expires_on})",
+                    if *days == 1 { "day" } else { "days" }
+                ),
+                days: Some(u64::from(*days)),
+            },
+            DomainAlert::Status(status) => Self {
+                event: "domain_status",
+                text: format!("⚠️ [{name}] Domain {host}: {}", status.code().replace('-', " ")),
+                days: None,
+            },
+        }
+    }
+
     fn new(name: &str, event: &OutboxEvent) -> Self {
         let beat = &event.beat;
         let (event, text, days) = match event.notify {

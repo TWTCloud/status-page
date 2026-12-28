@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 
 pub mod collectors;
 pub(crate) mod configuration;
+pub(crate) mod domain;
 mod engine;
 pub mod incidents;
 #[path = "../admin/monitors/repo.rs"]
@@ -87,6 +88,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0029_incident_reports.sql")),
     M::up(include_str!("migrations/0030_public_response_times.sql")),
     COMPONENT_REBUILD,
+    M::up(include_str!("migrations/0032_domain_expiry.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -764,6 +766,74 @@ mod tests {
                      VALUES (1, 7, 'status.example.test', 'fixture', 110)",
                     [],
                 )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn domain_expiry_migration_preserves_published_status_and_existing_data() {
+        use crate::crypto::Key;
+        use crate::phase3::Phase3;
+        use crate::public_json::PublicProjection;
+
+        async fn summary(store: &Store) -> serde_json::Value {
+            let now = 1_800_000_000;
+            let app = Phase3::new(
+                store.clone(),
+                &Key::from_bytes(&[7; 32]),
+                "https://status.example.test/".parse().unwrap(),
+                Vec::new(),
+                None,
+                Arc::new(move || now),
+            )
+            .unwrap();
+            let page = app
+                .public
+                .resolve_page("status.example.test", Some("example"))
+                .await
+                .unwrap();
+            serde_json::to_value(app.public.summary(&page, now).await.unwrap()).unwrap()
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..31])
+            .await
+            .unwrap();
+        previous
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                     VALUES (1, 1, 'example', 'published', 'public', 'Service status', '', 'en', '[]');
+                     INSERT INTO monitor (
+                         id, org_id, name, active, location_id, kind, spec, interval, retry_interval, max_retries,
+                         timeout, resend_interval, upside_down, expiry_notification
+                     ) VALUES (1, 1, 'Service monitor', 1, 1, 'push', x'00', 60, 60, 0, 30, 0, 0, 0);
+                     INSERT INTO page_component (id, org_id, page_id, monitor_id, name, published)
+                     VALUES (1, 1, 1, 1, 'Example service', 1);",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let before = summary(&previous).await;
+        drop(previous);
+
+        let current = Store::open(&data).await.unwrap();
+        assert_eq!(summary(&current).await, before);
+        current
+            .read(|conn| {
+                let stored: Vec<u8> = conn.query_row("SELECT spec FROM monitor WHERE id = 1", [], |row| row.get(0))?;
+                assert_eq!(stored, [0]);
+                for sql in [
+                    "SELECT count(*) FROM monitor_domain_check",
+                    "SELECT count(*) FROM monitor_domain_notice",
+                ] {
+                    let count: i64 = conn.query_row(sql, [], |row| row.get(0))?;
+                    assert_eq!(count, 0);
+                }
                 Ok(())
             })
             .await

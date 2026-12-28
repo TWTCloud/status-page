@@ -2,7 +2,7 @@
 import { t } from "../i18n.ts";
 
 export const TYPE_IDS = [
-  "http", "keyword", "json-query", "dns", "port", "ping", "websocket-upgrade", "push", "group",
+  "http", "keyword", "json-query", "dns", "domain", "port", "ping", "websocket-upgrade", "push", "group",
   "postgres", "mysql", "sqlserver", "mongodb", "redis", "smtp", "grpc-keyword", "mqtt", "rabbitmq",
   "kafka-producer", "snmp", "radius", "sip-options", "docker", "game-server", "tailscale-ping",
   "globalping",
@@ -15,11 +15,11 @@ export const isTypeId = (value: unknown): value is TypeId => (TYPE_IDS as readon
 /** These three share their request settings, so one can become another without losing them. */
 export const HTTP_TYPES: readonly TypeId[] = ["http", "keyword", "json-query"];
 /** Watched by the server itself, never by a collector. */
-export const LOCAL_TYPES: readonly TypeId[] = ["push", "group"];
+export const LOCAL_TYPES: readonly TypeId[] = ["push", "group", "domain"];
 
 /** How the text of an input becomes the JSON value the server expects. */
 export type Codec =
-  | "text" | "host" | "integer" | "boolean" | "select"
+  | "text" | "host" | "integer" | "boolean" | "select" | "date"
   | "url" | "websocket" | "sip"
   | "json" | "scalar" | "condition" | "codes" | "ips" | "conditions" | "statuses" | "bootstrap" | "files" | "base64"
   | "tags" | "ids" | "optional-id"
@@ -284,6 +284,19 @@ const TYPES: Record<TypeId, () => TypeDescriptor> = {
         ],
       },
     ],
+  }),
+  domain: () => ({
+    name: t("Échéance d’un domaine", "Domain expiry"),
+    text: t("Soyez prévenu avant l’expiration d’un nom de domaine.", "Get notified before a domain name expires."),
+    common: true,
+    essentials: [
+      field("host", spec("host"), "text", t("Nom de domaine enregistré", "Registered domain name"), { required: true, code: true, example: "example.com" }),
+      field("manual_expiry", spec("manual_expiry"), "date", t("Date d’échéance saisie à la main", "Manually entered expiry date"), {
+        help: t("Vous pouvez saisir la date si le registre ne la donne pas.", "You can enter the date if the registry does not provide it."),
+      }),
+      field("confirm_registered_domain", spec("confirm_registered_domain"), "boolean", t("Je confirme qu’il s’agit du nom enregistré.", "I confirm that this is the registered name.")),
+    ],
+    advanced: [],
   }),
   port: () => ({
     name: t("Port TCP", "TCP port"),

@@ -97,7 +97,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             };
             parameters.push(json!({"name": name, "in": "query", "schema": schema}));
         }
-        let success = match (status, operation_id) {
+        let mut success = match (status, operation_id) {
             (204, _) => json!({"description": "Deleted"}),
             (_, "monitorEvents") => json!({"description": "Monitor updates", "content": {"text/event-stream": {"schema": {"type": "string"}}}}),
             (_, "getMonitor" | "createMonitor" | "updateMonitor" | "cloneMonitor") => json!({
@@ -109,6 +109,20 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             }),
             _ => json!({"description": "Success", "content": {"application/json": {"schema": {"type": "object"}}}}),
         };
+        if operation_id == "getMonitor" {
+            success["content"]["application/json"]["schema"]["properties"]["domain"] = json!({
+                "type": ["object", "null"],
+                "description": "Latest registration check for a domain monitor, or null until checked.",
+                "required": ["checked_at", "expires_on", "source", "registry_read", "statuses"],
+                "properties": {
+                    "checked_at": {"type": "integer"},
+                    "expires_on": {"type": ["string", "null"], "format": "date"},
+                    "source": {"enum": ["rdap", "manual", null]},
+                    "registry_read": {"type": "boolean"},
+                    "statuses": {"type": "array", "items": {"enum": ["on-hold", "redemption", "pending-delete"]}}
+                }
+            });
+        }
         let mut operation = json!({
             "operationId": operation_id,
             "summary": summary,
@@ -134,7 +148,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                     "description": {"type": ["string", "null"]},
                     "kind": {"$ref":"#/components/schemas/MonitorProbeWrite"},
                     "active": {"type": "boolean"},
-                    "location_id": {"type": "integer", "minimum": 1, "description": "One organisation-visible location from GET /api/v1/collectors. Push and group monitors require the built-in location."},
+                    "location_id": {"type": "integer", "minimum": 1, "description": "One organisation-visible location from GET /api/v1/collectors. Push, group and domain monitors require the built-in location."},
                     "interval": {"type": "integer"},
                     "retry_interval": {"type": "integer"},
                     "max_retries": {"type": "integer"},
@@ -270,6 +284,7 @@ async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id):
     let target = model::target(detail.monitor.kind.clone())?;
     let changed_at = detail.events.first().map(|beat| beat.time);
     let collector = detail.placement.remote_name();
+    let is_domain = matches!(detail.monitor.kind, Kind::Domain(_));
     let mut response = configuration(detail.monitor, detail.tags, detail.children);
     response["unavailable_reason"] = json!(reason);
     response["status"] = json!(status);
@@ -278,6 +293,9 @@ async fn detail(State(state): State<AdminState>, org: OrgRequest, MonitorId(id):
     response["collector"] = json!(collector);
     response["certificate"] = json!(detail.certificate.as_ref().map(repo::certificate_json));
     response["important_events"] = json!(detail.events);
+    if is_domain {
+        response["domain"] = json!(detail.domain);
+    }
     Ok(Json(response))
 }
 
@@ -548,7 +566,7 @@ async fn run_test(
             }
             other => other.into(),
         })?;
-        if matches!(monitor.kind, Kind::Push | Kind::Group) {
+        if matches!(monitor.kind, Kind::Push | Kind::Group | Kind::Domain(_)) {
             return Err(invalid("kind").into());
         }
         validate(&monitor).map_err(Error::Validation)?;

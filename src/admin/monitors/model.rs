@@ -17,6 +17,7 @@ pub(crate) enum MonitorType {
     Dns,
     Port,
     Ping,
+    Domain,
     Push,
     Group,
     #[serde(rename = "snmp")]
@@ -58,13 +59,14 @@ pub(crate) enum MonitorType {
 }
 
 impl MonitorType {
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 27] = [
         Self::Http,
         Self::Keyword,
         Self::JsonQuery,
         Self::Dns,
         Self::Port,
         Self::Ping,
+        Self::Domain,
         Self::Push,
         Self::Group,
         Self::Snmp,
@@ -95,6 +97,7 @@ impl MonitorType {
             Self::Dns => "dns",
             Self::Port => "port",
             Self::Ping => "ping",
+            Self::Domain => "domain",
             Self::Push => "push",
             Self::Group => "group",
             Self::Snmp => "snmp",

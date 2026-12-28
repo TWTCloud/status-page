@@ -18,6 +18,7 @@ use crate::http::admin::{
     append_audit, Actor, ApiProblem, AuditAction, AuditResource, MutationResponse, PageSize, Permission,
 };
 use crate::monitor::{Kind, Monitor};
+use crate::store::domain::{self, Observation};
 use crate::store::quotas::Quota;
 use axum::http::StatusCode;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, Transaction};
@@ -384,8 +385,10 @@ pub(crate) async fn form_options(store: &Store, scope: OrgScope) -> Result<FormO
     store
         .read(move |conn| {
             let db = conn.unchecked_transaction()?;
-            let mut monitors =
-                db.prepare("SELECT id, name, parent, kind = 'group' FROM monitor WHERE org_id = ?1 ORDER BY name, id")?;
+            let mut monitors = db.prepare(
+                "SELECT id, name, parent, kind = 'group' FROM monitor
+                 WHERE org_id = ?1 AND kind <> 'domain' ORDER BY name, id",
+            )?;
             let mut channels =
                 db.prepare("SELECT id, name, NULL, 0 FROM notification WHERE org_id = ?1 ORDER BY name, id")?;
             let read = |row: &Row<'_>| {
@@ -598,6 +601,7 @@ pub(crate) struct Detail {
     pub recent: Vec<BeatView>,
     pub events: Vec<BeatView>,
     pub certificate: Option<ObservedCertificate>,
+    pub domain: Option<Observation>,
 }
 
 pub(crate) async fn detail(store: &Store, scope: OrgScope, key: &Key, id: i64) -> Result<Detail> {
@@ -606,6 +610,11 @@ pub(crate) async fn detail(store: &Store, scope: OrgScope, key: &Key, id: i64) -
         .read(move |conn| {
             let db = conn.unchecked_transaction()?;
             let monitor = monitors::get_in(&scope, &db, &key, id)?;
+            let domain = if matches!(monitor.kind, Kind::Domain(_)) {
+                domain::observation_in(&scope, &db, id)?
+            } else {
+                None
+            };
             Ok(Detail {
                 placement: placement(&db, scope, monitor.location_id)?,
                 monitor,
@@ -614,6 +623,7 @@ pub(crate) async fn detail(store: &Store, scope: OrgScope, key: &Key, id: i64) -
                 recent: beats(&db, scope, id, None, RECENT_BEATS, false)?,
                 events: beats(&db, scope, id, None, 10, true)?,
                 certificate: engine::latest_certificate_in(&scope, &db, id)?,
+                domain,
             })
         })
         .await

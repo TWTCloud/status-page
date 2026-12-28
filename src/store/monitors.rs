@@ -118,7 +118,8 @@ pub(super) fn list_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<
 
 pub(crate) fn list_active_local_in(scope: &OrgScope, conn: &Connection, key: &Key) -> Result<Vec<Monitor>> {
     let mut statement = conn.prepare(&format!(
-        "{SELECT} AND m.active = 1 AND m.location_id IN (SELECT id FROM location WHERE org_id IS NULL AND kind = 'local')
+        "{SELECT} AND m.active = 1 AND m.kind <> 'domain'
+         AND m.location_id IN (SELECT id FROM location WHERE org_id IS NULL AND kind = 'local')
          ORDER BY m.id"
     ))?;
     let rows = statement.query_map([scope.org_id], |row| decode_row(scope, row))?;
@@ -136,7 +137,7 @@ pub(crate) async fn active_local_for_reconciliation(
     store
         .read(move |conn| {
             let mut query = conn.prepare(&format!(
-                "{SELECT} AND m.active = 1
+                "{SELECT} AND m.active = 1 AND m.kind <> 'domain'
                  AND m.id IN (SELECT value FROM json_each(?2))
                  AND m.location_id IN (SELECT id FROM location WHERE org_id IS NULL AND kind = 'local')
                  AND EXISTS (SELECT 1 FROM organization WHERE id = m.org_id AND suspended_at IS NULL)
@@ -184,7 +185,13 @@ fn validate_group_parent(scope: &OrgScope, conn: &Connection, id: i64, parent: i
 pub(super) fn set_parent(scope: &OrgScope, tx: &rusqlite::Transaction<'_>, id: i64, parent: Option<i64>) -> Result<()> {
     require_monitor(scope, tx, id)?;
     if let Some(parent) = parent {
-        if !parent_is_group(scope, tx, id, parent)? {
+        if !parent_is_group(scope, tx, id, parent)?
+            || exists(
+                tx,
+                "SELECT EXISTS(SELECT 1 FROM monitor WHERE org_id = ?1 AND id = ?2 AND kind = 'domain')",
+                params![scope.org_id, id],
+            )?
+        {
             return Err(invalid("parent"));
         }
         if exists(
@@ -212,8 +219,30 @@ pub(super) fn save(
     if scope.org_id != monitor.org_id {
         return Err(Error::NotFound);
     }
+    if let Kind::Domain(spec) = &mut monitor.kind {
+        spec.normalize()?;
+        monitor.timing = Timing::DOMAIN;
+    }
     if update_existing {
-        require_monitor(scope, tx, monitor.id)?;
+        let was_domain = tx
+            .query_row(
+                "SELECT kind = 'domain' FROM monitor WHERE org_id = ?1 AND id = ?2",
+                params![scope.org_id, monitor.id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if was_domain != matches!(monitor.kind, Kind::Domain(_)) {
+            return Err(invalid("kind"));
+        }
+        if let Kind::Domain(spec) = &monitor.kind {
+            let Kind::Domain(previous) = get_in(scope, tx, key, monitor.id)?.kind else {
+                return Err(invalid("kind"));
+            };
+            if previous.host != spec.host || previous.manual_expiry != spec.manual_expiry {
+                super::domain::configuration_changed(scope, tx, monitor.id, previous.host != spec.host)?;
+            }
+        }
     } else {
         monitor.id = 0;
     }

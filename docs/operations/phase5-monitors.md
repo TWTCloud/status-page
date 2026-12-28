@@ -132,6 +132,20 @@ measurement that takes longer than the timeout records no beat: none says
 anything about the target. Keep a timeout of at least 20 seconds. If a new
 monitor stays without a result, check its location and the quota first.
 
+## Domain names
+
+Only the server checks a domain, once a day and never from a collector. It
+needs these outbound connections:
+
+| Destination | Used for |
+| --- | --- |
+| `data.iana.org`, HTTPS | The list of registries |
+| The registry of the domain, HTTPS | The expiry date and the status |
+
+Without them the console shows the registry as unread, and no alert leaves.
+When the instance restricts the addresses it may contact, the same rules apply
+here.
+
 ## Certificate expiry
 
 | Phase 5 monitor | Records a verified target leaf |

@@ -187,6 +187,47 @@ mod incident {
     }
 }
 
+#[test]
+fn domain_outbox_uses_team_webhook_without_an_availability_state() {
+    let event = DomainEvent {
+        org_id: SCOPE.org_id,
+        monitor_id: 1,
+        time: WHEN,
+        host: "example.com".into(),
+        domain_alert: DomainAlert::Expiry {
+            expires_on: "2026-01-02".into(),
+            days: 1,
+        },
+    };
+    let job = PendingDelivery {
+        id: 1,
+        notification_id: 1,
+        monitor_id: Some(1),
+        monitor_name: Some("Website".into()),
+        collector_event_id: None,
+        payload: serde_json::to_string(&event).unwrap(),
+        created_at: WHEN,
+        attempts: 0,
+        kind: "webhook".into(),
+        config: vec![],
+        enabled: true,
+    };
+    let (DeliveryEvent::Domain(event, name), message) = DeliveryEvent::from_job(&SCOPE, &job).unwrap() else {
+        panic!("expected a domain notice");
+    };
+    let payload: Value = serde_json::from_slice(&webhook::domain_body(&event, name, &message).unwrap()).unwrap();
+    assert_eq!(
+        payload,
+        json!({
+            "version": 1, "event": "domain_expiry", "time": WHEN,
+            "monitor": {"id": 1, "name": "Website"}, "domain": "example.com",
+            "alert": {"expiry": {"expires_on": "2026-01-02", "days": 1}},
+            "text": "⚠️ [Website] Domain example.com expires in 1 day (2026-01-02)"
+        })
+    );
+    assert!(DeliveryEvent::from_job(&OrgScope { org_id: 2 }, &job).is_none());
+}
+
 struct Endpoint {
     addr: SocketAddr,
     task: JoinHandle<()>,
