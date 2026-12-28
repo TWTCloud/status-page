@@ -632,6 +632,58 @@ async fn subscriber_hears_the_start_and_the_end() {
 }
 
 #[tokio::test]
+async fn report_reaches_the_subscribers_only_when_its_publisher_asks() {
+    let page = Fixture::new().await;
+    page.subscribe(ANNA, json!({})).await;
+    page.subscribe(BASIL, json!({"components": ["c-shop"]})).await;
+    let id = page.publish("Payments are failing", &[1]).await;
+    page.resolve(id).await;
+    page.deliver().await;
+    let report = format!("/api/v1/incidents/{id}/report");
+    let text = json!({"what_happened": "A disk was full.", "impact": "No payment.", "cause": "",
+                      "follow_up": "An alert was added."});
+    page.manage(Method::PUT, &report, text).await;
+    let publish = async |body: Value| {
+        page.manage(Method::POST, &format!("{report}/publish"), body).await;
+    };
+    let withdraw = async || {
+        page.manage(Method::POST, &format!("{report}/withdraw"), Value::Null)
+            .await;
+    };
+
+    for body in [Value::Null, json!({"notify_subscribers": false})] {
+        publish(body).await;
+        assert!(page.deliver().await.is_empty());
+        withdraw().await;
+    }
+
+    publish(json!({"notify_subscribers": true})).await;
+    page.phase3.follow_incidents().await.unwrap();
+    withdraw().await;
+    assert_eq!(page.count("page_delivery").await, 0);
+    publish(json!({"notify_subscribers": false})).await;
+    assert!(page.deliver().await.is_empty(), "withdrawn before it left");
+    withdraw().await;
+
+    page.advance(60);
+    publish(json!({"notify_subscribers": true})).await;
+    let sent = page.deliver().await;
+    assert_eq!(recipients(&sent), [ANNA], "the other service was not concerned");
+    let mail = &sent[0];
+    assert!(mail.body.starts_with("Payments are failing\r\nIncident report, "));
+    for part in [
+        "Affected services\r\nAPI",
+        "What happened\r\nA disk was full.",
+        "What changes\r\nAn alert was added.",
+    ] {
+        assert!(mail.body.contains(part), "{part} is missing from {}", mail.body);
+    }
+    assert!(!mail.body.contains("Everything works again.") && !mail.body.contains("Cause"));
+    assert!(mail.headers.contains("List-Unsubscribe-Post"));
+    assert!(page.deliver().await.is_empty(), "a report leaves once");
+}
+
+#[tokio::test]
 async fn subscriber_of_one_service_hears_about_that_service_only() {
     let page = Fixture::new().await;
     page.subscribe(ANNA, json!({"components": ["c-shop"]})).await;

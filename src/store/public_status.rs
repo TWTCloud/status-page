@@ -3,12 +3,15 @@
 use crate::clock::{self, DAY};
 use crate::engine::{stats::Stats, Status};
 use crate::error::{Error, FieldError, Result};
+use crate::public_extras::automatic_mark;
 use crate::public_json::{self as wire, history, policy, PagePublication, PublicProjection};
 use crate::store::{collectors::remote_observation_in, incidents, pages, OrgScope, Store};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use http::uri::Authority;
-use incidents::{EventCursor, IncidentQuery, IncidentRepo, PublishedIncident, PublishedMaintenance, Window};
+use incidents::{
+    EventCursor, IncidentQuery, IncidentRepo, PublishedIncident, PublishedMaintenance, ReportFields, Window,
+};
 use policy::{Cadence, Observation, Sample};
 use rusqlite::{params, Connection, OptionalExtension, Params, Row, Transaction};
 use std::collections::HashMap;
@@ -910,21 +913,56 @@ impl View<'_> {
         }
         let mut updates = rows(
             self.conn,
-            "SELECT i.public_id, i.name, u.public_id, u.body_text, u.status, u.display_at, u.automatic
+            "SELECT i.public_id, i.name, u.public_id, u.body_text, u.status,
+                    coalesce(r.updated_at, u.display_at) AS feed_date,
+                    r.what_happened, r.impact, r.cause, r.follow_up, i.created_at, i.resolved_at,
+                    CASE WHEN r.published_at IS NOT NULL THEN (
+                        SELECT group_concat(name, ', ') FROM (
+                            SELECT c.name FROM incident_component AS link
+                            JOIN page_component AS c ON (c.org_id, c.page_id, c.id) = (link.org_id, link.page_id, link.component_id)
+                            WHERE (link.org_id, link.page_id, link.incident_id) = (i.org_id, i.page_id, i.id)
+                              AND c.published = 1 ORDER BY c.position, c.id
+                        )
+                    ) END,
+                    u.automatic
              FROM incident AS i JOIN incident_update AS u ON (u.org_id, u.incident_id) = (i.org_id, i.id)
+             LEFT JOIN incident_report AS r ON (r.org_id, r.incident_id) = (i.org_id, i.id)
+                 AND i.resolved_at IS NOT NULL AND r.published_at IS NOT NULL AND r.updated_at <= ?3
              WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.published_at IS NOT NULL AND u.display_at <= ?3
-             ORDER BY u.display_at DESC, i.public_id DESC, u.public_id DESC LIMIT ?4",
+               AND (r.published_at IS NULL OR u.id = (
+                   SELECT max(latest.id) FROM incident_update AS latest
+                   WHERE (latest.org_id, latest.incident_id) = (i.org_id, i.id) AND latest.display_at <= ?3
+               ))
+             ORDER BY feed_date DESC, i.public_id DESC, u.public_id DESC LIMIT ?4",
             params![self.page.scope.org_id, self.page.id, self.now, limit],
             |row| {
+                let mut body = row.get(3)?;
+                let mut automatic = row.get(13)?;
+                if let Some(what_happened) = row.get(6)? {
+                    let fields = ReportFields {
+                        what_happened,
+                        impact: row.get(7)?,
+                        cause: row.get(8)?,
+                        follow_up: row.get(9)?,
+                    };
+                    // A person wrote what follows: the mark stays with the update.
+                    if std::mem::take(&mut automatic) {
+                        body = format!("{body}\n\n{}", automatic_mark(self.layout.page.fields.locale));
+                    }
+                    let services: Option<String> = row.get(12)?;
+                    let locale = self.layout.page.fields.locale;
+                    let report = fields.text(locale, row.get(10)?, row.get(11)?, services.as_deref().unwrap_or_default());
+                    body = format!("{body}\n\n{}\n\n{report}", ReportFields::title(locale));
+                }
                 Ok(wire::FeedUpdate {
                     event_id: row.get(0)?,
                     event_name: row.get(1)?,
                     update: wire::EventUpdate {
                         id: row.get(2)?,
-                        body: row.get(3)?,
+                        body,
                         status: event_status(row.get(4)?),
                         display_at: clock::stamp(row.get(5)?),
-                        automatic: row.get(6)?,
+                        automatic,
                     },
                 })
             },
@@ -1181,6 +1219,20 @@ fn affected(ids: &[String], components: &[wire::Component]) -> Vec<wire::Affecte
 }
 
 fn incident(event: PublishedIncident, components: &[wire::Component]) -> wire::Event {
+    let report = event.report.and_then(|report| {
+        let published_at = report.published_at?;
+        let resolved_at = event.resolved_at?;
+        let fields = report.fields.public_text();
+        Some(wire::IncidentReport {
+            what_happened: fields.what_happened,
+            impact: fields.impact,
+            cause: fields.cause,
+            follow_up: fields.follow_up,
+            duration_seconds: resolved_at.saturating_sub(event.created_at).max(0),
+            published_at: clock::stamp(published_at),
+            updated_at: clock::stamp(report.updated_at),
+        })
+    });
     wire::Event {
         id: event.public_id,
         name: event.name,
@@ -1208,6 +1260,7 @@ fn incident(event: PublishedIncident, components: &[wire::Component]) -> wire::E
                 automatic: update.automatic,
             })
             .collect(),
+        report,
     }
 }
 
@@ -1228,6 +1281,7 @@ fn maintenance(event: PublishedMaintenance, components: &[wire::Component]) -> w
             .into_iter()
             .map(|update| maintenance_update(update.public_id, update.body, update.status, update.display_at))
             .collect(),
+        report: None,
     }
 }
 

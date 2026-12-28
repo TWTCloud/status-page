@@ -1,7 +1,7 @@
 //! The words of the messages, in the language of the page.
 
 use crate::clock;
-use crate::store::incidents::IncidentStatus;
+use crate::store::incidents::{IncidentStatus, ReportFields};
 use crate::store::pages::Locale;
 
 pub(super) struct Message {
@@ -12,7 +12,8 @@ pub(super) struct Message {
 pub(super) struct News<'a> {
     pub page: &'a str,
     pub incident: &'a str,
-    pub status: IncidentStatus,
+    /// None for the report written once the incident is over.
+    pub status: Option<IncidentStatus>,
     pub text: &'a str,
     pub at: i64,
     pub automatic: bool,
@@ -53,10 +54,11 @@ fn short(name: &str) -> String {
 }
 
 pub(super) fn news(locale: Locale, news: &News<'_>) -> Message {
-    let status = status(locale, news.status);
-    let stamp = clock::stamp(news.at);
+    let status = news
+        .status
+        .map_or_else(|| ReportFields::title(locale), |known| status(locale, known));
     // A page has no time zone of its own: its documents carry UTC, and so does the message.
-    let when = format!("{} {} UTC", &stamp[..10], &stamp[11..16]);
+    let when = clock::utc_minute(news.at);
     let mut body = format!("{}\r\n{status}, {when}\r\n\r\n{}\r\n", news.incident, news.text);
     if news.automatic {
         body += &format!(

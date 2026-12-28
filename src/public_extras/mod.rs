@@ -10,6 +10,7 @@ use axum::response::Response;
 use axum::routing::{get, MethodRouter};
 use axum::Router;
 use badge::Badge;
+pub(crate) use feed::automatic_mark;
 use feed::Feed;
 use port::{Document, Projection, ProjectionError};
 use serde::Deserialize;

@@ -197,6 +197,21 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
             &[(Method::POST, "Stop the automation of an incident", 200)],
         ),
         (
+            "/api/v1/incidents/{id}/report",
+            &[
+                (Method::GET, "Read an incident report", 200),
+                (Method::PUT, "Save an incident report", 200),
+            ],
+        ),
+        (
+            "/api/v1/incidents/{id}/report/publish",
+            &[(Method::POST, "Publish an incident report", 200)],
+        ),
+        (
+            "/api/v1/incidents/{id}/report/withdraw",
+            &[(Method::POST, "Return an incident report to draft", 200)],
+        ),
+        (
             "/api/v1/incident-templates",
             &[
                 (Method::GET, "List incident templates", 200),
@@ -264,10 +279,21 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
     if matches!(method, Method::PUT | Method::PATCH | Method::POST)
         && !path.ends_with("/publish")
         && !path.ends_with("/unpublish")
+        && !path.ends_with("/withdraw")
         && !path.ends_with("/check")
         && !path.ends_with("/take-over")
     {
         operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object"}}}});
+    }
+    if path.ends_with("/report/publish") {
+        operation["requestBody"] = json!({"required": false, "content": {"application/json": {"schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"notify_subscribers": {
+                "type": "boolean", "default": false,
+                "description": "Also send the report by email to the subscribers the incident concerned."
+            }}
+        }}}});
     }
     OpenApiOperation {
         method,

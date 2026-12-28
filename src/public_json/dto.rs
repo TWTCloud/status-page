@@ -140,6 +140,18 @@ pub struct EventUpdate {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct IncidentReport {
+    pub what_happened: String,
+    pub impact: String,
+    pub cause: String,
+    pub follow_up: String,
+    pub duration_seconds: i64,
+    pub published_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Event {
     pub id: String,
     pub name: String,
@@ -155,6 +167,8 @@ pub struct Event {
     pub scheduled_until: Option<String>,
     pub components: Vec<AffectedComponent>,
     pub incident_updates: Vec<EventUpdate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<IncidentReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

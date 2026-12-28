@@ -72,6 +72,12 @@ pub fn stamp(t: i64) -> String {
     format!("{}T{:02}:{:02}:{:02}Z", date(t), s / 3600, s % 3600 / 60, s % 60)
 }
 
+/// For a reader: to the minute, with the zone in words.
+pub fn utc_minute(t: i64) -> String {
+    let s = t.rem_euclid(DAY);
+    format!("{} {:02}:{:02} UTC", date(t), s / 3600, s % 3600 / 60)
+}
+
 fn number(text: &str) -> Option<u32> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;

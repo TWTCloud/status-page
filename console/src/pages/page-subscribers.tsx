@@ -11,7 +11,7 @@ import { useAction } from "../toast.ts";
 import { Card, ConfirmDialog, DetailList, Expandable, Read } from "../ui.tsx";
 import { subscribersCsv, type Subscriber } from "./subscribers-csv.ts";
 
-interface Subscriptions {
+export interface Subscriptions {
   email: boolean;
   /** Whether the instance can send email. */
   email_available: boolean;
