@@ -103,7 +103,7 @@ jobs:
 
   manifest:
     if: github.event_name == 'push' && github.repository == 'TWTCloud/twt-status'
-    needs: publish
+    needs: [test, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -144,6 +144,7 @@ jobs:
           DIGESTS: ${{ runner.temp }}/digests
           OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
           FORMER_IMAGE: ${{ steps.registries.outputs.former }}
+          TEST_VERSION: ${{ needs.test.outputs.version }}
         run: bash .github/scripts/manifest.sh
 
   apt:
