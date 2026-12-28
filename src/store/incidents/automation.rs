@@ -982,7 +982,15 @@ impl IncidentRepo {
                 for service in &due {
                     add_component(scope, tx, page_id, incident.id, service.component_id)?;
                 }
-                let names = names(&[shown.as_slice(), due.as_slice()].concat());
+                // Named as the page lists them, whichever failed first.
+                let told: Vec<_> = services
+                    .iter()
+                    .filter(|service| {
+                        let same = |other: &&Followed| other.component_id == service.component_id;
+                        shown.iter().any(same) || due.iter().any(same)
+                    })
+                    .collect();
+                let names = names(&told);
                 let names: Vec<_> = names.iter().map(String::as_str).collect();
                 // No new message for each service of a common failure: the list and the title say it.
                 tx.execute(

@@ -62,8 +62,14 @@ async fn assemble(data: &Path, now: &Arc<AtomicI64>) -> (Store, Phase3, Router) 
 impl Fixture {
     /// One published page with two services, and every monitor answering.
     async fn new() -> Self {
+        Self::started(0).await
+    }
+
+    /// The management API reads the system clock. A test that reads there what depends on the
+    /// time starts as long ago as it will then let pass.
+    async fn started(seconds_ago: i64) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let now = Arc::new(AtomicI64::new(clock::now()));
+        let now = Arc::new(AtomicI64::new(clock::now() - seconds_ago));
         let (store, phase3, app) = assemble(&directory.path().join("data"), &now).await;
         let created_at = now.load(Ordering::Relaxed);
         store
@@ -569,7 +575,7 @@ async fn restart_neither_loses_nor_repeats_a_message() {
 
 #[tokio::test]
 async fn message_waits_while_the_checks_prove_nothing() {
-    let page = Fixture::new().await;
+    let page = Fixture::started(3 * 60 + 3600).await;
     page.outage("immediate").await;
     let held = async |reason: &str| {
         assert!(page.public().await.is_empty(), "{reason}");
@@ -605,7 +611,7 @@ async fn message_waits_while_the_checks_prove_nothing() {
 
 #[tokio::test]
 async fn location_that_fails_as_a_whole_stays_a_draft() {
-    let page = Fixture::new().await;
+    let page = Fixture::started(12 * 60).await;
     page.outage("immediate").await;
     // A group is judged by the monitors it holds.
     page.sql(
