@@ -27,6 +27,8 @@ apt-get install -y "$server_deb"
 systemctl is-enabled twt-status.service
 wait_healthy
 [[ "$(twt-status --version)" == "$VERSION" ]] || fail "unexpected binary version"
+grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' /usr/share/doc/twt-status/copyright || fail "the licence is missing"
+grep -q '^tokio ' /usr/share/doc/twt-status/third-party/NOTICES.txt || fail "the third-party notices are missing"
 [[ "$(systemctl show -p User --value twt-status.service)" == twt-status ]] || fail "the server does not run as twt-status"
 [[ "$(stat -c '%U %a' /var/lib/twt-status)" == "twt-status 700" ]] || fail "unexpected data directory"
 if journalctl -u twt-status.service | grep -qi 'icmp.*not permitted'; then
@@ -58,7 +60,9 @@ gpg --batch --quiet --passphrase '' --quick-generate-key 'Package test <packages
 key="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" && !found { print $10; found = 1 }')"
 install -d -m 0755 /etc/apt/keyrings
 gpg --export "$key" > /etc/apt/keyrings/twt-status.gpg
-bash /source/packaging/build-deb.sh /usr/bin/twt-status "$next" "$arch" /tmp/next
+install -d /tmp/image
+cp -R /usr/bin/twt-status /usr/share/doc/twt-status/third-party /tmp/image/
+bash /source/packaging/build-deb.sh /tmp/image/twt-status "$next" "$arch" /tmp/next
 APT_SIGNING_KEY_ID="$key" bash /source/packaging/apt-repo.sh add /srv/apt test \
   "/tmp/next/twt-status_${next_debian}_$arch.deb"
 cat > /etc/apt/sources.list.d/twt-status.sources <<'SOURCE'

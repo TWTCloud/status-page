@@ -17,6 +17,13 @@ const BUILD_VERSION: &str = match option_env!("TWT_STATUS_BUILD_VERSION") {
     _ => env!("CARGO_PKG_VERSION"),
 };
 
+/// The source code of this very build, for the people who use it over a network. A modified
+/// version names its own when it is compiled.
+pub(crate) const SOURCE_URL: &str = match option_env!("TWT_STATUS_SOURCE_URL") {
+    Some(url) if !url.is_empty() => url,
+    _ => "https://github.com/TWTCloud/twt-status",
+};
+
 pub(crate) use crate::update_docker::OFFICIAL_IMAGE;
 const FEED: &str = "https://raw.githubusercontent.com/TWTCloud/twt-status/refs/heads/update-channels";
 const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);

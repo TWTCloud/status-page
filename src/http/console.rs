@@ -13,6 +13,7 @@ include!(concat!(env!("OUT_DIR"), "/console_files.rs"));
 
 const ENABLE_ENV: &str = "TWT_STATUS_CONSOLE";
 const VERSION_SLOT: &str = "__TWT_STATUS_VERSION__";
+const SOURCE_SLOT: &str = "__TWT_STATUS_SOURCE__";
 pub(crate) const HOME: &str = "/console/";
 
 /// Whether this build has the console and the operator kept it.
@@ -46,8 +47,10 @@ fn file(files: &'static [(&'static str, &'static [u8])], path: &str) -> Response
         return StatusCode::NOT_FOUND.into_response();
     };
     if name == "index.html" {
-        // The signature under the sign-in screen shows the version before there is a session.
-        let page = String::from_utf8_lossy(bytes).replace(VERSION_SLOT, crate::updates::installed_version());
+        // The signature under the sign-in screen shows both before there is a session.
+        let page = String::from_utf8_lossy(bytes)
+            .replace(VERSION_SLOT, crate::updates::installed_version())
+            .replace(SOURCE_SLOT, crate::updates::SOURCE_URL);
         return ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response();
     }
     let content_type = match name.rsplit_once('.').map(|(_, extension)| extension) {
@@ -69,7 +72,10 @@ mod tests {
 
     const BUILT: &[(&str, &[u8])] = &[
         ("assets/app.js", b"export {}"),
-        ("index.html", b"<meta content=\"__TWT_STATUS_VERSION__\">"),
+        (
+            "index.html",
+            b"<meta content=\"__TWT_STATUS_VERSION__\"><meta content=\"__TWT_STATUS_SOURCE__\">",
+        ),
     ];
 
     async fn get(router: Router, path: &str) -> Response {
@@ -99,13 +105,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serves_the_page_with_the_version_and_its_assets() {
+    async fn serves_the_page_with_the_version_the_source_and_its_assets() {
         let page = get(routes(true, BUILT), "/console/").await;
         assert_eq!(page.status(), StatusCode::OK);
         let body = to_bytes(page.into_body(), 4096).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
         assert!(body.contains(crate::updates::installed_version()), "{body}");
-        assert!(!body.contains(VERSION_SLOT));
+        assert!(body.contains(crate::updates::SOURCE_URL), "{body}");
+        assert!(!body.contains("__TWT_STATUS"));
 
         let script = get(routes(true, BUILT), "/console/assets/app.js").await;
         assert_eq!(script.headers()[header::CONTENT_TYPE], "text/javascript; charset=utf-8");

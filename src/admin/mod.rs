@@ -529,6 +529,10 @@ impl Shell<'_> {
         crate::updates::installed_version()
     }
 
+    pub fn source_url(&self) -> &'static str {
+        crate::updates::SOURCE_URL
+    }
+
     pub fn console(&self) -> Option<&'static str> {
         console::enabled().then_some(console::HOME)
     }

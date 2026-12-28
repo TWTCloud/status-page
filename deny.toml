@@ -12,6 +12,11 @@ allow = [
     "Zlib",
 ]
 
+# This program itself. No dependency may use a copyleft licence unnoticed.
+[[licenses.exceptions]]
+crate = "twt-status"
+allow = ["AGPL-3.0-only"]
+
 # 0BSD permits redistribution without MIT's notice condition.
 [[licenses.exceptions]]
 crate = "quoted_printable@=0.5.2"

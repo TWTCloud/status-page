@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.95"
 publish = false
 description = "Multi-organisation monitoring and status pages"
-license = "MIT OR Apache-2.0"
+license = "AGPL-3.0-only"
 readme = "README.md"
 exclude = [".github/", "web/test/"]
 

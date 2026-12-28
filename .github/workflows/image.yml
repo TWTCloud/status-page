@@ -94,15 +94,17 @@ jobs:
             PROBE_FEATURES=${{ env.PHASE5_IMAGE_FEATURES }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
-      - name: Export the binary the Debian packages will carry
+      - name: Export the binary and the notices the Debian packages will carry
         run: |
+          mkdir "$RUNNER_TEMP/binary"
           container=$(docker create twt-status:candidate)
-          docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/twt-status"
+          docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/binary/twt-status"
+          docker cp "$container:/usr/share/doc/twt-status/third-party" "$RUNNER_TEMP/binary/third-party"
           docker rm "$container"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.arch }}
-          path: ${{ runner.temp }}/twt-status
+          path: ${{ runner.temp }}/binary
           if-no-files-found: error
           retention-days: 1
       - name: Export the image the Docker update test installs

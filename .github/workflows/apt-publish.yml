@@ -115,7 +115,7 @@ jobs:
           git merge-base --is-ancestor "$revision" "$GITHUB_SHA" || fail "The Test build is outside the history of main."
           # The packaging that shipped with this build, so that the units fit the binary.
           mkdir -p "$RUNNER_TEMP/source" "$RUNNER_TEMP/debs"
-          git archive "$revision" packaging examples LICENSE-MIT LICENSE-APACHE | tar -x -C "$RUNNER_TEMP/source"
+          git archive "$revision" | tar -x -C "$RUNNER_TEMP/source"
           [[ -f "$RUNNER_TEMP/source/packaging/build-deb.sh" ]] || fail "$TEST_VERSION predates the Debian packages."
           # A second attempt must produce the same files.
           SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$revision")"
@@ -125,10 +125,13 @@ jobs:
             [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' \
               "$IMAGE@$digest")" == "$TEST_VERSION" ]] || fail "The image does not carry $TEST_VERSION."
             container="$(docker create --platform "linux/$arch" "$IMAGE@$digest")"
-            docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/twt-status-$arch"
+            mkdir "$RUNNER_TEMP/$arch"
+            docker cp "$container:/usr/local/bin/twt-status" "$RUNNER_TEMP/$arch/twt-status"
+            # Builds before 1.5.0 carry no notices, and their packaging asks for none.
+            docker cp "$container:/usr/share/doc/twt-status/." "$RUNNER_TEMP/$arch"
             docker rm "$container" >/dev/null
             bash "$RUNNER_TEMP/source/packaging/build-deb.sh" \
-              "$RUNNER_TEMP/twt-status-$arch" "$TEST_VERSION" "$arch" "$RUNNER_TEMP/debs"
+              "$RUNNER_TEMP/$arch/twt-status" "$TEST_VERSION" "$arch" "$RUNNER_TEMP/debs"
           done
           bash packaging/apt-repo.sh add "$REPOSITORY" test "$RUNNER_TEMP"/debs/*.deb
       - name: Give Stable the files of Test

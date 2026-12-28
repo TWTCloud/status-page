@@ -175,14 +175,15 @@ export function RouteTabs({ base, tabs }: { base: string; tabs: { id: string; ti
   );
 }
 
-const installedVersion = (): string => {
-  const written = document.querySelector<HTMLMetaElement>('meta[name="twt-status-version"]')?.content ?? "";
-  return written.startsWith("__") ? "" : written;
+/** What the server writes into the page it serves. */
+const written = (name: "version" | "source"): string => {
+  const content = document.querySelector<HTMLMetaElement>(`meta[name="twt-status-${name}"]`)?.content ?? "";
+  return content.startsWith("__") ? "" : content;
 };
 
-/** The tool, its version and its publisher, under every administration screen. */
+/** The tool, its version, its publisher and its source code, under every administration screen. */
 export function Signature({ to }: { to?: string | undefined }) {
-  const version = installedVersion();
+  const version = written("version");
   const name = version ? `TWT Status ${version}` : "TWT Status";
   const link = "rounded text-kumo-subtle hover:text-kumo-default focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none";
   return (
@@ -190,6 +191,8 @@ export function Signature({ to }: { to?: string | undefined }) {
       {to ? <a className={cn(link, "no-underline hover:underline")} href={to}>{name}</a> : name}
       {t(" · Propulsé par ", " · Powered by ")}
       <a className={cn(link, "underline underline-offset-2")} href="https://www.twtcloud.com" target="_blank" rel="noopener noreferrer">TWT Cloud<span className="sr-only">{t(" (nouvel onglet)", " (new tab)")}</span></a>
+      {" · "}
+      <a className={cn(link, "underline underline-offset-2")} href={written("source") || "https://github.com/TWTCloud/twt-status"} target="_blank" rel="noopener noreferrer">{t("Code source", "Source code")}<span className="sr-only">{t(" (nouvel onglet)", " (new tab)")}</span></a>
     </span>
   );
 }

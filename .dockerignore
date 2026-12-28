@@ -16,5 +16,7 @@
 !console/
 console/node_modules
 console/dist
-!LICENSE-MIT
-!LICENSE-APACHE
+!packaging/third-party-notices.py
+!packaging/notices/
+!LICENSE
+!LICENSE_ADDITIONAL_TERMS

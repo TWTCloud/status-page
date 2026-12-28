@@ -1,6 +1,7 @@
 {
   "name": "twt-status-console",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -8,7 +9,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
-    "build": "vite build"
+    "build": "vite build && node licenses.mjs"
   },
   "dependencies": {
     "@cloudflare/kumo": "^2.22.0",
