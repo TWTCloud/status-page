@@ -109,7 +109,7 @@ Keep a draft, whatever the setting, when:
 
 ## Values chosen
 
-None is editable: no real case needs it yet.
+Only the delay is editable: no real case needs the others yet.
 
 | Value | Choice | Why |
 | --- | --- | --- |
