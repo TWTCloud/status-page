@@ -35,7 +35,6 @@ CREATE TABLE incident_automation (
     kind         TEXT NOT NULL CHECK (kind IN ('outage', 'slowdown')),
     incident_id  INTEGER NOT NULL,
     started_at   INTEGER NOT NULL,
-    publish_at   INTEGER NOT NULL,
     shown        INTEGER NOT NULL DEFAULT 0 CHECK (shown IN (0, 1)),
     recovered_at INTEGER,
     PRIMARY KEY (org_id, page_id, component_id, kind),

@@ -488,14 +488,16 @@ async fn page_publish_requires_public_names() {
         .await;
     assert_eq!(published["lifecycle"], "published");
     let path = format!("{page}/components/{}", id(&component));
-    f.call(
-        f.first,
-        Method::PUT,
-        &path,
-        json!({"monitor_id": monitor, "published": true}),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await;
+    for name in [String::new(), "a".repeat(201)] {
+        f.call(
+            f.first,
+            Method::PUT,
+            &path,
+            json!({"monitor_id": monitor, "published": true, "name": name}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
     let view = f.layout(f.first, id(&draft)).await.unwrap();
     assert_eq!(view.components[0].component.fields.name, "Public service");
     assert_eq!(
