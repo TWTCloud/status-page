@@ -501,8 +501,8 @@ async fn address_is_stored_only_once_confirmed() {
         .store
         .read(|conn| {
             Ok(
-                conn.query_row("SELECT address || address_digest FROM page_subscriber", [], |row| {
-                    row.get(0)
+                conn.query_row("SELECT address, address_digest FROM page_subscriber", [], |row| {
+                    Ok([row.get::<_, Vec<u8>>(0)?, row.get(1)?].concat())
                 })?,
             )
         })
