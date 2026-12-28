@@ -132,7 +132,7 @@ function Editor({ pageId, automation, components, reload }: { pageId: number; au
               value={rule.body_markdown ?? ""}
               onChange={(event) => update({ body_markdown: event.target.value || null })}
               {...(errors["body_markdown"]
-                ? fieldError(t("Écrivez un message de 16 Ko au maximum, avec du texte visible.", "Write a message of at most 16 KB, with visible text."))
+                ? fieldError(t("Écrivez un message de 16 Ko au maximum, avec du texte visible et {service} dix fois au plus.", "Write a message of at most 16 KB, with visible text and {service} at most ten times."))
                 : { description: t("{service} est remplacé par le nom du service. N’écrivez que ce qui est sûr : personne ne relit ce message avant son envoi.", "{service} is replaced by the name of the service. Only write what is certain: nobody reads this message before it goes out.") })}
             />
           </Expandable>

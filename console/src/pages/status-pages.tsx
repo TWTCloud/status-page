@@ -740,7 +740,7 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
         items={choices}
         {...(monitorError ? { error: monitorError } : { description: t("Ce composant prend l’état de ce moniteur ou de ce groupe de moniteurs.", "This component takes the state of that monitor or monitor group.") })}
       />
-      <Input label={t("Nom affiché", "Shown name")} placeholder={source?.name ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"])} />
+      <Input label={t("Nom affiché", "Shown name")} placeholder={source?.name ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"] && t("1 à 200 octets.", "1 to 200 bytes."))} />
       {data.groups.length > 0 && (
         <Select
           label={t("Groupe", "Group")}

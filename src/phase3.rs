@@ -109,7 +109,8 @@ impl Phase3 {
         for (scope, page, component) in Phase3Store::draft_targets(&self.store).await? {
             match self.observer.reconcile(&scope, page, component, 100).await {
                 Ok(_) | Err(Error::NotFound) => {}
-                Err(error) => return Err(error),
+                // One service must not stop the others from being followed.
+                Err(error) => tracing::warn!(%error, page, component, "cannot follow a service of a page"),
             }
         }
         Ok(())
@@ -120,7 +121,9 @@ impl Phase3 {
         self.reconcile_drafts().await?;
         let now = (self.clock)();
         for (scope, page, component) in self.incidents.changes_of_speed().await? {
-            self.incidents.reconcile_speed(&scope, page, component, now).await?;
+            if let Err(error) = self.incidents.reconcile_speed(&scope, page, component, now).await {
+                tracing::warn!(%error, page, component, "cannot follow the speed of a service of a page");
+            }
         }
         for (scope, page) in self.incidents.automated_pages().await? {
             // One page must not silence the others.

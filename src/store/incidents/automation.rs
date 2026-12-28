@@ -35,6 +35,19 @@ const DELAYS_S: std::ops::RangeInclusive<u32> = 60..=86_400;
 const DEFAULT_DELAY_S: u32 = 300;
 const SERVICE: &str = "{service}";
 const NAMES_SHOWN: usize = 5;
+/// Each mention is replaced by up to five names, in a text that every visitor downloads.
+const MAX_MENTIONS: usize = 10;
+/// An unstable service would otherwise add two messages to its incident each time it comes back.
+/// The number is odd because the last one before the closing must say that there is a problem.
+const MAX_MESSAGES: i64 = 9;
+/// When the rule in force lets the message of `incident_automation AS a` out, or NULL if it leaves
+/// that to a person. It is never stored: a change of rule applies to the messages still waiting.
+const PUBLISH_AT: &str = "(SELECT a.started_at + CASE coalesce(own.mode, rule.mode)
+         WHEN 'immediate' THEN 0 WHEN 'delayed' THEN coalesce(own.delay_s, rule.delay_s) END
+     FROM (SELECT 1)
+     LEFT JOIN page_automation AS rule ON (rule.org_id, rule.page_id, rule.kind) = (a.org_id, a.page_id, a.kind)
+     LEFT JOIN component_automation AS own
+       ON (own.org_id, own.page_id, own.component_id, own.kind) = (a.org_id, a.page_id, a.component_id, a.kind))";
 
 /* ------------------------------------------------------------------ Settings */
 
@@ -225,7 +238,13 @@ pub(crate) fn save_settings_in(
             validate_name(title, "title")?;
         }
         if let Some(body) = &body {
-            plain_text::body(body)?;
+            let text = plain_text::body(body)?;
+            if [body, &text]
+                .iter()
+                .any(|text| text.matches(SERVICE).count() > MAX_MENTIONS)
+            {
+                return Err(invalid("body_markdown"));
+            }
         }
         tx.execute(
             "INSERT INTO page_automation (org_id, page_id, kind, mode, delay_s, title, body_markdown)
@@ -279,35 +298,21 @@ fn check_rule(kind: AutomationKind, mode: AutomationMode, delay_s: u32) -> Resul
 /// What applies to one service now.
 struct Rule {
     mode: AutomationMode,
-    delay_s: i64,
     title: Option<String>,
     body: Option<String>,
 }
 
 fn rule_in(scope: &OrgScope, conn: &Connection, page_id: i64, component_id: i64, kind: AutomationKind) -> Result<Rule> {
     Ok(conn.query_row(
-        "SELECT coalesce(c.mode, p.mode, ?5), coalesce(c.delay_s, p.delay_s, ?6), p.title, p.body_markdown
+        "SELECT coalesce(c.mode, p.mode, ?5), p.title, p.body_markdown
          FROM (SELECT 1) LEFT JOIN page_automation AS p ON (p.org_id, p.page_id, p.kind) = (?1, ?2, ?4)
          LEFT JOIN component_automation AS c ON (c.org_id, c.page_id, c.component_id, c.kind) = (?1, ?2, ?3, ?4)",
-        params![
-            scope.org_id,
-            page_id,
-            component_id,
-            kind,
-            default_mode(kind),
-            DEFAULT_DELAY_S
-        ],
+        params![scope.org_id, page_id, component_id, kind, default_mode(kind)],
         |row| {
-            let mode = row.get(0)?;
             Ok(Rule {
-                mode,
-                delay_s: if mode == AutomationMode::Immediate {
-                    0
-                } else {
-                    row.get(1)?
-                },
-                title: row.get(2)?,
-                body: row.get(3)?,
+                mode: row.get(0)?,
+                title: row.get(1)?,
+                body: row.get(2)?,
             })
         },
     )?)
@@ -344,16 +349,19 @@ fn message(kind: AutomationKind, rule: &Rule, names: &[&str], french: bool) -> R
 }
 
 fn title(template: &str, names: &str) -> String {
-    let mut title = template.replace(SERVICE, names);
-    if title.len() > MAX_NAME_BYTES {
+    clip(template.replace(SERVICE, names))
+}
+
+fn clip(mut name: String) -> String {
+    if name.len() > MAX_NAME_BYTES {
         let end = (0..=MAX_NAME_BYTES - '…'.len_utf8())
             .rev()
-            .find(|end| title.is_char_boundary(*end))
+            .find(|end| name.is_char_boundary(*end))
             .unwrap_or(0);
-        title.truncate(end);
-        title.push('…');
+        name.truncate(end);
+        name.push('…');
     }
-    title
+    name
 }
 
 fn joined(names: &[&str], french: bool) -> String {
@@ -361,7 +369,8 @@ fn joined(names: &[&str], french: bool) -> String {
         let name = name.replace(char::is_control, " ");
         match name.trim() {
             "" => "service".to_owned(),
-            name => name.to_owned(),
+            // The names recorded before they had a limit have none.
+            name => clip(name.to_owned()),
         }
     };
     let shown: Vec<_> = names.iter().take(NAMES_SHOWN).map(|name| clean(name)).collect();
@@ -391,6 +400,15 @@ fn recovery(french: bool) -> &'static str {
         "Le fonctionnement est redevenu normal. L’incident sera clos si la situation reste stable."
     } else {
         "Normal operation has resumed. This incident will be closed if the situation stays stable."
+    }
+}
+
+/// The last message of an unstable service before the closing one.
+fn unstable(french: bool) -> &'static str {
+    if french {
+        "La situation est instable. Les prochains changements ne seront pas annoncés un par un. Un message indiquera le retour à la normale."
+    } else {
+        "The situation is unstable. Further changes will not be announced one by one. A message will say when normal operation is back."
     }
 }
 
@@ -494,7 +512,6 @@ impl IncidentRepo {
     /// Follow the service until its message can go out, in the incident of a
     /// common failure when there is one.
     fn follow(&self, scope: &OrgScope, tx: &Transaction<'_>, found: &Finding<'_>, rule: &Rule) -> Result<(i64, bool)> {
-        let publish_at = found.at.saturating_add(rule.delay_s);
         let key = params![scope.org_id, found.page_id, found.component_id, found.kind];
         let known = tx
             .query_row(
@@ -518,16 +535,9 @@ impl IncidentRepo {
             let over = !shown && recovered_at.is_some_and(|at| found.at.saturating_sub(at) >= quiet_period(interval));
             if !over {
                 tx.execute(
-                    "UPDATE incident_automation SET started_at = ?5, publish_at = ?6, recovered_at = NULL
+                    "UPDATE incident_automation SET started_at = ?5, recovered_at = NULL
                      WHERE org_id = ?1 AND page_id = ?2 AND component_id = ?3 AND kind = ?4",
-                    params![
-                        scope.org_id,
-                        found.page_id,
-                        found.component_id,
-                        found.kind,
-                        found.at,
-                        publish_at
-                    ],
+                    params![scope.org_id, found.page_id, found.component_id, found.kind, found.at],
                 )?;
                 return Ok((incident_id, false));
             }
@@ -553,16 +563,15 @@ impl IncidentRepo {
             None => (self.prepare(scope, tx, found, rule)?, false),
         };
         tx.execute(
-            "INSERT INTO incident_automation (org_id, page_id, component_id, kind, incident_id, started_at, publish_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO incident_automation (org_id, page_id, component_id, kind, incident_id, started_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 scope.org_id,
                 found.page_id,
                 found.component_id,
                 found.kind,
                 incident_id,
-                found.at,
-                publish_at
+                found.at
             ],
         )?;
         if joined_draft {
@@ -705,7 +714,7 @@ struct Followed {
     incident_id: i64,
     kind: AutomationKind,
     started_at: i64,
-    publish_at: i64,
+    publish_at: Option<i64>,
     shown: bool,
     recovered_at: Option<i64>,
     name: String,
@@ -729,13 +738,15 @@ impl Followed {
 fn followed_in(scope: &OrgScope, conn: &Connection, page_id: i64, incident_id: Option<i64>) -> Result<Vec<Followed>> {
     rows(
         conn,
-        "SELECT a.component_id, a.incident_id, a.kind, a.started_at, a.publish_at, a.shown, a.recovered_at,
-                c.name, c.published, c.operator_override IS NOT NULL, m.id, m.interval
-         FROM incident_automation AS a
-         JOIN page_component AS c ON (c.org_id, c.page_id, c.id) = (a.org_id, a.page_id, a.component_id)
-         JOIN monitor AS m ON (m.org_id, m.id) = (c.org_id, c.monitor_id)
-         WHERE a.org_id = ?1 AND a.page_id = ?2 AND (?3 IS NULL OR a.incident_id = ?3)
-         ORDER BY a.incident_id, c.position, c.id",
+        &format!(
+            "SELECT a.component_id, a.incident_id, a.kind, a.started_at, {PUBLISH_AT}, a.shown, a.recovered_at,
+                    c.name, c.published, c.operator_override IS NOT NULL, m.id, m.interval
+             FROM incident_automation AS a
+             JOIN page_component AS c ON (c.org_id, c.page_id, c.id) = (a.org_id, a.page_id, a.component_id)
+             JOIN monitor AS m ON (m.org_id, m.id) = (c.org_id, c.monitor_id)
+             WHERE a.org_id = ?1 AND a.page_id = ?2 AND (?3 IS NULL OR a.incident_id = ?3)
+             ORDER BY a.incident_id, c.position, c.id"
+        ),
         params![scope.org_id, page_id, incident_id],
         |row| {
             Ok(Followed {
@@ -854,14 +865,14 @@ pub(super) fn automation_in(
     }
     let next = followed
         .iter()
-        .filter(|service| service.waiting())
+        .filter(|service| service.waiting() && service.publish_at.is_some())
         .min_by_key(|service| service.publish_at);
     let hold = match next.map(|service| verdict(scope, conn, service, now)).transpose()? {
         Some(Verdict::Hold(hold)) => Some(hold),
         _ => None,
     };
     Ok(Some(Automation {
-        publish_at: next.map(|service| service.publish_at),
+        publish_at: next.and_then(|service| service.publish_at),
         hold,
     }))
 }
@@ -927,10 +938,7 @@ impl IncidentRepo {
             let given_up = !service.visible
                 || service.recovered_at.is_some() && !service.shown && service.quiet(now)
                 || service.waiting()
-                    && (matches!(
-                        rule_in(scope, tx, page_id, service.component_id, kind)?.mode,
-                        AutomationMode::Off | AutomationMode::Manual
-                    ) || told_by_a_person(scope, tx, page_id, service.component_id)?);
+                    && (service.publish_at.is_none() || told_by_a_person(scope, tx, page_id, service.component_id)?);
             if given_up {
                 tx.execute(
                     "DELETE FROM incident_automation
@@ -948,7 +956,9 @@ impl IncidentRepo {
                     back.push(service);
                 }
             } else if service.waiting() {
-                if service.publish_at <= now && verdict(scope, tx, service, now)? == Verdict::Publish {
+                if service.publish_at.is_some_and(|at| at <= now)
+                    && verdict(scope, tx, service, now)? == Verdict::Publish
+                {
                     due.push(service);
                 } else {
                     waiting.push(service);
@@ -1017,6 +1027,11 @@ impl IncidentRepo {
         }
 
         let well = due.is_empty() && !shown.is_empty() && shown.iter().all(|service| service.recovered_at.is_some());
+        let messages: i64 = tx.query_row(
+            "SELECT count(*) FROM incident_update WHERE org_id = ?1 AND incident_id = ?2",
+            params![scope.org_id, incident.id],
+            |row| row.get(0),
+        )?;
         match incident.status {
             IncidentStatus::Monitoring if !(back.is_empty() && due.is_empty()) => {
                 let rule = rule_in(scope, tx, page_id, first.component_id, kind)?;
@@ -1024,24 +1039,31 @@ impl IncidentRepo {
                 back.extend(due);
                 let names = names(&back);
                 let names: Vec<_> = names.iter().map(String::as_str).collect();
-                if new {
-                    let Message { markdown, text, .. } = message(kind, &rule, &names, french)?;
-                    self.speak(
-                        scope,
-                        tx,
-                        &incident,
-                        IncidentStatus::Investigating,
-                        (&markdown, &text),
-                        now,
-                    )?;
+                let (mut markdown, mut text) = if new {
+                    let message = message(kind, &rule, &names, french)?;
+                    (message.markdown, message.text)
                 } else {
                     let text = back_again(kind, &names, french);
-                    self.speak(scope, tx, &incident, IncidentStatus::Investigating, (&text, &text), now)?;
+                    (text.clone(), text)
+                };
+                if messages + 1 >= MAX_MESSAGES {
+                    for body in [&mut markdown, &mut text] {
+                        body.push_str("\n\n");
+                        body.push_str(unstable(french));
+                    }
                 }
+                self.speak(
+                    scope,
+                    tx,
+                    &incident,
+                    IncidentStatus::Investigating,
+                    (&markdown, &text),
+                    now,
+                )?;
                 self.audit(scope, tx, "incident.reopen.automatic", incident.id, now)?;
                 Ok(true)
             }
-            IncidentStatus::Investigating if well => {
+            IncidentStatus::Investigating if well && messages < MAX_MESSAGES => {
                 self.speak(
                     scope,
                     tx,
@@ -1053,7 +1075,7 @@ impl IncidentRepo {
                 self.audit(scope, tx, "incident.recovery.automatic", incident.id, now)?;
                 Ok(true)
             }
-            IncidentStatus::Monitoring if well => {
+            IncidentStatus::Investigating | IncidentStatus::Monitoring if well => {
                 for service in &shown {
                     let seen = observe_in(tx, scope, service.monitor_id, None, now)?;
                     if !service.quiet(now) || seen.delayed || seen.status != Shown::Operational {
@@ -1328,7 +1350,7 @@ pub(crate) async fn notices(
                 &tx,
                 &format!(
                     "SELECT DISTINCT o.slug, coalesce(nullif(p.title, ''), p.slug), i.id, i.published_at IS NOT NULL,
-                            CASE WHEN a.shown = 0 AND a.recovered_at IS NULL THEN a.publish_at END
+                            CASE WHEN a.shown = 0 AND a.recovered_at IS NULL THEN {PUBLISH_AT} END
                      FROM page_component AS c
                      JOIN incident_episode AS e ON (e.org_id, e.page_id, e.component_id) = (c.org_id, c.page_id, c.id)
                      JOIN incident AS i ON (i.org_id, i.id) = (e.org_id, e.incident_id) AND i.resolved_at IS NULL

@@ -76,7 +76,8 @@ page and can be changed on each service.
    within the same few minutes join the same incident. A service in manual mode
    never joins a published incident by itself: the console suggests adding it.
 5. **No flapping.** A service that drops again shortly after recovering reopens
-   the same incident instead of creating another.
+   the same incident instead of creating another. If it never settles, the page
+   says that the situation is unstable, then waits for the end to speak again.
 6. **Recovery.** The page says the service responds again and moves to
    monitoring. The incident is resolved after a quiet period.
 7. **People take over.** Any edit, update or stage change by a person stops
@@ -117,4 +118,5 @@ Only the delay is editable: no real case needs the others yet.
 | Quiet period before closing | 10 minutes, or two intervals of the monitor when longer | Ten checks at the usual interval, and at least two for a slower monitor, confirm the recovery. |
 | Location in doubt | At least two monitors of the location, all failing; wait up to 90 seconds for one that answers | One monitor alone proves nothing about its network. |
 | Slowdown | 3 checks in a row above the threshold | One slow answer is not a slowdown. |
-| Delay | 1 minute to 24 hours, 5 minutes by default | Enough for somebody awake to answer, short for visitors. |
+| Delay | 1 minute to 24 hours, 5 minutes by default | Enough for somebody awake to answer, short for visitors. A new delay also applies to the messages still waiting. |
+| Messages of one incident | 9, then the closing one | Nobody reads a longer list about an unstable service. |
