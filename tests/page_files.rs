@@ -12,7 +12,6 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
     let index = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(index.contains(r#"<meta name="status-api" content="https://api.status.example.com">"#));
     assert!(index.contains(r#"<meta name="status-page" content="example">"#));
-    assert!(index.contains(r#"<link rel="stylesheet" href="/public-status/ui-tokens.css">"#));
     assert!(index.contains("connect-src https://api.status.example.com;"));
     assert!(index.contains("img-src 'self' https://api.status.example.com;"));
     assert!(!index.contains("connect-src 'self'"));
@@ -28,17 +27,13 @@ fn export_writes_page_files_that_read_from_the_data_origin() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/public-status");
     for name in [
         "ui-tokens.css",
-        "status.css",
-        "status.js",
-        "i18n.js",
-        "source.js",
-        "subscribe.js",
+        "dist/status.css",
+        "dist/status.js",
         "widget.js",
         "theme.js",
-        "appearance.js",
     ] {
         assert_eq!(
-            std::fs::read(out.join("public-status").join(name)).unwrap(),
+            std::fs::read(out.join("public-status").join(name.trim_start_matches("dist/"))).unwrap(),
             std::fs::read(source.join(name)).unwrap(),
             "{name}"
         );

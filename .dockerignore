@@ -17,6 +17,9 @@
 !console/
 console/node_modules
 console/dist
+web/public-status/node_modules
+web/public-status/dist
+web/public-status/src/generated
 !packaging/third-party-notices.py
 !packaging/notices/
 !LICENSE

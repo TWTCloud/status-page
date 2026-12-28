@@ -66,6 +66,10 @@ fn main() {
         &output.join("console_files.rs"),
         &console_files(&root.join("console/dist")),
     );
+    write_if_changed(
+        &output.join("page_files.rs"),
+        &page_files(&root.join("web/public-status")),
+    );
 }
 
 /// An unchanged file keeps its date, so that running again does not rebuild the crate.
@@ -93,4 +97,24 @@ fn console_files(dist: &Path) -> String {
     }
     code.push_str("];\n");
     code
+}
+
+/// The built public page. Without a build, its template, which says how to build it.
+fn page_files(source: &Path) -> String {
+    let dist = source.join("dist");
+    println!("cargo:rerun-if-changed={}", dist.display());
+    println!("cargo:rerun-if-changed={}", source.join("index.html").display());
+    if !dist.join("index.html").is_file() {
+        println!("cargo:warning=the public page is not built: see web/public-status/README.md");
+        return format!(
+            "pub const INDEX: &str = include_str!({:?});\npub const SCRIPT: &[u8] = b\"\";\npub const STYLE: &[u8] = b\"\";\n",
+            source.join("index.html"),
+        );
+    }
+    format!(
+        "pub const INDEX: &str = include_str!({:?});\npub const SCRIPT: &[u8] = include_bytes!({:?});\npub const STYLE: &[u8] = include_bytes!({:?});\n",
+        dist.join("index.html"),
+        dist.join("status.js"),
+        dist.join("status.css"),
+    )
 }

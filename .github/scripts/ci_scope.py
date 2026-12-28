@@ -14,6 +14,8 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# What the public page is made of, and what its browser tests serve with it.
+PAGE = ("web/", "templates/public/", "docs/mockups/status/data/", "src/page_files.rs")
 EVERYTHING = re.compile(r"\.github/|Cargo\.(toml|lock)$")
 PROBE_FILE = re.compile(r"(?:src/probe/|tests/phase5_|tests/fixtures/phase5/)(\w+)")
 
@@ -37,7 +39,7 @@ def scope(paths, probes, fixtures):
         "code": full or bool(code),
         "rust": rust,
         "console": full or any(path.startswith(("console/", "web/fonts/")) for path in code),
-        "web": full or any(path.startswith("web/") for path in code),
+        "web": full or any(path.startswith(PAGE) for path in code),
         "features": (["all"] if rust else []) + chunks(features, 4),
         "sizes": chunks(["minimal", *features, "candidate"], 3) if features else [],
         "fixtures": chunks([probe for probe in selected if probe in fixtures], 4),

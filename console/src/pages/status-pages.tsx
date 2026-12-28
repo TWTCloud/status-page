@@ -1002,7 +1002,7 @@ const appearanceOf = (page: StatusPage): AppearanceFields => ({
   theme: page.theme,
 });
 
-/** Where the public page keeps the accent: the same rule as `web/public-status/status.js`. */
+/** Where the links of the public page keep the accent as it is: the same rule as `web/public-status/src/accent.ts`. */
 function readableAccent(color: string): { light: boolean; dark: boolean } {
   const luminance = (value: string) => {
     const [r = 0, g = 0, b = 0] = (value.slice(1).match(/../g) ?? []).map((pair) => {
@@ -1012,27 +1012,25 @@ function readableAccent(color: string): { light: boolean; dark: boolean } {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
   const accent = luminance(color);
-  const readable = (backgrounds: string[]) =>
-    backgrounds.every((background) => {
-      const base = luminance(background);
-      return (Math.max(base, accent) + 0.05) / (Math.min(base, accent) + 0.05) >= 4.5;
-    });
-  return { light: readable(["#ffffff", "#fafafa", "#f7f8f6"]), dark: readable(["#18251e", "#161616", "#1e1e1e", "#262626"]) };
+  const readable = (background: string) => {
+    const base = luminance(background);
+    return (Math.max(base, accent) + 0.05) / (Math.min(base, accent) + 0.05) >= 4.5;
+  };
+  return { light: readable("#f0f0f0"), dark: readable("#2a2a2a") };
 }
 
 function Readability({ color }: { color: string }) {
   const { light, dark } = readableAccent(color);
-  if (light && dark) return <span className="flex gap-1.5"><CheckCircleIcon size={16} className="mt-0.5 shrink-0" />{t("Lisible en thème clair et en thème sombre.", "Readable in the light and dark themes.")}</span>;
   return (
     <span className="flex gap-1.5">
-      <WarningIcon size={16} className="mt-0.5 shrink-0 text-kumo-warning" />
-      <span>
-        {light
-          ? t("Lisible en thème clair. En thème sombre, elle manque de contraste : la page y garde son vert d’origine.", "Readable in the light theme. It lacks contrast in the dark one, where the page keeps its original green.")
+      <CheckCircleIcon size={16} className="mt-0.5 shrink-0" />
+      {light && dark
+        ? t("Lisible en thème clair et en thème sombre.", "Readable in the light and dark themes.")
+        : light
+          ? t("Les boutons gardent cette couleur. En thème sombre, les liens prennent une teinte plus claire pour rester lisibles.", "Buttons keep this colour. In the dark theme, links take a lighter shade to stay readable.")
           : dark
-            ? t("Lisible en thème sombre. En thème clair, elle manque de contraste : la page y garde son vert d’origine.", "Readable in the dark theme. It lacks contrast in the light one, where the page keeps its original green.")
-            : t("Pas assez contrastée pour être lue. La page garde son vert d’origine dans les deux thèmes.", "Not contrasted enough to be read. The page keeps its original green in both themes.")}
-      </span>
+            ? t("Les boutons gardent cette couleur. En thème clair, les liens prennent une teinte plus foncée pour rester lisibles.", "Buttons keep this colour. In the light theme, links take a darker shade to stay readable.")
+            : t("Les boutons gardent cette couleur. Les liens prennent une teinte plus foncée en thème clair et plus claire en thème sombre, pour rester lisibles.", "Buttons keep this colour. Links take a darker shade in the light theme and a lighter one in the dark theme, to stay readable.")}
     </span>
   );
 }
@@ -1085,7 +1083,7 @@ function Appearance({ page, reload }: { page: StatusPage; reload: () => void }) 
           <div className="flex items-end gap-3">
             <label className="relative size-9 shrink-0 cursor-pointer overflow-hidden rounded-lg ring ring-kumo-line focus-within:ring-2 focus-within:ring-kumo-brand">
               <span className="sr-only">{t("Choisir la couleur", "Pick the colour")}</span>
-              <input type="color" value={valid && form.accent ? form.accent.toLowerCase() : "#28664d"} onChange={(event) => update({ accent: event.target.value })} className="absolute -inset-2 size-14 cursor-pointer border-0 p-0" />
+              <input type="color" value={valid && form.accent ? form.accent.toLowerCase() : "#1c1c1c"} onChange={(event) => update({ accent: event.target.value })} className="absolute -inset-2 size-14 cursor-pointer border-0 p-0" />
             </label>
             <div className="min-w-0 flex-1">
               <Input label={t("Code de la couleur", "Colour code")} className="font-mono" placeholder="#28664d" value={form.accent} onChange={(event) => update({ accent: event.target.value.trim() })} aria-invalid={!valid || Boolean(errors["accent_color"]) || undefined} />
@@ -1096,7 +1094,7 @@ function Appearance({ page, reload }: { page: StatusPage; reload: () => void }) 
             {!valid || errors["accent_color"] ? (
               <span className="text-kumo-danger">{t("Écrivez un code comme #28664d.", "Write a code like #28664d.")}</span>
             ) : form.accent === "" ? (
-              t("Vert d’origine. Utilisée pour les boutons et les liens.", "Original green. Used for buttons and links.")
+              t("Aucune : la page est en noir et blanc. Une couleur sert aux boutons et aux liens.", "None: the page is black and white. A colour is used for buttons and links.")
             ) : (
               <Readability color={form.accent} />
             )}
@@ -1230,7 +1228,7 @@ function AppearanceDetails({ page }: { page: StatusPage }) {
           { label: t("Mise en page", "Layout"), value: layouts()[page.layout] },
           { label: t("Bâtons de disponibilité", "Availability bars"), value: barStyles()[page.bar_style] },
           { label: t("Thème", "Theme"), value: themes()[page.theme] },
-          { label: t("Couleur d’accent", "Accent colour"), value: page.accent_color ?? t("Vert d’origine", "Original green") },
+          { label: t("Couleur d’accent", "Accent colour"), value: page.accent_color ?? t("Noir et blanc", "Black and white") },
           {
             label: t("Liens de bas de page", "Footer links"),
             value: page.footer_links.length === 0 ? t("Aucun", "None") : (

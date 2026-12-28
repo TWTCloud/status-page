@@ -2,7 +2,7 @@
 """Gather the licences of everything the program contains and did not write itself.
 
 Usage: third-party-notices.py OUTPUT_DIRECTORY [CARGO_FEATURES]
-Run from the root of the repository, with the console built, on the machine that builds the program.
+Run from the root of the repository, with the console and the public page built, on the machine that builds the program.
 """
 
 import json
@@ -59,8 +59,12 @@ def main():
     features = sys.argv[2] if len(sys.argv) > 2 else ""
     components = [(name, license, [Path(path).read_text()]) for name, license, path in EMBEDDED]
     components += crates(features)
-    for package in json.loads(Path("console/dist/licenses.json").read_text()):
-        components.append((f"{package['name']} {package['version']}", package["license"], package["texts"]))
+    # The console and the page share some packages.
+    packages = {}
+    for built in ("console/dist", "web/public-status/dist"):
+        for package in json.loads(Path(built, "licenses.json").read_text()):
+            packages[f"{package['name']} {package['version']}"] = (package["license"], package["texts"])
+    components += [(name, *package) for name, package in packages.items()]
     components.sort(key=lambda component: component[0].lower())
 
     # Most packages carry the same few texts: each is written once.

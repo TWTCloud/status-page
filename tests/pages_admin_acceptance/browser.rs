@@ -478,7 +478,7 @@ async fn announce(editor: &Browser, public: &Browser, f: &Fixture, page: &str) -
         .await;
     assert_eq!(
         public
-            .eval("return [...document.querySelectorAll('.event-card .event-meta time')].map(e => e.dateTime);")
+            .eval("return [...document.querySelectorAll('.event-card .event-dates time')].map(e => e.dateTime);")
             .await,
         json!(["2026-12-14", START, END])
     );

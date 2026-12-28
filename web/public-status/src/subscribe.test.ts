@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { strings } from "./i18n.js";
-import { confirmationToken, serviceChoices, subscriptionRequest } from "./subscribe.js";
+import { strings } from "./i18n.ts";
+import { confirmationToken, serviceChoices, subscriptionRequest } from "./subscribe.ts";
 
+const service = { description: "", status: "operational", updated_at: "2026-12-11T09:42:00Z", data_delayed: false } as const;
 const token = "Ab_-0123456789xyz";
 
 test("the link of a confirmation carries its token", () => {
@@ -28,14 +29,14 @@ test("a request names services only when the visitor chose some", () => {
 
 test("services are listed in the order of the page, with their group", () => {
   assert.deepEqual(serviceChoices([
-    { id: "c-shop", name: "Shop", position: 2, group: false, group_id: null },
-    { id: "g-eu", name: "Europe", position: 0, group: true, group_id: null },
-    { id: "c-api", name: "API", position: 1, group: false, group_id: "g-eu" },
+    { ...service, id: "c-shop", name: "Shop", position: 2, group: false, group_id: null },
+    { ...service, id: "g-eu", name: "Europe", position: 0, group: true, group_id: null },
+    { ...service, id: "c-api", name: "API", position: 1, group: false, group_id: "g-eu" },
   ]), [{ id: "c-api", name: "Europe · API" }, { id: "c-shop", name: "Shop" }]);
 });
 
 test("both languages have the same subscription texts", () => {
-  const keys = (value) => Object.entries(value).flatMap(([key, entry]) =>
+  const keys = (value: object): string[] => Object.entries(value).flatMap(([key, entry]) =>
     entry && typeof entry === "object" ? keys(entry).map((inner) => key + "." + inner) : [key]);
   assert.deepEqual(keys(strings.fr.subscription).sort(), keys(strings.en.subscription).sort());
 });

@@ -26,6 +26,10 @@ class Scope(unittest.TestCase):
     def test_the_console_embeds_the_fonts_of_the_page(self):
         self.assertTrue(run("web/fonts/hanken-grotesk-latin.woff2")["console"])
 
+    def test_the_page_is_tested_with_the_files_served_beside_it(self):
+        for path in ("web/public-status/src/app.tsx", "templates/public/unsubscribe.html", "src/page_files.rs"):
+            self.assertTrue(run(path)["web"], path)
+
     def test_other_code_checks_all_features_together(self):
         result = run("src/admin/mod.rs")
         self.assertEqual((result["features"], result["sizes"], result["fixtures"]), (["all"], [], []))

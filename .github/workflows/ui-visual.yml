@@ -76,6 +76,12 @@ jobs:
               jq -ser '[.[] | select(.reason == "compiler-artifact" and .target.name == "ui_audit") | .executable]
                 | if length == 1 and .[0] != null then .[0] else error("UI audit fixture binary not found") end'
           }
+          for revision in base head; do
+            # Before the page had a build, its sources were embedded as they are.
+            if [[ -f "$revision/web/public-status/build.mjs" ]]; then
+              (cd "$revision/web/public-status" && npm ci --no-audit --no-fund && npm run build)
+            fi
+          done
           # Each revision supplies its screen inventory and uses the same pinned browser.
           base_fixture=$(build_fixture base)
           node head/tools/ui-audit/capture.mjs --fixture "$base_fixture" --output "$CAPTURES/base"

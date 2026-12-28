@@ -866,15 +866,17 @@ async fn incident_report_requires_permissions_and_a_valid_resolved_incident() {
 async fn server_and_static_assets_use_the_same_contract() {
     let fixture = Fixture::new(None).await;
     let (_, component) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let built = |name: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("web/public-status/dist")
+                .join(name),
+        )
+        .expect("the built page: see web/public-status/README.md")
+    };
     for (served, source) in [
-        (
-            "/p/example/",
-            include_bytes!("../web/public-status/index.html").as_slice(),
-        ),
-        (
-            "/public-status/status.js",
-            include_bytes!("../web/public-status/status.js").as_slice(),
-        ),
+        ("/p/example/", built("index.html").as_slice()),
+        ("/public-status/status.js", built("status.js").as_slice()),
         (
             "/public-status/ui-tokens.css",
             include_bytes!("../web/public-status/ui-tokens.css").as_slice(),
@@ -884,16 +886,8 @@ async fn server_and_static_assets_use_the_same_contract() {
             include_bytes!("../web/public-status/widget.js").as_slice(),
         ),
         (
-            "/public-status/source.js",
-            include_bytes!("../web/public-status/source.js").as_slice(),
-        ),
-        (
             "/public-status/theme.js",
             include_bytes!("../web/public-status/theme.js").as_slice(),
-        ),
-        (
-            "/public-status/appearance.js",
-            include_bytes!("../web/public-status/appearance.js").as_slice(),
         ),
         (
             "/public-status/hanken-grotesk-latin.woff2",
