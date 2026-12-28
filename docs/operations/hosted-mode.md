@@ -31,7 +31,7 @@ at each email. A refusal is a `422` with one of these codes:
 
 | Field | Code |
 | --- | --- |
-| `quota` | `monitors_reached`, `pages_reached`, `collectors_reached`, `emails_reached` |
+| `quota` | `monitors_reached`, `pages_reached`, `collectors_reached`, `emails_reached`, `suppliers_reached` |
 | `interval`, `retry_interval` | `below_quota` |
 
 Lowering a limit deletes nothing and slows nothing down. The organisation keeps
@@ -42,6 +42,11 @@ Live updates of the monitor list have fixed limits on every installation: 10 ope
 at once per account or token, 50 per organisation and 500 in all. Beyond them the
 server answers `429` with `too_many_live_updates`, and the page no longer updates
 by itself.
+
+The status of suppliers also has fixed limits on every installation: an
+organisation follows 20 supplier addresses at most, counted once however many
+components show them, and the instance follows 1,024. Each address is read once a
+minute, and each host at most 12 times a minute.
 
 An alert above the email limit is dropped, not sent the next day. The channel
 shows **Email limit reached**, and the other channels of the monitor still

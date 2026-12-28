@@ -216,7 +216,7 @@ impl Usage {
     }
 }
 
-fn refused(code: &'static str) -> Error {
+pub(super) fn refused(code: &'static str) -> Error {
     Error::Validation(vec![FieldError { field: FIELD, code }])
 }
 

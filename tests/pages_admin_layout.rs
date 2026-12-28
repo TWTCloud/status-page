@@ -23,7 +23,7 @@ use twt_status::http::{router_with_phase3, AppState};
 use twt_status::monitor::{repo as monitors, Kind, Monitor, Timing};
 use twt_status::phase3::Phase3;
 use twt_status::public_snapshot::{Publication, SnapshotStorage};
-use twt_status::store::pages::{AdminLayout, ComponentStatus, PageRepo};
+use twt_status::store::pages::{AdminLayout, AuditActor, ComponentStatus, PageRepo};
 use twt_status::store::{OrgScope, Store};
 use uuid::Uuid;
 
@@ -373,6 +373,54 @@ async fn response_times_require_an_explicit_choice_for_each_monitor() {
 }
 
 #[tokio::test]
+async fn editing_supplier_component_in_legacy_layout_preserves_its_source() {
+    let f = Fixture::new().await;
+    let configured = f
+        .pages
+        .create_component(
+            &LOCAL,
+            AuditActor::Account(1),
+            f.page,
+            serde_json::from_value(json!({
+                "supplier": { "url": "https://status.example.test", "component_id": "service" },
+                "name": "Supplier service",
+                "published": true,
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let base = f.base();
+    let editor = body(
+        f.get(3, &format!("{base}?panel=edit_component&item={}", configured.id))
+            .await,
+    )
+    .await;
+    assert!(editor.contains("https://status.example.test/api/v2/summary.json"));
+    let form = editor
+        .split_once("id=\"component-form\"")
+        .unwrap()
+        .1
+        .split_once("</form>")
+        .unwrap()
+        .0;
+    assert!(!form.contains("name=\"monitor_id\""));
+    assert!(!form.contains("name=\"latency_threshold_ms\""));
+    let response = f
+        .post(
+            3,
+            &format!("{base}/{}", configured.id),
+            &[("name", "Renamed service"), ("published", "1")],
+        )
+        .await;
+    assert!(location(&response).contains("component_saved"));
+    let edited = f.layout().await.components.remove(0);
+    assert_eq!(edited.fields.name, "Renamed service");
+    assert_eq!(edited.fields.supplier, configured.fields.supplier);
+    assert_eq!(edited.fields.monitor_id, None);
+}
+
+#[tokio::test]
 async fn scoped_source_crud_publication_confirmation_and_reader() {
     let f = Fixture::new().await;
     let base = f.base();
@@ -436,7 +484,7 @@ async fn scoped_source_crud_publication_confirmation_and_reader() {
     edits.push(("confirm_publication", "1"));
     assert_eq!(f.post(3, &component, &edits).await.status(), StatusCode::SEE_OTHER);
     let row = f.layout().await.components.remove(0);
-    assert_eq!(row.fields.monitor_id, f.monitor_group);
+    assert_eq!(row.fields.monitor_id, Some(f.monitor_group));
     assert_eq!(row.fields.latency_threshold_ms, None);
     assert_eq!(row.fields.group_id, Some(group_two));
     assert!(!row.fields.published);

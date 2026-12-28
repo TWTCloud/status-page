@@ -9,6 +9,7 @@ use crate::error::{Error, FieldError, Result};
 use crate::public_extras::automatic_mark;
 use crate::public_json::{self as wire, history, policy, PagePublication, PublicProjection};
 use crate::store::{collectors::remote_observation_in, incidents, pages, OrgScope, Store};
+use crate::supplier_status::{SupplierRead, SupplierStatus};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use http::uri::Authority;
@@ -125,6 +126,7 @@ pub struct PublicStatusRepo {
     shell_origin: Option<Url>,
     hosts: Option<Arc<dyn HostBindings>>,
     mail: bool,
+    pub(crate) suppliers: Arc<SupplierStatus>,
 }
 
 impl PublicStatusRepo {
@@ -156,6 +158,7 @@ impl PublicStatusRepo {
             shell_origin: None,
             hosts: None,
             mail: false,
+            suppliers: Arc::default(),
         })
     }
 
@@ -181,6 +184,43 @@ impl PublicStatusRepo {
     /// The origin of path-based page links.
     pub(crate) fn page_origin(&self) -> &Url {
         self.shell_origin.as_ref().unwrap_or(&self.path_origin)
+    }
+
+    /// The supplier addresses that each organisation shows.
+    pub(crate) async fn supplier_urls(&self) -> Result<BTreeMap<i64, Vec<String>>> {
+        self.store
+            .read(|conn| {
+                let shown = rows(
+                    conn,
+                    "SELECT DISTINCT c.org_id, c.supplier_url FROM page_component AS c
+                     JOIN status_page AS p ON (p.org_id, p.id) = (c.org_id, c.page_id)
+                     JOIN organization AS o ON o.id = c.org_id
+                     WHERE o.suspended_at IS NULL AND p.lifecycle = 'published'
+                       AND c.published = 1 AND c.supplier_url IS NOT NULL",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let mut addresses = BTreeMap::<i64, Vec<String>>::new();
+                for (org_id, url) in shown {
+                    addresses.entry(org_id).or_default().push(url);
+                }
+                Ok(addresses)
+            })
+            .await
+    }
+
+    fn supplier_reads(&self, layout: &pages::PublishedLayout) -> HashMap<String, Option<Arc<SupplierRead>>> {
+        let mut reads = HashMap::new();
+        for supplier in layout
+            .components
+            .iter()
+            .filter_map(|entry| entry.component.fields.supplier.as_ref())
+        {
+            reads
+                .entry(supplier.url.clone())
+                .or_insert_with(|| self.suppliers.cached(&supplier.url));
+        }
+        reads
     }
 
     fn resolve_in(&self, tx: &Transaction<'_>, host: &str, slug: Option<&str>) -> Result<PublishedPage> {
@@ -310,6 +350,7 @@ impl PublicStatusRepo {
                 project(View {
                     conn: &tx,
                     page: &current,
+                    supplier_reads: repo.supplier_reads(&layout),
                     layout,
                     incidents: &repo.incidents,
                     email_subscriptions: repo.takes_email(&tx, &current)?,
@@ -562,6 +603,7 @@ struct View<'a> {
     layout: pages::PublishedLayout,
     incidents: &'a IncidentRepo,
     email_subscriptions: bool,
+    supplier_reads: HashMap<String, Option<Arc<SupplierRead>>>,
     now: i64,
 }
 
@@ -684,6 +726,18 @@ impl View<'_> {
                 position: source.fields.position,
                 updated_at: clock::stamp(state.time.unwrap_or(0).max(source.updated_at.min(self.now))),
                 data_delayed: state.delayed,
+                supplier: source.fields.supplier.as_ref().map(|supplier| {
+                    let reading = self.supplier_reads[&supplier.url].as_deref();
+                    wire::SupplierSource {
+                        name: reading.map(|reading| reading.name.clone()).unwrap_or_else(|| {
+                            Url::parse(&supplier.url)
+                                .ok()
+                                .and_then(|url| url.host_str().map(str::to_owned))
+                                .unwrap_or_default()
+                        }),
+                        read_at: reading.map(|reading| clock::stamp(reading.read_at)),
+                    }
+                }),
             };
             if let Some(group) = group {
                 grouped.entry(group.id).or_default().push(dto);
@@ -712,6 +766,7 @@ impl View<'_> {
                     position: group.fields.position,
                     updated_at,
                     data_delayed: members.iter().any(|entry| entry.data_delayed),
+                    supplier: None,
                 },
                 members,
             ));
@@ -747,10 +802,34 @@ impl View<'_> {
         &self,
         component: &pages::Component,
         overrides: &HashMap<i64, State>,
-    ) -> Result<(Monitor, Observation)> {
+    ) -> Result<(Option<Monitor>, Observation)> {
         let monitors = self.monitors();
-        let monitor = monitors.get(component.fields.monitor_id)?;
-        let mut state = monitors.observe(monitor, component.fields.latency_threshold_ms, 0)?;
+        let monitor = component.fields.monitor_id.map(|id| monitors.get(id)).transpose()?;
+        let mut state = if let Some(monitor) = monitor {
+            monitors.observe(monitor, component.fields.latency_threshold_ms, 0)?
+        } else if let Some(supplier) = &component.fields.supplier {
+            let Some(reading) = self.supplier_reads[&supplier.url].as_deref() else {
+                return Ok((None, Observation::unknown()));
+            };
+            let mut state = Observation {
+                time: Some(reading.read_at.min(self.now)),
+                ..Observation::unknown()
+            };
+            let Some(selected) = reading
+                .components
+                .iter()
+                .find(|entry| entry.id == supplier.component_id)
+            else {
+                return Ok((None, state));
+            };
+            state.status = selected.status;
+            if state.status == State::Unknown {
+                return Ok((None, state));
+            }
+            state
+        } else {
+            return Err(Error::Code("missing component source"));
+        };
         if let Some(override_state) = component
             .operator_override
             .map(operator_state)
@@ -778,10 +857,9 @@ impl View<'_> {
         {
             let component = &entry.component;
             let (monitor, state) = self.component_state(component, &self.overrides()?)?;
-            let uptime = if monitor.group {
-                None
-            } else {
-                history::percent(total(&self.stats(monitor.id)?))
+            let uptime = match monitor {
+                Some(monitor) if !monitor.group => history::percent(total(&self.stats(monitor.id)?)),
+                _ => None,
             };
             let (label, color) = policy::badge(state.status, self.locale());
             return Ok(wire::EmbedState {
@@ -1037,10 +1115,9 @@ impl View<'_> {
         let mut components = BTreeMap::new();
         for entry in &self.layout.components {
             let component = &entry.component;
-            if !shows_response_times(entry) {
+            let Some(monitor) = component.fields.monitor_id.filter(|_| shows_response_times(entry)) else {
                 continue;
-            }
-            let monitor = component.fields.monitor_id;
+            };
             components.insert(
                 component.public_id.clone(),
                 wire::ResponseTimeSeries {
@@ -1098,7 +1175,10 @@ impl View<'_> {
             (root, component.fields.position, component.id)
         });
         for component in ordered {
-            let monitor = self.monitors().get(component.fields.monitor_id)?;
+            let Some(monitor_id) = component.fields.monitor_id else {
+                continue;
+            };
+            let monitor = self.monitors().get(monitor_id)?;
             let stats = self.stats(monitor.id)?;
             let uptime_percent = history::percent(total(&stats));
             let mut stats = stats.into_iter().peekable();
@@ -1577,6 +1657,7 @@ impl crate::public_snapshot::SnapshotProjection for PublicStatusRepo {
                 let view = View {
                     conn: &tx,
                     page: &page,
+                    supplier_reads: repo.supplier_reads(&layout),
                     layout,
                     incidents: &repo.incidents,
                     email_subscriptions: repo.takes_email(&tx, &page)?,

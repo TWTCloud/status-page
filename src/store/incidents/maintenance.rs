@@ -298,7 +298,11 @@ impl IncidentRepo {
         key: &str,
         components: &[Component],
     ) -> Result<Window> {
-        let monitors: Vec<i64> = components.iter().map(|component| component.monitor_id).collect();
+        let monitors: Vec<i64> = components
+            .iter()
+            .map(|component| component.monitor_id)
+            .collect::<Option<_>>()
+            .ok_or(Error::NotFound)?;
         let window = self.ports.maintenance.occurrence(
             scope,
             conn,

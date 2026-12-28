@@ -1,13 +1,16 @@
 use super::{
     AdminLayout, AuditActor, Branding, BrandingImage, BrandingKind, Component, ComponentFields, ComponentOverride,
     GroupFields, LayoutSource, Lifecycle, Locale, Page, PageAudit, PageAuditEvent, PageFields, PageGroup,
-    PublishedComponent, PublishedLayout, Visibility, OVERRIDE_REASON_MAX, STALE_LAYOUT,
+    PublishedComponent, PublishedLayout, SupplierSelection, Visibility, OVERRIDE_REASON_MAX, STALE_LAYOUT,
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
 use crate::monitor::Kind;
-use crate::store::incidents::{save_settings_in, settings_in, AutomationSettings, AutomationView, MAX_NAME_BYTES};
+use crate::store::incidents::{
+    save_settings_in, settings_in, stop_following, AutomationSettings, AutomationView, MAX_NAME_BYTES,
+};
 use crate::store::{monitors, quotas, OrgScope, Store};
+use crate::supplier_status;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row, Transaction};
 use serde::de::{value, DeserializeOwned};
 use std::collections::HashSet;
@@ -26,9 +29,10 @@ const GROUP_SELECT: &str = "SELECT g.id, g.public_id, g.updated_at, g.name, g.de
                             FROM page_group AS g WHERE g.org_id = ?1 AND g.page_id = ?2";
 const COMPONENT_SELECT: &str = "SELECT c.id, c.public_id, c.updated_at, c.operator_override, c.monitor_id,
                                        c.group_id, c.name, c.description, c.position, c.published,
-                                       c.latency_threshold_ms, c.public_response_times, m.kind = 'group'
+                                       c.latency_threshold_ms, c.public_response_times, coalesce(m.kind = 'group', 0),
+                                       c.supplier_url, c.supplier_component_id
                                 FROM page_component AS c
-                                JOIN monitor AS m ON m.org_id = c.org_id AND m.id = c.monitor_id
+                                LEFT JOIN monitor AS m ON m.org_id = c.org_id AND m.id = c.monitor_id
                                 WHERE c.org_id = ?1 AND c.page_id = ?2";
 const GROUP_ORDER: &str = " ORDER BY g.position, g.id";
 const COMPONENT_ORDER: &str = " ORDER BY c.position, c.id";
@@ -178,7 +182,9 @@ impl PageRepo {
         let layout = visible_layout(scope, tx, page)?;
         for entry in layout.components {
             require_name("component.name", &entry.component.fields.name)?;
-            monitors::get_in(scope, tx, key, entry.component.fields.monitor_id)?;
+            if let Some(monitor) = entry.component.fields.monitor_id {
+                monitors::get_in(scope, tx, key, monitor)?;
+            }
         }
         for group in layout.groups {
             require_name("group.name", &group.fields.name)?;
@@ -332,7 +338,7 @@ impl PageRepo {
     ) -> Result<Component> {
         self.write(scope, actor, "page.component.create", move |key, scope, tx| {
             let page = page_in(scope, tx, page_id)?;
-            let component = Self::create_component_in(scope, tx, key, &page, &fields)?;
+            let component = Self::create_component_in(scope, tx, key, &page, fields)?;
             let id = component.id;
             Ok((component, page_id, Some(id)))
         })
@@ -344,10 +350,10 @@ impl PageRepo {
         tx: &Transaction<'_>,
         key: &Key,
         page: &Page,
-        fields: &ComponentFields,
+        mut fields: ComponentFields,
     ) -> Result<Component> {
-        validate_component(scope, tx, key, page, fields)?;
-        let id = save_component(scope, tx, page.id, None, fields)?;
+        validate_component(scope, tx, key, page, None, &mut fields)?;
+        let id = save_component(scope, tx, page.id, None, &fields)?;
         component_in(scope, tx, page.id, id)
     }
 
@@ -378,8 +384,11 @@ impl PageRepo {
             if fields.public_response_times.is_none() && current.monitor_id == fields.monitor_id {
                 fields.public_response_times = current.public_response_times;
             }
-            validate_component(scope, tx, key, &page, &fields)?;
+            validate_component(scope, tx, key, &page, Some(id), &mut fields)?;
             require_revision(&page, revision)?;
+            if current.monitor_id.is_some() && fields.monitor_id.is_none() {
+                stop_following(scope, tx, page_id, id)?;
+            }
             save_component(scope, tx, page_id, Some(id), &fields)?;
             Ok((component_in(scope, tx, page_id, id)?, page_id, Some(id)))
         })
@@ -718,18 +727,23 @@ fn save_component(
     let sql = if id.is_some() {
         "UPDATE page_component SET group_id = :group, monitor_id = :monitor, name = :name, description = :description,
                                    position = :position, published = :published, latency_threshold_ms = :latency,
-                                   public_response_times = :response_times, updated_at = unixepoch()
+                                   public_response_times = :response_times, updated_at = unixepoch(),
+                                   supplier_url = :supplier, supplier_component_id = :supplier_component
          WHERE org_id = :org AND page_id = :page AND id = :id RETURNING id"
     } else {
         "INSERT INTO page_component (id, org_id, page_id, group_id, monitor_id, name, description,
-                                     position, published, latency_threshold_ms, public_response_times)
-         VALUES (:id, :org, :page, :group, :monitor, :name, :description, :position, :published, :latency, :response_times)
+                                     position, published, latency_threshold_ms, public_response_times,
+                                     supplier_url, supplier_component_id)
+         VALUES (:id, :org, :page, :group, :monitor, :name, :description, :position, :published, :latency,
+                 :response_times, :supplier, :supplier_component)
          RETURNING id"
     };
     Ok(tx.query_row(sql, named_params! {
         ":id": id, ":org": scope.org_id, ":page": page_id, ":group": fields.group_id, ":monitor": fields.monitor_id,
         ":name": fields.name, ":description": fields.description, ":position": fields.position, ":published": fields.published,
         ":latency": fields.latency_threshold_ms, ":response_times": fields.public_response_times.unwrap_or_default(),
+        ":supplier": fields.supplier.as_ref().map(|supplier| &supplier.url),
+        ":supplier_component": fields.supplier.as_ref().map(|supplier| &supplier.component_id),
     }, |row| row.get(0))?)
 }
 
@@ -738,12 +752,40 @@ fn validate_component(
     tx: &Transaction<'_>,
     key: &Key,
     page: &Page,
-    fields: &ComponentFields,
+    current: Option<i64>,
+    fields: &mut ComponentFields,
 ) -> Result<()> {
     let group = fields.group_id.map(|id| group_in(scope, tx, page.id, id)).transpose()?;
-    let monitor = monitors::get_in(scope, tx, key, fields.monitor_id)?;
-    if fields.public_response_times == Some(true) && matches!(monitor.kind, Kind::Group) {
-        return Err(invalid("public_response_times"));
+    match (fields.monitor_id, fields.supplier.as_mut()) {
+        (Some(id), None) => {
+            let monitor = monitors::get_in(scope, tx, key, id)?;
+            if fields.public_response_times == Some(true) && matches!(monitor.kind, Kind::Group) {
+                return Err(invalid("public_response_times"));
+            }
+        }
+        (None, Some(supplier)) => {
+            supplier.url = supplier_status::address(&supplier.url).ok_or_else(|| invalid("supplier.url"))?;
+            if !supplier_status::valid_component_id(&supplier.component_id) {
+                return Err(invalid("supplier.component_id"));
+            }
+            let others: i64 = tx.query_row(
+                "SELECT count(DISTINCT supplier_url) FROM page_component
+                 WHERE org_id = ?1 AND supplier_url <> ?2 AND id IS NOT ?3",
+                params![scope.org_id, supplier.url, current],
+                |row| row.get(0),
+            )?;
+            if others >= supplier_status::MAX_ADDRESSES_PER_ORGANIZATION {
+                return Err(quotas::refused("suppliers_reached"));
+            }
+            if fields.latency_threshold_ms.is_some() {
+                return Err(invalid("latency_threshold_ms"));
+            }
+            if fields.public_response_times == Some(true) {
+                return Err(invalid("public_response_times"));
+            }
+        }
+        (Some(_), Some(_)) => return Err(invalid("supplier")),
+        (None, None) => return Err(invalid("monitor_id")),
     }
     if fields.latency_threshold_ms == Some(0) {
         return Err(invalid("latency_threshold_ms"));
@@ -966,6 +1008,14 @@ fn decode_group(row: &Row<'_>) -> rusqlite::Result<PageGroup> {
 
 fn decode_component(row: &Row<'_>) -> rusqlite::Result<Component> {
     let status: Option<String> = row.get(3)?;
+    let supplier = if let Some(url) = row.get(13)? {
+        Some(SupplierSelection {
+            url,
+            component_id: row.get(14)?,
+        })
+    } else {
+        None
+    };
     Ok(Component {
         id: row.get(0)?,
         public_id: row.get(1)?,
@@ -973,6 +1023,7 @@ fn decode_component(row: &Row<'_>) -> rusqlite::Result<Component> {
         operator_override: status.as_deref().map(|text| decode_enum(text, 3)).transpose()?,
         fields: ComponentFields {
             monitor_id: row.get(4)?,
+            supplier,
             group_id: row.get(5)?,
             name: row.get(6)?,
             description: row.get(7)?,

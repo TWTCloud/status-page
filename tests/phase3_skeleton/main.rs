@@ -125,6 +125,37 @@ async fn skeleton_renders_contract_fixture_without_third_parties() {
 
 #[tokio::test]
 #[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn supplier_source_and_read_time_are_visible_as_plain_text() {
+    check(async |browser| {
+        let mut fixture = Fixture::default();
+        fixture.data["summary"]["page"]["layout"] = json!("list");
+        let source = format!("<strong data-supplier-canary>{}</strong>", "Supplier".repeat(14));
+        let read_at = "2026-12-11T09:45:00Z";
+        let components = fixture.data["summary"]["components"].as_array_mut().unwrap();
+        let component = components.iter_mut().find(|component| component["id"] == "api").unwrap();
+        component["status"] = json!("unknown");
+        component["supplier"] = json!({"name": source, "read_at": read_at});
+        fixture.data["history"]["components"].as_array_mut().unwrap().retain(|component| component["id"] != "api");
+        let site = Site::start(fixture).await;
+        browser.cdp(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width": 390, "height": 850, "deviceScaleFactor": 1, "mobile": true}),
+        ).await;
+        browser.visit(&site.url("/p/exemple/")).await;
+        browser.until("document.querySelector('[data-component=api] time')").await;
+        assert_eq!(browser.eval("return document.querySelector('[data-component=api] time').dateTime;").await, read_at);
+        assert_eq!(browser.eval("return document.querySelector('[data-component=api] .component-state').textContent;").await, "Inconnu");
+        assert!(browser.eval("return document.querySelector('[data-component=api] p.meta').textContent.includes('<strong data-supplier-canary>') && !document.querySelector('[data-supplier-canary]');").await.as_bool().unwrap());
+        let no_overflow = "return innerWidth === 390 && document.documentElement.scrollWidth <= document.documentElement.clientWidth;";
+        for theme in ["light", "dark"] {
+            browser.cdp("Emulation.setEmulatedMedia", json!({"features": [{"name": "prefers-color-scheme", "value": theme}]})).await;
+            assert_eq!(browser.eval(no_overflow).await, true);
+        }
+    }).await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
 async fn response_charts_offer_measurements_and_use_the_current_copy() {
     check(async |browser| {
         let mut fixture = Fixture::with_snapshot("2026-12-11T09:45:00Z");

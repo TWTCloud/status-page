@@ -279,6 +279,7 @@ impl Prepared {
     fn start(self, reconcile: bool) -> Running {
         let worker_stop = self.stop.subscribe();
         let phase3_stop = worker_stop.clone();
+        let targets = self.runtime.targets().clone();
         let registry = self.runtime.registry().clone();
         let task = tokio::spawn(async move {
             if reconcile {
@@ -293,7 +294,10 @@ impl Prepared {
                     } => {}
                 }
             }
-            tokio::join!(self.runtime.run_workers(worker_stop), self.phase3.run(phase3_stop));
+            tokio::join!(
+                self.runtime.run_workers(worker_stop),
+                self.phase3.run(phase3_stop, targets)
+            );
             registry.stop_all().await;
         });
         Running { stop: self.stop, task }

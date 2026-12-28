@@ -173,7 +173,7 @@ pub struct AdminState {
     pub mail_queue: Arc<dyn MailQueue>,
     pub channel_delivery: Arc<dyn ChannelDelivery>,
     pub collectors: Arc<dyn CollectorAdministration>,
-    targets: Targets,
+    pub(crate) targets: Targets,
     updates: Option<crate::updates::UpdateService>,
     smtp_configured: bool,
     oidc_configured: bool,

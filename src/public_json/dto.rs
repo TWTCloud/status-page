@@ -134,6 +134,15 @@ pub struct Component {
     pub position: u32,
     pub updated_at: String,
     pub data_delayed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplier: Option<SupplierSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupplierSource {
+    pub name: String,
+    pub read_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

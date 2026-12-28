@@ -56,6 +56,7 @@ export const quotaRefusal = (code: string | undefined): string | undefined =>
     monitors_reached: t("Cette organisation a atteint sa limite de moniteurs.", "This organisation has reached its monitor limit."),
     pages_reached: t("Cette organisation a atteint sa limite de pages de statut.", "This organisation has reached its status page limit."),
     collectors_reached: t("Cette organisation a atteint sa limite de collecteurs privés.", "This organisation has reached its private collector limit."),
+    suppliers_reached: t("Cette organisation suit déjà 20 pages de fournisseurs, le maximum.", "This organisation already follows 20 supplier pages, the maximum."),
     emails_reached: t("Cette organisation a envoyé tous les e-mails permis aujourd’hui. Réessayez demain.", "This organisation has sent every email allowed today. Try again tomorrow."),
   })[code ?? ""];
 

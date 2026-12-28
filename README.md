@@ -439,6 +439,12 @@ A component can show its average response time over a day, a week or 90 days.
 This is off by default, because response times can reveal how a system is
 built: turn it on for one component with `public_response_times`.
 
+A component can also follow a supplier's own status page instead of a monitor,
+with `"supplier": {"url": "…", "component_id": "…"}` in place of `monitor_id`.
+The page must publish a `summary.json` in the usual format, as TWT Status does. The state shows where it
+comes from and when it was read, and becomes unknown when it cannot be read. An
+organisation follows at most 20 addresses.
+
 A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
 `cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer

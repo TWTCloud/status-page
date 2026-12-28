@@ -222,7 +222,7 @@ pub(super) fn announcement_coverage(
     let mut statement = conn.prepare(
         "SELECT DISTINCT c.page_id, c.monitor_id FROM page_component c
          JOIN status_page p ON p.org_id = c.org_id AND p.id = c.page_id
-         WHERE c.org_id = ?1 AND c.published = 1 AND p.lifecycle = 'published'",
+         WHERE c.org_id = ?1 AND c.published = 1 AND c.monitor_id IS NOT NULL AND p.lifecycle = 'published'",
     )?;
     let candidates = statement.query_map([scope.org_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?)))?;
     let mut applicable = conn.prepare(&format!("SELECT 1 WHERE ?3 IN ({APPLICABLE})"))?;

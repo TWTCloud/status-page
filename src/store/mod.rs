@@ -51,8 +51,9 @@ const INCIDENTS: &str = incidents::SCHEMA;
 const PHASE5_REBUILD: M<'_> = M::up(include_str!("migrations/0011_phase5_monitors.sql")).foreign_key_check();
 const NOTIFICATION_REBUILD: M<'_> = M::up(include_str!("migrations/0023_notification_kinds.sql")).foreign_key_check();
 const MONITOR_REBUILD: M<'_> = M::up(include_str!("migrations/0024_monitor_kinds.sql")).foreign_key_check();
+const COMPONENT_REBUILD: M<'_> = M::up(include_str!("migrations/0031_supplier_status.sql")).foreign_key_check();
 /// Steps that drop a table others refer to. They run with foreign keys off, then checked.
-const REBUILDS: &[M<'_>] = &[PHASE5_REBUILD, NOTIFICATION_REBUILD, MONITOR_REBUILD];
+const REBUILDS: &[M<'_>] = &[PHASE5_REBUILD, NOTIFICATION_REBUILD, MONITOR_REBUILD, COMPONENT_REBUILD];
 const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(BOOTSTRAP),
     M::up(CERT_NOTICE),
@@ -85,6 +86,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0028_page_subscribers.sql")),
     M::up(include_str!("migrations/0029_incident_reports.sql")),
     M::up(include_str!("migrations/0030_public_response_times.sql")),
+    COMPONENT_REBUILD,
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -394,6 +396,89 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(waiting, [9]);
+    }
+
+    #[tokio::test]
+    async fn supplier_migration_preserves_publication_and_component_references() {
+        fn publication(conn: &Connection) -> Result<String> {
+            Ok(conn.query_row(
+                "SELECT json_array(p.revision, p.updated_at, p.lifecycle, c.public_id, c.name, c.published,
+                                   c.group_id, c.monitor_id, c.latency_threshold_ms, c.public_response_times,
+                                   c.operator_override, c.updated_at, r.reason, i.override_state)
+                 FROM status_page p JOIN page_component c ON (c.org_id, c.page_id) = (p.org_id, p.id)
+                 JOIN page_component_override_reason r ON (r.org_id, r.page_id, r.component_id) = (c.org_id, c.page_id, c.id)
+                 JOIN incident_component i ON (i.org_id, i.page_id, i.component_id) = (c.org_id, c.page_id, c.id)",
+                [],
+                |row| row.get(0),
+            )?)
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..30])
+            .await
+            .unwrap();
+        previous
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO monitor (id, org_id, name, active, location_id, kind, spec, interval, retry_interval,
+                                          max_retries, timeout, resend_interval, upside_down, expiry_notification)
+                     VALUES (1, 1, 'Example monitor', 1, 1, 'push', X'00', 60, 60, 0, 10, 0, 0, 0);
+                     INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                     VALUES (1, 1, 'example', 'published', 'public', 'Example', '', 'en', '[]');
+                     INSERT INTO page_group (id, org_id, page_id, name, description, position)
+                     VALUES (1, 1, 1, 'Example group', '', 0);
+                     INSERT INTO page_component (id, org_id, page_id, group_id, monitor_id, name, published,
+                                                 operator_override, latency_threshold_ms, public_response_times)
+                     VALUES (1, 1, 1, 1, 1, 'Example service', 1, 'major_outage', 100, 1),
+                            (8, 1, 1, NULL, 1, 'Removed service', 0, NULL, NULL, 0);
+                     DELETE FROM page_component WHERE id = 8;
+                     INSERT INTO incident (id, org_id, page_id, name, impact, status, automatic, created_at, updated_at, published_at)
+                     VALUES (1, 1, 1, 'Example incident', 'major', 'investigating', 0, 1, 1, 1);
+                     INSERT INTO incident_component VALUES (1, 1, 1, 1, 'partial_outage');
+                     INSERT INTO page_component_override_reason VALUES (1, 1, 1, 'Example reason');",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let before = previous.read(publication).await.unwrap();
+        drop(previous);
+
+        let current = Store::open(&data).await.unwrap();
+        assert_eq!(current.read(publication).await.unwrap(), before);
+        current
+            .write(|tx| {
+                assert!(tx.query_row(
+                    "SELECT supplier_url IS NULL AND supplier_component_id IS NULL FROM page_component WHERE id = 1",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?);
+                let id = tx.query_row(
+                    "INSERT INTO page_component (org_id, page_id, group_id, supplier_url, supplier_component_id)
+                     VALUES (1, 1, 1, 'https://status.example.test/api/v2/summary.json', 'example') RETURNING id",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?;
+                assert_eq!(id, 9);
+                tx.execute("DELETE FROM page_group WHERE id = 1", [])?;
+                tx.execute("DELETE FROM monitor WHERE id = 1", [])?;
+                assert_eq!(
+                    tx.query_row("SELECT id, group_id FROM page_component", [], |row| Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<i64>>(1)?
+                    )),)?,
+                    (id, None)
+                );
+                for table in ["incident_component", "page_component_override_reason"] {
+                    let count =
+                        tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, i64>(0))?;
+                    assert_eq!(count, 0);
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
