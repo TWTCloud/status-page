@@ -373,7 +373,7 @@ fn invalid(field: &'static str) -> Error {
     Error::Validation(vec![FieldError { field, code: "invalid" }])
 }
 
-const MAX_NAME_BYTES: usize = 200;
+pub(crate) const MAX_NAME_BYTES: usize = 200;
 
 fn validate_name(value: &str, field: &'static str) -> Result<()> {
     if value.trim().is_empty() || value.len() > MAX_NAME_BYTES || value.chars().any(char::is_control) {

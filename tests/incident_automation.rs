@@ -287,6 +287,15 @@ async fn rules_are_checked_and_start_as_before() {
             "title",
         ),
         (
+            json!({"outage": {"mode": "manual", "body_markdown": "{service} ".repeat(11)}, "slowdown": slowdown}),
+            "body_markdown",
+        ),
+        (
+            // The mention only appears once the emphasis is removed.
+            json!({"outage": {"mode": "manual", "body_markdown": "{**service**} ".repeat(11)}, "slowdown": slowdown}),
+            "body_markdown",
+        ),
+        (
             json!({"outage": {"mode": "manual"}, "slowdown": slowdown,
                 "components": [{"component_id": 99, "outage": {"mode": "immediate"}}]}),
             "components",
@@ -435,6 +444,85 @@ async fn unstable_service_keeps_one_incident_until_it_is_calm() {
     page.set(API, Status::Down).await;
     page.tick().await;
     assert_eq!(page.incidents().await.len(), 2);
+}
+
+#[tokio::test]
+async fn incident_of_a_service_that_never_settles_stays_short() {
+    let page = Fixture::new().await;
+    page.outage("immediate").await;
+    for _ in 0..12 {
+        page.set(API, Status::Down).await;
+        page.run(1).await;
+        page.set(API, Status::Up).await;
+        page.run(1).await;
+    }
+    let incidents = page.incidents().await;
+    assert_eq!(incidents.len(), 1);
+    let id = incidents[0]["id"].clone();
+    let messages = page.messages(&id).await;
+    assert_eq!(messages.len(), 9);
+    assert_eq!(messages[8].0, "investigating");
+    assert!(messages[8]
+        .2
+        .starts_with("The outage has resumed on API.\n\nThe situation is unstable."));
+    assert_eq!(page.public().await[0]["status"], "investigating");
+
+    page.run(10).await;
+    assert!(page.public().await.is_empty());
+    let stages = page.stages(&id).await;
+    assert_eq!((stages.len(), stages[9].as_str()), (10, "resolved"));
+}
+
+#[tokio::test]
+async fn new_delay_applies_to_the_message_that_waits() {
+    let page = Fixture::new().await;
+    page.outage("delayed").await;
+    let down_at = page.now();
+    page.set(API, Status::Down).await;
+    page.run(4).await;
+    let id = page.incidents().await[0]["id"].clone();
+    let rule =
+        |seconds: u32| json!({"outage": {"mode": "delayed", "delay_seconds": seconds}, "slowdown": {"mode": "off"}});
+    page.configure(rule(900)).await;
+    assert_eq!(page.incident(&id).await["automation"]["publish_at"], down_at + 900);
+    page.run(8).await;
+    assert!(page.public().await.is_empty());
+    page.configure(rule(600)).await;
+    page.tick().await;
+    assert_eq!(page.public().await.len(), 1);
+}
+
+#[tokio::test]
+async fn name_older_than_its_limit_is_cut_in_a_message() {
+    let page = Fixture::new().await;
+    page.sql("UPDATE page_component SET name = printf('%.*c', 5000, 'a') WHERE id = 1")
+        .await;
+    page.configure(json!({
+        "outage": {"mode": "immediate", "body_markdown": "{service} ".repeat(10)}, "slowdown": {"mode": "off"}
+    }))
+    .await;
+    page.set(API, Status::Down).await;
+    page.tick().await;
+    let public = page.public().await;
+    let body = public[0]["incident_updates"][0]["body"].as_str().unwrap();
+    assert!((2000..=2010).contains(&body.len()), "{}", body.len());
+}
+
+#[tokio::test]
+async fn service_that_cannot_be_followed_does_not_stop_the_others() {
+    let page = Fixture::new().await;
+    page.outage("immediate").await;
+    page.sql(
+        "CREATE TRIGGER fixture_failure BEFORE INSERT ON incident_episode WHEN NEW.component_id = 1
+         BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    )
+    .await;
+    page.set(API, Status::Down).await;
+    page.set(SHOP, Status::Down).await;
+    page.tick().await;
+    let public = page.public().await;
+    assert_eq!(public.len(), 1);
+    assert_eq!(public[0]["name"], "Outage: Shop");
 }
 
 #[tokio::test]
