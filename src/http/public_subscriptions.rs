@@ -102,6 +102,11 @@ async fn browser(
         Ok(BrowserReply::Key(key)) => Json(serde_json::json!({ "application_server_key": key })).into_response(),
         Ok(BrowserReply::Done) => StatusCode::NO_CONTENT.into_response(),
         Ok(BrowserReply::Busy) => StatusCode::TOO_MANY_REQUESTS.into_response(),
+        Ok(BrowserReply::Full) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "browser_subscription_limit" })),
+        )
+            .into_response(),
         Err(error) => error_response(error),
     };
     let headers = response.headers_mut();
@@ -340,7 +345,7 @@ pub(super) fn openapi() -> impl Iterator<Item = OpenApiOperation> {
                     "204": {"description": "Subscription saved or removed"},
                     "400": {"description": "Invalid subscription"},
                     "404": {"description": "Page, origin or subscription channel unavailable"},
-                    "429": {"description": "Subscription limit reached"}
+                    "429": {"description": "Request rate or page subscription limit reached. The page limit returns error browser_subscription_limit."}
                 }
             }),
         }

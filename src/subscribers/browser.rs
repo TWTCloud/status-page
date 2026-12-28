@@ -17,9 +17,10 @@ use std::time::Duration;
 use url::Url;
 use zeroize::Zeroizing;
 
-const KEY_AAD: &[u8] = b"page-subscriber:vapid:v1";
+pub(crate) const VAPID_KEY_AAD: &[u8] = b"page-subscriber:vapid:v1";
 const BAD_KEY: &str = "invalid browser key";
 const MAX_CONTENT: usize = 3993;
+const MAX_SUBSCRIBERS_PER_PAGE: i64 = 1000;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -45,6 +46,7 @@ pub(crate) enum BrowserReply {
     Key(String),
     Done,
     Busy,
+    Full,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -130,6 +132,15 @@ impl Subscribers {
                         Admission::Granted => {}
                         Admission::Silent | Admission::Busy => return Ok(BrowserReply::Busy),
                     }
+                    let full: bool = tx.query_row(
+                        "SELECT count(*) >= ?4 AND count(*) FILTER (WHERE address_digest = ?3) = 0
+                         FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'browser'",
+                        params![scope.org_id, page.id(), digest, MAX_SUBSCRIBERS_PER_PAGE],
+                        |row| row.get(0),
+                    )?;
+                    if full {
+                        return Ok(BrowserReply::Full);
+                    }
                     let encoded =
                         Zeroizing::new(serde_json::to_string(&address).or_code("cannot encode browser address")?);
                     let sealed = seal_with_aad(&repo.key, &encoded, aad.as_bytes())?;
@@ -171,7 +182,7 @@ impl Subscribers {
             })
             .optional()?;
         let pkcs8 = if let Some(sealed) = sealed {
-            let encoded = open_with_aad(&self.key, &sealed, KEY_AAD)?;
+            let encoded = open_with_aad(&self.key, &sealed, VAPID_KEY_AAD)?;
             Zeroizing::new(B64.decode(encoded.expose()).or_code(BAD_KEY)?)
         } else {
             let generated = signature::EcdsaKeyPair::generate_pkcs8(
@@ -180,7 +191,7 @@ impl Subscribers {
             )
             .or_code("cannot generate the browser signing key")?;
             let encoded = Zeroizing::new(B64.encode(generated.as_ref()));
-            let sealed = seal_with_aad(&self.key, &encoded, KEY_AAD)?;
+            let sealed = seal_with_aad(&self.key, &encoded, VAPID_KEY_AAD)?;
             tx.execute(
                 "INSERT INTO browser_push_key (id, private_key) VALUES (1, ?1)",
                 [sealed],

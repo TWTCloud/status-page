@@ -127,6 +127,10 @@ pub(crate) fn address_aad(scope: OrgScope, page: i64) -> String {
     format!("page-subscriber:sms:v1:{}:{page}", scope.org_id)
 }
 
+fn token_aad(id: i64) -> String {
+    format!("sms:token:v1:{id}")
+}
+
 fn stored_gateway(conn: &Connection, scope: OrgScope) -> Result<Option<(GatewaySettings, Vec<u8>)>> {
     conn.query_row(
         "SELECT settings, secret FROM sms_gateway WHERE org_id = ?1",
@@ -199,7 +203,7 @@ impl Sms {
         (name, event, idempotency): (&str, &str, String),
         now: i64,
     ) -> Result<Option<Self>> {
-        let (page, public_id, locale, address, token): (i64, String, Locale, Vec<u8>, String) = tx
+        let (page, public_id, locale, address, token): (i64, String, Locale, Vec<u8>, Vec<u8>) = tx
             .query_row(
                 "SELECT p.id, p.public_id, p.locale, s.address, s.sms_token FROM page_subscriber AS s
              JOIN status_page AS p ON (p.org_id, p.id) = (s.org_id, s.page_id)
@@ -237,7 +241,8 @@ impl Sms {
             "collector_replay" => words("Résultats de collecte retardés", "Delayed collector results"),
             _ => words("Alerte d’équipe", "Team alert"),
         };
-        let leave = super::leave_link(origin, &public_id, &token)?;
+        let token = open_with_aad(key, &token, token_aad(id).as_bytes())?;
+        let leave = super::leave_link(origin, &public_id, token.expose())?;
         let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
         let text = format!("{name} · {state}\n{} {leave}", words("Arrêter", "Stop"));
         if !admit_sms(tx, scope, gateway.settings.daily_limit, now)? {
@@ -431,6 +436,7 @@ impl Subscribers {
                     .optional()?;
                 if let Some(id) = id {
                     let token = super::leave_token(key, *scope, page, id)?;
+                    let token = seal_with_aad(key, &token, token_aad(id).as_bytes())?;
                     tx.execute(
                         "UPDATE page_subscriber SET sms_token = ?2 WHERE id = ?1",
                         params![id, token],
@@ -493,7 +499,7 @@ impl Subscribers {
         if !subscription_enabled_in(&scope, tx, page.id(), "sms")? {
             return Ok(None);
         }
-        let (sealed, purpose, pending, token): (Vec<u8>, String, bool, String) = tx.query_row(
+        let (sealed, purpose, pending, token): (Vec<u8>, String, bool, Vec<u8>) = tx.query_row(
             "SELECT address, sms_purpose, sms_code IS NOT NULL, sms_token FROM page_subscriber
              WHERE org_id = ?1 AND page_id = ?2 AND id = ?3 AND kind = 'sms'",
             params![scope.org_id, page.id(), id],
@@ -505,12 +511,15 @@ impl Subscribers {
             return Ok(None);
         }
         let words = |fr, en| if page.locale() == Locale::Fr { fr } else { en };
-        let leave = super::leave_link(self.pages.path_origin(), page.public_id(), &token)?;
+        let leave = || {
+            let token = open_with_aad(&self.key, &token, token_aad(id).as_bytes())?;
+            super::leave_link(self.pages.path_origin(), page.public_id(), token.expose())
+        };
         let text =
             match (&job.request, pending, purpose.as_str(), job.update_id) {
                 (Some(request), true, _, _) => {
                     let code = open_with_aad(&self.key, request, format!("sms:code:v1:{id}").as_bytes())?;
-                    let link = format!("{leave}/confirm");
+                    let link = format!("{}/confirm", leave()?);
                     format!("{} {}\n{link}", words("Votre code SMS", "Your SMS code"), code.expose())
                 }
                 (Some(_), false, "test", _) => words("SMS d’essai TWT Status.", "TWT Status test SMS.").into(),
@@ -522,6 +531,7 @@ impl Subscribers {
                     |row| Ok((row.get(0)?, row.get(1)?))).optional()?.ok_or(Error::NotFound)?;
                     let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
                     let state = super::message::status(page.locale(), status);
+                    let leave = leave()?;
                     format!(
                         "{name} · {state}\n{}\n{} {leave}",
                         page.canonical_url(),

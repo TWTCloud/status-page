@@ -56,8 +56,9 @@ export function SubscriptionForm({ components, feeds, browser }: {
           setCurrent(next);
           setAnswer({ good: true, text: next ? copy.browser.on : copy.browser.off });
         }
-      } catch {
-        setAnswer({ good: false, text: copy.failed });
+      } catch (error) {
+        const full = error instanceof Error && error.message === "browser_subscription_limit";
+        setAnswer({ good: false, text: full ? copy.browser.full : copy.failed });
       } finally {
         setSending(false);
       }

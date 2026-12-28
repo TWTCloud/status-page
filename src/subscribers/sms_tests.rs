@@ -1,20 +1,26 @@
 use super::*;
 use crate::clock::DAY;
 use crate::crypto::Key;
+use crate::http::admin::AdminState;
+use crate::http::{router_with_phase3, AppState};
 use crate::phase3::Phase3;
 use crate::store::pages::{AuditActor, SubscriptionSettings};
 use crate::store::Store;
 use crate::subscribers::sms::{GatewayInput, Invitation};
 use crate::target_policy::TargetRules;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{header, Method, Request as HttpRequest, StatusCode};
 use rustls::{pki_types::PrivatePkcs8KeyDer, ClientConfig, RootCertStore, ServerConfig};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
+use tower::ServiceExt;
 
 const SCOPE: OrgScope = OrgScope { org_id: 1 };
 const ACTOR: AuditActor = AuditActor::Account(1);
@@ -130,6 +136,7 @@ struct Fixture {
     _directory: tempfile::TempDir,
     key: Key,
     store: Store,
+    phase: Phase3,
     deliveries: Deliveries,
     now: Arc<AtomicI64>,
     mock: Option<GatewayMock>,
@@ -168,6 +175,7 @@ impl Fixture {
             _directory: directory,
             key,
             store,
+            phase,
             deliveries,
             now,
             mock,
@@ -247,6 +255,66 @@ impl Fixture {
         assert!(verify(Some(Secret::new(&code))).await.unwrap().2);
         (page, token, code)
     }
+}
+
+#[tokio::test]
+async fn stored_sms_token_does_not_expose_the_leave_link() {
+    let f = Fixture::new(None).await;
+    f.enable(10).await;
+    assert!(f.invite(NUMBER, "incidents").await.unwrap());
+
+    let jobs = f.deliveries.claim(DAY).await.unwrap();
+    let Some(Delivery::Sms(sms)) = f.subscribers().envelope(&jobs[0], DAY).await.unwrap() else {
+        panic!("expected an SMS confirmation");
+    };
+    let client = restricted_client(tls::client_config(false)).unwrap();
+    let request = sms.request(&client).unwrap();
+    let body: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+    let (_, link) = body["text"].as_str().unwrap().split_once('\n').unwrap();
+    let link = Url::parse(link).unwrap();
+    let app = router_with_phase3(
+        AppState { store: f.store.clone() },
+        AdminState::new(f.store.clone()),
+        &f.phase,
+    );
+    let request = |method| {
+        HttpRequest::builder()
+            .method(method)
+            .uri(link.path())
+            .header(header::HOST, link.host_str().unwrap())
+            .extension(ConnectInfo("192.0.2.1:12345".parse::<SocketAddr>().unwrap()))
+    };
+    let response = app
+        .clone()
+        .oneshot(request(Method::GET).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let wrong = request(Method::POST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("code=wrong"))
+        .unwrap();
+    assert_eq!(
+        app.oneshot(wrong).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (_, token, _) = f.confirm(&body).await;
+    let stored: Vec<u8> = f
+        .store
+        .read(|conn| {
+            Ok(
+                conn.query_row("SELECT CAST(sms_token AS BLOB) FROM page_subscriber", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert!(
+        !stored.windows(token.len()).any(|part| part == token.as_bytes()),
+        "the database contains the usable SMS token"
+    );
 }
 
 #[tokio::test]

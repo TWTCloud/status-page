@@ -45,7 +45,10 @@ export async function changeBrowser(offer: BrowserOffer, current: PushSubscripti
   try {
     const { endpoint, keys } = subscription.toJSON();
     const response = await offer.send({ action: current ? "unsubscribe" : "subscribe", endpoint, ...keys, ...(!current && choices) });
-    if (!response.ok) throw new Error();
+    if (!response.ok) {
+      const problem = response.status === 429 ? await response.json().catch(() => null) : null;
+      throw new Error(problem?.error);
+    }
   } catch (error) {
     if (!current) await subscription.unsubscribe().catch(() => undefined);
     throw error;

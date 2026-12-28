@@ -9,7 +9,7 @@ pub(crate) mod maintenance;
 mod message;
 pub(crate) mod sms;
 
-pub(crate) use browser::{BrowserReply, BrowserRequest};
+pub(crate) use browser::{BrowserReply, BrowserRequest, VAPID_KEY_AAD};
 pub(crate) use delivery::{Deliveries, Next};
 
 use crate::crypto::{open_with_aad, seal_with_aad, Key};

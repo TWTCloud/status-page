@@ -1382,6 +1382,81 @@ async fn browser_notifications_use_the_shared_queue_and_the_canonical_origin() {
 }
 
 #[tokio::test]
+async fn browser_subscriptions_limit_new_endpoints_per_page() {
+    let page = Fixture::build(None, None).await;
+    for id in [1, 3] {
+        page.manage(
+            Method::PUT,
+            &format!("/api/v1/pages/{id}/subscriptions"),
+            json!({"browser": true}),
+        )
+        .await;
+    }
+    page.sql(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+         INSERT INTO page_subscriber (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+         SELECT 1, 1, 'browser', X'00', CAST(printf('%032d', i) AS BLOB), 1, 0, 0 FROM n;
+         INSERT INTO page_subscriber (org_id, page_id, kind, address, address_digest, whole_page, every_update, created_at)
+         VALUES (1, 1, 'email', X'00', zeroblob(32), 1, 0, 0);",
+    ).await;
+    let request = |slug: &str| {
+        Request::post(format!("/p/{slug}/subscriptions/browser"))
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+    };
+    let mut address = json!({
+        "action": "subscribe",
+        "endpoint": "https://fcm.googleapis.com/fcm/send/last-slot",
+        "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        "auth": "BTBZMqHH6r4Tts7J_aSIgg"
+    });
+    let client = "192.0.2.1";
+    assert_eq!(
+        page.call(request("services"), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let mut extra = address.clone();
+    extra["endpoint"] = json!("https://fcm.googleapis.com/fcm/send/extra");
+    let (status, _, body) = page.call(request("services"), client, extra.to_string()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"],
+        "browser_subscription_limit"
+    );
+    assert_eq!(
+        page.call(request("second"), client, extra.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    page.advance(60);
+    address["every_update"] = json!(true);
+    assert_eq!(
+        page.call(request("services"), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        page.count("page_subscriber WHERE page_id = 1 AND kind = 'browser'")
+            .await,
+        1000
+    );
+    assert_eq!(
+        page.count("page_subscriber WHERE page_id = 1 AND kind = 'browser' AND every_update = 1")
+            .await,
+        1
+    );
+    address["action"] = json!("unsubscribe");
+    address.as_object_mut().unwrap().remove("every_update");
+    assert_eq!(
+        page.call(request("services"), client, address.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        page.call(request("services"), client, extra.to_string()).await.0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
 async fn sms_configuration_and_invitations_are_scoped_and_leave_public_pages_unchanged() {
     const GATEWAY_ADMIN: &str = "fixture-gateway-admin";
     const OTHER_GATEWAY_ADMIN: &str = "fixture-other-gateway-admin";
@@ -1441,18 +1516,6 @@ async fn sms_configuration_and_invitations_are_scoped_and_leave_public_pages_unc
     assert_eq!(list["items"][0]["confirmed"], false);
     assert!(page.subscribers().await.is_empty());
     assert_eq!(page.count("page_delivery").await, 1);
-    let (page_id, token): (String, String) = page.store.read(|conn| {
-        Ok(conn.query_row(
-            "SELECT p.public_id, s.sms_token FROM page_subscriber AS s JOIN status_page AS p ON p.id = s.page_id",
-            [], |row| Ok((row.get(0)?, row.get(1)?)),
-        )?)
-    }).await.unwrap();
-    let confirmation = format!("/p/{page_id}/unsubscribe/{token}/confirm");
-    let (status, headers, _) = page.call(Request::get(&confirmation), "192.0.2.1", String::new()).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-    let request = Request::post(&confirmation).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-    assert_eq!(page.call(request, "192.0.2.1", "code=wrong".into()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(page.count("page_subscriber WHERE sms_code IS NULL").await, 0);
     assert_ne!(page.visit("subscriptions", "192.0.2.1", invite).await.0, StatusCode::ACCEPTED);
     let updated = page.call(Request::get(public), "192.0.2.1", String::new()).await;

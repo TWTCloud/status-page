@@ -20,7 +20,7 @@ CREATE TABLE page_subscriber_next (
     sms_purpose    TEXT CHECK (sms_purpose IN ('incidents', 'team', 'test')),
     sms_code       BLOB,
     sms_until      INTEGER,
-    sms_token      TEXT,
+    sms_token      BLOB,
     CHECK ((kind = 'sms') = (sms_purpose IS NOT NULL)),
     CHECK ((sms_code IS NULL) = (sms_until IS NULL)),
     UNIQUE (org_id, page_id, kind, address_digest),
