@@ -16,7 +16,7 @@ permissions:
 
 env:
   PHASE5_IMAGE_FEATURES: probe-snmp,probe-mysql,probe-postgres,probe-sqlserver,probe-mongodb,probe-redis,probe-grpc-keyword,probe-mqtt,probe-rabbitmq,probe-kafka-producer
-  TEST_VERSION: 1.5.0-test.${{ github.event_name == 'push' && github.run_number || '0' }}
+  TEST_VERSION: 1.6.0-test.${{ github.event_name == 'push' && github.run_number || '0' }}
 
 jobs:
   # Only pull requests are filtered. A job runs unless this one says `false`: if it fails, nothing is skipped.
