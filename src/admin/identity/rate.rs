@@ -144,6 +144,19 @@ pub(crate) fn admit_subscription(
     Ok(Admission::Granted)
 }
 
+/// The part of the daily confirmations of an organisation that one network may ask for: a single
+/// visitor must not leave none to the others.
+pub(crate) fn admit_subscription_share(
+    tx: &Transaction<'_>,
+    ip: IpAddr,
+    org_id: i64,
+    share: u32,
+    now: i64,
+) -> Result<bool> {
+    let subject = format!("subscription/organisation/{org_id}/{}", network(ip, SITE));
+    Ok(bucket(tx, "address", &subject, now, DAY, share.into())?.is_none())
+}
+
 /// The network of an IPv6 address. An IPv4 address stands for itself.
 fn network(ip: IpAddr, prefix: u32) -> IpAddr {
     match ip {
