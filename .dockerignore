@@ -6,6 +6,7 @@
 !examples/settings.example.json
 !src/
 !templates/admin/
+!templates/public/
 !assets/admin/
 !web/index.html
 !web/status.js
