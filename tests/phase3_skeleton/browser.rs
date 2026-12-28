@@ -141,12 +141,13 @@ impl Browser {
     }
 
     pub async fn key(&self, key: &str, code: u16) {
-        for phase in ["rawKeyDown", "keyUp"] {
-            self.cdp(
-                "Input.dispatchKeyEvent",
-                json!({ "type": phase, "key": key, "code": key, "windowsVirtualKeyCode": code }),
-            )
-            .await;
+        for phase in ["keyDown", "keyUp"] {
+            let mut event = json!({ "type": phase, "key": key, "code": key, "windowsVirtualKeyCode": code });
+            // Chrome activates the focused control only on a press that carries Enter's text.
+            if key == "Enter" && phase == "keyDown" {
+                event["text"] = json!("\r");
+            }
+            self.cdp("Input.dispatchKeyEvent", event).await;
         }
     }
 
