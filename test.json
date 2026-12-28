@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0-test.594",
-  "revision": "ed6e5d4083e0d7b8299af4765f30766513ab2b92",
+  "version": "1.5.0-test.646",
+  "revision": "6cb8bc25d1a1f79abbf5885a7b9669b3bd3a4456",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:ab1c587bd910772a106638114cb130b2c9c0c6db739f6d1457d844766c6e2e73",
-  "notes": "Passer sous licence AGPL-3.0 (#217)\n\nL'outil reste libre. Une version modifiée doit être partagée avec les personnes qui la reçoivent ou l'utilisent par le réseau. Les versions jusqu'à la 1.4.0 gardent leur licence."
+  "digest": "sha256:2ba625beda2856314156f085f5573eec7492d16e6e04c3ef6e2fbc640412243f",
+  "notes": "Suivre la console dans l'essai du premier démarrage (#222)\n\nL'essai attendait l'ancien écran, alors que le premier démarrage mène à la console dès qu'elle est compilée."
 }

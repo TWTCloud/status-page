@@ -1,0 +1,7 @@
+{
+  "version": "1.5.0-test.646",
+  "revision": "6cb8bc25d1a1f79abbf5885a7b9669b3bd3a4456",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:2ba625beda2856314156f085f5573eec7492d16e6e04c3ef6e2fbc640412243f",
+  "notes": "Suivre la console dans l'essai du premier démarrage (#222)\n\nL'essai attendait l'ancien écran, alors que le premier démarrage mène à la console dès qu'elle est compilée."
+}
