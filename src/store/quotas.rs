@@ -60,6 +60,13 @@ pub(crate) enum PageEmail {
     Confirmation,
 }
 
+/// The messages of one kind that an organisation may send in the day, and those it has left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PageEmailAllowance {
+    pub limit: u32,
+    pub left: u32,
+}
+
 fn page_emails_key(scope: OrgScope, kind: PageEmail) -> String {
     match kind {
         PageEmail::News => format!("quota.page_emails.{}", scope.org_id),
@@ -159,10 +166,22 @@ pub(crate) fn has_room_for_email(conn: &Connection, scope: OrgScope, now: i64) -
 
 /// The emails to the subscribers of its pages have the same daily limit, counted apart: they must
 /// not use up what the organisation needs for its own alerts.
-pub(crate) fn has_room_for_page_email(conn: &Connection, scope: OrgScope, kind: PageEmail, now: i64) -> Result<bool> {
-    let limit = Quota::load(conn, scope)?.max_emails_per_day;
+pub(crate) fn page_email_allowance(
+    conn: &Connection,
+    scope: OrgScope,
+    kind: PageEmail,
+    now: i64,
+) -> Result<Option<PageEmailAllowance>> {
+    let Some(limit) = Quota::load(conn, scope)?.max_emails_per_day else {
+        return Ok(None);
+    };
     let sent = Emails::load(conn, &page_emails_key(scope, kind), now)?.sent;
-    Ok(limit.is_none_or(|limit| sent < limit))
+    let left = limit.saturating_sub(sent);
+    Ok(Some(PageEmailAllowance { limit, left }))
+}
+
+pub(crate) fn has_room_for_page_email(conn: &Connection, scope: OrgScope, kind: PageEmail, now: i64) -> Result<bool> {
+    Ok(page_email_allowance(conn, scope, kind, now)?.is_none_or(|allowance| allowance.left > 0))
 }
 
 /// Counted before the message leaves, since several leave at once.
