@@ -1,7 +1,7 @@
 /** Monitors: the list with its filters and groups, and one monitor's detail. */
 import { Badge, Button, DropdownMenu, InputGroup, LayerCard, LinkButton, Loader, Select, Table, Toolbar, cn, useSidebar } from "@cloudflare/kumo";
 import {
-  ArrowSquareOutIcon, BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CaretRightIcon, CheckCircleIcon, CopySimpleIcon, CubeIcon, DatabaseIcon, DotsThreeIcon, EnvelopeSimpleIcon, EyeIcon, FolderIcon, FunnelSimpleIcon, GameControllerIcon, GlobeHemisphereWestIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, LightningIcon, MagnifyingGlassIcon, NetworkIcon, PauseIcon, PencilSimpleIcon, PhoneIcon, PlayIcon, PlugIcon, PlugsConnectedIcon, PlusIcon, PulseIcon, QueueIcon, TagIcon, TextAaIcon, TrashIcon, TreeStructureIcon, WarningOctagonIcon, WaveformIcon, XIcon, type Icon,
+  ArrowSquareOutIcon, BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CalendarIcon, CaretRightIcon, CheckCircleIcon, CopySimpleIcon, CubeIcon, DatabaseIcon, DotsThreeIcon, EnvelopeSimpleIcon, EyeIcon, FolderIcon, FunnelSimpleIcon, GameControllerIcon, GlobeHemisphereWestIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, LightningIcon, MagnifyingGlassIcon, NetworkIcon, PauseIcon, PencilSimpleIcon, PhoneIcon, PlayIcon, PlugIcon, PlugsConnectedIcon, PlusIcon, PulseIcon, QueueIcon, TagIcon, TextAaIcon, TrashIcon, TreeStructureIcon, WarningOctagonIcon, WaveformIcon, XIcon, type Icon,
 } from "@phosphor-icons/react";
 import { Fragment, useRef, useState, type MouseEvent } from "react";
 import { ApiError, get, getAll, post, remove, type Paginated } from "../api.ts";
@@ -65,7 +65,7 @@ interface Detail {
   description: string | null;
   active: boolean;
   location_id: number;
-  kind: { type: string };
+  kind: { type: string; spec?: { manual_expiry?: string | null } };
   interval: number;
   parent: number | null;
   notifications: number[];
@@ -77,6 +77,13 @@ interface Detail {
   target: string;
   collector: string | null;
   certificate: { subject: string; issuer: string; not_after: number } | null;
+  domain?: {
+    checked_at: number;
+    expires_on: string | null;
+    source: "rdap" | "manual" | null;
+    registry_read: boolean;
+    statuses: string[];
+  } | null;
   important_events: Beat[];
 }
 
@@ -101,6 +108,7 @@ export function monitorType(kind: string): { name: string; icon: Icon } {
     keyword: [t("Mot-clé dans une page", "Keyword in a page"), TextAaIcon],
     "json-query": [t("Valeur dans un JSON (JSONPath)", "Value in JSON (JSONPath)"), BracketsCurlyIcon],
     dns: [t("Nom de domaine (DNS)", "Domain name (DNS)"), GlobeSimpleIcon],
+    domain: [t("Échéance d’un domaine", "Domain expiry"), CalendarIcon],
     port: [t("Port TCP", "TCP port"), PlugIcon],
     ping: [t("Machine (ping ICMP)", "Machine (ICMP ping)"), WaveformIcon],
     "websocket-upgrade": ["WebSocket", PlugsConnectedIcon],
@@ -501,6 +509,7 @@ function MonitorRow({ line, choice, fold, actions }: {
   actions: RowActions;
 }) {
   const { monitor, depth } = line;
+  const domain = monitor.kind === "domain";
   const TypeIcon = monitorType(monitor.kind).icon;
   const open = (event: MouseEvent) => {
     if (!(event.target as HTMLElement).closest("a,button,input,label,[role=checkbox],[role=menu]")) go(`/monitors/${monitor.id}`);
@@ -513,7 +522,7 @@ function MonitorRow({ line, choice, fold, actions }: {
           <IconFrame><TypeIcon size={18} /></IconFrame>
           <span className="min-w-0">
             <span className="flex items-center gap-1">
-              <a href={href(`/monitors/${monitor.id}`)} className="font-medium whitespace-nowrap text-kumo-default no-underline hover:underline">{monitor.name}</a>
+              <a href={href(`/monitors/${monitor.id}`)} className="rounded font-medium whitespace-nowrap text-kumo-default no-underline hover:underline focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none">{monitor.name}</a>
               {fold && <Button variant="ghost" size="xs" shape="square" aria-label={fold.open ? t(`Replier ${monitor.name}`, `Collapse ${monitor.name}`) : t(`Déplier ${monitor.name}`, `Expand ${monitor.name}`)} aria-expanded={fold.open} onClick={fold.flip}><CaretRightIcon size={12} className={cn("transition-transform duration-200", fold.open && "rotate-90")} /></Button>}
             </span>
             <span className="donnee block max-w-72 truncate text-sm text-kumo-subtle" title={monitor.target}>{monitor.target}</span>
@@ -521,12 +530,12 @@ function MonitorRow({ line, choice, fold, actions }: {
         </span>
       </Table.Cell>
       <Table.Cell>
-        <MonitorBadge status={monitor.status} />
+        {domain && monitor.status !== "paused" ? <span className="text-sm text-kumo-subtle">{monitorType(monitor.kind).name}</span> : <MonitorBadge status={monitor.status} />}
         <span className="mt-1 block text-sm whitespace-nowrap text-kumo-subtle">{stateSince(monitor)}</span>
       </Table.Cell>
-      <Table.Cell><CheckBars statuses={monitor.recent} /></Table.Cell>
+      <Table.Cell>{domain ? "–" : <CheckBars statuses={monitor.recent} />}</Table.Cell>
       <Table.Cell><span className="chiffres whitespace-nowrap text-kumo-default">{ratio(monitor.uptime_24h)}</span></Table.Cell>
-      <Table.Cell className="@max-[980px]:hidden"><span className="whitespace-nowrap text-kumo-subtle">{monitor.kind === "group" ? "–" : collectorName(monitor.collector)}</span></Table.Cell>
+      <Table.Cell className="@max-[980px]:hidden"><span className="whitespace-nowrap text-kumo-subtle">{domain || monitor.kind === "group" ? "–" : collectorName(monitor.collector)}</span></Table.Cell>
       <Table.Cell><span className="flex justify-end"><MonitorMenu monitor={monitor} actions={actions} /></span></Table.Cell>
     </Table.Row>
   );
@@ -539,9 +548,14 @@ function MobileRow({ line, actions }: { line: Line; actions: RowActions }) {
     <li className={cn("relative flex items-start gap-3 border-t border-kumo-hairline py-3.5 pr-2 pl-4 first:border-t-0", depth > 0 && "pl-10")}>
       <IconFrame><TypeIcon size={18} /></IconFrame>
       <div className="min-w-0 flex-1">
-        <a href={href(`/monitors/${monitor.id}`)} className="block font-medium break-words text-kumo-default no-underline after:absolute after:inset-0">{monitor.name}</a>
+        <a href={href(`/monitors/${monitor.id}`)} className="block font-medium break-words text-kumo-default no-underline after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-kumo-brand">{monitor.name}</a>
         <div className="mt-0.5 truncate text-sm text-kumo-subtle">{monitor.target}</div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5"><MonitorBadge status={monitor.status} /><span className="text-sm text-kumo-subtle">{stateSince(monitor)}</span></div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {monitor.kind === "domain" && monitor.status !== "paused"
+            ? <span className="text-sm text-kumo-subtle">{monitorType(monitor.kind).name}</span>
+            : <MonitorBadge status={monitor.status} />}
+          <span className="text-sm text-kumo-subtle">{stateSince(monitor)}</span>
+        </div>
       </div>
       <div className="relative z-1"><MonitorMenu monitor={monitor} actions={actions} /></div>
     </li>
@@ -551,7 +565,7 @@ function MobileRow({ line, actions }: { line: Line; actions: RowActions }) {
 function MonitorMenu({ monitor, actions }: { monitor: MonitorItem; actions: RowActions }) {
   const manage = useCan("manage_monitors");
   const operate = useCan("operate_monitors");
-  const testable = monitor.collector === null && monitor.kind !== "push" && monitor.kind !== "group";
+  const testable = monitor.collector === null && monitor.kind !== "push" && monitor.kind !== "group" && monitor.kind !== "domain";
   const paused = monitor.status === "paused";
   return (
     <DropdownMenu>
@@ -599,7 +613,8 @@ function Sheet({ monitor, tab, reload }: { monitor: Detail; tab: string; reload:
   const [testing, runTest] = useAction();
   const [deleting, setDeleting] = useState(false);
   const kind = monitor.kind.type;
-  const testable = monitor.collector === null && monitor.unavailable_reason === null && kind !== "push" && kind !== "group";
+  const domain = kind === "domain";
+  const testable = monitor.collector === null && monitor.unavailable_reason === null && kind !== "push" && kind !== "group" && !domain;
   const web = /^https?:/i.test(monitor.target);
   const toggle = () => void run(() => toggleActive(monitor.id, !monitor.active), toggledWords(monitor.name, !monitor.active)).then(reload);
   const confirmDelete = async () => {
@@ -609,7 +624,7 @@ function Sheet({ monitor, tab, reload }: { monitor: Detail; tab: string; reload:
     <>
       <Header
         title={monitor.name}
-        badge={<MonitorBadge status={monitor.status} />}
+        badge={(!domain || !monitor.active) && <MonitorBadge status={monitor.status} />}
         text={
           <>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -645,10 +660,14 @@ function Sheet({ monitor, tab, reload }: { monitor: Detail; tab: string; reload:
           </>
         }
       />
-      <div className="mb-6">
-        <RouteTabs base={`/monitors/${monitor.id}`} tabs={[{ id: "", title: t("Aperçu", "Overview") }, { id: "verifications", title: t("Vérifications", "Checks") }]} />
-      </div>
-      {tab === "verifications" ? <Checks monitor={monitor} /> : <Overview monitor={monitor} />}
+      {domain ? <DomainOverview monitor={monitor} /> : (
+        <>
+          <div className="mb-6">
+            <RouteTabs base={`/monitors/${monitor.id}`} tabs={[{ id: "", title: t("Aperçu", "Overview") }, { id: "verifications", title: t("Vérifications", "Checks") }]} />
+          </div>
+          {tab === "verifications" ? <Checks monitor={monitor} /> : <Overview monitor={monitor} />}
+        </>
+      )}
       {deleting && <DeleteMonitor monitor={{ id: monitor.id, name: monitor.name, kind, members: monitor.children.length }} close={() => setDeleting(false)} confirm={() => void confirmDelete()} />}
     </>
   );
@@ -656,6 +675,54 @@ function Sheet({ monitor, tab, reload }: { monitor: Detail; tab: string; reload:
 
 const every = (seconds: number): string =>
   seconds >= 7200 && seconds % 3600 === 0 ? `${seconds / 3600} h` : seconds >= 120 && seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
+
+function DomainOverview({ monitor }: { monitor: Detail }) {
+  const domain = monitor.domain;
+  const expires = domain ? domain.expires_on : monitor.kind.spec?.manual_expiry;
+  const manual = domain ? domain.source === "manual" : Boolean(expires);
+  const labels: Record<string, string> = {
+    "on-hold": t("Suspendu", "On hold"),
+    redemption: t("Délai de récupération", "Redemption period"),
+    "pending-delete": t("Suppression en attente", "Pending deletion"),
+  };
+  const statuses = domain?.statuses.flatMap((status) => labels[status] ? [labels[status]] : []) ?? [];
+  const formatted = expires && new Intl.DateTimeFormat(locale(), { dateStyle: "long", timeZone: "UTC" }).format(new Date(expires));
+  const channels = useList<{ id: number; name: string }>(monitor.notifications.length ? "/api/v1/notifications" : null);
+  const told = monitor.notifications.flatMap((id) => {
+    const channel = channels.data?.find((item) => item.id === id);
+    return channel ? [channel.name] : [];
+  });
+
+  return (
+    <Card title={t("Échéance", "Expiry")}>
+      <DetailList rows={[
+        {
+          label: t("Date d’échéance", "Expiry date"),
+          value: formatted ? (
+            <>
+              <time dateTime={expires}>{formatted}</time>
+              <span className="block text-kumo-subtle">{manual ? t("Saisie à la main", "Entered manually") : t("Lue dans le registre", "Read from the registry")}</span>
+            </>
+          ) : t("Inconnue", "Unknown"),
+        },
+        {
+          label: t("État au registre", "Registry status"),
+          value: statuses.length
+            ? <Badge variant="warning" className="whitespace-normal">{statuses.join(" · ")}</Badge>
+            : domain?.registry_read ? t("Aucune alerte", "No alert") : t("Inconnu", "Unknown"),
+        },
+        {
+          label: t("Dernière vérification", "Last check"),
+          value: domain ? <time dateTime={new Date(domain.checked_at * 1000).toISOString()}>{dateTime(domain.checked_at)}</time> : t("Aucune", "None"),
+        },
+        {
+          label: t("Canaux d’alerte", "Alert channels"),
+          value: monitor.notifications.length === 0 ? t("Aucun", "None") : told.length ? told.join(", ") : monitor.notifications.length,
+        },
+      ]} />
+    </Card>
+  );
+}
 
 function Overview({ monitor }: { monitor: Detail }) {
   const issueTokens = useCan("issue_tokens");

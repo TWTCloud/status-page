@@ -639,6 +639,11 @@ async fn monitor_placement_checks_live_capabilities_and_keeps_remote_tests_out_o
         ),
         (10, json!({"type":"push"}), "location_local_only"),
         (20, json!({"type":"group"}), "location_local_only"),
+        (
+            10,
+            json!({"type":"domain", "spec":{"host":"example.org"}}),
+            "location_local_only",
+        ),
     ] {
         let response = f
             .api(

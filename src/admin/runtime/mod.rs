@@ -47,6 +47,7 @@ pub struct Runtime {
     access: Arc<Access>,
     monitors: Arc<Monitors>,
     registry: Arc<Registry<StoreSink>>,
+    domain_probes: ProbeCtx,
     collectors: Arc<CollectorStore>,
     placements: Arc<Placements>,
     collector_changed: Arc<Wake>,
@@ -117,6 +118,7 @@ impl Runtime {
         let probes = ProbeCtx::new(key.clone())
             .or_code("cannot initialize probes")?
             .with_targets(targets.clone());
+        let domain_probes = probes.for_monitor();
         let registry = Arc::new(
             Registry::new(sink.clone(), limits.max_concurrent_checks, probes.for_monitor())
                 .with_maintenance(maintenance.clone())
@@ -167,6 +169,7 @@ impl Runtime {
             access,
             monitors,
             registry,
+            domain_probes,
             collectors,
             placements,
             collector_changed: Arc::new(Wake::new()),
@@ -271,6 +274,13 @@ impl Runtime {
             self.mail.run(stop.clone()),
             (*self.access).clone().run_audit_retention(stop.clone()),
             self.monitors.retry(stop.clone()),
+            crate::store::domain::run(
+                &self.admin.store,
+                &self.placements.key,
+                &self.domain_probes,
+                &self.placements.clock,
+                stop.clone()
+            ),
             follow_target_policy(&self.admin, stop.clone()),
             self.placements
                 .run(&self.registry, &self.collectors, &self.collector_changed, stop.clone()),

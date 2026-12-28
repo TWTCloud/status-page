@@ -1,6 +1,7 @@
 use super::{Message, Notice};
 use crate::engine::Status;
 use crate::error::{Context, Result};
+use crate::store::domain::Event as DomainEvent;
 use crate::store::incidents::NoticeState;
 use crate::store::OutboxEvent;
 use serde::Serialize;
@@ -79,4 +80,17 @@ pub(super) fn collector_body(event: &crate::store::collectors::CollectorEvent, m
         "text": message.text
     }))
     .or_code("cannot encode collector webhook payload")
+}
+
+pub(super) fn domain_body(event: &DomainEvent, name: &str, message: &Message) -> Result<Vec<u8>> {
+    serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "event": message.event,
+        "monitor": { "id": event.monitor_id, "name": name },
+        "domain": event.host,
+        "time": event.time,
+        "alert": event.domain_alert,
+        "text": message.text
+    }))
+    .or_code("cannot encode domain webhook payload")
 }

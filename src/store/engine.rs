@@ -530,15 +530,25 @@ pub(super) fn enqueue(
         notify,
     })
     .or_code("cannot encode notification event")?;
-    tx.execute(
+    enqueue_monitor(scope, tx, beat.monitor_id, &payload, delivered_at)?;
+    Ok(())
+}
+
+pub(super) fn enqueue_monitor(
+    scope: &OrgScope,
+    tx: &Transaction<'_>,
+    monitor_id: i64,
+    payload: &str,
+    delivered_at: i64,
+) -> Result<usize> {
+    Ok(tx.execute(
         "INSERT INTO notification_outbox(org_id, monitor_id, notification_id, payload, created_at, next_attempt_at)
          SELECT link.org_id, link.monitor_id, link.notification_id, ?3, ?4, ?4
          FROM monitor_notification AS link
          JOIN notification AS channel ON channel.org_id = link.org_id AND channel.id = link.notification_id
          WHERE link.org_id = ?1 AND link.monitor_id = ?2 AND channel.enabled = 1",
-        params![scope.org_id, beat.monitor_id, payload, delivered_at],
-    )?;
-    Ok(())
+        params![scope.org_id, monitor_id, payload, delivered_at],
+    )?)
 }
 
 fn enqueue_certificate_notices(

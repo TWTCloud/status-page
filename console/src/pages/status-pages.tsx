@@ -347,7 +347,7 @@ const loadContent = async (page: number): Promise<Content> => {
     getAll<MonitorSource>("/api/v1/monitors"),
     get<Record<string, string>>(`/api/v1/pages/${page}/components/override-reasons`),
   ]);
-  return { components, groups, monitors, reasons };
+  return { components, groups, monitors: monitors.filter((monitor) => monitor.kind !== "domain"), reasons };
 };
 
 export function StatusPageDetail({ id }: { id: number }) {

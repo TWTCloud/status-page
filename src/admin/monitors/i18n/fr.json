@@ -254,6 +254,7 @@
   "monitors.type.docker": "Conteneur Docker",
   "monitors.type.game-server": "Serveur de jeu",
   "monitors.type.globalping": "Globalping",
+  "monitors.type.domain": "Échéance de domaine",
   "monitors.type.group": "Groupe",
   "monitors.type.grpc-keyword": "gRPC avec mot-clé",
   "monitors.type.http": "HTTP",

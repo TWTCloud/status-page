@@ -260,8 +260,8 @@ pub struct Capabilities {
 
 impl Capabilities {
     pub fn compiled() -> Self {
-        // All baseline probes are compiled into this binary. Push and group are
-        // local server work and are never advertised as agent capabilities.
+        // All baseline probes are compiled into this binary. Push, group and
+        // domain are local server work and are not agent capabilities.
         Self {
             binary_version: crate::updates::installed_version().into(),
             kinds: SHARED_PROBES
@@ -318,7 +318,7 @@ pub fn eligibility(
     kind: &str,
     transport: Transport,
 ) -> std::result::Result<(), UnavailableReason> {
-    if matches!(kind, "push" | "group") {
+    if matches!(kind, "push" | "group" | "domain") {
         return match (location, transport) {
             (LocationKind::Local, Transport::Direct) => Ok(()),
             (LocationKind::Local, Transport::Proxy) => Err(UnavailableReason::UnsupportedTransport),
@@ -1361,6 +1361,18 @@ pub mod schemas {
         for name in ["push", "group"] {
             alternatives.push(object(json!({"type":{"const":name}}), &["type"]));
         }
+        let domain = object(
+            json!({
+                "host": {"type":"string"},
+                "manual_expiry": nullable(json!({"type":"string", "format":"date"})),
+                "confirm_registered_domain": {"type":"boolean"}
+            }),
+            &["host"],
+        );
+        alternatives.push(object(
+            json!({"type":{"const":"domain"}, "spec":domain}),
+            &["type", "spec"],
+        ));
         json!({"oneOf":alternatives})
     }
 

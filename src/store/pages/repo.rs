@@ -459,7 +459,7 @@ impl PageRepo {
         self.store
             .read(move |conn| {
                 conn.query_row(
-                    "SELECT 1 FROM monitor WHERE org_id = ?1 AND id = ?2",
+                    "SELECT 1 FROM monitor WHERE org_id = ?1 AND id = ?2 AND kind <> 'domain'",
                     params![scope.org_id, monitor_id],
                     |_| Ok(()),
                 )
@@ -479,7 +479,7 @@ impl PageRepo {
                 let components = components_in(&scope, &tx, page_id)?;
                 let sources = query_list(
                     &tx,
-                    "SELECT id, name, kind FROM monitor WHERE org_id = ?1 ORDER BY name, id",
+                    "SELECT id, name, kind FROM monitor WHERE org_id = ?1 AND kind <> 'domain' ORDER BY name, id",
                     [scope.org_id],
                     |row| {
                         Ok(LayoutSource {
@@ -759,6 +759,9 @@ fn validate_component(
     match (fields.monitor_id, fields.supplier.as_mut()) {
         (Some(id), None) => {
             let monitor = monitors::get_in(scope, tx, key, id)?;
+            if matches!(monitor.kind, Kind::Domain(_)) {
+                return Err(invalid("monitor_id"));
+            }
             if fields.public_response_times == Some(true) && matches!(monitor.kind, Kind::Group) {
                 return Err(invalid("public_response_times"));
             }

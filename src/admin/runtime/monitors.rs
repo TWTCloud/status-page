@@ -108,7 +108,7 @@ impl MonitorRuntime for Monitors {
 
     fn test_now(&self, scope: OrgScope, monitor: Monitor) -> AdapterFuture<'_, TestProbe> {
         Box::pin(async move {
-            if monitor.org_id != scope.org_id || matches!(monitor.kind, Kind::Push | Kind::Group) {
+            if monitor.org_id != scope.org_id || matches!(monitor.kind, Kind::Push | Kind::Group | Kind::Domain(_)) {
                 return Err(Error::NotFound);
             }
             let probes = self.registry.test_probe_context(&monitor)?;

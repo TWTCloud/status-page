@@ -574,6 +574,15 @@ the agent. In Docker, mount the bundle read-only and use its container path.
 The bundle extends the default trust roots and the agent verifies the
 certificate chain and hostname.
 
+## Domain names
+
+A `domain` monitor reads the registration of a domain once a day and warns the
+team 60, 30, 14, 7 and 1 days before it expires, or at once when the registry
+suspends it. Some registries, such as those of `.eu` and `.de`, publish no date:
+type it in the console. A registry that cannot be read shows as unknown, without
+an alert. Domains never appear on a public page. The server needs
+[some outbound connections](docs/operations/phase5-monitors.md#domain-names).
+
 ## Import, export and backup
 
 Start the server once to create the instance key. Adapt

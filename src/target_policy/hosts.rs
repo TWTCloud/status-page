@@ -166,7 +166,7 @@ pub(crate) fn target_hosts(kind: &Kind) -> Option<Vec<String>> {
         Kind::KafkaProducer(_) => return None,
         // Goes through the network of this machine, towards an address that is private by nature.
         Kind::TailscalePing(_) => return None,
-        Kind::Push | Kind::Group => Vec::new(),
+        Kind::Push | Kind::Group | Kind::Domain(_) => Vec::new(),
     };
     hosts.sort_unstable();
     hosts.dedup();

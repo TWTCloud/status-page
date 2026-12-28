@@ -1,7 +1,7 @@
 /** The monitor form: choosing a type, then adding, editing or duplicating a monitor. */
 import { Button, Checkbox, Input, InputArea, LinkButton, Select, Switch, cn } from "@cloudflare/kumo";
 import {
-  BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CaretRightIcon, CubeIcon, DatabaseIcon, EnvelopeSimpleIcon, FolderIcon, GameControllerIcon, GlobeHemisphereWestIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, NetworkIcon, PhoneIcon,
+  BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CalendarIcon, CaretRightIcon, CubeIcon, DatabaseIcon, EnvelopeSimpleIcon, FolderIcon, GameControllerIcon, GlobeHemisphereWestIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, NetworkIcon, PhoneIcon,
   PlugIcon, PlugsConnectedIcon, QueueIcon, TextAaIcon, TreeStructureIcon, WaveformIcon, type Icon,
 } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
@@ -53,7 +53,7 @@ interface Lists {
 type Saved = Json & { name: string; location_id: number; kind: { type: string } };
 
 const ICONS: Record<TypeId, Icon> = {
-  http: BrowserIcon, keyword: TextAaIcon, "json-query": BracketsCurlyIcon, dns: GlobeSimpleIcon, port: PlugIcon, ping: WaveformIcon,
+  http: BrowserIcon, keyword: TextAaIcon, "json-query": BracketsCurlyIcon, dns: GlobeSimpleIcon, domain: CalendarIcon, port: PlugIcon, ping: WaveformIcon,
   "websocket-upgrade": PlugsConnectedIcon, push: BroadcastIcon, group: FolderIcon, postgres: DatabaseIcon, mysql: DatabaseIcon, sqlserver: DatabaseIcon,
   mongodb: DatabaseIcon, redis: DatabaseIcon, smtp: EnvelopeSimpleIcon, "grpc-keyword": TreeStructureIcon, mqtt: QueueIcon, rabbitmq: QueueIcon,
   "kafka-producer": QueueIcon, snmp: HardDrivesIcon, radius: KeyIcon, "sip-options": PhoneIcon, docker: CubeIcon, "game-server": GameControllerIcon, "tailscale-ping": NetworkIcon, globalping: GlobeHemisphereWestIcon,
@@ -318,18 +318,23 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
   const type = monitorType(draft.type);
   const group = draft.type === "group";
   const push = draft.type === "push";
+  const domain = draft.type === "domain";
   const local = LOCAL_TYPES.includes(draft.type);
+  const confirmation = "confirm_registered_domain";
+  const confirmed = text(draft, confirmation) === "true";
 
   const selected = text(draft, "location_id");
   const location = lists.locations.find((candidate) => String(candidate.id) === selected);
   const blocked = location ? locationBlock(draft, location.unavailable) : null;
 
   const errors: Record<string, string> = { ...(tried ? validate(draft) : {}), ...refused.fields, ...(blocked ? { location_id: locationReason(blocked) } : {}) };
+  if (confirmed) delete errors[confirmation];
 
   /** An edit also withdraws what the server said about the value it replaces. */
   const editField = (key: string): Edit => (next) => {
     setDraft(next);
-    setRefused((old) => ({ ...old, fields: Object.fromEntries(Object.entries(old.fields).filter(([name]) => name !== key)) }));
+    if (key !== confirmation)
+      setRefused((old) => ({ ...old, fields: Object.fromEntries(Object.entries(old.fields).filter(([name]) => name !== key && !(domain && key === "host" && name === confirmation))) }));
   };
   const write = (key: string, value: string) => editField(key)((current) => setText(current, key, value));
 
@@ -439,9 +444,10 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
   const told = [...new Set([...listed("notifications"), ...locked.map(String)])];
   const toldNames = lists.channels.filter((channel) => told.includes(String(channel.id))).map((channel) => channel.name);
 
+  const channelLabel = domain ? t("Canaux d’alerte", "Alert channels") : t("Prévenir en cas de panne", "Warn on failure");
   const channels = lists.channels.length === 0 ? (
     <div>
-      <p className="m-0 text-base font-medium text-kumo-default">{t("Prévenir en cas de panne", "Warn on failure")}</p>
+      <p className="m-0 text-base font-medium text-kumo-default">{channelLabel}</p>
       <p className="m-0 mt-1 text-sm text-pretty text-kumo-subtle">
         {t("Aucun canal de notification pour le moment. Vous pourrez en associer un plus tard, dans ", "No notification channel yet. You can add one later, in ")}
         <a className="text-kumo-link" href={href("/notifications")}>Notifications</a>.
@@ -450,7 +456,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
   ) : (
     <div data-invalid={errors["notifications"] ? "" : undefined}>
       <Checkbox.Group
-        legend={t("Prévenir en cas de panne", "Warn on failure")}
+        legend={channelLabel}
         value={told}
         allValues={lists.channels.map((channel) => String(channel.id))}
         onValueChange={(values) => writeIds("notifications", values)}
@@ -469,7 +475,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
     </div>
   );
 
-  const members = lists.monitors.filter((monitor) => monitor.id !== id);
+  const members = lists.monitors.filter((monitor) => monitor.id !== id && monitor.kind !== "domain");
   const groups = members.filter((monitor) => monitor.kind === "group");
   const parent = text(draft, "parent");
   const parentItems = {
@@ -494,7 +500,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
         <div className="flex min-w-0 flex-col gap-6">
           <Card title={group ? t("Groupe", "Group") : t("Ce qui est vérifié", "What is checked")} bodyClassName="p-5">
             <div className="grid items-start gap-5 sm:grid-cols-2">
-              {id !== undefined && (
+              {id !== undefined && !domain && (
                 <div className="sm:col-span-2">
                   <Select
                     label="Type"
@@ -507,11 +513,11 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
                       setRefused(NOTHING);
                       setTried(false);
                     }}
-                    items={Object.fromEntries(TYPE_IDS.map((candidate) => [candidate, monitorType(candidate).name]))}
+                    items={Object.fromEntries(TYPE_IDS.filter((candidate) => candidate !== "domain").map((candidate) => [candidate, monitorType(candidate).name]))}
                   />
                 </div>
               )}
-              {controls(type.essentials)}
+              {controls(type.essentials.filter((field) => field.key !== confirmation || confirmed || refused.fields[confirmation]))}
               <FieldControl field={nameField} draft={draft} edit={editField("name")} error={errors["name"]} />
               {push && (
                 <p className="m-0 text-sm text-pretty text-kumo-subtle sm:col-span-2">
@@ -549,9 +555,8 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
 
           <Card title={group ? t("Alertes", "Alerts") : t("Vérification et alertes", "Checks and alerts")} bodyClassName="p-5">
             <div className="flex flex-col gap-5">
-              {/* A group is checked from nowhere: the choice shows only while it has to be corrected. */}
-              {group && errors["location_id"] && place}
-              {!group && (
+              {(group || domain) && errors["location_id"] && place}
+              {!group && !domain && (
                 <div className="grid items-start gap-5 sm:grid-cols-2">
                   {place}
                   <div className="flex min-w-0 flex-col gap-3">
@@ -579,6 +584,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
                   </div>
                 </div>
               )}
+              {domain && <p className="m-0 text-sm text-pretty text-kumo-subtle">{t("Le registre est consulté chaque jour. Les rappels partent 60, 30, 14, 7 et 1 jour avant l’échéance.", "The registry is checked daily. Reminders go out 60, 30, 14, 7 and 1 day before expiry.")}</p>}
               {channels}
               {type.certificate && (
                 <Switch
@@ -592,7 +598,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
 
           <Card title={t("Réglages avancés", "Advanced settings")} text={t("Les valeurs d’origine conviennent presque toujours.", "The initial values almost always suit.")} bodyClassName="px-5 py-3">
             <div className="flex flex-col gap-1.5">
-              {!group && (
+              {!group && !domain && (
                 <Expandable key={drawing("timing")} open={Boolean(forced["timing"])} title={t("Délais et nouvelles tentatives", "Timeouts and retries")}>
                   <div className={grid}>
                     {["timeout", "max_retries", "retry_interval", "resend_interval"].map((key) => control(commonField(key)))}
@@ -614,7 +620,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
               ))}
               <Expandable key={drawing("sorting")} open={Boolean(forced["sorting"])} title={t("Classement", "Sorting")}>
                 <div className={grid}>
-                  <div data-invalid={errors["parent"] ? "" : undefined}>
+                  {!domain && <div data-invalid={errors["parent"] ? "" : undefined}>
                     <Select
                       label={t("Groupe", "Group")}
                       className="w-full"
@@ -623,7 +629,7 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
                       items={parentItems}
                       {...(errors["parent"] ? { error: errors["parent"] } : {})}
                     />
-                  </div>
+                  </div>}
                   {control(commonField("tags"))}
                   {control({ ...commonField("description"), wide: true })}
                   <div className="sm:col-span-2">
@@ -640,6 +646,12 @@ function Editor({ lists, initial, back, id, saved }: EditorProps) {
             <ul className="m-0 flex list-none flex-col gap-3 p-0 text-sm text-pretty text-kumo-default">
               {group ? (
                 <li>{t("Le groupe résume l’état des moniteurs que vous y rangerez.", "The group sums up the state of the monitors you put in it.")}</li>
+              ) : domain ? (
+                <>
+                  <li>{t("L’échéance est visible dans la console de votre équipe.", "Your team can see the expiry date in the console.")}</li>
+                  <li>{toldNames.length ? toldNames.join(", ") : t("Aucun canal d’alerte n’est associé.", "No alert channel is selected.")}</li>
+                  {text(draft, "active") !== "true" && <li>{t("Le moniteur est en pause.", "The monitor is paused.")}</li>}
+                </>
               ) : (
                 <>
                   <li>
@@ -698,7 +710,7 @@ function PlainControl({ field, draft, edit, error }: ControlProps) {
   const value = text(draft, field.key);
   const write = (next: string) => edit((current) => setText(current, field.key, next));
 
-  if (field.codec === "boolean") return <Checkbox label={field.label} checked={value === "true"} onCheckedChange={(on) => write(String(on))} />;
+  if (field.codec === "boolean") return <Checkbox label={field.label} checked={value === "true"} onCheckedChange={(on) => write(String(on))} {...(error ? { error } : {})} />;
 
   if (field.codec === "select") {
     const options: [string, string][] = [...(field.options ?? [])];
@@ -726,7 +738,12 @@ function PlainControl({ field, draft, edit, error }: ControlProps) {
   };
   return field.multiline
     ? <InputArea {...common} rows={field.codec === "files" ? 8 : 3} onChange={(event) => write(event.target.value)} />
-    : <Input {...common} {...(field.codec === "integer" ? { inputMode: "numeric" as const } : {})} onChange={(event) => write(event.target.value)} />;
+    : <Input
+        {...common}
+        {...(field.codec === "integer" ? { inputMode: "numeric" as const } : {})}
+        {...(field.codec === "date" ? { type: "date" as const, min: "0001-01-01", max: "9999-12-31", className: "w-full min-w-0" } : {})}
+        onChange={(event) => write(event.target.value)}
+      />;
 }
 
 const NOT_MASKED = ["username", "basic_user", "proxy_username", "security_name"];

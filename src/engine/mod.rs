@@ -269,6 +269,10 @@ impl<S: Sink> Registry<S> {
             self.groups.lock().expect("group index mutex").remove(org_id, id);
             return Ok(());
         }
+        // Domain checks use their own daily schedule and never produce heartbeats.
+        if matches!(monitor.kind, Kind::Domain(_)) {
+            return Ok(());
+        }
 
         let scope = assignment
             .as_ref()
@@ -620,7 +624,7 @@ pub(crate) async fn check(monitor: &Monitor, ctx: &ProbeCtx) -> Result<ProbeResu
         Kind::GameServer(spec) => probe::game_server::check(spec, timeout, ctx).await,
         Kind::TailscalePing(spec) => probe::tailscale_ping::check(spec, timeout, ctx).await,
         Kind::Globalping(spec) => probe::globalping::check(spec, timeout, ctx).await,
-        Kind::Push | Kind::Group => return Err(Error::Code("monitor has no active probe")),
+        Kind::Push | Kind::Group | Kind::Domain(_) => return Err(Error::Code("monitor has no active probe")),
     };
     // An answer that succeeds may contain any text.
     if result.verdict == Verdict::Down && result.msg == HOST_BUSY {

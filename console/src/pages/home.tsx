@@ -94,11 +94,12 @@ function Overview({ slug }: { slug: string }) {
   const maintenances = useList<Planned>("/api/v1/maintenances/calendar", REFRESH);
 
   const plain = (monitors.data ?? []).filter((monitor) => monitor.kind !== "group");
-  const inState = (status: MonitorItem["status"]) => plain.filter((monitor) => monitor.status === status);
+  const services = plain.filter((monitor) => monitor.kind !== "domain");
+  const inState = (status: MonitorItem["status"]) => services.filter((monitor) => monitor.status === status);
   const down = inState("down");
   const silent = inState("unknown");
   const pending = inState("pending");
-  const paused = inState("paused").length;
+  const paused = plain.filter((monitor) => monitor.status === "paused").length;
   const active = plain.length - paused;
   const firstSteps = hidden ? [] : (firstRun.data?.items ?? []);
 
@@ -119,7 +120,9 @@ function Overview({ slug }: { slug: string }) {
     if (pending.length === 1) return t("1 moniteur est en attente", "1 monitor is pending");
     if (pending.length > 1) return t(`${pending.length} moniteurs sont en attente`, `${pending.length} monitors are pending`);
     if (active === 0) return t("Tous les moniteurs sont en pause", "Every monitor is paused");
+    if (services.every((monitor) => monitor.status === "paused")) return t("Suivi des échéances de domaine", "Domain expiry monitoring");
     if (inState("maintenance").length > 0) return t("Aucune panne en cours", "Nothing is down");
+    if (services.length !== plain.length) return t("Tous les services répondent", "Every service answers");
     return t("Tous les moniteurs répondent", "Every monitor answers");
   };
   const summary = (): string | undefined => {
@@ -351,9 +354,13 @@ function MonitorList({ monitors }: { monitors: MonitorItem[] }) {
             <li key={monitor.id} className="relative flex items-center gap-3 border-t border-kumo-hairline px-4 py-3 first:border-t-0 hover:bg-kumo-tint">
               <IconFrame size="sm"><TypeIcon size={15} /></IconFrame>
               <a href={href(`/monitors/${monitor.id}`)} className={cn("min-w-0 flex-1 truncate", rowLink)}>{monitor.name}</a>
-              <CheckBars statuses={monitor.recent} className="max-sm:hidden" />
+              {monitor.kind !== "domain" && <CheckBars statuses={monitor.recent} className="max-sm:hidden" />}
               <span className="chiffres w-16 text-right text-sm text-kumo-subtle max-sm:hidden">{ratio(monitor.uptime_24h)}</span>
-              <span className="flex w-[124px] justify-end"><MonitorBadge status={monitor.status} /></span>
+              <span className="flex w-[124px] justify-end">
+                {monitor.kind === "domain" && monitor.status !== "paused"
+                  ? <Badge variant="outline">{t("Échéance", "Expiry")}</Badge>
+                  : <MonitorBadge status={monitor.status} />}
+              </span>
             </li>
           );
         })}
