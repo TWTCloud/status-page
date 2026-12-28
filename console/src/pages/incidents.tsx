@@ -13,6 +13,7 @@ import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
 import { Card, ConfirmDialog, DetailList, EmptyState, FormDialog, Header, IconFrame, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError, type Tone } from "../ui.tsx";
 import { zonedWindow } from "./announcements.tsx";
+import type { Subscriptions } from "./page-subscribers.tsx";
 
 /* ------------------------------------------------------------------ What the API says */
 
@@ -550,6 +551,8 @@ interface Detail {
   /** The incident the page published by itself at the same moment as this draft. */
   common: Incident | undefined;
   report: ReportDetails | null;
+  /** Visitors who would receive the report by email. None when the page does not offer it. */
+  subscribers: number;
 }
 
 /** The server groups the services that fail within this time of each other. */
@@ -575,15 +578,17 @@ export function IncidentDetail({ id }: { id: number }) {
     async () => {
       const incident = await get<Incident>(`/api/v1/incidents/${id}`);
       const automaticDraft = incident.automatic && incident.published_at === null && !incident.automation;
-      const [updates, page, components, others, report] = await Promise.all([
+      const [updates, page, components, others, report, subscriptions] = await Promise.all([
         getAll<Update>(`/api/v1/incidents/${id}/updates`),
         get<StatusPage>(`/api/v1/pages/${incident.page_id}`),
         getAll<PageComponent>(`/api/v1/pages/${incident.page_id}/components`),
         automaticDraft ? getAll<Incident>(`/api/v1/incidents?page_id=${incident.page_id}`) : [],
         incident.published_at === null ? null : get<ReportDetails>(reportPath(id)),
+        incident.status === "resolved" ? get<Subscriptions>(`/api/v1/pages/${incident.page_id}/subscriptions`) : null,
       ]);
       const common = others.find((other) => other.automatic && KEEP.active(other) && Math.abs(other.created_at - incident.created_at) <= COMMON_FAILURE);
-      return { incident, updates, page, components, common, report };
+      const subscribers = subscriptions?.email && subscriptions.email_available ? subscriptions.email_subscribers : 0;
+      return { incident, updates, page, components, common, report, subscribers };
     },
     60_000,
   );
@@ -601,7 +606,7 @@ export function IncidentDetail({ id }: { id: number }) {
 }
 
 function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
-  const { incident, updates, page, components, common, report } = data;
+  const { incident, updates, page, components, common, report, subscribers } = data;
   const manage = useCan("manage_incidents");
   const [busy, run] = useAction();
   const [dialog, setDialog] = useState<"publish" | "resolve" | "edit" | null>(null);
@@ -699,6 +704,7 @@ function IncidentSheet({ data, reload }: { data: Detail; reload: () => void }) {
               services={affected.filter(({ component }) => component.published).map(({ component }) => componentName(component))}
               editable={manage && resolved}
               pagePublished={page.lifecycle === "published"}
+              subscribers={subscribers}
               reload={reload}
             />
           )}
@@ -781,10 +787,11 @@ function AutomationBanner({ automation: { publish_at, hold }, published, stop, b
 
 type ReportDialog =
   | { kind: "edit"; fields: ReportFields; updatePublished: boolean }
-  | { kind: "publish" | "withdraw" };
+  | { kind: "publish"; notify: boolean }
+  | { kind: "withdraw" };
 
-function IncidentReportCard({ incident, details: { report, duration_seconds }, services, editable, pagePublished, reload }: {
-  incident: Incident; details: ReportDetails; services: string[]; editable: boolean; pagePublished: boolean; reload: () => void;
+function IncidentReportCard({ incident, details: { report, duration_seconds }, services, editable, pagePublished, subscribers, reload }: {
+  incident: Incident; details: ReportDetails; services: string[]; editable: boolean; pagePublished: boolean; subscribers: number; reload: () => void;
 }) {
   const [dialog, setDialog] = useState<ReportDialog | null>(null);
   const [refused, setRefused] = useState<Record<string, string>>({});
@@ -792,6 +799,7 @@ function IncidentReportCard({ incident, details: { report, duration_seconds }, s
   const path = reportPath(incident.id);
   const published = report?.published_at != null;
   const editing = dialog?.kind === "edit" ? dialog : null;
+  const publishing = dialog?.kind === "publish" ? dialog : null;
   const withdrawing = dialog?.kind === "withdraw";
   const title = t("Compte rendu", "Incident report");
   const fields = [
@@ -812,7 +820,7 @@ function IncidentReportCard({ incident, details: { report, duration_seconds }, s
   };
   const changePublication = async () => {
     const saved = await run(
-      () => post(`${path}/${withdrawing ? "withdraw" : "publish"}`),
+      () => (withdrawing ? post(`${path}/withdraw`) : post(`${path}/publish`, { notify_subscribers: publishing?.notify ?? false })),
       withdrawing ? t("Compte rendu retiré", "Report withdrawn") : t("Compte rendu publié", "Report published"),
       (error) => {
         const failures = fieldErrors(error);
@@ -845,7 +853,7 @@ function IncidentReportCard({ incident, details: { report, duration_seconds }, s
                 {report ? t("Modifier", "Edit") : t("Rédiger le compte rendu", "Write the report")}
               </Button>
               {report && (published || pagePublished) && (
-                <Button variant={published ? "secondary" : "primary"} disabled={busy} onClick={() => setDialog({ kind: published ? "withdraw" : "publish" })}>
+                <Button variant={published ? "secondary" : "primary"} disabled={busy} onClick={() => setDialog(published ? { kind: "withdraw" } : { kind: "publish", notify: false })}>
                   {published ? t("Retirer…", "Withdraw…") : t("Publier…", "Publish…")}
                 </Button>
               )}
@@ -890,7 +898,7 @@ function IncidentReportCard({ incident, details: { report, duration_seconds }, s
         ))}
       </FormDialog>
       <ConfirmDialog
-        open={editable && (dialog?.kind === "publish" || withdrawing)}
+        open={editable && (publishing !== null || withdrawing)}
         close={close}
         title={withdrawing ? t("Retirer le compte rendu ?", "Withdraw the report?") : t("Publier le compte rendu ?", "Publish the report?")}
         text={withdrawing
@@ -899,7 +907,15 @@ function IncidentReportCard({ incident, details: { report, duration_seconds }, s
         action={withdrawing ? t("Retirer", "Withdraw") : t("Publier", "Publish")}
         danger={withdrawing}
         onConfirm={() => void changePublication()}
-      />
+      >
+        {publishing && subscribers > 0 ? (
+          <Checkbox
+            label={t("Envoyer aussi le compte rendu par e-mail aux abonnés concernés", "Also email the report to the subscribers concerned")}
+            checked={publishing.notify}
+            onCheckedChange={(notify) => setDialog({ kind: "publish", notify })}
+          />
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }

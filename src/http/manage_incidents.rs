@@ -3,10 +3,11 @@
 use crate::clock;
 use crate::error::{Error, Result};
 use crate::store::incidents::{
-    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, ReportAction,
-    SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
+    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, PublishReport,
+    ReportAction, SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
 };
 use crate::store::OrgScope;
+use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, RawQuery, Request, State};
 use axum::http::{header, request::Parts, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -328,12 +329,20 @@ async fn publish_report(
     Extension(user): Extension<Identity>,
     Resource(id): Resource<i64>,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Api<impl IntoResponse> {
+    // Like the other publications, it may come without a body.
+    let input = if body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice::<Option<PublishReport>>(&body)
+            .map_err(|_| Problem::new(StatusCode::BAD_REQUEST, "Invalid JSON request"))?
+    };
     write(
         repo,
         user,
         headers,
-        Command::Report(id, ReportAction::Publish),
+        Command::Report(id, ReportAction::Publish(input.unwrap_or_default())),
         StatusCode::OK,
     )
     .await

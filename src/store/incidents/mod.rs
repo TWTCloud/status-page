@@ -28,7 +28,7 @@ pub use maintenance::{MaintenanceSource, MaintenanceStatus, MaintenanceTarget, P
 pub use observer::{BeatStatus, DraftObserver, ImportantBeat, ImportantBeatSource};
 pub use plain_text::body as preview_text;
 pub use repo::IncidentRepo;
-pub use report::{IncidentReport, ReportAction, ReportFields, SaveReport};
+pub use report::{IncidentReport, PublishReport, ReportAction, ReportFields, SaveReport};
 
 /// Apply after the Phase 1 and page schemas.
 pub const SCHEMA: &str = include_str!("../migrations/0006_incidents.sql");

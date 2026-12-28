@@ -15,7 +15,6 @@ use incidents::{
 use policy::{Cadence, Observation, Sample};
 use rusqlite::{params, Connection, OptionalExtension, Params, Row, Transaction};
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::sync::Arc;
 use url::Url;
 use wire::{ComponentStatus as State, EventStatus, Indicator};
@@ -950,7 +949,10 @@ impl View<'_> {
                     if std::mem::take(&mut automatic) {
                         body = format!("{body}\n\n{}", automatic_mark(self.layout.page.fields.locale));
                     }
-                    append_feed_report(&mut body, self.locale(), fields, row.get(10)?, row.get(11)?, row.get(12)?);
+                    let services: Option<String> = row.get(12)?;
+                    let locale = self.layout.page.fields.locale;
+                    let report = fields.text(locale, row.get(10)?, row.get(11)?, services.as_deref().unwrap_or_default());
+                    body = format!("{body}\n\n{}\n\n{report}", ReportFields::title(locale));
                 }
                 Ok(wire::FeedUpdate {
                     event_id: row.get(0)?,
@@ -1280,80 +1282,6 @@ fn maintenance(event: PublishedMaintenance, components: &[wire::Component]) -> w
             .map(|update| maintenance_update(update.public_id, update.body, update.status, update.display_at))
             .collect(),
         report: None,
-    }
-}
-
-fn duration(seconds: i64, day: &str) -> String {
-    let parts = [
-        (seconds / 86_400, day),
-        (seconds / 3_600 % 24, "h"),
-        (seconds / 60 % 60, "min"),
-    ]
-    .into_iter()
-    .filter(|(value, _)| *value > 0)
-    .map(|(value, unit)| format!("{value} {unit}"))
-    .collect::<Vec<_>>();
-    if parts.is_empty() {
-        format!("{seconds} s")
-    } else {
-        parts.join(" ")
-    }
-}
-
-fn append_feed_report(
-    body: &mut String,
-    locale: wire::Locale,
-    fields: ReportFields,
-    started_at: i64,
-    resolved_at: i64,
-    services: Option<String>,
-) {
-    let (title, labels, day) = match locale {
-        wire::Locale::En => (
-            "Incident report",
-            [
-                "Start",
-                "End",
-                "Duration",
-                "Affected services",
-                "What happened",
-                "Impact",
-                "Cause",
-                "What changes",
-            ],
-            "d",
-        ),
-        wire::Locale::Fr => (
-            "Compte rendu d’incident",
-            [
-                "Début",
-                "Fin",
-                "Durée",
-                "Services touchés",
-                "Que s’est-il passé ?",
-                "Impact",
-                "Cause",
-                "Ce qui change",
-            ],
-            "j",
-        ),
-    };
-    let fields = fields.public_text();
-    let values = [
-        clock::stamp(started_at),
-        clock::stamp(resolved_at),
-        duration(resolved_at.saturating_sub(started_at).max(0), day),
-        services.unwrap_or_default(),
-        fields.what_happened,
-        fields.impact,
-        fields.cause,
-        fields.follow_up,
-    ];
-    write!(body, "\n\n{title}").expect("write to string");
-    for (label, value) in labels.into_iter().zip(values) {
-        if !value.is_empty() {
-            write!(body, "\n\n{label}\n{value}").expect("write to string");
-        }
     }
 }
 

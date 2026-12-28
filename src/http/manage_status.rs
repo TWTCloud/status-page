@@ -285,6 +285,16 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
     {
         operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object"}}}});
     }
+    if path.ends_with("/report/publish") {
+        operation["requestBody"] = json!({"required": false, "content": {"application/json": {"schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"notify_subscribers": {
+                "type": "boolean", "default": false,
+                "description": "Also send the report by email to the subscribers the incident concerned."
+            }}
+        }}}});
+    }
     OpenApiOperation {
         method,
         path,

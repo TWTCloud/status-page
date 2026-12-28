@@ -1,5 +1,7 @@
 use super::repo::{incident_in, Change};
 use super::*;
+use crate::clock;
+use crate::store::pages::Locale;
 use rusqlite::{params, OptionalExtension};
 
 #[derive(Debug, Serialize)]
@@ -18,6 +20,63 @@ impl ReportFields {
             cause: plain_text::body(&self.cause).unwrap_or_default(),
             follow_up: plain_text::body(&self.follow_up).unwrap_or_default(),
         }
+    }
+
+    pub(crate) fn title(locale: Locale) -> &'static str {
+        match locale {
+            Locale::En => "Incident report",
+            Locale::Fr => "Compte rendu d’incident",
+        }
+    }
+
+    /// The report where nothing lays it out: feeds and messages.
+    pub(crate) fn text(&self, locale: Locale, started_at: i64, resolved_at: i64, services: &str) -> String {
+        let (labels, day) = match locale {
+            Locale::En => (
+                [
+                    "Start",
+                    "End",
+                    "Duration",
+                    "Affected services",
+                    "What happened",
+                    "Impact",
+                    "Cause",
+                    "What changes",
+                ],
+                "d",
+            ),
+            Locale::Fr => (
+                [
+                    "Début",
+                    "Fin",
+                    "Durée",
+                    "Services touchés",
+                    "Que s’est-il passé ?",
+                    "Impact",
+                    "Cause",
+                    "Ce qui change",
+                ],
+                "j",
+            ),
+        };
+        let fields = self.public_text();
+        let values = [
+            clock::utc_minute(started_at),
+            clock::utc_minute(resolved_at),
+            duration(resolved_at.saturating_sub(started_at).max(0), day),
+            services.to_owned(),
+            fields.what_happened,
+            fields.impact,
+            fields.cause,
+            fields.follow_up,
+        ];
+        labels
+            .into_iter()
+            .zip(values)
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(label, value)| format!("{label}\n{value}"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     fn validate_publication(&self) -> Result<()> {
@@ -88,10 +147,18 @@ impl SaveReport {
     }
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishReport {
+    /// Also send it to the subscribers the incident concerned.
+    #[serde(default)]
+    pub notify_subscribers: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub enum ReportAction {
     Save(SaveReport),
-    Publish,
+    Publish(PublishReport),
     Withdraw,
 }
 
@@ -158,9 +225,12 @@ impl IncidentRepo {
                 )?;
                 published
             }
-            ReportAction::Publish | ReportAction::Withdraw => {
+            ReportAction::Publish(_) | ReportAction::Withdraw => {
                 let report = current.ok_or(Error::NotFound)?;
-                let publish = matches!(action, ReportAction::Publish);
+                let (publish, notify) = match action {
+                    ReportAction::Publish(input) => (true, input.notify_subscribers),
+                    _ => (false, false),
+                };
                 if publish == published {
                     return Err(invalid("published_at"));
                 }
@@ -169,8 +239,9 @@ impl IncidentRepo {
                     report.fields.validate_publication()?;
                 }
                 tx.execute(
-                    "UPDATE incident_report SET published_at = ?3, updated_at = ?4 WHERE org_id = ?1 AND incident_id = ?2",
-                    params![scope.org_id, id, publish.then_some(now), now],
+                    "UPDATE incident_report SET published_at = ?3, updated_at = ?4, to_announce = ?5
+                     WHERE org_id = ?1 AND incident_id = ?2",
+                    params![scope.org_id, id, publish.then_some(now), now, notify],
                 )?;
                 true
             }
@@ -180,6 +251,23 @@ impl IncidentRepo {
             id,
             refresh.then_some(incident.page_id),
         )
+    }
+}
+
+fn duration(seconds: i64, day: &str) -> String {
+    let parts = [
+        (seconds / 86_400, day),
+        (seconds / 3_600 % 24, "h"),
+        (seconds / 60 % 60, "min"),
+    ]
+    .into_iter()
+    .filter(|(value, _)| *value > 0)
+    .map(|(value, unit)| format!("{value} {unit}"))
+    .collect::<Vec<_>>();
+    if parts.is_empty() {
+        format!("{seconds} s")
+    } else {
+        parts.join(" ")
     }
 }
 

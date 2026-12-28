@@ -150,6 +150,10 @@ what changes. Draft, then published below the incident and in the feeds. Sending
 it to subscribers is a choice made when publishing. The tool fills in the dates,
 the duration and the services, and never guesses a cause.
 
+- The email goes to those the incident concerned and who followed the page before
+  it was over. A report withdrawn before it leaves is not sent.
+- Reopening the incident returns the report to draft.
+
 ## 7. Public charts
 
 Response time of a service over a day, a week or 90 days. The averages are already

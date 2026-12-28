@@ -7,6 +7,7 @@ use crate::error::{Error, Result};
 use crate::http::admin::identity::purge_limits;
 use crate::http::admin::mail::{SmtpError, SmtpTransport};
 use crate::public_json::PagePublication;
+use crate::store::incidents::{IncidentStatus, ReportFields};
 use crate::store::pages::{email_aad, email_enabled_in};
 use crate::store::public_status::PublishedPage;
 use crate::store::quotas::{admit_page_email, return_page_email, PageEmail};
@@ -42,6 +43,7 @@ struct Job {
     page_id: i64,
     subscriber_id: Option<i64>,
     update_id: Option<i64>,
+    report: bool,
     request: Option<Vec<u8>>,
     expires_at: i64,
     attempts: u32,
@@ -128,7 +130,7 @@ impl Deliveries {
                          JOIN organization AS o ON o.id = d.org_id AND o.suspended_at IS NULL
                          WHERE d.next_attempt_at <= ?1
                          ORDER BY d.request IS NULL, d.next_attempt_at, d.id LIMIT ?3
-                     ) RETURNING id, org_id, page_id, subscriber_id, update_id, request, expires_at, attempts",
+                     ) RETURNING id, org_id, page_id, subscriber_id, update_id, report, request, expires_at, attempts",
                 )?;
                 let jobs = query.query_map(params![now, now + LEASE, BATCH], |row| {
                     Ok(Job {
@@ -137,9 +139,10 @@ impl Deliveries {
                         page_id: row.get(2)?,
                         subscriber_id: row.get(3)?,
                         update_id: row.get(4)?,
-                        request: row.get(5)?,
-                        expires_at: row.get(6)?,
-                        attempts: row.get(7)?,
+                        report: row.get(5)?,
+                        request: row.get(6)?,
+                        expires_at: row.get(7)?,
+                        attempts: row.get(8)?,
                     })
                 })?;
                 Ok(jobs.collect::<rusqlite::Result<_>>()?)
@@ -249,6 +252,25 @@ impl Subscribers {
                         params![update.scope.org_id, update.incident_id, update.id],
                     )?;
                 }
+                let mut query = tx.prepare(
+                    "SELECT r.org_id, i.page_id, i.id
+                     FROM incident_report AS r JOIN incident AS i ON i.org_id = r.org_id AND i.id = r.incident_id
+                     WHERE r.to_announce = 1 LIMIT 100",
+                )?;
+                let reports = query
+                    .query_map([], |row| {
+                        Ok((OrgScope { org_id: row.get(0)? }, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<(_, i64, i64)>>>()?;
+                for (scope, page, incident) in reports {
+                    if mail && email_enabled_in(&scope, tx, page)? {
+                        queue_report(tx, &scope, page, incident, now)?;
+                    }
+                    tx.execute(
+                        "UPDATE incident_report SET to_announce = 0 WHERE org_id = ?1 AND incident_id = ?2",
+                        params![scope.org_id, incident],
+                    )?;
+                }
                 Ok(())
             })
             .await
@@ -259,7 +281,7 @@ impl Subscribers {
         let repo = self.clone();
         let (scope, page_id, expires_at) = (job.scope, job.page_id, job.expires_at);
         let (subscriber_id, update_id, request) = (job.subscriber_id, job.update_id, job.request.clone());
-        let kind = job.kind();
+        let (kind, report) = (job.kind(), job.report);
         self.store
             .write(move |tx| {
                 let page = repo.pages.page_at_its_address(tx, &scope, page_id)?;
@@ -275,7 +297,7 @@ impl Subscribers {
                     return Ok(None);
                 }
                 match (subscriber_id, update_id, request) {
-                    (Some(subscriber), Some(update), _) => repo.news(tx, &page, subscriber, update).map(Some),
+                    (Some(subscriber), Some(update), _) => repo.news(tx, &page, subscriber, update, report).map(Some),
                     (_, _, Some(request)) => repo.confirmation(tx, &page, &request).map(Some),
                     _ => Ok(None),
                 }
@@ -293,7 +315,14 @@ impl Subscribers {
         })
     }
 
-    fn news(&self, tx: &Transaction<'_>, page: &PublishedPage, subscriber: i64, update: i64) -> Result<Envelope> {
+    fn news(
+        &self,
+        tx: &Transaction<'_>,
+        page: &PublishedPage,
+        subscriber: i64,
+        update: i64,
+        report: bool,
+    ) -> Result<Envelope> {
         let scope = page.scope();
         let address: Vec<u8> = tx
             .query_row(
@@ -304,7 +333,7 @@ impl Subscribers {
             .optional()?
             .ok_or(Error::NotFound)?;
         let recipient = open_with_aad(&self.key, &address, email_aad(&scope, page.id()).as_bytes())?;
-        let (incident, public_id, name, status, text, at, automatic) = tx
+        let (incident, public_id, name, mut status, mut text, mut at, mut automatic) = tx
             .query_row(
                 "SELECT i.id, i.public_id, i.name, u.status, u.body_text, u.display_at, u.automatic
                  FROM incident_update AS u JOIN incident AS i ON i.org_id = u.org_id AND i.id = u.incident_id
@@ -315,7 +344,7 @@ impl Subscribers {
                         row.get::<_, i64>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
-                        row.get(3)?,
+                        row.get::<_, IncidentStatus>(3).map(Some)?,
                         row.get::<_, String>(4)?,
                         row.get(5)?,
                         row.get(6)?,
@@ -330,9 +359,34 @@ impl Subscribers {
              WHERE x.org_id = ?1 AND x.page_id = ?2 AND x.incident_id = ?3 AND c.published = 1 AND c.name <> ''
              ORDER BY c.position, c.id",
         )?;
-        let components = query
+        let mut components = query
             .query_map(params![scope.org_id, page.id(), incident], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
+        if report {
+            // Withdrawn or reopened since it was queued: nothing to send any more.
+            (text, at) = tx
+                .query_row(
+                    "SELECT r.what_happened, r.impact, r.cause, r.follow_up, i.created_at, i.resolved_at, r.updated_at
+                     FROM incident_report AS r JOIN incident AS i ON i.org_id = r.org_id AND i.id = r.incident_id
+                     WHERE r.org_id = ?1 AND r.incident_id = ?2 AND r.published_at IS NOT NULL
+                       AND i.resolved_at IS NOT NULL",
+                    params![scope.org_id, incident],
+                    |row| {
+                        let fields = ReportFields {
+                            what_happened: row.get(0)?,
+                            impact: row.get(1)?,
+                            cause: row.get(2)?,
+                            follow_up: row.get(3)?,
+                        };
+                        let services = std::mem::take(&mut components).join(", ");
+                        let text = fields.text(page.locale(), row.get(4)?, row.get(5)?, &services);
+                        Ok((text, row.get(6)?))
+                    },
+                )
+                .optional()?
+                .ok_or(Error::NotFound)?;
+            (status, automatic) = (None, false);
+        }
         let leave = self.leave_url(page, subscriber)?;
         let message = message::news(
             page.locale(),
@@ -362,6 +416,32 @@ fn title(tx: &Transaction<'_>, page: &PublishedPage) -> Result<String> {
         params![page.scope().org_id, page.id()],
         |row| row.get(0),
     )?)
+}
+
+/// The report goes to those the incident concerned and who followed the page before it was over.
+fn queue_report(tx: &Transaction<'_>, scope: &OrgScope, page: i64, incident: i64, now: i64) -> Result<()> {
+    // Published again before it left: once is enough.
+    tx.execute(
+        "DELETE FROM page_delivery WHERE org_id = ?1 AND page_id = ?2 AND incident_id = ?3 AND report = 1",
+        params![scope.org_id, page, incident],
+    )?;
+    tx.execute(
+        "INSERT INTO page_delivery
+             (org_id, page_id, subscriber_id, incident_id, update_id, report, expires_at, next_attempt_at)
+         SELECT s.org_id, s.page_id, s.id, i.id, (
+                 SELECT max(u.id) FROM incident_update AS u WHERE u.org_id = i.org_id AND u.incident_id = i.id
+             ), 1, ?4 + ?5, ?4
+         FROM page_subscriber AS s JOIN incident AS i ON i.org_id = s.org_id AND i.page_id = s.page_id
+         WHERE i.org_id = ?1 AND i.page_id = ?2 AND i.id = ?3 AND s.created_at <= i.resolved_at
+           AND (s.whole_page = 1 OR EXISTS (
+               SELECT 1 FROM page_subscriber_component AS c
+               JOIN incident_component AS x
+                 ON (x.org_id, x.page_id, x.component_id) = (c.org_id, c.page_id, c.component_id)
+               WHERE (c.org_id, c.page_id, c.subscriber_id) = (s.org_id, s.page_id, s.id) AND x.incident_id = i.id
+           ))",
+        params![scope.org_id, page, incident, now, KEEP_FOR],
+    )?;
+    Ok(())
 }
 
 struct Update {

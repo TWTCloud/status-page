@@ -627,9 +627,9 @@ async fn incident_report_stays_private_until_published_and_can_be_edited_and_wit
     assert_eq!(report["follow_up"], REPORT_FOLLOW_UP);
     let archive = fixture.get_json("/p/example/incidents.json").await;
     assert_eq!(archive["incidents"][0]["report"], *report);
-    let started_at = clock::stamp(started);
-    let resolved_at = clock::stamp(resolved);
-    let duration = format!("{} s", resolved - started);
+    let started_at = clock::utc_minute(started);
+    let resolved_at = clock::utc_minute(resolved);
+    let duration = format!("{} min", (resolved - started) / 60);
     for feed in ["rss.xml", "atom.xml"] {
         let bytes = fixture.get(&format!("/p/example/{feed}")).await;
         let xml = String::from_utf8_lossy(&bytes);

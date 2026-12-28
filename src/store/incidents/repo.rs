@@ -668,7 +668,7 @@ impl Command {
             Self::Resolve(..) => "incident.resolve",
             Self::TakeOver(_) => "incident.take_over",
             Self::Report(_, ReportAction::Save(_)) => "incident.report.save",
-            Self::Report(_, ReportAction::Publish) => "incident.report.publish",
+            Self::Report(_, ReportAction::Publish(_)) => "incident.report.publish",
             Self::Report(_, ReportAction::Withdraw) => "incident.report.withdraw",
             Self::CreateTemplate(_) => "incident.template.create",
             Self::EditTemplate(..) => "incident.template.edit",
