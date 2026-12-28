@@ -83,6 +83,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     MONITOR_REBUILD,
     M::up(include_str!("migrations/0027_incident_automation.sql")).foreign_key_check(),
     M::up(include_str!("migrations/0028_page_subscribers.sql")),
+    M::up(include_str!("migrations/0029_incident_reports.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -392,6 +393,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(waiting, [9]);
+    }
+
+    #[tokio::test]
+    async fn incident_report_migration_preserves_published_incidents() {
+        fn published_rows(conn: &Connection) -> Result<(String, String, String)> {
+            Ok(conn.query_row(
+                "SELECT json_array(p.public_id, p.slug, p.lifecycle, p.revision, p.updated_at),
+                        json_array(i.public_id, i.name, i.impact, i.status, i.created_at, i.updated_at,
+                                   i.published_at, i.resolved_at),
+                        json_array(u.public_id, u.status, u.body_text, u.display_at)
+                 FROM status_page p JOIN incident i ON (i.org_id, i.page_id) = (p.org_id, p.id)
+                 JOIN incident_update u ON (u.org_id, u.incident_id) = (i.org_id, i.id)
+                 WHERE p.id = 7",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?)
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..28])
+            .await
+            .unwrap();
+        previous.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                 VALUES (7, 1, 'example', 'published', 'public', 'Example', '', 'en', '[]');
+                 INSERT INTO incident (id, org_id, page_id, name, impact, status, automatic, created_at, updated_at,
+                                       published_at, resolved_at)
+                 VALUES (8, 1, 7, 'Service interruption', 'major', 'resolved', 0, 100, 110, 100, 110);
+                 INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at)
+                 VALUES (1, 8, 'resolved', 'Service restored', 'Service restored', 110);",
+            )?;
+            Ok(())
+        }).await.unwrap();
+        let before = previous.read(published_rows).await.unwrap();
+        drop(previous);
+
+        let upgraded = Store::open(&data).await.unwrap();
+        let after = upgraded
+            .read(|conn| {
+                let reports: i64 = conn.query_row("SELECT count(*) FROM incident_report", [], |row| row.get(0))?;
+                assert_eq!(reports, 0);
+                published_rows(conn)
+            })
+            .await
+            .unwrap();
+        assert_eq!(after, before);
     }
 
     #[tokio::test]

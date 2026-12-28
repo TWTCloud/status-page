@@ -478,6 +478,390 @@ async fn engine_beat_to_public_incident_lifecycle() {
     assert!(!String::from_utf8_lossy(&body).contains("private-beat-message"));
 }
 
+const REPORT_TEXT: &str = "Requests stopped reaching the service.";
+const REPORT_EDIT: &str = "Requests stopped reaching one service.";
+const REPORT_IMPACT: &str = "Requests timed out.";
+const REPORT_FOLLOW_UP: &str = "Add a health check.";
+
+fn report_fields(what_happened: &str) -> Value {
+    json!({ "what_happened": what_happened, "impact": REPORT_IMPACT, "cause": "", "follow_up": REPORT_FOLLOW_UP })
+}
+
+async fn report_incident(fixture: &Fixture, page: i64) -> (String, String, i64) {
+    let component = fixture
+        .store
+        .read(move |conn| {
+            Ok(conn.query_row(
+                "SELECT id FROM page_component WHERE org_id = 1 AND page_id = ?1",
+                [page],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let incident = fixture
+        .write(
+            Method::POST,
+            "/api/v1/incidents",
+            WRITER,
+            json!({
+                "page_id": page, "name": "Service disruption", "impact": "minor",
+                "body_markdown": "The service is being checked.",
+                "components": [{ "id": component }]
+            }),
+        )
+        .await;
+    let id = incident["id"].as_i64().unwrap();
+    let started = incident["created_at"].as_i64().unwrap() - 300;
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE incident SET created_at = ?2 WHERE org_id = 1 AND id = ?1",
+                rusqlite::params![id, started],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let api = format!("/api/v1/incidents/{id}");
+    fixture
+        .write(Method::POST, &format!("{api}/publish"), WRITER, Value::Null)
+        .await;
+    let public_id = incident["public_id"].as_str().unwrap().to_owned();
+    (api, public_id, started)
+}
+
+async fn resolve_report_incident(fixture: &Fixture, api: &str) -> i64 {
+    let incident = fixture
+        .write(
+            Method::POST,
+            &format!("{api}/resolve"),
+            WRITER,
+            json!({ "body_markdown": "The service was restored." }),
+        )
+        .await;
+    let resolved = incident["resolved_at"].as_i64().unwrap();
+    fixture.now.fetch_max(resolved, Ordering::Relaxed);
+    resolved
+}
+
+async fn freeze_report_page(fixture: &Fixture) -> String {
+    fixture.phase3.publish_snapshots_once().await.unwrap();
+    let manifest = fixture.get_json("/p/example/snapshot/manifest.json").await;
+    format!("/p/example/snapshot/{}", manifest["generation"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn incident_report_stays_private_until_published_and_can_be_edited_and_withdrawn() {
+    let storage = Arc::new(MemorySnapshots::default());
+    let fixture = Fixture::new(Some(storage.clone())).await;
+    let (page, component) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let (api, public_id, started) = report_incident(&fixture, page).await;
+    let resolved = resolve_report_incident(&fixture, &api).await;
+    let report_path = format!("{api}/report");
+    let detail = format!("incidents/{public_id}.json");
+    let detail_page = format!("incidents/{public_id}");
+    let component_json = format!("components/{component}.json");
+    let badge = format!("components/{component}/badge/status.svg");
+    let json_paths = [
+        detail.as_str(),
+        "incidents.json",
+        "summary.json",
+        "history.json",
+        component_json.as_str(),
+    ];
+    let mut baseline = Vec::new();
+    for path in json_paths.into_iter().chain([
+        "",
+        "history",
+        detail_page.as_str(),
+        badge.as_str(),
+        "rss.xml",
+        "atom.xml",
+    ]) {
+        baseline.push((path, fixture.get(&format!("/p/example/{path}")).await));
+    }
+    let initial_detail: Value = serde_json::from_slice(&baseline[0].1).unwrap();
+    assert!(initial_detail["incident"].get("report").is_none());
+    let initial_copy = freeze_report_page(&fixture).await;
+
+    let fields = report_fields(&format!("{REPORT_TEXT} <script>hidden-html-marker</script>"));
+    let draft = fixture.write(Method::PUT, &report_path, WRITER, fields.clone()).await;
+    assert_eq!(draft["report"]["what_happened"], fields["what_happened"]);
+    assert!(draft["report"]["published_at"].is_null());
+    assert_eq!(draft["duration_seconds"], resolved - started);
+    for (path, body) in &baseline {
+        assert_eq!(fixture.get(&format!("/p/example/{path}")).await, *body, "{path}");
+    }
+
+    // Saving a draft leaves the existing public generation usable.
+    assert_eq!(fixture.get(&format!("{initial_copy}/{detail}")).await, baseline[0].1);
+    let draft_copy = freeze_report_page(&fixture).await;
+    for (path, body) in &baseline[..json_paths.len()] {
+        assert_eq!(fixture.get(&format!("{draft_copy}/{path}")).await, *body, "{path}");
+    }
+    for body in storage.0.lock().unwrap().values() {
+        let body = String::from_utf8_lossy(body);
+        for marker in [REPORT_TEXT, REPORT_IMPACT, REPORT_FOLLOW_UP, "hidden-html-marker"] {
+            assert!(!body.contains(marker));
+        }
+    }
+
+    let pending = fixture
+        .write(Method::POST, &format!("{report_path}/publish"), WRITER, Value::Null)
+        .await;
+    let published_at = pending["report"]["published_at"].as_i64().unwrap();
+    fixture.now.fetch_max(published_at, Ordering::Relaxed);
+    let published = fixture.get_json(&format!("/p/example/{detail}")).await;
+    assert_eq!(published["incident"]["created_at"], clock::stamp(started));
+    assert_eq!(published["incident"]["resolved_at"], clock::stamp(resolved));
+    assert_eq!(published["incident"]["components"][0]["id"], component);
+    assert_eq!(published["incident"]["components"][0]["name"], "Example Status");
+    let report = &published["incident"]["report"];
+    assert_eq!(report["duration_seconds"], resolved - started);
+    assert_eq!(report["published_at"], clock::stamp(published_at));
+    assert_eq!(report["what_happened"], REPORT_TEXT);
+    assert_eq!(report["impact"], REPORT_IMPACT);
+    assert_eq!(report["cause"], "");
+    assert_eq!(report["follow_up"], REPORT_FOLLOW_UP);
+    let archive = fixture.get_json("/p/example/incidents.json").await;
+    assert_eq!(archive["incidents"][0]["report"], *report);
+    let started_at = clock::stamp(started);
+    let resolved_at = clock::stamp(resolved);
+    let duration = format!("{} s", resolved - started);
+    for feed in ["rss.xml", "atom.xml"] {
+        let bytes = fixture.get(&format!("/p/example/{feed}")).await;
+        let xml = String::from_utf8_lossy(&bytes);
+        for part in [
+            REPORT_TEXT,
+            REPORT_IMPACT,
+            REPORT_FOLLOW_UP,
+            &detail_page,
+            &started_at,
+            &resolved_at,
+            &duration,
+        ] {
+            assert!(xml.contains(part), "{feed} is missing {part}");
+        }
+        assert!(!xml.contains("hidden-html-marker"));
+        assert_eq!(xml.matches("<item>").count() + xml.matches("<entry>").count(), 1);
+    }
+    let published_copy = freeze_report_page(&fixture).await;
+    let frozen = fixture.get_json(&format!("{published_copy}/{detail}")).await;
+    assert_eq!(frozen["incident"]["report"], *report);
+
+    let mut edit = report_fields(REPORT_EDIT);
+    assert_eq!(
+        fixture
+            .request(Method::PUT, &report_path, Some(WRITER), edit.clone())
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        fixture.get_json(&format!("/p/example/{detail}")).await["incident"]["report"],
+        *report
+    );
+    edit["update_published"] = json!(true);
+    let edited = fixture.write(Method::PUT, &report_path, WRITER, edit).await;
+    fixture
+        .now
+        .fetch_max(edited["report"]["updated_at"].as_i64().unwrap(), Ordering::Relaxed);
+    assert_eq!(edited["report"]["published_at"], published_at);
+    let edited_copy = freeze_report_page(&fixture).await;
+    for path in [
+        format!("/p/example/{detail}"),
+        format!("{edited_copy}/{detail}"),
+        "/p/example/rss.xml".into(),
+        "/p/example/atom.xml".into(),
+    ] {
+        let bytes = fixture.get(&path).await;
+        let body = String::from_utf8_lossy(&bytes);
+        assert!(body.contains(REPORT_EDIT));
+        assert!(!body.contains(REPORT_TEXT));
+    }
+
+    let withdrawn = fixture
+        .write(Method::POST, &format!("{report_path}/withdraw"), WRITER, Value::Null)
+        .await;
+    assert!(withdrawn["report"]["published_at"].is_null());
+    assert_eq!(withdrawn["report"]["what_happened"], REPORT_EDIT);
+    assert_eq!(
+        fixture
+            .request(Method::GET, &format!("{edited_copy}/{detail}"), None, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let withdrawn_copy = freeze_report_page(&fixture).await;
+    for path in [
+        format!("/p/example/{detail}"),
+        format!("{withdrawn_copy}/{detail}"),
+        format!("{withdrawn_copy}/incidents.json"),
+        "/p/example/incidents.json".into(),
+        "/p/example/rss.xml".into(),
+        "/p/example/atom.xml".into(),
+    ] {
+        let bytes = fixture.get(&path).await;
+        let body = String::from_utf8_lossy(&bytes);
+        assert!(!body.contains(REPORT_EDIT));
+        assert!(!body.contains("\"report\""));
+    }
+}
+
+#[tokio::test]
+async fn incident_report_reopen_returns_the_published_report_to_draft() {
+    let fixture = Fixture::new(Some(Arc::new(MemorySnapshots::default()))).await;
+    let (page, _) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let (api, public_id, _) = report_incident(&fixture, page).await;
+    resolve_report_incident(&fixture, &api).await;
+    let report_path = format!("{api}/report");
+    let publish = format!("{report_path}/publish");
+    let detail = format!("incidents/{public_id}.json");
+    fixture
+        .write(Method::PUT, &report_path, WRITER, report_fields(REPORT_TEXT))
+        .await;
+    fixture.write(Method::POST, &publish, WRITER, Value::Null).await;
+    let published_copy = freeze_report_page(&fixture).await;
+    let old_snapshot = format!("{published_copy}/{detail}");
+    assert_eq!(
+        fixture.get_json(&old_snapshot).await["incident"]["report"]["what_happened"],
+        REPORT_TEXT
+    );
+
+    // A reopening clears the resolution regardless of which workflow makes the change.
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE incident SET status = 'investigating', resolved_at = NULL
+                 WHERE org_id = 1 AND page_id = ?1 AND public_id = ?2",
+                rusqlite::params![page, public_id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let draft = fixture.write(Method::GET, &report_path, READER, Value::Null).await;
+    assert!(draft["report"]["published_at"].is_null());
+    assert!(draft["duration_seconds"].is_null());
+    assert_eq!(draft["report"]["what_happened"], REPORT_TEXT);
+    assert_eq!(
+        fixture.request(Method::GET, &old_snapshot, None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        fixture
+            .request(Method::POST, &publish, Some(WRITER), Value::Null)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    for status in ["investigating", "resolved"] {
+        if status == "resolved" {
+            resolve_report_incident(&fixture, &api).await;
+        }
+        let copy = freeze_report_page(&fixture).await;
+        for path in [format!("/p/example/{detail}"), format!("{copy}/{detail}")] {
+            let event = fixture.get_json(&path).await;
+            assert_eq!(event["incident"]["status"], status);
+            assert!(event["incident"].get("report").is_none());
+        }
+        for feed in ["rss.xml", "atom.xml"] {
+            let bytes = fixture.get(&format!("/p/example/{feed}")).await;
+            assert!(!String::from_utf8_lossy(&bytes).contains(REPORT_TEXT));
+        }
+    }
+    fixture.write(Method::POST, &publish, WRITER, Value::Null).await;
+    assert_eq!(
+        fixture.get_json(&format!("/p/example/{detail}")).await["incident"]["report"]["what_happened"],
+        REPORT_TEXT
+    );
+}
+
+#[tokio::test]
+async fn incident_report_requires_permissions_and_a_valid_resolved_incident() {
+    let fixture = Fixture::new(None).await;
+    let (page, _) = fixture.page("example", "Example Status", WRITER, 1).await;
+    let (api, _, _) = report_incident(&fixture, page).await;
+    let report_path = format!("{api}/report");
+    let publish = format!("{report_path}/publish");
+    let withdraw = format!("{report_path}/withdraw");
+    let fields = report_fields(REPORT_TEXT);
+    assert_eq!(
+        fixture
+            .request(Method::PUT, &report_path, Some(WRITER), fields.clone())
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    resolve_report_incident(&fixture, &api).await;
+    let incomplete = fixture
+        .write(Method::PUT, &report_path, WRITER, report_fields(""))
+        .await;
+    assert!(incomplete["report"]["published_at"].is_null());
+    assert_eq!(
+        fixture
+            .request(Method::POST, &publish, Some(WRITER), Value::Null)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        fixture
+            .request(
+                Method::PUT,
+                &report_path,
+                Some(WRITER),
+                report_fields(&"é".repeat(2001)),
+            )
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let saved = fixture
+        .write(Method::PUT, &report_path, "session", fields.clone())
+        .await;
+    for (method, path, body) in [
+        (Method::PUT, &report_path, fields),
+        (Method::POST, &publish, Value::Null),
+        (Method::POST, &withdraw, Value::Null),
+    ] {
+        for (credential, expected) in [
+            (READER, StatusCode::FORBIDDEN),
+            ("session-no-csrf", StatusCode::FORBIDDEN),
+            (OTHER, StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(
+                fixture
+                    .request(method.clone(), path, Some(credential), body.clone())
+                    .await
+                    .0,
+                expected
+            );
+        }
+    }
+    let (status, headers, body) = fixture
+        .request(Method::GET, &report_path, Some(READER), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), saved);
+    assert_eq!(
+        fixture
+            .request(Method::GET, &report_path, Some(OTHER), Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        fixture.request(Method::GET, &report_path, None, Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 #[tokio::test]
 async fn server_and_static_assets_use_the_same_contract() {
     let fixture = Fixture::new(None).await;

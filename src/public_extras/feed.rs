@@ -91,7 +91,7 @@ fn timestamp(seconds: i64) -> Result<DateTime, ProjectionError> {
         .ok_or(ProjectionError::Unavailable)
 }
 
-fn automatic_mark(locale: Locale) -> &'static str {
+pub(crate) fn automatic_mark(locale: Locale) -> &'static str {
     match locale {
         Locale::En => "Automatic message",
         Locale::Fr => "Message automatique",

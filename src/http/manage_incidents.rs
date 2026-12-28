@@ -3,8 +3,8 @@
 use crate::clock;
 use crate::error::{Error, Result};
 use crate::store::incidents::{
-    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, TemplateFields,
-    FORBIDDEN, KEY_CONFLICT,
+    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, ReportAction,
+    SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
 };
 use crate::store::OrgScope;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, RawQuery, Request, State};
@@ -33,6 +33,9 @@ pub fn router(repo: IncidentRepo) -> Router {
         .route("/api/v1/incidents/{id}/publish", post(publish))
         .route("/api/v1/incidents/{id}/resolve", post(resolve))
         .route("/api/v1/incidents/{id}/take-over", post(take_over))
+        .route("/api/v1/incidents/{id}/report", get(report).put(save_report))
+        .route("/api/v1/incidents/{id}/report/publish", post(publish_report))
+        .route("/api/v1/incidents/{id}/report/withdraw", post(withdraw_report))
         .route("/api/v1/incident-templates", get(templates).post(create_template))
         .route("/api/v1/incident-templates/{id}", put(edit_template))
         .route("/api/v1/maintenances/{id}/announcements", post(announce))
@@ -290,6 +293,63 @@ async fn resolve(
         user,
         headers,
         Command::Resolve(id, input.body_markdown),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn report(
+    State(repo): State<IncidentRepo>,
+    Extension(user): Extension<Identity>,
+    Resource(id): Resource<i64>,
+) -> Api<Json<impl serde::Serialize>> {
+    read(repo.incident_report(&user.scope, &user.actor.authority, id).await)
+}
+
+async fn save_report(
+    State(repo): State<IncidentRepo>,
+    Extension(user): Extension<Identity>,
+    Resource(id): Resource<i64>,
+    headers: HeaderMap,
+    Payload(input): Payload<SaveReport>,
+) -> Api<impl IntoResponse> {
+    write(
+        repo,
+        user,
+        headers,
+        Command::Report(id, ReportAction::Save(input)),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn publish_report(
+    State(repo): State<IncidentRepo>,
+    Extension(user): Extension<Identity>,
+    Resource(id): Resource<i64>,
+    headers: HeaderMap,
+) -> Api<impl IntoResponse> {
+    write(
+        repo,
+        user,
+        headers,
+        Command::Report(id, ReportAction::Publish),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn withdraw_report(
+    State(repo): State<IncidentRepo>,
+    Extension(user): Extension<Identity>,
+    Resource(id): Resource<i64>,
+    headers: HeaderMap,
+) -> Api<impl IntoResponse> {
+    write(
+        repo,
+        user,
+        headers,
+        Command::Report(id, ReportAction::Withdraw),
         StatusCode::OK,
     )
     .await

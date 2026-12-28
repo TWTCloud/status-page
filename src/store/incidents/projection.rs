@@ -100,6 +100,7 @@ fn read_public_incident(row: &Row<'_>) -> rusqlite::Result<(i64, PublishedIncide
             resolved_at: row.get(7)?,
             component_ids: vec![],
             updates: vec![],
+            report: None,
         },
     ))
 }
@@ -135,5 +136,26 @@ fn enrich(
             })
         },
     )?;
+    if event.resolved_at.is_some() {
+        event.report = conn
+            .query_row(
+                "SELECT what_happened, impact, cause, follow_up, published_at, updated_at
+                 FROM incident_report WHERE org_id = ?1 AND incident_id = ?2 AND published_at IS NOT NULL",
+                params![scope.org_id, id],
+                |row| {
+                    Ok(IncidentReport {
+                        fields: ReportFields {
+                            what_happened: row.get(0)?,
+                            impact: row.get(1)?,
+                            cause: row.get(2)?,
+                            follow_up: row.get(3)?,
+                        },
+                        published_at: row.get(4)?,
+                        updated_at: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+    }
     Ok(event)
 }

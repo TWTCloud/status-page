@@ -344,6 +344,32 @@ function eventTimeline(event, isDetail) {
   return sequence;
 }
 
+function elapsed(seconds) {
+  const parts = [
+    [Math.floor(seconds / 86_400), copy.report.day],
+    [Math.floor(seconds / 3_600) % 24, "h"],
+    [Math.floor(seconds / 60) % 60, "min"],
+  ].filter(([value]) => value);
+  return parts.map((part) => part.join(" ")).join(" ") || seconds + " s";
+}
+
+function eventReport(event) {
+  const report = event.report;
+  const section = node("section", "event-report");
+  const meta = node("p", "meta event-meta");
+  const ended = node("span");
+  ended.append(copy.report.ended + " ", timestamp(event.resolved_at));
+  meta.append(ended, node("span", "", copy.report.duration + " · " + elapsed(report.duration_seconds)));
+  section.append(node("h2", "", copy.report.title), meta);
+  for (const [key, label] of Object.entries(copy.report.fields)) {
+    if (!report[key]) continue;
+    const part = node("div");
+    part.append(node("h3", "", label), node("p", "", report[key]));
+    section.append(part);
+  }
+  return section;
+}
+
 function eventCard(event, mode) {
   const isDetail = mode === "detail";
   const card = node("article", mode === "summary" ? "card event-card" : "card event-card timeline-card");
@@ -372,6 +398,7 @@ function eventCard(event, mode) {
   } else {
     card.append(eventTimeline(event, isDetail));
   }
+  if (isDetail && event.report) card.append(eventReport(event));
   return card;
 }
 

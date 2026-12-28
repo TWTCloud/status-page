@@ -8,6 +8,7 @@ mod observer;
 mod plain_text;
 mod projection;
 mod repo;
+mod report;
 
 use crate::error::{Error, FieldError, Result};
 use crate::store::OrgScope;
@@ -27,6 +28,7 @@ pub use maintenance::{MaintenanceSource, MaintenanceStatus, MaintenanceTarget, P
 pub use observer::{BeatStatus, DraftObserver, ImportantBeat, ImportantBeatSource};
 pub use plain_text::body as preview_text;
 pub use repo::IncidentRepo;
+pub use report::{IncidentReport, ReportAction, ReportFields, SaveReport};
 
 /// Apply after the Phase 1 and page schemas.
 pub const SCHEMA: &str = include_str!("../migrations/0006_incidents.sql");
@@ -236,6 +238,7 @@ pub enum Command {
     Resolve(i64, String),
     /// Stop the automation of an incident without changing anything else.
     TakeOver(i64),
+    Report(i64, ReportAction),
     CreateTemplate(TemplateFields),
     EditTemplate(i64, TemplateFields),
     Announce(i64, AnnounceMaintenance),
@@ -351,6 +354,7 @@ pub struct PublishedIncident {
     pub resolved_at: Option<i64>,
     pub component_ids: Vec<String>,
     pub updates: Vec<PublishedUpdate>,
+    pub report: Option<IncidentReport>,
 }
 
 #[derive(Debug)]

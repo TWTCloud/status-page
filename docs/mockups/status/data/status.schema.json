@@ -106,6 +106,19 @@
         "automatic": { "type": "boolean", "description": "Published by the monitoring itself. Absent when a person published the update." }
       }
     },
+    "incident_report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["what_happened", "impact", "cause", "follow_up", "duration_seconds", "published_at", "updated_at"],
+      "properties": {
+        "what_happened": { "type": "string" },
+        "impact": { "type": "string" },
+        "cause": { "type": "string" },
+        "follow_up": { "type": "string" },
+        "duration_seconds": { "type": "integer", "minimum": 0 },
+        "published_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
     "event": {
       "type": "object", "additionalProperties": false,
       "required": ["id", "name", "status", "impact", "created_at", "updated_at", "components", "incident_updates"],
@@ -120,12 +133,13 @@
         "scheduled_for": { "$ref": "#/$defs/timestamp" },
         "scheduled_until": { "$ref": "#/$defs/timestamp" },
         "components": { "type": "array", "items": { "$ref": "#/$defs/affected_component" } },
-        "incident_updates": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/event_update" } }
+        "incident_updates": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/event_update" } },
+        "report": { "$ref": "#/$defs/incident_report" }
       },
       "if": { "properties": { "status": { "$ref": "#/$defs/maintenance_status" } } },
       "then": {
         "required": ["scheduled_for", "scheduled_until"],
-        "properties": { "incident_updates": { "items": { "properties": { "status": { "$ref": "#/$defs/maintenance_status" } } } } },
+        "properties": { "report": false, "incident_updates": { "items": { "properties": { "status": { "$ref": "#/$defs/maintenance_status" } } } } },
         "not": { "required": ["resolved_at"] }
       },
       "else": {
@@ -135,7 +149,7 @@
         },
         "if": { "properties": { "status": { "const": "resolved" } } },
         "then": { "required": ["resolved_at"] },
-        "else": { "properties": { "resolved_at": false } }
+        "else": { "properties": { "resolved_at": false, "report": false } }
       }
     },
     "summary": {

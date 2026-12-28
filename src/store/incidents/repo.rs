@@ -228,7 +228,8 @@ impl IncidentRepo {
             | Command::PostUpdate(id, _)
             | Command::Publish(id)
             | Command::Resolve(id, _)
-            | Command::TakeOver(id) => {
+            | Command::TakeOver(id)
+            | Command::Report(id, _) => {
                 let record = incident_in(scope, conn, *id)?;
                 self.authorize_page(scope, conn, authority, record.page_id)?;
                 if matches!(command, Command::Publish(_))
@@ -266,6 +267,7 @@ impl IncidentRepo {
             Command::Publish(id) => self.publish(scope, tx, id, now),
             Command::Resolve(id, markdown) => self.resolve(scope, tx, id, markdown, now),
             Command::TakeOver(id) => Change::new(incident_in(scope, tx, id)?, id, None),
+            Command::Report(id, action) => self.change_report(scope, tx, id, action, now),
             Command::CreateTemplate(fields) => save_template(scope, tx, None, fields),
             Command::EditTemplate(id, fields) => save_template(scope, tx, Some(id), fields),
             Command::Announce(rule, input) => self.announce(scope, tx, rule, input, now),
@@ -665,6 +667,9 @@ impl Command {
             Self::Publish(_) => "incident.publish",
             Self::Resolve(..) => "incident.resolve",
             Self::TakeOver(_) => "incident.take_over",
+            Self::Report(_, ReportAction::Save(_)) => "incident.report.save",
+            Self::Report(_, ReportAction::Publish) => "incident.report.publish",
+            Self::Report(_, ReportAction::Withdraw) => "incident.report.withdraw",
             Self::CreateTemplate(_) => "incident.template.create",
             Self::EditTemplate(..) => "incident.template.edit",
             Self::Announce(..) => "maintenance.announce",
@@ -681,6 +686,7 @@ impl Command {
             | Self::Publish(id)
             | Self::Resolve(id, _)
             | Self::TakeOver(id)
+            | Self::Report(id, _)
             | Self::EditTemplate(id, _)
             | Self::Announce(id, _) => format!("{action}/{id}"),
             Self::Withdraw(rule, id) => format!("{action}/{rule}/{id}"),
