@@ -639,6 +639,17 @@ pub(super) fn take_over(scope: &OrgScope, tx: &Transaction<'_>, incident_id: i64
     Ok(())
 }
 
+/// The component no longer shows a monitor. Its open incident stays, for a person to end.
+pub(crate) fn stop_following(scope: &OrgScope, tx: &Transaction<'_>, page_id: i64, component_id: i64) -> Result<()> {
+    for table in ["incident_automation", "incident_slowdown"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE org_id = ?1 AND page_id = ?2 AND component_id = ?3"),
+            params![scope.org_id, page_id, component_id],
+        )?;
+    }
+    Ok(())
+}
+
 fn quiet_period(interval_s: i64) -> i64 {
     QUIET_S.max(interval_s.saturating_mul(2))
 }
@@ -1204,7 +1215,7 @@ fn speed_in(scope: &OrgScope, conn: &Connection, page_id: i64, component_id: i64
                     EXISTS (SELECT 1 FROM incident_slowdown AS s
                         WHERE (s.org_id, s.page_id, s.component_id) = (c.org_id, c.page_id, c.id))
              FROM page_component AS c
-             WHERE c.org_id = ?1 AND c.page_id = ?2 AND c.id = ?3 AND c.published = 1",
+             WHERE c.org_id = ?1 AND c.page_id = ?2 AND c.id = ?3 AND c.published = 1 AND c.monitor_id IS NOT NULL",
             // Without a threshold any more, a slowdown ends at the next checks.
             params![scope.org_id, page_id, component_id, u32::MAX],
             |row| {

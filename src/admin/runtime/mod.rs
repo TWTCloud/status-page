@@ -194,6 +194,10 @@ impl Runtime {
         &self.registry
     }
 
+    pub fn targets(&self) -> &Targets {
+        &self.admin.targets
+    }
+
     pub fn with_platform_control(mut self, control: PlatformControl) -> Self {
         self.admin.platform_settings_available = true;
         self.platform_control = Some(control);

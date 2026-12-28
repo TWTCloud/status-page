@@ -255,7 +255,9 @@ impl<'a> Screen<'a> {
                 ComponentRow {
                     id: row.id,
                     name,
-                    source: sources.get(&row.fields.monitor_id).cloned().unwrap_or_default(),
+                    source: row.fields.supplier.as_ref().map(|supplier| supplier.url.clone())
+                        .or_else(|| row.fields.monitor_id.and_then(|id| sources.get(&id).cloned()))
+                        .unwrap_or_default(),
                     published: row.fields.published,
                     status,
                     tone,
@@ -414,7 +416,8 @@ impl ComponentEditor {
 impl From<&crate::store::pages::ComponentFields> for ComponentForm {
     fn from(fields: &crate::store::pages::ComponentFields) -> Self {
         Self {
-            monitor_id: fields.monitor_id.to_string(),
+            monitor_id: fields.monitor_id.map(|id| id.to_string()).unwrap_or_default(),
+            supplier_url: fields.supplier.as_ref().map(|supplier| supplier.url.clone()).unwrap_or_default(),
             group_id: fields.group_id.map(|id| id.to_string()).unwrap_or_default(),
             name: fields.name.clone(),
             description: fields.description.clone(),
@@ -459,7 +462,7 @@ fn source_label(locale: Locale, source: &LayoutSource) -> String {
 
 fn component_name(locale: Locale, row: &Component, sources: &HashMap<i64, String>) -> String {
     if row.fields.name.trim().is_empty() {
-        sources.get(&row.fields.monitor_id).cloned()
+        row.fields.monitor_id.and_then(|id| sources.get(&id).cloned())
             .unwrap_or_else(|| locale.text("page_layout.unnamed_component").to_owned())
     } else {
         row.fields.name.clone()

@@ -657,6 +657,7 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/pages/{page}/publish", vec!["post"]),
                 ("/api/v1/pages/{page}/unpublish", vec!["post"]),
                 ("/api/v1/pages/{page}/automation", vec!["get", "put"]),
+                ("/api/v1/pages/{page}/supplier-preview", vec!["post"]),
                 ("/api/v1/pages/{page}/subscriptions", vec!["get", "put"]),
                 ("/api/v1/pages/{page}/subscribers", vec!["get"]),
                 ("/api/v1/pages/{page}/subscribers/{subscriber}", vec!["delete"]),

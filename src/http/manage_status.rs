@@ -3,12 +3,14 @@ use super::{manage_domains, manage_incidents, manage_pages, manage_subscribers};
 use crate::page_domains::PageDomains;
 use crate::store::{incidents, pages};
 use crate::subscribers::Subscribers;
+use crate::supplier_status::SupplierStatus;
 use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::{Extension, Router};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use url::Url;
 
 pub(crate) fn router(
@@ -18,9 +20,14 @@ pub(crate) fn router(
     page_origin: Url,
     domains: Option<PageDomains>,
     subscribers: Subscribers,
+    suppliers: Arc<SupplierStatus>,
 ) -> Router {
     manage_pages::router(pages)
         .layer(Extension(manage_pages::PageOrigin(page_origin)))
+        .layer(Extension(manage_pages::SupplierAccess {
+            suppliers,
+            targets: state.targets.clone(),
+        }))
         .merge(manage_domains::router(domains))
         .merge(manage_subscribers::router(subscribers))
         .merge(manage_incidents::router(incidents))
@@ -131,6 +138,10 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
                 (Method::GET, "List components", 200),
                 (Method::POST, "Create a component", 201),
             ],
+        ),
+        (
+            "/api/v1/pages/{page}/supplier-preview",
+            &[(Method::POST, "Read a supplier's status page", 200)],
         ),
         (
             "/api/v1/pages/{page}/components/reorder",

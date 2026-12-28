@@ -112,6 +112,7 @@ fn phase3_router(
         phase3.public.page_origin().clone(),
         phase3.domains.clone(),
         phase3.subscribers(),
+        phase3.public.suppliers.clone(),
     );
     let public = public_pages::router(
         phase3.public.clone(),

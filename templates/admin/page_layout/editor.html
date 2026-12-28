@@ -3,12 +3,13 @@
     {% if component_editor.id.is_some() %}{{ shell.page.text("page_layout.edit_component") }}
     {% else %}{{ shell.page.text("page_layout.from_source") }}{% endif %}
   </summary>
-  {% if source_choices.is_empty() %}
+  {% let form = component_editor.form %}
+  {% if source_choices.is_empty() && form.supplier_url.is_empty() %}
   {% call ui::empty_state(shell.page.text("page_layout.no_sources")) %}{% endcall %}
   {% else %}
-  {% let form = component_editor.form %}
   <form class="stack" id="component-form" method="post" action="{{ component_editor.action }}">
     {% call ui::csrf(shell.page) %}{% endcall %}
+    {% if form.supplier_url.is_empty() %}
     {% call ui::field("component-monitor", shell.page.text("page_layout.source")) %}
       <select id="component-monitor" name="monitor_id" required{% call ui::field_state(self.invalid("component-monitor"), "layout-problem", false) %}{% endcall %}>
         <option value="">{{ shell.page.text("page_layout.choose_source") }}</option>
@@ -17,6 +18,9 @@
         {% endfor %}
       </select>
     {% endcall %}
+    {% else %}
+    <p>{{ shell.page.text("page_layout.source") }} · {{ form.supplier_url }}</p>
+    {% endif %}
     {% call ui::field("component-name", shell.page.text("page_layout.public_name")) %}
       <input id="component-name" name="name" value="{{ form.name }}" required{% call ui::field_state(self.invalid("component-name"), "layout-problem", false) %}{% endcall %}>
     {% endcall %}
@@ -32,9 +36,11 @@
           {% endfor %}
         </select>
       {% endcall %}
+      {% if form.supplier_url.is_empty() %}
       {% call ui::field("component-latency", shell.page.text("page_layout.latency")) %}
         <input id="component-latency" name="latency_threshold_ms" value="{{ form.latency_threshold_ms }}" type="number" min="1" max="4294967295" step="1" placeholder="{{ shell.page.text("page_layout.optional") }}"{% call ui::field_state(self.invalid("component-latency"), "layout-problem", false) %}{% endcall %}>
       {% endcall %}
+      {% endif %}
     </div>
     <label class="check"><input type="checkbox" name="published" value="1"{% if form.published.is_some() %} checked{% endif %}>{{ shell.page.text("page_layout.show_publicly") }}</label>
     <div class="cluster">

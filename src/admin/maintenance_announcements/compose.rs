@@ -131,13 +131,14 @@ impl Composer {
             Vec::new()
         };
         let eligible = |component: &Component| {
+            let Some(monitor) = component.fields.monitor_id else { return false };
             component.fields.published
                 && page.as_ref().is_some_and(|page| {
                     page.lifecycle == Lifecycle::Published
                         && calendar
                             .coverage
                             .get(&page.id)
-                            .is_some_and(|covered| covered.contains(&component.fields.monitor_id))
+                            .is_some_and(|covered| covered.contains(&monitor))
                 })
         };
         components.retain(eligible);
@@ -245,7 +246,7 @@ impl Composer {
             .components
             .iter()
             .filter(|component| unique.contains(&component.id))
-            .map(|component| component.fields.monitor_id)
+            .filter_map(|component| component.fields.monitor_id)
             .collect::<Vec<_>>();
         let current = state
             .store

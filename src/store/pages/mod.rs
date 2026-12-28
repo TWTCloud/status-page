@@ -204,7 +204,9 @@ pub struct PageGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentFields {
-    pub monitor_id: i64,
+    pub monitor_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supplier: Option<SupplierSelection>,
     pub group_id: Option<i64>,
     #[serde(default)]
     pub name: String,
@@ -217,6 +219,13 @@ pub struct ComponentFields {
     pub latency_threshold_ms: Option<u32>,
     /// Omit when updating the same monitor to keep the current choice.
     pub public_response_times: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupplierSelection {
+    pub url: String,
+    pub component_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

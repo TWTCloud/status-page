@@ -4,7 +4,7 @@ use axum::body::{to_bytes, Body, Bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
-use rusqlite::params;
+use rusqlite::{params, Transaction};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -15,10 +15,12 @@ use tower::ServiceExt;
 use twt_status::clock;
 use twt_status::crypto::Key;
 use twt_status::engine::{Beat, Sink, Status};
+use twt_status::error::Result;
 use twt_status::http::admin::{credential_digest, AdminState};
 use twt_status::http::{router_with_phase3, AppState};
 use twt_status::phase3::Phase3;
-use twt_status::store::{Store, StoreSink};
+use twt_status::store::pages::{AuditActor, PageAudit, PageAuditEvent, PageRepo, SupplierSelection};
+use twt_status::store::{OrgScope, Store, StoreSink};
 use url::Url;
 use uuid::Uuid;
 
@@ -30,6 +32,14 @@ const API: i64 = 1;
 const SHOP: i64 = 2;
 /// Checked from the same location, on no page.
 const WITNESS: i64 = 3;
+
+struct NoAudit;
+
+impl PageAudit for NoAudit {
+    fn record(&self, _: &OrgScope, _: &Transaction<'_>, _: AuditActor, _: PageAuditEvent) -> Result<()> {
+        Ok(())
+    }
+}
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -753,6 +763,34 @@ async fn slowdown_has_its_own_rule_and_text() {
     assert_eq!(page.public().await[0]["status"], "monitoring");
     page.run(10).await;
     assert_eq!(page.incidents().await[0]["status"], "resolved");
+}
+
+#[tokio::test]
+async fn a_component_that_leaves_its_monitor_does_not_stop_the_others() {
+    let page = Fixture::new().await;
+    page.sql("UPDATE page_component SET latency_threshold_ms = 500").await;
+    page.configure(json!({"outage": {"mode": "immediate"}, "slowdown": {"mode": "immediate"}}))
+        .await;
+    page.answers_in(API, 900);
+    page.run(3).await;
+    assert_eq!(page.public().await.len(), 1);
+
+    let scope = OrgScope { org_id: 1 };
+    let pages = PageRepo::new(page.store.clone(), Key::from_bytes(&[7; 32]), Arc::new(NoAudit));
+    let mut fields = pages.get_component(&scope, 1, API).await.unwrap().fields;
+    fields.monitor_id = None;
+    fields.latency_threshold_ms = None;
+    fields.supplier = Some(SupplierSelection {
+        url: "https://status.example.org/".into(),
+        component_id: "api".into(),
+    });
+    let actor = AuditActor::Account(1);
+    pages.update_component(&scope, actor, 1, API, fields).await.unwrap();
+    page.set(SHOP, Status::Down).await;
+    page.run(3).await;
+    let public = page.public().await;
+    assert_eq!(public.len(), 2);
+    assert!(public.iter().all(|incident| incident["status"] == "investigating"));
 }
 
 #[tokio::test]

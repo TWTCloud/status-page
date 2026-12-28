@@ -19,7 +19,7 @@ use std::sync::Arc;
 pub use admin_queries::{
     AdminPage, AdminPagination, AnnouncementFilter, AnnouncementSummary, IncidentPhase, IncidentSummary,
 };
-pub(crate) use automation::{notices, save_settings_in, settings_in, IncidentNotice, NoticeState};
+pub(crate) use automation::{notices, save_settings_in, settings_in, stop_following, IncidentNotice, NoticeState};
 pub use automation::{
     Automation, AutomationSettings, AutomationView, ComponentRules, DefaultText, DefaultTexts, Hold, PageRule,
     ServiceRule,
@@ -99,7 +99,7 @@ impl Authority {
 }
 
 pub struct Component {
-    pub monitor_id: i64,
+    pub monitor_id: Option<i64>,
     pub public_id: String,
     pub published: bool,
 }

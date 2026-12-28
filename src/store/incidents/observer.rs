@@ -75,7 +75,9 @@ impl DraftObserver {
                 if !component.published {
                     return Ok(0);
                 }
-                let monitor = component.monitor_id;
+                let Some(monitor) = component.monitor_id else {
+                    return Ok(0);
+                };
                 let (mut position, mut episode) = tx
                     .query_row(
                         "SELECT position, episode FROM incident_observer

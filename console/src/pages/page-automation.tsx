@@ -14,6 +14,7 @@ import { DEFAULT_DELAY, DELAYS, SAME, rulesOf, withRule, type Automation, type K
 interface Component {
   id: number;
   name: string;
+  monitor_id: number | null;
   published: boolean;
   latency_threshold_ms: number | null;
 }
@@ -71,7 +72,7 @@ export function PageAutomation({ pageId }: { pageId: number }) {
       get<Automation>(`/api/v1/pages/${pageId}/automation`),
       getAll<Component>(`/api/v1/pages/${pageId}/components`),
     ]);
-    return { automation, components: components.filter((component) => component.published) };
+    return { automation, components: components.filter((component) => component.published && component.monitor_id !== null) };
   });
   return (
     <Read resource={resource} what={t("les messages automatiques", "the automatic messages")} rows={3}>

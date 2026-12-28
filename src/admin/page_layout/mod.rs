@@ -4,7 +4,9 @@ use super::status_admin::{paths, resource_problem, StatusActor, StatusForm};
 use super::AdminState;
 use crate::error::invalid;
 use crate::http::admin::{embedded_asset, ApiProblem, OpenApiOperation};
-use crate::store::pages::{ComponentFields, ComponentOverride, ComponentStatus, GroupFields, PageRepo, STALE_LAYOUT};
+use crate::store::pages::{
+    ComponentFields, ComponentOverride, ComponentStatus, GroupFields, PageRepo, SupplierSelection, STALE_LAYOUT,
+};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::Method;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -163,6 +165,8 @@ struct GroupForm {
 struct ComponentForm {
     #[serde(default)]
     monitor_id: String,
+    #[serde(skip)]
+    supplier_url: String,
     #[serde(default)]
     group_id: String,
     name: String,
@@ -283,7 +287,7 @@ async fn save_group(
 }
 
 async fn save_component(
-    State(state): State<AdminState>, Path(path): Path<LayoutPath>, StatusForm { actor, form }: StatusForm<ComponentForm>,
+    State(state): State<AdminState>, Path(path): Path<LayoutPath>, StatusForm { actor, mut form }: StatusForm<ComponentForm>,
 ) -> WebResult {
     let (page, id, scope, repo) = (path.page()?, path.item()?, actor.scope(), repo(&state)?);
     let current = repo.get(&scope, page).await.map_err(resource_problem)?;
@@ -291,6 +295,10 @@ async fn save_component(
         Some(id) => Some(repo.get_component(&scope, page, id).await.map_err(resource_problem)?.fields),
         None => None,
     };
+    let supplier = previous.as_ref().and_then(|fields| fields.supplier.clone());
+    if let Some(supplier) = &supplier {
+        form.supplier_url.clone_from(&supplier.url);
+    }
     let monitor_id = optional_id(&form.monitor_id)?;
     let group_id = optional_id(&form.group_id)?;
     if let Some(id) = monitor_id {
@@ -302,7 +310,7 @@ async fn save_component(
     let audit = actor.page_audit_actor()?;
     let published = form.published.is_some();
     let changed_publication = published != previous.as_ref().is_some_and(|fields| fields.published);
-    let fields = component_fields(&form, monitor_id, group_id);
+    let fields = component_fields(&form, monitor_id, group_id, supplier);
     let result = match fields {
         Err(error) => Err(error),
         Ok(_) if changed_publication && form.confirm_publication.as_deref() != Some("1") => {
@@ -331,9 +339,11 @@ fn optional_id(raw: &str) -> Result<Option<i64>, ApiProblem> {
 }
 
 fn component_fields(
-    form: &ComponentForm, monitor_id: Option<i64>, group_id: Option<i64>,
+    form: &ComponentForm, monitor_id: Option<i64>, group_id: Option<i64>, supplier: Option<SupplierSelection>,
 ) -> crate::error::Result<ComponentFields> {
-    let monitor_id = monitor_id.ok_or_else(|| invalid("monitor_id"))?;
+    if monitor_id.is_none() && supplier.is_none() {
+        return Err(invalid("monitor_id"));
+    }
     if form.name.trim().is_empty() {
         return Err(invalid("component.name"));
     }
@@ -343,6 +353,7 @@ fn component_fields(
     }).transpose()?;
     Ok(ComponentFields {
         monitor_id,
+        supplier,
         group_id,
         name: form.name.clone(),
         description: form.description.clone(),

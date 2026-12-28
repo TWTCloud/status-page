@@ -502,7 +502,7 @@ function chart(service, series) {
 }
 
 function stateLabel(component) {
-  const label = copy.component[component.status];
+  const label = component.supplier && component.status === "unknown" ? copy.supplierUnknown : copy.component[component.status];
   return component.data_delayed ? label + " · " + copy.delayed : label;
 }
 
@@ -610,7 +610,7 @@ function componentRow(component, series, layout, responseTimes) {
   const name = node("div", "component-label");
   name.dataset.tone = componentStates[component.status][0];
   const title = node("h3", "", component.name);
-  if (layout === "list") title.append(node("span", "sr-only", " · " + status));
+  if (layout === "list" && !component.supplier) title.append(node("span", "sr-only", " · " + status));
 
   const info = node("details", "component-info");
   info.name = "component-information";
@@ -629,13 +629,23 @@ function componentRow(component, series, layout, responseTimes) {
   if (layout === "cards") {
     const identity = node("div");
     identity.append(name, stateDot(component));
-    heading.append(identity, uptime == null ? node("p", "availability", availability) : cardMeasure(uptime, series.days.length));
+    heading.append(identity);
+    if (!component.supplier) {
+      heading.append(uptime == null ? node("p", "availability", availability) : cardMeasure(uptime, series.days.length));
+    }
   } else {
-    heading.append(name, layout === "list" ? node("p", "availability", availability) : stateDot(component));
+    heading.append(name, layout === "list" && !component.supplier ? node("p", "availability", availability) : stateDot(component));
   }
   row.append(heading);
+  if (component.supplier) {
+    const source = node("p", "meta", copy.supplierSource + " · " + component.supplier.name);
+    const readAt = component.supplier.read_at;
+    if (readAt != null) source.append(" · " + copy.supplierRead + " ", timestamp(readAt));
+    else source.append(" · " + copy.supplierUnread);
+    row.append(source);
+  }
   if (series) row.append(chart(component, series));
-  if (layout === "legend") {
+  if (layout === "legend" && !component.supplier) {
     row.append(series ? chartFooter(availability, series.days.length) : node("p", "availability", availability));
   }
   const response = responseSeries(responseTimes, component.id);
@@ -667,7 +677,7 @@ function systemPanel(summary, history, responseTimes) {
       " – ", dateLabel(to),
     );
     header.append(date);
-  } else if (summary.components.some((component) => !component.group)) {
+  } else if (summary.components.some((component) => !component.group && !component.supplier)) {
     header.append(node("p", "meta history-unavailable", copy.historyUnavailable));
   }
   panel.append(header);

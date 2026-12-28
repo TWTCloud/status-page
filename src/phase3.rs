@@ -11,7 +11,12 @@ use crate::store::pages::{PageRepo, ServedDomains};
 use crate::store::public_status::PublicStatusRepo;
 use crate::store::{Phase3Store, Store};
 use crate::subscribers::{Deliveries, Next, Subscribers};
+use crate::supplier_status::READS_PER_ORGANIZATION;
+use crate::target_policy::Targets;
+use futures_util::stream::{self, FuturesUnordered};
+use futures_util::StreamExt;
 use ipnet::IpNet;
+use std::collections::HashSet;
 use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
@@ -182,7 +187,7 @@ impl Phase3 {
         Ok(())
     }
 
-    pub async fn run(&self, shutdown: watch::Receiver<bool>) {
+    pub async fn run(&self, shutdown: watch::Receiver<bool>, targets: Targets) {
         let snapshots = async {
             if let Some(job) = &self.snapshots {
                 job.run_scheduled(shutdown.clone()).await;
@@ -198,7 +203,54 @@ impl Phase3 {
                 deliveries.run(shutdown.clone()).await;
             }
         };
-        tokio::join!(self.run_observer(shutdown.clone()), snapshots, domains, deliveries);
+        tokio::join!(
+            self.run_observer(shutdown.clone()),
+            self.run_suppliers(shutdown.clone(), targets),
+            snapshots,
+            domains,
+            deliveries,
+        );
+    }
+
+    async fn run_suppliers(&self, mut shutdown: watch::Receiver<bool>, targets: Targets) {
+        let (suppliers, targets) = (&self.public.suppliers, &targets);
+        let mut tick = tokio::time::interval(Duration::from_secs(10));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut reading = HashSet::new();
+        let mut rounds = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                biased;
+                // Drops the lock of the channel, which must not be held while the addresses are read.
+                _ = async { drop(shutdown.wait_for(|stop| *stop).await) } => return,
+                Some(org_id) = rounds.next() => {
+                    reading.remove(&org_id);
+                }
+                _ = tick.tick() => {
+                    let shown = match self.public.supplier_urls().await {
+                        Ok(shown) => shown,
+                        Err(error) => {
+                            tracing::warn!(%error, "cannot list status suppliers");
+                            continue;
+                        }
+                    };
+                    suppliers.keep_only(&shown);
+                    // Each organisation keeps its own pace: slow suppliers delay only its pages.
+                    for (org_id, urls) in shown {
+                        if reading.insert(org_id) {
+                            rounds.push(async move {
+                                stream::iter(urls)
+                                    .for_each_concurrent(READS_PER_ORGANIZATION, |url| async move {
+                                        suppliers.refresh(&url, org_id, targets).await;
+                                    })
+                                    .await;
+                                org_id
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     async fn run_observer(&self, mut shutdown: watch::Receiver<bool>) {

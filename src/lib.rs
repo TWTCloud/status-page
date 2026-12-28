@@ -28,6 +28,7 @@ mod s3_auth;
 pub mod settings;
 pub mod store;
 pub mod subscribers;
+mod supplier_status;
 pub mod target_policy;
 pub mod updates;
 

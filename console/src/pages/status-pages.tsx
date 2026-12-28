@@ -8,7 +8,7 @@ import { ApiError, get, getAll, post, put, remove, type Paginated } from "../api
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useResource, type Resource } from "../data.ts";
 import { fieldErrors } from "../errors.ts";
-import { count, date } from "../format.ts";
+import { count, date, dateTime } from "../format.ts";
 import { locale, t, type Locale } from "../i18n.ts";
 import { go, href, useRoute } from "../route.ts";
 import { useCan } from "../session.ts";
@@ -69,8 +69,21 @@ interface PageGroup {
   position: number;
 }
 
+interface SupplierSelection {
+  url: string;
+  component_id: string;
+}
+
+interface SupplierPreview {
+  url: string;
+  name: string;
+  read_at: number;
+  components: { id: string; name: string }[];
+}
+
 interface ComponentFields {
-  monitor_id: number;
+  monitor_id?: number | null;
+  supplier?: SupplierSelection;
   group_id: number | null;
   name: string;
   description: string;
@@ -488,9 +501,11 @@ type Editing =
   | { kind: "remove-group"; group: PageGroup };
 
 const NO_GROUP = "none";
+const SUPPLIER = "supplier";
 
-const fieldsOf = ({ monitor_id, group_id, name, description, position, published, latency_threshold_ms }: PageComponent): Omit<ComponentFields, "public_response_times"> => ({
-  monitor_id, group_id, name, description, position, published, latency_threshold_ms,
+const fieldsOf = ({ monitor_id, supplier, group_id, name, description, position, published, latency_threshold_ms }: PageComponent): Omit<ComponentFields, "public_response_times"> => ({
+  ...(supplier ? { supplier } : monitor_id == null ? {} : { monitor_id }),
+  group_id, name, description, position, published, latency_threshold_ms,
 });
 
 /** The reorder routes take the whole order: the two items trade places in it. */
@@ -510,7 +525,8 @@ function Components({ page, data, reload }: { page: StatusPage; data: Content; r
   const base = `/api/v1/pages/${page.id}`;
   const close = () => setEditing(null);
   const monitors = new Map(data.monitors.map((monitor) => [monitor.id, monitor.name]));
-  const nameOf = (component: PageComponent) => component.name.trim() || monitors.get(component.monitor_id) || t("Composant sans nom", "Unnamed component");
+  const monitorName = (component: PageComponent) => component.monitor_id == null ? undefined : monitors.get(component.monitor_id);
+  const nameOf = (component: PageComponent) => component.name.trim() || monitorName(component) || t("Composant sans nom", "Unnamed component");
   const groupName = (group: PageGroup) => group.name.trim() || t("Groupe sans nom", "Unnamed group");
 
   // Read again after a refusal too: the list on screen may be the stale one.
@@ -537,7 +553,7 @@ function Components({ page, data, reload }: { page: StatusPage; data: Content; r
         </div>
       )}
       {blocks.length === 0 ? (
-        <EmptyState icon={<BroadcastIcon size={40} className="text-kumo-subtle" />} title={t("Cette page est vide", "This page is empty")} text={t("Un composant montre l’état d’un moniteur sous un nom que vos visiteurs comprennent, « Paiement » plutôt que « srv-02 ».", "A component shows the state of a monitor under a name your visitors understand, “Payments” rather than “srv-02”.")} />
+        <EmptyState icon={<BroadcastIcon size={40} className="text-kumo-subtle" />} title={t("Cette page est vide", "This page is empty")} text={t("Ajoutez un composant pour montrer l’état d’un moniteur ou d’un service de votre fournisseur.", "Add a component to show the status of a monitor or a supplier’s service.")} />
       ) : (
         blocks.map(({ group, items }) => (
           <Card
@@ -568,19 +584,23 @@ function Components({ page, data, reload }: { page: StatusPage; data: Content; r
                 {items.map((component, index) => {
                   const label = nameOf(component);
                   const forced = component.operator_override ? componentStatuses()[component.operator_override] : null;
-                  const source = monitors.get(component.monitor_id);
+                  const source = monitorName(component);
                   return (
                     <li key={component.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-kumo-hairline px-4 py-3 first:border-t-0">
                       <div className="min-w-0 flex-1 basis-44">
-                        <div className="flex flex-wrap items-center gap-2 text-base font-medium break-words text-kumo-default">
+                        <div className="flex flex-wrap items-center gap-2 text-base font-medium wrap-anywhere text-kumo-default">
                           {label}
                           {!component.published && <Badge variant="outline">{t("Masqué", "Hidden")}</Badge>}
                           {forced && <Badge variant="outline">{t("État forcé", "Forced state")}</Badge>}
                         </div>
-                        <div className="mt-0.5 truncate text-sm text-kumo-subtle">
-                          {t("Moniteur : ", "Monitor: ")}
-                          {source ? <a className="text-kumo-subtle hover:text-kumo-default" href={href(`/monitors/${component.monitor_id}`)}>{source}</a> : t("introuvable", "not found")}
-                        </div>
+                        {component.supplier ? (
+                          <div className="mt-0.5 text-sm wrap-anywhere text-kumo-subtle">{t("Fournisseur", "Supplier")} · {shownAddress(component.supplier.url)}</div>
+                        ) : (
+                          <div className="mt-0.5 truncate text-sm text-kumo-subtle">
+                            {t("Moniteur : ", "Monitor: ")}
+                            {source ? <a className="text-kumo-subtle hover:text-kumo-default" href={href(`/monitors/${component.monitor_id}`)}>{source}</a> : t("introuvable", "not found")}
+                          </div>
+                        )}
                         {forced && data.reasons[component.id] && (
                           <div className="mt-0.5 text-sm break-words text-kumo-subtle">{t("Motif : ", "Reason: ")}{data.reasons[component.id]}</div>
                         )}
@@ -626,7 +646,7 @@ function Components({ page, data, reload }: { page: StatusPage; data: Content; r
             const { component } = editing;
             void write(
               // A published component needs a name: an unnamed one takes its monitor's.
-              () => put(`${base}/components/${component.id}`, { ...fieldsOf(component), name: component.name || (monitors.get(component.monitor_id) ?? ""), published: !component.published }),
+              () => put(`${base}/components/${component.id}`, { ...fieldsOf(component), name: component.name || monitorName(component) || "", published: !component.published }),
               component.published ? t("Composant masqué", "Component hidden") : t("Composant affiché", "Component shown"),
             );
           }}
@@ -673,9 +693,23 @@ function Order({ name, up, down, disabled }: { name: string; up: (() => void) | 
   );
 }
 
+function componentErrors(error: unknown): Record<string, string> {
+  const errors = fieldErrors(error);
+  if (!(error instanceof ApiError)) return errors;
+  const address = error.fields.find(({ field }) => field === "supplier.url");
+  if (address) errors[address.field] = address.code === "unavailable"
+    ? t("Impossible de lire la page du fournisseur.", "The supplier page could not be read.")
+    : t("Saisissez l’adresse HTTPS de la page du fournisseur.", "Enter the HTTPS address of the supplier page.");
+  if (errors["supplier.component_id"]) errors["supplier.component_id"] = t("Le service est introuvable. Relisez la page et choisissez un service.", "The service could not be found. Read the page again and choose a service.");
+  return errors;
+}
+
 function ComponentDialog({ page, data, component, close, reload }: { page: StatusPage; data: Content; component: PageComponent | undefined; close: () => void; reload: () => void }) {
   const [busy, run] = useAction();
-  const [monitor, setMonitor] = useState(component ? String(component.monitor_id) : "");
+  const [sourceId, setSourceId] = useState(component?.supplier ? SUPPLIER : String(component?.monitor_id ?? ""));
+  const [supplierUrl, setSupplierUrl] = useState(component?.supplier?.url ?? "");
+  const [supplierService, setSupplierService] = useState(component?.supplier?.component_id ?? "");
+  const [preview, setPreview] = useState<SupplierPreview>();
   const [name, setName] = useState(component?.name ?? "");
   const [group, setGroup] = useState(component?.group_id ? String(component.group_id) : NO_GROUP);
   const [published, setPublished] = useState(component?.published ?? true);
@@ -686,39 +720,66 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
   const [confirming, setConfirming] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const source = data.monitors.find((candidate) => String(candidate.id) === monitor);
+  const isSupplier = sourceId === SUPPLIER;
+  const source = data.monitors.find((candidate) => String(candidate.id) === sourceId);
+  const storedSupplier = component?.supplier?.url === supplierUrl ? component?.supplier : undefined;
+  const supplierServices = preview?.components ?? [];
+  const selectedService = supplierServices.find(({ id }) => id === supplierService);
+  const supplier = supplierService && (selectedService || supplierService === storedSupplier?.component_id)
+    ? { url: supplierUrl, component_id: supplierService }
+    : undefined;
+  const defaultName = isSupplier ? selectedService?.name : source?.name;
   const canChart = source !== undefined && source.kind !== "group";
-  const latencyWrong = latency !== "" && !(/^[1-9]\d*$/.test(latency) && Number(latency) <= 4294967295);
+  const latencyWrong = !isSupplier && latency !== "" && !(/^[1-9]\d*$/.test(latency) && Number(latency) <= 4294967295);
   const changesVisibility = published !== (component?.published ?? false);
   const used = new Set(data.components.filter((other) => other.id !== component?.id).map((other) => other.monitor_id));
   const choices = data.monitors.map((candidate) => ({
     value: String(candidate.id),
     label: `${candidate.name}${candidate.kind === "group" ? t(" · groupe de moniteurs", " · monitor group") : ""}${used.has(candidate.id) ? t(" · déjà sur la page", " · already on the page") : ""}`,
   }));
+  choices.push({ value: SUPPLIER, label: t("Page d’un fournisseur", "Supplier status page") });
+  const supplierChoices = supplierServices.map(({ id, name }) => ({ value: id, label: name }));
+  if (storedSupplier && !supplierChoices.some(({ value }) => value === storedSupplier.component_id)) {
+    supplierChoices.unshift({ value: storedSupplier.component_id, label: preview ? t("Service actuel introuvable", "Current service not found") : t("Service actuellement suivi", "Current service") });
+  }
+
+  const readSupplier = async () => {
+    if (busy) return;
+    setErrors({});
+    await run(async () => {
+      const result = await post<SupplierPreview>(`/api/v1/pages/${page.id}/supplier-preview`, { url: supplierUrl });
+      setSupplierUrl(result.url);
+      setPreview(result);
+    }, undefined, (error) => {
+      setPreview(undefined);
+      setErrors(componentErrors(error));
+    });
+  };
 
   const submit = async () => {
     setTried(true);
     setErrors({});
-    if (!source || latencyWrong) return false;
+    const selection = isSupplier ? supplier && { supplier } : source && { monitor_id: source.id };
+    if (!selection || latencyWrong) return false;
     if (changesVisibility && !confirming) {
       setConfirming(true);
       return false;
     }
     const fields: ComponentFields = {
-      monitor_id: source.id,
+      ...selection,
       group_id: group === NO_GROUP ? null : Number(group),
-      name: name.trim() || source.name,
+      name: name.trim() || defaultName || "",
       description,
       position: component?.position ?? nextPosition(data.components),
       published,
-      latency_threshold_ms: latency ? Number(latency) : null,
+      latency_threshold_ms: !isSupplier && latency ? Number(latency) : null,
       public_response_times: canChart && publicResponseTimes,
     };
     const base = `/api/v1/pages/${page.id}/components`;
     const done = await run(
       () => (component ? put(`${base}/${component.id}`, fields) : post(base, fields)),
       component ? t("Composant enregistré", "Component saved") : t("Composant ajouté", "Component added"),
-      (error) => setErrors(fieldErrors(error)),
+      (error) => setErrors(componentErrors(error)),
     );
     if (done) reload();
     return done;
@@ -727,30 +788,79 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
   const action = confirming && changesVisibility
     ? published ? t("Confirmer la publication", "Confirm publication") : t("Confirmer le retrait", "Confirm hiding")
     : component ? t("Enregistrer", "Save") : t("Ajouter", "Add");
-  const monitorError = errors["monitor_id"] ?? (tried && !source ? t("Choisissez le moniteur à montrer.", "Choose the monitor to show.") : undefined);
+  const sourceError = errors["monitor_id"] ?? (tried && !isSupplier && !source ? t("Choisissez la source de l’état.", "Choose a source for the status.") : undefined);
+  const supplierUrlError = errors["supplier.url"] ?? (tried && !supplierUrl.trim() ? t("Saisissez l’adresse de la page du fournisseur.", "Enter the address of the supplier page.") : undefined);
+  const supplierServiceError = errors["supplier.component_id"] ?? (tried && !supplier ? t("Choisissez le service à suivre.", "Choose the service to follow.") : undefined);
 
   return (
-    <FormDialog open close={close} title={component ? t(`Modifier « ${component.name || source?.name || ""} »`, `Edit “${component.name || source?.name || ""}”`) : t("Ajouter un composant", "Add a component")} action={action} busy={busy} submit={submit}>
-      {data.monitors.length === 0 && (
-        <p className="m-0 text-sm text-kumo-subtle">
-          {t("Créez un moniteur ou un groupe de moniteurs pour ajouter un composant. ", "Create a monitor or a monitor group to add a component. ")}
-          <a className="text-kumo-link" href={href("/monitors/new")}>{t("Créer un moniteur", "Create a monitor")}</a>
-        </p>
-      )}
+    <FormDialog open close={close} title={component ? t(`Modifier « ${component.name || defaultName || ""} »`, `Edit “${component.name || defaultName || ""}”`) : t("Ajouter un composant", "Add a component")} action={action} busy={busy} submit={submit}>
       <Select
-        label={t("Moniteur", "Monitor")}
+        label={t("Source de l’état", "Status source")}
         className="w-full"
-        placeholder={t("Choisir un moniteur", "Choose a monitor")}
-        value={monitor || null}
+        placeholder={t("Choisir une source", "Choose a source")}
+        value={sourceId || null}
+        disabled={busy}
         onValueChange={(value) => {
-          const selected = String(value);
-          if (selected !== monitor) setPublicResponseTimes(false);
-          setMonitor(selected);
+          const selected = String(value ?? "");
+          if (selected !== sourceId) setPublicResponseTimes(false);
+          setSourceId(selected);
+          setConfirming(false);
+          setTried(false);
+          setErrors({});
         }}
         items={choices}
-        {...(monitorError ? { error: monitorError } : { description: t("Ce composant prend l’état de ce moniteur ou de ce groupe de moniteurs.", "This component takes the state of that monitor or monitor group.") })}
+        error={sourceError}
       />
-      <Input label={t("Nom affiché", "Shown name")} placeholder={source?.name ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"] && t("1 à 200 octets.", "1 to 200 bytes."))} />
+      {!isSupplier && data.monitors.length === 0 && (
+        <p className="m-0 text-sm text-kumo-subtle"><a className="text-kumo-link" href={href("/monitors/new")}>{t("Créer un moniteur", "Create a monitor")}</a></p>
+      )}
+      {isSupplier && (
+        <>
+          <div className="flex min-w-0 flex-col gap-2">
+            <Input
+              label={t("Adresse de la page du fournisseur", "Supplier status page address")}
+              type="url"
+              placeholder="https://status.example.com"
+              autoComplete="off"
+              spellCheck={false}
+              readOnly={busy}
+              value={supplierUrl}
+              onChange={(event) => {
+                setSupplierUrl(event.target.value);
+                setSupplierService("");
+                setPreview(undefined);
+                setErrors({});
+                setConfirming(false);
+              }}
+              {...fieldError(supplierUrlError)}
+            />
+            <Button type="button" variant="secondary" className="self-start" disabled={!supplierUrl.trim()} aria-disabled={busy} onClick={() => void readSupplier()}>{t("Lire la page", "Read page")}</Button>
+            <div className="w-full text-sm wrap-anywhere text-kumo-subtle empty:sr-only" role="status">
+              {preview && <>{preview.name} · {t("Lu le", "Read on")} <time dateTime={new Date(preview.read_at * 1000).toISOString()}>{dateTime(preview.read_at)}</time></>}
+            </div>
+          </div>
+          {supplierChoices.length > 0 ? (
+            <Select
+              label={t("Service du fournisseur", "Supplier service")}
+              className="w-full"
+              placeholder={t("Choisir un service", "Choose a service")}
+              value={supplier ? supplierService : null}
+              disabled={busy}
+              onValueChange={(value) => {
+                setSupplierService(String(value ?? ""));
+                setConfirming(false);
+              }}
+              items={supplierChoices}
+              error={supplierServiceError}
+            >
+              {supplierChoices.map(({ value, label }) => <Select.Option key={value} value={value}><span className="wrap-anywhere">{label}</span></Select.Option>)}
+            </Select>
+          ) : !supplierUrlError && (preview || tried) && (
+            <p className="m-0 text-sm text-kumo-subtle" role="status">{preview ? t("Aucun service trouvé sur cette page.", "No services found on this page.") : t("Lisez la page pour choisir un service.", "Read the page to choose a service.")}</p>
+          )}
+        </>
+      )}
+      <Input label={t("Nom affiché", "Shown name")} placeholder={defaultName ?? t("Paiement", "Payments")} value={name} onChange={(event) => setName(event.target.value)} description={t("Le nom que vos visiteurs connaissent.", "The name your visitors know.")} {...fieldError(errors["component.name"] && t("1 à 200 octets.", "1 to 200 bytes."))} />
       {data.groups.length > 0 && (
         <Select
           label={t("Groupe", "Group")}
@@ -779,9 +889,9 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
           {errors["public_response_times"] && <p id="response-times-error" className="m-0 text-sm text-kumo-danger">{errors["public_response_times"]}</p>}
         </div>
       )}
-      <Expandable title={t("Description et lenteur", "Description and slowness")} open={Boolean(component?.description || component?.latency_threshold_ms)}>
+      <Expandable title={isSupplier ? "Description" : t("Description et lenteur", "Description and slowness")} open={Boolean(component?.description || component?.latency_threshold_ms)}>
         <Input label="Description" value={description} onChange={(event) => setDescription(event.target.value)} description={t("Une phrase, visible sur la page publique.", "One sentence, visible on the public page.")} />
-        <Input
+        {!isSupplier && <Input
           label={t("Performances dégradées au-delà de (ms)", "Degraded performance above (ms)")}
           inputMode="numeric"
           placeholder="800"
@@ -790,7 +900,7 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
           {...(latencyWrong || errors["latency_threshold_ms"]
             ? fieldError(t("Un nombre entier de millisecondes, supérieur à zéro.", "A whole number of milliseconds, above zero."))
             : { description: t("Laissez vide pour ne pas tenir compte du temps de réponse.", "Leave empty to ignore the response time.") })}
-        />
+        />}
       </Expandable>
       {confirming && changesVisibility && <Banner variant="alert" size="sm" icon={<WarningIcon size={16} weight="fill" />} description={confirmPublication(published)} />}
     </FormDialog>
@@ -826,13 +936,13 @@ function OverrideDialog({ page, component, name, reason, close, reload }: { page
       open
       close={close}
       title={t(`État de « ${name} »`, `State of “${name}”`)}
-      text={t("Un état forcé remplace celui du moniteur sur la page, jusqu’à ce que vous reveniez à l’automatique. Un incident publié peut encore déterminer l’état.", "A forced state replaces the monitor’s on the page until you return to automatic. A published incident can still set the state.")}
+      text={t("L’état choisi reste affiché jusqu’à votre retour au mode automatique. Un incident publié peut encore déterminer l’état.", "The chosen state stays on the page until you return to automatic. A published incident can still set the state.")}
       action={t("Appliquer", "Apply")}
       busy={busy}
       submit={submit}
     >
       <Radio.Group legend={t("État affiché", "Shown state")} value={status} onValueChange={(value) => setStatus(String(value))}>
-        <Radio.Item value={AUTOMATIC} label={t("Automatique, d’après le moniteur", "Automatic, from the monitor")} />
+        <Radio.Item value={AUTOMATIC} label={component.supplier ? t("Automatique, d’après le fournisseur", "Automatic, from the supplier") : t("Automatique, d’après le moniteur", "Automatic, from the monitor")} />
         {(Object.keys(statuses) as ComponentStatus[]).map((value) => <Radio.Item key={value} value={value} label={statuses[value].label} />)}
       </Radio.Group>
       {status !== AUTOMATIC && (
