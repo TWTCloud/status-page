@@ -51,7 +51,10 @@ struct Cursor {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind { Email, Sms }
+enum Kind {
+    Email,
+    Sms,
+}
 
 async fn list(
     WriteAccess(scope, _): WriteAccess,
@@ -62,7 +65,17 @@ async fn list(
     let Cursor { cursor, limit, kind } = serde_urlencoded::from_str(uri.query().unwrap_or_default())
         .map_err(|_| Problem::status(StatusCode::UNPROCESSABLE_ENTITY))?;
     let limit = limit.unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE);
-    Ok(Json(subscribers.list(&scope, page, cursor.unwrap_or(0), limit, matches!(kind, Some(Kind::Sms))).await?))
+    Ok(Json(
+        subscribers
+            .list(
+                &scope,
+                page,
+                cursor.unwrap_or(0),
+                limit,
+                matches!(kind, Some(Kind::Sms)),
+            )
+            .await?,
+    ))
 }
 
 async fn invite(
@@ -72,7 +85,11 @@ async fn invite(
     Input(invitation): Input<Invitation>,
 ) -> ApiResult<StatusCode> {
     let queued = subscribers.invite_sms(scope, actor, page, invitation).await?;
-    Ok(if queued { StatusCode::ACCEPTED } else { StatusCode::TOO_MANY_REQUESTS })
+    Ok(if queued {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::TOO_MANY_REQUESTS
+    })
 }
 
 async fn gateway(

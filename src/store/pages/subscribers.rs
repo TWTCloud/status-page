@@ -90,11 +90,14 @@ fn view_in(
         email_available: available,
         browser: subscription_enabled_in(scope, tx, page_id, "browser")?,
         sms: subscription_enabled_in(scope, tx, page_id, "sms")?,
-        sms_available: tx.prepare("SELECT 1 FROM sms_gateway WHERE org_id = ?1")?.exists([scope.org_id])?,
+        sms_available: tx
+            .prepare("SELECT 1 FROM sms_gateway WHERE org_id = ?1")?
+            .exists([scope.org_id])?,
         sms_subscribers: tx.query_row(
             "SELECT count(*) FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'sms'
              AND sms_purpose <> 'test' AND (sms_until IS NULL OR sms_until > ?3)",
-            params![scope.org_id, page_id, now], |row| row.get(0),
+            params![scope.org_id, page_id, now],
+            |row| row.get(0),
         )?,
         browser_subscribers: tx.query_row(
             "SELECT count(*) FROM page_subscriber WHERE org_id = ?1 AND page_id = ?2 AND kind = 'browser'",
@@ -151,10 +154,18 @@ impl PageRepo {
         self.write(scope, actor, "page.subscriptions.update", move |_, scope, tx| {
             page_in(scope, tx, page_id)?;
             let mut changed = 0;
-            for (kind, enabled) in [("email", settings.email), ("browser", settings.browser), ("sms", settings.sms)] {
+            for (kind, enabled) in [
+                ("email", settings.email),
+                ("browser", settings.browser),
+                ("sms", settings.sms),
+            ] {
                 let affected = match enabled {
                     Some(true) => {
-                        if kind == "sms" && !tx.prepare("SELECT 1 FROM sms_gateway WHERE org_id = ?1")?.exists([scope.org_id])? {
+                        if kind == "sms"
+                            && !tx
+                                .prepare("SELECT 1 FROM sms_gateway WHERE org_id = ?1")?
+                                .exists([scope.org_id])?
+                        {
                             return Err(invalid("sms"));
                         }
                         tx.execute(
@@ -225,7 +236,11 @@ impl PageRepo {
                 )?;
                 let kind = if sms { "sms" } else { "email" };
                 let mut rows = query.query(params![scope.org_id, page_id, after, limit as i64 + 1, kind])?;
-                let aad = if sms { crate::subscribers::sms::address_aad(scope, page_id) } else { email_aad(&scope, page_id) };
+                let aad = if sms {
+                    crate::subscribers::sms::address_aad(scope, page_id)
+                } else {
+                    email_aad(&scope, page_id)
+                };
                 let mut items = Vec::new();
                 while let Some(row) = rows.next()? {
                     let components: String = row.get(5)?;

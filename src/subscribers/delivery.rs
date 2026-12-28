@@ -253,9 +253,13 @@ impl Deliveries {
                 }
             }
             Ok(Some(Delivery::Sms(sms))) => {
-                let client = self.sms_client.get_or_init(|| {
-                    restricted_client(tls::client_config(false)).or_code("cannot initialize SMS client")
-                }).as_ref().map_err(Clone::clone)?;
+                let client = self
+                    .sms_client
+                    .get_or_init(|| {
+                        restricted_client(tls::client_config(false)).or_code("cannot initialize SMS client")
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone)?;
                 match sms.send(&self.targets, client).await? {
                     Sent::Accepted => Outcome::Sent,
                     Sent::Refused => Outcome::Dropped,

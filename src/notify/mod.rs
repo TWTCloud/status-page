@@ -278,7 +278,10 @@ impl Worker {
                 if matches!(message.event, "test" | crate::subscribers::sms::LIMIT_EVENT) {
                     return Outcome::Dropped("invalid_event");
                 }
-                let Some(id) = credentials.get(Field::SmsContact).and_then(|value| value.expose().parse().ok()) else {
+                let Some(id) = credentials
+                    .get(Field::SmsContact)
+                    .and_then(|value| value.expose().parse().ok())
+                else {
                     return Outcome::Dropped("invalid_channel");
                 };
                 let Some(origin) = self.public_url.clone() else {
@@ -286,15 +289,31 @@ impl Worker {
                 };
                 let scope = *scope;
                 let key = self.key.clone();
-                let idempotency = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,
-                    key.digest("sms:team-delivery", &format!("{}:{}:{}:{}", scope.org_id, job.id, job.created_at, job.payload)));
+                let idempotency = base64::Engine::encode(
+                    &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                    key.digest(
+                        "sms:team-delivery",
+                        &format!("{}:{}:{}:{}", scope.org_id, job.id, job.created_at, job.payload),
+                    ),
+                );
                 let name = match event {
                     DeliveryEvent::Monitor(_, name) | DeliveryEvent::Domain(_, name) => name.to_owned(),
                     DeliveryEvent::Collector(event) => event.name,
                 };
-                let sms = self.store.write(move |tx| {
-                    Sms::for_team(tx, scope, &key, id, &origin, (&name, message.event, idempotency), started_at)
-                }).await;
+                let sms = self
+                    .store
+                    .write(move |tx| {
+                        Sms::for_team(
+                            tx,
+                            scope,
+                            &key,
+                            id,
+                            &origin,
+                            (&name, message.event, idempotency),
+                            started_at,
+                        )
+                    })
+                    .await;
                 return match sms {
                     Ok(Some(sms)) => match sms.send(&self.targets, &self.client).await {
                         Ok(Sent::Accepted) => Outcome::Sent,
@@ -556,12 +575,22 @@ impl<'a> DeliveryEvent<'a> {
             }
             (None, None) if event.beat.monitor_id == 0 && event.beat.time == job.created_at => {
                 let (name, code, text) = if event.beat.msg == crate::subscribers::sms::LIMIT_EVENT {
-                    ("SMS", crate::subscribers::sms::LIMIT_EVENT,
-                        "La limite quotidienne de SMS est atteinte.\nThe daily SMS limit has been reached.")
+                    (
+                        "SMS",
+                        crate::subscribers::sms::LIMIT_EVENT,
+                        "La limite quotidienne de SMS est atteinte.\nThe daily SMS limit has been reached.",
+                    )
                 } else {
                     (TEST_NAME, "test", TEST_TEXT)
                 };
-                Some((Self::Monitor(event, name), Message { event: code, days: None, text: text.into() }))
+                Some((
+                    Self::Monitor(event, name),
+                    Message {
+                        event: code,
+                        days: None,
+                        text: text.into(),
+                    },
+                ))
             }
             _ => None,
         }

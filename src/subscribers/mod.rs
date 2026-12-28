@@ -127,7 +127,14 @@ impl Subscribers {
             .await
     }
 
-    pub(crate) async fn list(&self, scope: &OrgScope, page: i64, after: i64, limit: usize, sms: bool) -> Result<SubscriberList> {
+    pub(crate) async fn list(
+        &self,
+        scope: &OrgScope,
+        page: i64,
+        after: i64,
+        limit: usize,
+        sms: bool,
+    ) -> Result<SubscriberList> {
         self.layout.subscribers(scope, page, after, limit, sms).await
     }
 
@@ -358,7 +365,9 @@ fn leave_token(key: &Key, scope: OrgScope, page: i64, subscriber: i64) -> Result
 }
 
 fn leave_link(origin: &Url, public_id: &str, token: &str) -> Result<Url> {
-    origin.join(&format!("/p/{public_id}/unsubscribe/{token}")).or_code("invalid page address")
+    origin
+        .join(&format!("/p/{public_id}/unsubscribe/{token}"))
+        .or_code("invalid page address")
 }
 
 /// Limits the requests for one mailbox: `name+label` usually reaches the same one as `name`. Gmail

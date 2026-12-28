@@ -47,7 +47,10 @@ pub(super) fn router(subscribers: Subscribers) -> Router {
         .fallback(|| async { method_not_allowed() });
     router
         .route("/p/{slug}/unsubscribe/{token}", leaving)
-        .route("/p/{slug}/unsubscribe/{token}/confirm", get(ask_sms_code).post(confirm_sms))
+        .route(
+            "/p/{slug}/unsubscribe/{token}/confirm",
+            get(ask_sms_code).post(confirm_sms),
+        )
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(visitors)
 }
@@ -202,7 +205,11 @@ struct SmsCode {
 
 async fn ask_sms_code(State(visitors): State<Visitors>, Path((page, token)): Path<(String, String)>) -> Response {
     let stop = format!("/p/{page}/unsubscribe/{token}");
-    sms_code_page(visitors.subscribers.sms_confirmation(page, token, None).await, false, stop)
+    sms_code_page(
+        visitors.subscribers.sms_confirmation(page, token, None).await,
+        false,
+        stop,
+    )
 }
 
 async fn confirm_sms(
@@ -212,7 +219,11 @@ async fn confirm_sms(
 ) -> Response {
     let code = form.ok().map(|Form(form)| form.code);
     let stop = format!("/p/{page}/unsubscribe/{token}");
-    sms_code_page(visitors.subscribers.sms_confirmation(page, token, code).await, true, stop)
+    sms_code_page(
+        visitors.subscribers.sms_confirmation(page, token, code).await,
+        true,
+        stop,
+    )
 }
 
 fn sms_code_page(challenge: crate::error::Result<(Followed, String, bool)>, submitted: bool, stop: String) -> Response {
@@ -223,16 +234,29 @@ fn sms_code_page(challenge: crate::error::Result<(Followed, String, bool)>, subm
         let words = |french, english| if fr { french } else { english };
         let text = if done {
             if purpose == "test" {
-                words("Votre SMS d’essai a été mis en file d’attente.", "Your test SMS has been queued.").to_owned()
+                words(
+                    "Votre SMS d’essai a été mis en file d’attente.",
+                    "Your test SMS has been queued.",
+                )
+                .to_owned()
             } else {
-                words("Votre numéro est confirmé. Vous pourrez arrêter les SMS depuis chaque message.",
-                    "Your number is confirmed. You can stop SMS from each message.").to_owned()
+                words(
+                    "Votre numéro est confirmé. Vous pourrez arrêter les SMS depuis chaque message.",
+                    "Your number is confirmed. You can stop SMS from each message.",
+                )
+                .to_owned()
             }
         } else {
             let action = match purpose.as_str() {
-                "team" => words("Recevez les alertes d’équipe de l’organisation.", "Receive the organisation’s team alerts."),
+                "team" => words(
+                    "Recevez les alertes d’équipe de l’organisation.",
+                    "Receive the organisation’s team alerts.",
+                ),
                 "test" => words("Recevez un SMS d’essai.", "Receive a test SMS."),
-                _ => words("Recevez les messages d’incident de cette page.", "Receive incident messages for this page."),
+                _ => words(
+                    "Recevez les messages d’incident de cette page.",
+                    "Receive incident messages for this page.",
+                ),
             };
             format!("{} · {action}", followed.title)
         };
@@ -241,11 +265,16 @@ fn sms_code_page(challenge: crate::error::Result<(Followed, String, bool)>, subm
             title: words("Confirmer le numéro", "Confirm the number"),
             text,
             done,
-            code_label: Some(words("Code à six chiffres reçu par SMS", "Six-digit code received by SMS")),
-            code_error: invalid_code.then(|| words(
-                "Le code est incorrect ou la limite d’essais est atteinte.",
-                "The code is incorrect or the attempt limit has been reached.",
+            code_label: Some(words(
+                "Code à six chiffres reçu par SMS",
+                "Six-digit code received by SMS",
             )),
+            code_error: invalid_code.then(|| {
+                words(
+                    "Le code est incorrect ou la limite d’essais est atteinte.",
+                    "The code is incorrect or the attempt limit has been reached.",
+                )
+            }),
             stop: Some((stop, words("Arrêter les SMS", "Stop SMS"))),
         }
     });
