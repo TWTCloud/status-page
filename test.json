@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0-test.582",
-  "revision": "647f80db4c9929067674eb333d163254ca2f39d2",
+  "version": "1.4.0-test.587",
+  "revision": "0cc116ee60fd44ca1ef80b4c45b16e0ca7956420",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:d381b7321c922851900c8c6bc1e62dc139a8adf9e755bf02fa914eb162d0dfdc",
-  "notes": "Installer la version stable par défaut dans les guides (#213)\n\nLe guide de démarrage, le README et l'exemple Compose installaient le canal\nde test, qui change à chaque fusion."
+  "digest": "sha256:3f4946d45b4871dbf29b402043c5bdf7c0e6f0205dc2f390f512f451baa89e7c",
+  "notes": "Merge pull request #200 from TWTCloud/docs/lien-site\n\nLien du site en haut du README"
 }

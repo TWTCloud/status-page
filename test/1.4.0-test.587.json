@@ -1,0 +1,7 @@
+{
+  "version": "1.4.0-test.587",
+  "revision": "0cc116ee60fd44ca1ef80b4c45b16e0ca7956420",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:3f4946d45b4871dbf29b402043c5bdf7c0e6f0205dc2f390f512f451baa89e7c",
+  "notes": "Merge pull request #200 from TWTCloud/docs/lien-site\n\nLien du site en haut du README"
+}
