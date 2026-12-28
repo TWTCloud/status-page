@@ -435,6 +435,10 @@ and in the feeds, with the dates, the duration and the components filled in.
 `{"notify_subscribers": true}` also emails it to the subscribers the incident
 concerned. Reopening the incident returns the report to draft.
 
+A component can show its average response time over a day, a week or 90 days.
+This is off by default, because response times can reveal how a system is
+built: turn it on for one component with `public_response_times`.
+
 A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
 `cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer

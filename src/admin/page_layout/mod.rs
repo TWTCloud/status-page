@@ -342,8 +342,14 @@ fn component_fields(
         latency.parse::<u32>().ok().filter(|ms| *ms > 0).ok_or_else(|| invalid("latency_threshold_ms"))
     }).transpose()?;
     Ok(ComponentFields {
-        monitor_id, group_id, name: form.name.clone(), description: form.description.clone(), position: 0,
-        published: form.published.is_some(), latency_threshold_ms,
+        monitor_id,
+        group_id,
+        name: form.name.clone(),
+        description: form.description.clone(),
+        position: 0,
+        published: form.published.is_some(),
+        latency_threshold_ms,
+        public_response_times: None,
     })
 }
 

@@ -80,6 +80,11 @@ async fn skeleton_renders_contract_fixture_without_third_parties() {
             json!(["status-banner", "page-section", "page-section", "system-panel"])
         );
         assert_eq!(
+            reads(&site, "/p/exemple/response-times.json"),
+            0,
+            "a page without charts asks for none"
+        );
+        assert_eq!(
             browser
                 .eval("return document.querySelectorAll('.component-group[open]').length;")
                 .await,
@@ -114,6 +119,101 @@ async fn skeleton_renders_contract_fixture_without_third_parties() {
         for path in ["/summary.json", "/history.json"] {
             assert!(site.fixture.paths().contains(&path.to_owned()));
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg_attr(not(target_os = "linux"), ignore = "browser acceptance runs on the Linux runner")]
+async fn response_charts_offer_measurements_and_use_the_current_copy() {
+    check(async |browser| {
+        let mut fixture = Fixture::with_snapshot("2026-12-11T09:45:00Z");
+        let mut hourly = vec![None; 168];
+        hourly[165] = Some(17);
+        hourly[167] = Some(24);
+        let mut daily = vec![None; 90];
+        daily[89] = Some(29);
+        let day = |date: &str| date.parse::<jiff::Timestamp>().unwrap().as_second();
+        let mut charts = json!({
+            "page_id": "exemple",
+            "hourly_start": day("2026-12-05T09:00:00Z"),
+            "daily_start": day("2026-09-14T00:00:00Z"),
+            "components": { "api": { "hourly": hourly, "daily": daily } },
+        });
+        fixture.data["summary"]["page"]["response_times"] = json!(true);
+        fixture.data["response_times"] = charts.clone();
+        charts["hourly_start"] = json!(day("2026-12-04T10:00:00Z"));
+        charts["daily_start"] = json!(day("2026-09-13T00:00:00Z"));
+        charts["components"]["api"]["daily"][89] = json!(49);
+        fixture.data["frozen_response_times"] = charts;
+        let site = Site::start(fixture).await;
+        browser
+            .cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": MANUAL_CLOCK}))
+            .await;
+        browser
+            .cdp(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": 390, "height": 850, "deviceScaleFactor": 1, "mobile": true}),
+            )
+            .await;
+        browser.visit(&site.url("/p/exemple/")).await;
+        browser.until("document.querySelector('[data-component=api] .response-time')").await;
+        assert_eq!(browser.eval("return document.querySelectorAll('.response-time').length;").await, 1);
+        assert!(!site.fixture.has_credentials("/p/exemple/response-times.json"));
+        browser.eval("document.querySelector('.response-time > summary').focus();").await;
+        browser.key("Enter", 13).await;
+        browser.until("document.querySelector('.response-time[open]')").await;
+        browser.key("Tab", 9).await;
+        assert_eq!(
+            browser.eval("return document.activeElement.matches('.response-time select:focus-visible');").await,
+            true
+        );
+        browser.key("Tab", 9).await;
+        browser.key("Enter", 13).await;
+        browser.until("document.querySelectorAll('.response-time-measurements li').length === 24").await;
+        assert_eq!(
+            browser.eval("return [...document.querySelectorAll('.response-time-measurements li span')].slice(-3).map(el => el.textContent.replace(/\\s/g, ' '));").await,
+            json!(["17 ms", "Aucune mesure", "24 ms"])
+        );
+        assert_eq!(
+            browser.eval("return document.querySelector('.response-time-chart path').getAttribute('d').match(/M/g).length;").await,
+            2
+        );
+        browser.eval("const select = document.querySelector('.response-time select'); select.value = '7d'; select.dispatchEvent(new Event('change'));").await;
+        browser.until("document.querySelectorAll('.response-time-measurements li').length === 168").await;
+        browser.eval("const select = document.querySelector('.response-time select'); select.value = '90d'; select.dispatchEvent(new Event('change')); select.focus();").await;
+        browser.until("document.querySelectorAll('.response-time-measurements li').length === 90").await;
+
+        let no_overflow = "return innerWidth === 390 && document.documentElement.scrollWidth <= document.documentElement.clientWidth;";
+        assert_eq!(browser.eval(no_overflow).await, true);
+        browser
+            .cdp("Emulation.setEmulatedMedia", json!({"features": [{"name": "prefers-color-scheme", "value": "dark"}]}))
+            .await;
+        assert_eq!(browser.eval(no_overflow).await, true);
+
+        let mut summary = site.fixture.data["summary"].clone();
+        summary["status"]["description"] = json!("Status changed");
+        site.fixture.publish_summary(summary);
+        browser.eval("window.fixtureAdvance(60_000);").await;
+        browser.until("document.querySelector('.status-banner').innerText.includes('Status changed')").await;
+        assert_eq!(browser.eval("return document.activeElement.value;").await, "90d");
+
+        site.fixture.summary_fails(503);
+        browser.eval("window.fixtureAdvance(60_000);").await;
+        browser.until("document.querySelector('.frozen') && document.querySelector('.response-time-measurements li:last-child span')?.textContent.startsWith('49')").await;
+        assert_eq!(browser.eval("return document.querySelector('.response-time select').value;").await, "90d");
+        assert!(site.fixture.paths().contains(&"/p/exemple/snapshot/00000000-0000-4000-8000-000000000001/response-times.json".to_owned()));
+
+        site.fixture.summary_fails(200);
+        let chart_requests = reads(&site, "/p/exemple/response-times.json");
+        browser.cdp("Emulation.setScriptExecutionDisabled", json!({"value": true})).await;
+        browser.visit(&site.url("/p/exemple/?without-script")).await;
+        let document = browser.cdp("DOM.getDocument", json!({})).await;
+        let noscript = browser
+            .cdp("DOM.querySelector", json!({"nodeId": document["root"]["nodeId"], "selector": "main noscript p"}))
+            .await;
+        assert!(noscript["nodeId"].as_i64().is_some_and(|id| id > 0));
+        assert_eq!(reads(&site, "/p/exemple/response-times.json"), chart_requests);
     })
     .await;
 }

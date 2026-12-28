@@ -1,4 +1,4 @@
-import { appearance, lastDays } from "./appearance.js";
+import { appearance, lastDays, responsePlot, responseSeries } from "./appearance.js";
 import { strings } from "./i18n.js";
 import { dataSource, pageAsset, publicId } from "./source.js";
 import { confirmationToken, subscriptionForm, subscriptionPrompt } from "./subscribe.js";
@@ -27,6 +27,7 @@ const endpoint = source ? pageEndpoint(route) : null;
 const announcement = node("p", "sr-only");
 // Outlives views without these elements, such as the unavailable message.
 const openDetails = new Map();
+const responsePeriods = new Map();
 let copy, formats;
 let activeChart;
 let expiresAt = 0;
@@ -130,6 +131,7 @@ function useLanguage(locale) {
     yearDate: date({ day: "numeric", month: "short", year: "numeric" }),
     clock: date({ timeStyle: "short" }),
     percent: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }),
+    milliseconds: new Intl.NumberFormat(locale, { style: "unit", unit: "millisecond" }),
   };
   document.querySelectorAll("[data-copy]").forEach((el) => { el.textContent = copy[el.dataset.copy]; });
   document.querySelectorAll("[data-label]").forEach((el) => {
@@ -532,7 +534,74 @@ function chartFooter(availability, days) {
   return footer;
 }
 
-function componentRow(component, series, layout) {
+function responseChart(component, series) {
+  const details = node("details", "response-time");
+  const title = node("summary", "", copy.responseTime);
+  title.append(node("span", "sr-only", " · " + component.name));
+  const label = node("label", "response-time-period", copy.responsePeriod);
+  const period = node("select");
+  period.setAttribute("aria-label", copy.responsePeriod + " · " + component.name);
+  for (const [value, text] of Object.entries(copy.responsePeriods)) {
+    const option = node("option", "", text);
+    option.value = value;
+    period.append(option);
+  }
+  period.value = responsePeriods.get(component.id) ?? "24h";
+  label.append(period);
+
+  const chart = node("div", "response-time-chart");
+  chart.setAttribute("aria-hidden", "true");
+  const scale = node("div", "response-time-scale meta");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 640 100");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("focusable", "false");
+  const line = document.createElementNS(svg.namespaceURI, "path");
+  svg.append(line);
+  const dates = node("p", "response-time-dates meta");
+  chart.append(scale, svg, dates);
+  const empty = node("p", "meta", copy.noResponseValues);
+  const measurements = node("details", "response-time-measurements");
+  measurements.dataset.key = "response-measurements:" + component.id;
+  measurements.open = openDetails.get(measurements.dataset.key) ?? false;
+  const values = node("ul");
+  values.setAttribute("role", "list");
+  measurements.append(node("summary", "", copy.responseValues), values);
+  details.append(title, label, chart, empty, measurements);
+
+  let plot;
+  const timeAt = (index) => {
+    const iso = new Date((plot.start + index * plot.step) * 1000).toISOString();
+    return period.value === "90d" ? dateLabel(iso.slice(0, 10)) : timestamp(iso);
+  };
+  function showValues() {
+    if (!measurements.open) return;
+    values.replaceChildren(...plot.values.map((value, index) => {
+      const item = node("li");
+      item.append(timeAt(index), node("span", "", value === null ? copy.missingResponse : formats.milliseconds.format(value)));
+      return item;
+    }));
+  }
+  function update() {
+    plot = responsePlot(series, period.value);
+    chart.hidden = !plot.path;
+    empty.hidden = Boolean(plot.path);
+    scale.replaceChildren(node("span", "", formats.milliseconds.format(plot.max)), node("span", "", formats.milliseconds.format(0)));
+    line.setAttribute("d", plot.path);
+    dates.replaceChildren(timeAt(0), timeAt(plot.values.length - 1));
+    showValues();
+  }
+
+  period.addEventListener("change", () => {
+    responsePeriods.set(component.id, period.value);
+    update();
+  });
+  measurements.addEventListener("toggle", showValues);
+  update();
+  return details;
+}
+
+function componentRow(component, series, layout, responseTimes) {
   const status = stateLabel(component);
   const row = node("article", layout === "cards" ? "card component-row" : "component-row");
   row.dataset.component = component.id;
@@ -569,10 +638,12 @@ function componentRow(component, series, layout) {
   if (layout === "legend") {
     row.append(series ? chartFooter(availability, series.days.length) : node("p", "availability", availability));
   }
+  const response = responseSeries(responseTimes, component.id);
+  if (response) row.append(responseChart(component, response));
   return row;
 }
 
-function systemPanel(summary, history) {
+function systemPanel(summary, history, responseTimes) {
   const { barStyle, layout } = appearance(summary.page);
   const section = node("section", "system-panel");
   section.dataset.bars = barStyle;
@@ -609,7 +680,7 @@ function systemPanel(summary, history) {
   }
   for (const entry of members.get(null) ?? []) {
     if (!entry.group) {
-      panel.append(componentRow(entry, seriesById.get(entry.id), layout));
+      panel.append(componentRow(entry, seriesById.get(entry.id), layout, responseTimes));
       continue;
     }
     const children = members.get(entry.id) ?? [];
@@ -620,7 +691,7 @@ function systemPanel(summary, history) {
     label.append(node("strong", "", entry.name), icon("chevron"), node("span", "meta", copy.componentCount(children.length)), stateDot(entry));
     group.append(label);
     if (entry.description) group.append(node("p", "meta group-description", entry.description));
-    for (const child of children) group.append(componentRow(child, seriesById.get(child.id), layout));
+    for (const child of children) group.append(componentRow(child, seriesById.get(child.id), layout, responseTimes));
     panel.append(group);
   }
 
@@ -642,7 +713,7 @@ function systemPanel(summary, history) {
   return section;
 }
 
-function summaryView(summary, history, frozen) {
+function summaryView(summary, history, frozen, responseTimes) {
   // `page.updated_at` is the last edit of the page. The components hold the time of the checks.
   const checkedAt = summary.components.map((component) => component.updated_at).sort().at(-1);
   const parts = [banner(summary.status, frozen ? null : checkedAt)];
@@ -650,7 +721,7 @@ function summaryView(summary, history, frozen) {
   if (summary.scheduled_maintenances.length) {
     parts.push(activeSection(copy.upcomingMaintenance, summary.scheduled_maintenances));
   }
-  parts.push(systemPanel(summary, history));
+  parts.push(systemPanel(summary, history, responseTimes));
   return parts;
 }
 
@@ -855,7 +926,7 @@ async function loadPage(endpoint) {
   if (Date.now() >= deadline || (companion && companion.page.id !== data.page.id)) {
     throw new Error("Frozen public data is unavailable");
   }
-  return { data, companion, frozen: { capturedAt: manifest.generated_at, deadline } };
+  return { data, companion, frozen: { generation: manifest.generation, capturedAt: manifest.generated_at, deadline } };
 }
 
 async function send(endpoint, body) {
@@ -932,7 +1003,7 @@ function frozenNotice(capturedAt) {
   return notice;
 }
 
-function render({ data, companion, frozen }) {
+function render({ data, companion, frozen, responseTimes }) {
   useLanguage(data.page.locale === "fr" ? "fr" : "en");
   applyPage(data.page);
   const parts = frozen ? [frozenNotice(frozen.capturedAt)] : [];
@@ -940,7 +1011,7 @@ function render({ data, companion, frozen }) {
   if (route.screen === "summary") {
     const history = usableHistory(companion, data.page.id);
     if (frozen && !history) throw new Error("Missing frozen history");
-    parts.push(...summaryView(data, history, frozen));
+    parts.push(...summaryView(data, history, frozen, responseTimes));
     state = data.status.description;
   } else if (route.screen === "archive") {
     parts.push(...archiveView(data, companion));
@@ -1022,8 +1093,20 @@ async function read(announce) {
   lastRead = Date.now();
   const result = endpoint ? await loadPage(endpoint).catch(() => null) : null;
   if (current !== readCount) return;
-  show(result, announce);
+  const pageId = result?.data?.page?.id;
+  const generation = result?.frozen?.generation;
+  const sameSource = pageId === shown?.data?.page?.id && shown?.frozen?.generation === generation &&
+    result?.data?.page?.updated_at === shown?.data?.page?.updated_at;
+  show(result && { ...result, responseTimes: sameSource ? shown?.responseTimes ?? null : null }, announce);
   scheduleRefresh();
+  if (route.screen !== "summary" || !shown || !result?.data?.page?.response_times) return;
+
+  // Charts are optional. A late or unavailable chart must leave the overview usable.
+  const chartUrl = dataPath((generation ? `snapshot/${generation}/` : "") + "response-times.json");
+  readJson(chartUrl, generation ? "no-store" : "default").catch(() => null).then((charts) => {
+    if (current !== readCount || !shown || (expiresAt && Date.now() >= expiresAt)) return;
+    show({ ...result, responseTimes: charts?.page_id === pageId ? charts : null }, false);
+  });
 }
 
 function scheduleRefresh() {

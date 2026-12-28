@@ -34,6 +34,7 @@ const CLIENT: &str = "192.0.2.10:12345";
 const PROXY: &str = "198.51.100.10:12345";
 const SUMMARY: &str = "/p/overview/summary.json";
 const HISTORY: &str = "/p/overview/history.json";
+const RESPONSE_TIMES: &str = "/p/overview/response-times.json";
 const ARCHIVE: &str = "/p/overview/incidents.json";
 const DETAIL: &str = "/p/overview/incidents/i-network.json";
 const EMBED: &str = "/p/overview/components/api.json";
@@ -713,6 +714,121 @@ async fn public_not_found_is_uniform() {
     .await;
     assert_eq!(revoked.status, StatusCode::NOT_FOUND);
     assert_eq!(revoked.headers[header::CACHE_CONTROL], "no-store");
+}
+
+#[tokio::test]
+async fn response_times_are_compact_and_require_a_published_opt_in() {
+    let fixture = Fixture::new().await;
+    let router = &fixture.router;
+    let get = |path| send(router, request(Method::GET, PATH_HOST, path));
+    let missing = get(RESPONSE_TIMES).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers[header::CACHE_CONTROL], "no-store");
+
+    let hour = clock::day_start(fixture.now());
+    fixture
+        .store
+        .write(move |tx| {
+            tx.execute_batch(
+                "INSERT INTO page_component (org_id, page_id, public_id, monitor_id, name, published, public_response_times)
+                 VALUES (1, 101, 'c-visible', 202, 'Visible check', 1, 0),
+                        (1, 103, 'c-draft-chart', 201, 'Draft response times', 1, 1);
+                 UPDATE page_component SET public_response_times = 1 WHERE id IN (401, 402, 403);",
+            )?;
+            tx.execute(
+                "INSERT INTO stat_hourly (org_id, monitor_id, timestamp, up, ping_avg) VALUES
+                 (1, 201, ?1 - 168 * 3600, 1, 999),
+                 (1, 201, ?1 - 167 * 3600, 1, 14.6),
+                 (1, 201, ?1 - 23 * 3600, 1, 0),
+                 (1, 201, ?1 - 22 * 3600, 0, NULL),
+                 (1, 201, ?1 - 21 * 3600, 1, 0.4),
+                 (1, 201, ?1 + 3600, 1, 999),
+                 (1, 202, ?1 - 3600, 1, 444),
+                 (2, 203, ?1, 1, 555)",
+                [hour],
+            )?;
+            tx.execute(
+                "INSERT INTO stat_daily (org_id, monitor_id, timestamp, up, ping_avg) VALUES
+                 (1, 201, ?1 - 90 * 86400, 1, 999),
+                 (1, 201, ?1 - 89 * 86400, 1, 37.2),
+                 (1, 201, ?1 + 86400, 1, 999)",
+                [hour],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let live = get(RESPONSE_TIMES).await;
+    assert_eq!(live.status, StatusCode::OK);
+    assert_eq!(live.headers[header::CACHE_CONTROL], "public, max-age=0, s-maxage=60");
+    assert_eq!(live.headers["cdn-cache-control"], "max-age=60");
+    assert_eq!(live.headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert!(live.body.len() < 1_500);
+    let mut hourly = vec![None; 168];
+    hourly[0] = Some(15);
+    hourly[146] = Some(1);
+    hourly[167] = Some(25);
+    let mut daily = vec![None; 90];
+    daily[0] = Some(37);
+    daily[89] = Some(25);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&live.body).unwrap(),
+        json!({
+            "page_id": "p-status", "hourly_start": hour - 167 * 3600, "daily_start": hour - 89 * clock::DAY,
+            "components": {"api": {"hourly": hourly, "daily": daily}},
+        })
+    );
+    assert_eq!(
+        live.body,
+        send(router, request(Method::GET, BOUND_HOST, "/response-times.json"))
+            .await
+            .body
+    );
+    assert_eq!(
+        send(router, request(Method::GET, BOUND_HOST, "/p/other/response-times.json")).await,
+        missing
+    );
+    for path in [
+        "/p/work/response-times.json",
+        "/p/quiet/response-times.json",
+        "/p/overview/response-times.json?range=all",
+    ] {
+        assert_eq!(get(path).await, missing);
+    }
+    let head = send(router, request(Method::HEAD, PATH_HOST, RESPONSE_TIMES)).await;
+    assert_eq!(head.headers, live.headers);
+    assert!(head.body.is_empty());
+    let etag = live.headers[header::ETAG].clone();
+    assert_eq!(
+        send(
+            router,
+            conditional(Method::GET, PATH_HOST, RESPONSE_TIMES, etag.clone())
+        )
+        .await
+        .status,
+        StatusCode::NOT_MODIFIED
+    );
+
+    let mut summary: Value = serde_json::from_slice(&get(SUMMARY).await.body).unwrap();
+    let announced = summary["page"].as_object_mut().unwrap().remove("response_times");
+    assert_eq!(announced, Some(true.into()));
+    fixture
+        .store
+        .write(|tx| {
+            tx.execute("UPDATE page_component SET public_response_times = 0 WHERE id = 401", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        send(router, conditional(Method::GET, PATH_HOST, RESPONSE_TIMES, etag)).await,
+        missing
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&get(SUMMARY).await.body).unwrap(),
+        summary
+    );
 }
 
 #[tokio::test]

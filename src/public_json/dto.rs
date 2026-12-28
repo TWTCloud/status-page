@@ -1,5 +1,20 @@
 use crate::store::pages::{shown, BarStyle, PageLayout, Theme};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Serialize)]
+pub struct ResponseTimes {
+    pub page_id: String,
+    pub hourly_start: i64,
+    pub daily_start: i64,
+    pub components: BTreeMap<String, ResponseTimeSeries>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResponseTimeSeries {
+    pub hourly: Vec<Option<u32>>,
+    pub daily: Vec<Option<u32>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,6 +98,9 @@ pub struct Page {
     /// The page has a form to follow its incidents by email.
     #[serde(default, skip_serializing_if = "is_default")]
     pub email_subscriptions: bool,
+    /// Whether `response-times.json` exists for this page.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub response_times: bool,
 }
 
 /// Default pages keep the documents they had before these settings existed.

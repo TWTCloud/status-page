@@ -77,6 +77,7 @@ interface ComponentFields {
   position: number;
   published: boolean;
   latency_threshold_ms: number | null;
+  public_response_times: boolean;
 }
 
 interface PageComponent extends ComponentFields {
@@ -488,7 +489,7 @@ type Editing =
 
 const NO_GROUP = "none";
 
-const fieldsOf = ({ monitor_id, group_id, name, description, position, published, latency_threshold_ms }: PageComponent): ComponentFields => ({
+const fieldsOf = ({ monitor_id, group_id, name, description, position, published, latency_threshold_ms }: PageComponent): Omit<ComponentFields, "public_response_times"> => ({
   monitor_id, group_id, name, description, position, published, latency_threshold_ms,
 });
 
@@ -678,6 +679,7 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
   const [name, setName] = useState(component?.name ?? "");
   const [group, setGroup] = useState(component?.group_id ? String(component.group_id) : NO_GROUP);
   const [published, setPublished] = useState(component?.published ?? true);
+  const [publicResponseTimes, setPublicResponseTimes] = useState(component?.public_response_times ?? false);
   const [description, setDescription] = useState(component?.description ?? "");
   const [latency, setLatency] = useState(component?.latency_threshold_ms ? String(component.latency_threshold_ms) : "");
   const [tried, setTried] = useState(false);
@@ -685,6 +687,7 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const source = data.monitors.find((candidate) => String(candidate.id) === monitor);
+  const canChart = source !== undefined && source.kind !== "group";
   const latencyWrong = latency !== "" && !(/^[1-9]\d*$/.test(latency) && Number(latency) <= 4294967295);
   const changesVisibility = published !== (component?.published ?? false);
   const used = new Set(data.components.filter((other) => other.id !== component?.id).map((other) => other.monitor_id));
@@ -709,6 +712,7 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
       position: component?.position ?? nextPosition(data.components),
       published,
       latency_threshold_ms: latency ? Number(latency) : null,
+      public_response_times: canChart && publicResponseTimes,
     };
     const base = `/api/v1/pages/${page.id}/components`;
     const done = await run(
@@ -738,7 +742,11 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
         className="w-full"
         placeholder={t("Choisir un moniteur", "Choose a monitor")}
         value={monitor || null}
-        onValueChange={(value) => setMonitor(String(value))}
+        onValueChange={(value) => {
+          const selected = String(value);
+          if (selected !== monitor) setPublicResponseTimes(false);
+          setMonitor(selected);
+        }}
         items={choices}
         {...(monitorError ? { error: monitorError } : { description: t("Ce composant prend l’état de ce moniteur ou de ce groupe de moniteurs.", "This component takes the state of that monitor or monitor group.") })}
       />
@@ -758,6 +766,19 @@ function ComponentDialog({ page, data, component, close, reload }: { page: Statu
         checked={published}
         onCheckedChange={(value) => { setPublished(Boolean(value)); setConfirming(false); }}
       />
+      {canChart && (
+        <div className="flex flex-col gap-1">
+          <Checkbox
+            label={t("Publier les temps de réponse", "Publish response times")}
+            checked={publicResponseTimes}
+            onCheckedChange={(value) => setPublicResponseTimes(Boolean(value))}
+            variant={errors["public_response_times"] ? "error" : "default"}
+            aria-describedby={errors["public_response_times"] ? "response-times-warning response-times-error" : "response-times-warning"}
+          />
+          <p id="response-times-warning" className="m-0 text-sm text-kumo-subtle">{t("Les temps de réponse peuvent révéler comment votre système est conçu.", "Response times can reveal how your system is built.")}</p>
+          {errors["public_response_times"] && <p id="response-times-error" className="m-0 text-sm text-kumo-danger">{errors["public_response_times"]}</p>}
+        </div>
+      )}
       <Expandable title={t("Description et lenteur", "Description and slowness")} open={Boolean(component?.description || component?.latency_threshold_ms)}>
         <Input label="Description" value={description} onChange={(event) => setDescription(event.target.value)} description={t("Une phrase, visible sur la page publique.", "One sentence, visible on the public page.")} />
         <Input

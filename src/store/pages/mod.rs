@@ -215,6 +215,8 @@ pub struct ComponentFields {
     #[serde(default)]
     pub published: bool,
     pub latency_threshold_ms: Option<u32>,
+    /// Omit when updating the same monitor to keep the current choice.
+    pub public_response_times: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

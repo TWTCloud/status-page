@@ -9,6 +9,13 @@ host uses the corresponding paths without the `/p/example` prefix.
 | Archive | `/p/example/history` | `incidents.json` with optional `month` and `cursor`, and `summary.json` for ongoing incidents |
 | Event timeline | `/p/example/incidents/example-event` | `incidents/example-event.json` |
 
+When `page.response_times` is true, the overview reads `response-times.json`
+after showing the status and availability. It shows a response time chart and a text list of
+measurements for each service in that document. The periods use UTC and
+show the last 24 or 168 hourly buckets, or the last 90 daily buckets.
+Missing measurements leave gaps. With JavaScript disabled, the shell shows
+its usual prompt to enable it to view service status.
+
 Mount `ui-tokens.css`, `status.css`, `status.js`, `appearance.js`, `theme.js`,
 `i18n.js`, `source.js`, `subscribe.js` and `widget.js` under `/public-status/`, with
 `hanken-grotesk-latin.woff2` and its licence `OFL-hankengrotesk.txt` from
@@ -27,6 +34,9 @@ and history from the same generation. Detail and archive fallback depend
 on the gateway having exported the exact requested document. A bound host
 needs a trusted alias from its root snapshot paths to its bound page's
 gateway routes.
+
+Response time charts in the frozen overview use the optional
+`response-times.json` from that same generation.
 
 ## Page files on another origin
 

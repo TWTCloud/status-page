@@ -84,6 +84,7 @@ const MIGRATION_STEPS: &[M<'_>] = &[
     M::up(include_str!("migrations/0027_incident_automation.sql")).foreign_key_check(),
     M::up(include_str!("migrations/0028_page_subscribers.sql")),
     M::up(include_str!("migrations/0029_incident_reports.sql")),
+    M::up(include_str!("migrations/0030_public_response_times.sql")),
 ];
 const READERS: usize = 4;
 const DB_WAIT: Duration = Duration::from_secs(3);
@@ -393,6 +394,72 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(waiting, [9]);
+    }
+
+    #[tokio::test]
+    async fn response_times_migration_preserves_existing_publication_and_measurements() {
+        fn publication(conn: &Connection) -> Result<String> {
+            Ok(conn.query_row(
+                "SELECT json_array(p.public_id, p.revision, p.lifecycle, c.public_id, c.name, c.published,
+                                   c.operator_override, h.ping_avg, d.ping_avg)
+                 FROM status_page p JOIN page_component c ON c.org_id = p.org_id AND c.page_id = p.id
+                 JOIN stat_hourly h ON h.org_id = c.org_id AND h.monitor_id = c.monitor_id
+                 JOIN stat_daily d ON d.org_id = c.org_id AND d.monitor_id = c.monitor_id",
+                [],
+                |row| row.get(0),
+            )?)
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let previous = Store::open_with_migrations(&data, &MIGRATION_STEPS[..29])
+            .await
+            .unwrap();
+        previous
+            .write(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO monitor (id, org_id, name, active, location_id, kind, spec, interval, retry_interval,
+                                          max_retries, timeout, resend_interval, upside_down, expiry_notification)
+                     VALUES (1, 1, 'Example monitor', 1, 1, 'push', X'00', 60, 60, 0, 10, 0, 0, 0);
+                     INSERT INTO status_page (id, org_id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                     VALUES (1, 1, 'example', 'published', 'public', 'Example', '', 'en', '[]');
+                     INSERT INTO page_component (id, org_id, page_id, monitor_id, name, published, operator_override)
+                     VALUES (1, 1, 1, 1, 'Example service', 1, 'major_outage');
+                     INSERT INTO stat_hourly (org_id, monitor_id, timestamp, up, ping_avg) VALUES (1, 1, 0, 2, 20.5);
+                     INSERT INTO stat_daily (org_id, monitor_id, timestamp, up, ping_avg) VALUES (1, 1, 0, 4, 25.);",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let before = previous.read(publication).await.unwrap();
+        drop(previous);
+
+        let current = Store::open(&data).await.unwrap();
+        assert_eq!(current.read(publication).await.unwrap(), before);
+        current
+            .write(|tx| {
+                let enabled: bool = tx.query_row(
+                    "SELECT public_response_times FROM page_component WHERE id = 1",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert!(!enabled);
+                tx.execute("UPDATE page_component SET public_response_times = 1 WHERE id = 1", [])?;
+                let revision: i64 =
+                    tx.query_row("SELECT revision FROM status_page WHERE id = 1", [], |row| row.get(0))?;
+                tx.execute("UPDATE monitor SET kind = 'group' WHERE id = 1", [])?;
+                let revoked: (bool, i64) = tx.query_row(
+                    "SELECT c.public_response_times, p.revision FROM status_page p
+                     JOIN page_component c ON c.org_id = p.org_id AND c.page_id = p.id WHERE c.id = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(revoked, (false, revision + 1));
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

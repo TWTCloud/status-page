@@ -5,6 +5,7 @@ use super::{
 };
 use crate::crypto::Key;
 use crate::error::{invalid, Context, Error, FieldError, Result};
+use crate::monitor::Kind;
 use crate::store::incidents::{save_settings_in, settings_in, AutomationSettings, AutomationView};
 use crate::store::{monitors, quotas, OrgScope, Store};
 use rusqlite::{named_params, params, Connection, OptionalExtension, Params, Row, Transaction};
@@ -25,7 +26,7 @@ const GROUP_SELECT: &str = "SELECT g.id, g.public_id, g.updated_at, g.name, g.de
                             FROM page_group AS g WHERE g.org_id = ?1 AND g.page_id = ?2";
 const COMPONENT_SELECT: &str = "SELECT c.id, c.public_id, c.updated_at, c.operator_override, c.monitor_id,
                                        c.group_id, c.name, c.description, c.position, c.published,
-                                       c.latency_threshold_ms, m.kind = 'group'
+                                       c.latency_threshold_ms, c.public_response_times, m.kind = 'group'
                                 FROM page_component AS c
                                 JOIN monitor AS m ON m.org_id = c.org_id AND m.id = c.monitor_id
                                 WHERE c.org_id = ?1 AND c.page_id = ?2";
@@ -368,12 +369,15 @@ impl PageRepo {
         actor: AuditActor,
         page_id: i64,
         id: i64,
-        fields: ComponentFields,
+        mut fields: ComponentFields,
         revision: Option<i64>,
     ) -> Result<Component> {
         self.write(scope, actor, "page.component.update", move |key, scope, tx| {
             let page = page_in(scope, tx, page_id)?;
-            component_in(scope, tx, page_id, id)?;
+            let current = component_in(scope, tx, page_id, id)?.fields;
+            if fields.public_response_times.is_none() && current.monitor_id == fields.monitor_id {
+                fields.public_response_times = current.public_response_times;
+            }
             validate_component(scope, tx, key, &page, &fields)?;
             require_revision(&page, revision)?;
             save_component(scope, tx, page_id, Some(id), &fields)?;
@@ -714,17 +718,18 @@ fn save_component(
     let sql = if id.is_some() {
         "UPDATE page_component SET group_id = :group, monitor_id = :monitor, name = :name, description = :description,
                                    position = :position, published = :published, latency_threshold_ms = :latency,
-                                   updated_at = unixepoch()
+                                   public_response_times = :response_times, updated_at = unixepoch()
          WHERE org_id = :org AND page_id = :page AND id = :id RETURNING id"
     } else {
         "INSERT INTO page_component (id, org_id, page_id, group_id, monitor_id, name, description,
-                                     position, published, latency_threshold_ms)
-         VALUES (:id, :org, :page, :group, :monitor, :name, :description, :position, :published, :latency) RETURNING id"
+                                     position, published, latency_threshold_ms, public_response_times)
+         VALUES (:id, :org, :page, :group, :monitor, :name, :description, :position, :published, :latency, :response_times)
+         RETURNING id"
     };
     Ok(tx.query_row(sql, named_params! {
         ":id": id, ":org": scope.org_id, ":page": page_id, ":group": fields.group_id, ":monitor": fields.monitor_id,
         ":name": fields.name, ":description": fields.description, ":position": fields.position, ":published": fields.published,
-        ":latency": fields.latency_threshold_ms,
+        ":latency": fields.latency_threshold_ms, ":response_times": fields.public_response_times.unwrap_or_default(),
     }, |row| row.get(0))?)
 }
 
@@ -736,7 +741,10 @@ fn validate_component(
     fields: &ComponentFields,
 ) -> Result<()> {
     let group = fields.group_id.map(|id| group_in(scope, tx, page.id, id)).transpose()?;
-    monitors::get_in(scope, tx, key, fields.monitor_id)?;
+    let monitor = monitors::get_in(scope, tx, key, fields.monitor_id)?;
+    if fields.public_response_times == Some(true) && matches!(monitor.kind, Kind::Group) {
+        return Err(invalid("public_response_times"));
+    }
     if fields.latency_threshold_ms == Some(0) {
         return Err(invalid("latency_threshold_ms"));
     }
@@ -886,7 +894,7 @@ fn visible_layout(scope: &OrgScope, conn: &Connection, page: Page) -> Result<Pub
         |row| {
             Ok(PublishedComponent {
                 component: decode_component(row)?,
-                monitor_is_group: row.get(11)?,
+                monitor_is_group: row.get(12)?,
             })
         },
     )?;
@@ -968,6 +976,7 @@ fn decode_component(row: &Row<'_>) -> rusqlite::Result<Component> {
             position: row.get(8)?,
             published: row.get(9)?,
             latency_threshold_ms: row.get(10)?,
+            public_response_times: Some(row.get(11)?),
         },
     })
 }

@@ -190,11 +190,13 @@ pub(crate) fn router_with_html<P: PublicProjection + 'static>(
     for path in [
         "/summary.json",
         "/history.json",
+        "/response-times.json",
         "/incidents.json",
         "/incidents/{event}",
         "/components/{component}",
         "/p/{slug}/summary.json",
         "/p/{slug}/history.json",
+        "/p/{slug}/response-times.json",
         "/p/{slug}/incidents.json",
         "/p/{slug}/incidents/{event}",
         "/p/{slug}/components/{component}",
@@ -280,6 +282,12 @@ async fn project<P: PublicProjection>(
             &page,
             headers,
             CachePolicy::History,
+        ),
+        Some("response-times.json") if request.uri().query().is_none() => json(
+            state.projection.response_times(&page, now).await,
+            &page,
+            headers,
+            CachePolicy::Standard,
         ),
         Some("incidents.json") => {
             let Ok(query) = serde_urlencoded::from_str::<ArchiveQuery>(request.uri().query().unwrap_or_default())

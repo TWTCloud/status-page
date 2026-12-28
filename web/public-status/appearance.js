@@ -32,3 +32,36 @@ export function lastDays(series, count) {
   const uptime = measured.length ? measured.reduce((sum, percent) => sum + percent, 0) / measured.length : null;
   return { ...series, days, uptime_percent: uptime };
 }
+
+export function responseSeries(charts, componentId) {
+  if (!charts?.components || !Object.hasOwn(charts.components, componentId)) return null;
+  const series = charts.components[componentId];
+  const valid = (values, start, step, count) =>
+    Number.isSafeInteger(start) && start % step === 0 && Math.abs(start) <= 8.64e12 - count * step &&
+    Array.isArray(values) && values.length === count &&
+    values.every((value) => value === null || (Number.isSafeInteger(value) && value >= 0));
+  if (!valid(series?.hourly, charts.hourly_start, 3600, 168) ||
+      !valid(series?.daily, charts.daily_start, 86400, 90)) return null;
+  return { ...series, hourlyStart: charts.hourly_start, dailyStart: charts.daily_start };
+}
+
+export function responsePlot(series, period) {
+  const daily = period === "90d";
+  const step = daily ? 86400 : 3600;
+  const offset = period === "24h" ? series.hourly.length - 24 : 0;
+  const values = daily ? series.daily : series.hourly.slice(offset);
+  const start = daily ? series.dailyStart : series.hourlyStart + offset * step;
+  const max = Math.max(1, ...values);
+  let path = "";
+  let previous = false;
+  for (const [index, value] of values.entries()) {
+    if (value !== null) {
+      // Include a short stroke for an isolated measurement.
+      const x = (2 + 636 * index / (values.length - 1)).toFixed(2);
+      const y = (98 - 96 * value / max).toFixed(2);
+      path += previous ? ` L${x} ${y}` : ` M${x} ${y}h.01`;
+    }
+    previous = value !== null;
+  }
+  return { start, step, values, max, path };
+}
