@@ -98,8 +98,8 @@ export function App({ start }: { start: Start }) {
   const ready = reading.screen !== "loading";
   const offered = live && page.email_subscriptions === true;
 
-  // The head of the document is outside the page.
-  useEffect(() => {
+  // The head of the document is outside the page. It changes with the content, before the browser paints the wrong colour.
+  useLayoutEffect(() => {
     document.documentElement.lang = language;
     document.title = page ? `${title} · ${page.name}` : title;
     document.querySelector<HTMLMetaElement>('meta[name="description"]')!.content = page?.description ?? "";
