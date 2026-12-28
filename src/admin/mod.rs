@@ -1,6 +1,7 @@
 //! Shared administration state, presentation helpers and scoped repositories.
 
 pub mod contract;
+mod live;
 pub mod runtime;
 pub mod status_admin;
 
@@ -182,6 +183,7 @@ pub struct AdminState {
     security: Option<(Key, Url)>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     token_limits: Arc<Mutex<TokenLimits>>,
+    live_updates: live::LiveUpdates,
     shutdown: Option<watch::Receiver<bool>>,
 }
 
@@ -209,6 +211,7 @@ impl AdminState {
             security: None,
             clock: Arc::new(clock::now),
             token_limits: Arc::default(),
+            live_updates: live::LiveUpdates::default(),
             shutdown: None,
         }
     }

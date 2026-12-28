@@ -1116,6 +1116,21 @@ async fn stream_stops_after_membership_is_revoked() {
 }
 
 #[tokio::test]
+async fn open_streams_are_limited_and_closing_one_makes_room() {
+    let fixture = Fixture::new().await;
+    let path = format!("{WEB}/events");
+    let mut open = Vec::new();
+    for _ in 0..10 {
+        let response = fixture.page(&path).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        open.push(response);
+    }
+    assert_eq!(fixture.page(&path).await.status(), StatusCode::TOO_MANY_REQUESTS);
+    open.pop();
+    assert_eq!(fixture.page(&path).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn monitor_forms_default_to_secure_urls_and_keep_explicit_schemes() {
     let fixture = Fixture::new().await;
     let path = format!("{WEB}/new");
