@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0-test.698",
-  "revision": "8f043eb55919cd8d87588932d321ea7e2e6f8d72",
+  "version": "1.5.0-test.704",
+  "revision": "a2ceae6a742c597bb1dceb57c537f31c2318b79a",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:eda497f9a1d3a24a8665e70944f98453a3ebc3da4584567c686e72660820e47c",
-  "notes": "Afficher l'heure anglaise sur 24 heures partout (#229)\n\nLa page publique et la console donnaient deux formats pour le même incident."
+  "digest": "sha256:ba2785681306a264d928484d6f83ae06f6ba8086dc948670388ce16b224495dc",
+  "notes": "Merge pull request #230 from TWTCloud/feat/page-publique-kumo\n\nRefaire la page de statut avec les composants de la console"
 }
