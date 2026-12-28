@@ -1,1 +1,3 @@
+{# SPDX-License-Identifier: AGPL-3.0-only #}
+{# Additional term under section 7(b): see LICENSE_ADDITIONAL_TERMS #}
 <footer class="signature">TWT Status {{ signature.version() }} · {{ signature.text("shell.powered_by") }} <a href="https://www.twtcloud.com" target="_blank" rel="noopener noreferrer">TWT Cloud</a> · <a href="{{ signature.source_url() }}" target="_blank" rel="noopener noreferrer">{{ signature.text("shell.source_code") }}</a>{% if let Some(console) = signature.console() %} · <a href="{{ console }}">{{ signature.text("shell.console") }}</a>{% endif %}</footer>

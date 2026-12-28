@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional term under section 7(b): see LICENSE_ADDITIONAL_TERMS
 /** The console's shared pieces, after the design mockup. */
 import { Badge, Button, Collapsible, Empty, Input, InputGroup, LayerCard, LayerDialog, LinkButton, Loader, SkeletonLine, Tabs, Tooltip, cn } from "@cloudflare/kumo";
 import { CaretRightIcon, CheckIcon, CloudSlashIcon, CopyIcon, EyeIcon, EyeSlashIcon, LockSimpleIcon, QuestionIcon } from "@phosphor-icons/react";
