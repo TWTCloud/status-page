@@ -53,8 +53,7 @@ jobs:
       - name: Upgrade a 1.3.0 installation by hand, then go back to it
         run: python3 tools/upgrade-from-1.3.0-test.py twt-status:candidate
 
-  # Packages the binary of the image above, then installs them on Debian 13. Nothing is
-  # published: the APT repository is only ever written by a workflow started by hand.
+  # The same binary runs as a systemd service when installed from a Debian package.
   deb:
     name: deb (${{ matrix.arch }})
     strategy:

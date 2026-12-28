@@ -2,8 +2,23 @@
 
 [Read the English guide](debian.en.md)
 
-Deux paquets Debian, pour `amd64` et `arm64`, contiennent le même programme
-que l’image Docker :
+```bash
+curl -fsSL https://www.twtstatus.com/install.sh | sudo bash
+```
+
+La commande installe le serveur depuis Stable sur Debian 13 (`amd64` ou
+`arm64`). Pour le canal Test, lancez la commande suivante. Stable devient
+disponible après sa première promotion.
+
+```bash
+curl -fsSL https://www.twtstatus.com/install.sh | sudo bash -s -- --test
+```
+
+Ajoutez `--collector` après `--` pour installer un collecteur. Le script indique
+comment terminer le démarrage ou l’appairage. Pour réparer une installation,
+relancez la commande avec le même rôle et le même canal.
+
+## Configuration manuelle
 
 | Paquet | Rôle | Service | Données |
 | --- | --- | --- | --- |
@@ -14,38 +29,46 @@ Une machine porte l’un ou l’autre : installer un paquet retire l’autre san
 toucher à ses données. Les deux services tournent sous le compte
 `twt-status`, créé à l’installation.
 
-## Source APT
-
-La source APT apporte les mises à jour, depuis l’interface comme depuis la
-machine. **Aucun dépôt n’est encore publié et son adresse reste à choisir :**
-`packages.example.com` est un exemple.
+Installez `curl` et `gpg` depuis Debian si nécessaire. Pour configurer Test,
+téléchargez son certificat, comparez son empreinte principale à
+`0FDE78A6DA9ED7AB85B9922CE12EA90DF3D3EB0B`, puis ajoutez la source.
+Pour Stable, remplacez `test` par `stable` dans les noms de fichier et dans
+`Suites`, et vérifiez l’empreinte `FC88512E24A028C99380E2B25C4071EA57415442`.
 
 ```bash
-sudo install -d -m 0755 /etc/apt/keyrings
-sudo curl -fsSLo /etc/apt/keyrings/twt-status.gpg https://packages.example.com/apt/twt-status.gpg
+work=$(mktemp -d)
+curl -fsSLo "$work/twt-status-test-archive-keyring.gpg" \
+  https://packages.twtstatus.com/apt/twt-status-test-archive-keyring.gpg
+gpg --homedir "$work" --show-keys --with-fingerprint "$work/twt-status-test-archive-keyring.gpg"
+```
+
+Poursuivez si le fichier contient un seul certificat et affiche l’empreinte attendue.
+
+```bash
+sudo install -m 0644 "$work/twt-status-test-archive-keyring.gpg" /usr/share/keyrings/
+rm -r "$work"
 sudo tee /etc/apt/sources.list.d/twt-status.sources <<'EOF'
 Types: deb
-URIs: https://packages.example.com/apt
-Suites: stable
+URIs: https://packages.twtstatus.com/apt
+Suites: test
 Components: main
-Signed-By: /etc/apt/keyrings/twt-status.gpg
+Signed-By: /usr/share/keyrings/twt-status-test-archive-keyring.gpg
 EOF
 sudo apt update
-sudo apt install twt-status   # ou twt-status-collector
+sudo apt install twt-status twt-status-archive-keyring
 ```
 
-`Suites` est le canal de l’installation : `stable` ou `test`. Il n’y a ni
-réglage ni variable. Le fichier doit garder cette forme (une seule source,
-`https`, cette clé, écrite par `root` seul), sinon l’interface la refuse.
+Pour un collecteur, remplacez `twt-status` par `twt-status-collector` dans la
+commande `apt install`. Le trousseau installe et actualise les certificats des
+deux canaux. La source doit rester lisible par les services et seul `root` doit pouvoir
+l’écrire. Indiquez un seul canal et le chemin `Signed-By` correspondant.
 
-Sans dépôt, un paquet se télécharge et s’installe directement, comme
-ci-dessous.
+Pour installer un fichier téléchargé sans configurer le dépôt TWT Status,
+utilisez par exemple `sudo apt install ./twt-status_1.5.0~test.42_amd64.deb`.
+Les paquets recommandent le trousseau pour que vous puissiez installer un
+fichier téléchargé même si le trousseau est indisponible.
 
 ## Serveur
-
-```bash
-sudo apt install ./twt-status_1.5.0~test.42_amd64.deb
-```
 
 Le service démarre aussitôt et écoute sur toutes les interfaces : HTTP sur le
 port 8787, HTTPS sur le port 8788. Filtrez ces ports selon votre réseau.
@@ -72,7 +95,6 @@ Créez le collecteur sur le serveur et ouvrez sa page d’appairage, puis, sur l
 machine du collecteur :
 
 ```bash
-sudo apt install ./twt-status-collector_1.5.0~test.42_amd64.deb
 sudo TWT_STATUS_AGENT_PAIRING_CODE='code-affiché' \
   twt-status-collector-pair 'https://status.example.com'
 ```
@@ -108,7 +130,7 @@ exécute en `root` avec APT, sur la seule source TWT Status.
 Depuis la machine :
 
 ```bash
-sudo apt update && sudo apt install --only-upgrade twt-status
+sudo apt update && sudo apt install --only-upgrade twt-status twt-status-archive-keyring
 ```
 
 Un collecteur installé par paquet, avec la source APT, applique aussi la mise à
@@ -116,13 +138,19 @@ jour que son serveur demande depuis la même page. Pour refuser toute mise à jo
 depuis l’interface sur une machine :
 `sudo systemctl mask --now twt-status-update.path`.
 
-Pour changer de canal, modifiez `Suites` puis redémarrez le service. APT ne
-revient jamais à une version antérieure : une installation Test passée sur
-Stable attend que Stable la dépasse.
-
 Restaurer la base d’avant la mise à jour ne suffit pas à revenir en arrière :
 il faut aussi réinstaller l’ancien paquet (`sudo apt install
 twt-status=ancienne-version`), service arrêté.
+
+## Changer de canal
+
+Dans `/etc/apt/sources.list.d/twt-status.sources`, modifiez ensemble `Suites`
+(`stable` ou `test`) et `Signed-By`
+(`/usr/share/keyrings/twt-status-stable-archive-keyring.gpg` ou
+`/usr/share/keyrings/twt-status-test-archive-keyring.gpg`). Chaque canal utilise
+sa propre clé. Lancez `sudo apt update` et redémarrez le service du serveur ou
+du collecteur. Si vous passez de Test à Stable, APT attend une version Stable
+plus récente que celle installée.
 
 ## Désinstaller
 
@@ -135,38 +163,44 @@ sudo rm -rf /var/lib/twt-status /var/lib/twt-status-collector /etc/twt-status
 sudo userdel twt-status
 ```
 
-## Publier le dépôt (mainteneur)
+Pour supprimer aussi la source et les certificats après avoir retiré le paquet du serveur ou du collecteur :
 
-Rien ne se publie tout seul : le workflow **Publish APT** se lance à la main, sur
-`main`. Avant la première fois, renseignez dans le dépôt GitHub :
+```bash
+sudo rm -f /etc/apt/sources.list.d/twt-status.sources
+sudo apt purge twt-status-archive-keyring
+sudo rm -f /usr/share/keyrings/twt-status-{stable,test}-archive-keyring.gpg
+sudo apt update
+```
 
-| Nom | Type | Contenu |
-| --- | --- | --- |
-| `APT_REPOSITORY_URL` | variable | adresse publique du dépôt, par exemple `https://packages.example.com/apt` |
-| `APT_MAINTAINER` | variable facultative | champ `Maintainer` des paquets, `Nom <adresse>` |
-| `CLOUDFLARE_ACCOUNT_ID` | variable | compte qui porte la zone du domaine |
-| `CLOUDFLARE_API_TOKEN` | secret | droit de déployer un Worker et son domaine |
-| `APT_SIGNING_KEY` | secret | clé privée OpenPGP dédiée, au format texte |
-| `APT_SIGNING_PASSPHRASE` | secret facultatif | phrase de passe de cette clé |
+## Publier le dépôt
 
-Le workflow ne crée ni clé ni secret. Le dépôt est un Worker Cloudflare de
-fichiers statiques (`twt-status-packages`), attaché au domaine de l’adresse.
+Attachez `packages.twtstatus.com` au Worker `packages-twtstatus-com`. Au départ,
+les deux index `/apt/dists/{stable,test}/InRelease` doivent répondre HTTP 404.
+Publiez le fichier `packaging/install.sh` à l’adresse
+`https://www.twtstatus.com/install.sh` lorsque Test est disponible.
 
-Avant la première publication, l’adresse doit déjà répondre 404 : attachez son
-domaine au Worker `twt-status-packages` sans y mettre de dépôt (une page
-d’accueil suffit). Un nom absent du DNS, une erreur réseau ou tout autre statut
-arrête le workflow, car rien ne prouve alors qu’aucun dépôt n’est publié.
+Dans l’environnement GitHub `prod`, configurez les secrets
+`PACKAGES_TWTSTATUS_COM`, `APT_SIGNING_KEY`, `APT_SIGNING_PASSPHRASE`,
+`APT_TEST_SIGNING_KEY` et `APT_TEST_SIGNING_PASSPHRASE`. Pour chaque canal,
+importez dans GitHub uniquement l’export de la sous-clé secrète de signature.
+Configurez aussi la variable `CLOUDFLARE_ACCOUNT_ID` et, si nécessaire,
+`APT_MAINTAINER` avec un contact générique du projet.
 
-1. **Test** : lancez *Publish APT* avec `channel: test` et le numéro d’une
-   version Test publiée. La première fois, cochez `first_publication`.
-2. **Stable** : lancez *Promote Stable* (images Docker), puis *Publish APT* avec
-   `channel: stable` et le même numéro. Stable reçoit les fichiers mêmes de Test.
+1. Lancez **Publish APT** sur `main` avec `channel: test`, une version Test
+   numérotée qui contient cette configuration et `first_publication` coché.
+2. Pour publier Stable, exécutez **Promote Stable** pour l’image, puis **Publish
+   APT** avec `channel: stable` et le même numéro Test. Stable reçoit le paquet
+   déjà publié dans Test.
+3. Après la première publication Test, définissez la variable de dépôt
+   `PACKAGES_TWTSTATUS_COM_DEPLOY_ENABLED` à `true` pour automatiser la suite.
+   Un échec APT reste visible dans l’exécution qui a publié l’image.
 
-La 1.3.0 cherche ses mises à jour sous l’ancien nom du dépôt GitHub, auquel GitHub
-répond encore. Ne créez jamais un autre dépôt nommé `status-page` dans
-l’organisation : il reprendrait ce nom, et ces serveurs ne verraient plus aucune
-mise à jour.
+La publication vérifie les index en ligne des deux canaux et ne resigne que
+celui qu’elle publie. Elle conserve les cinq dernières versions de chaque
+paquet par canal et architecture. Renouvelez les sous-clés avant le
+27 décembre 2028 et augmentez la version du trousseau dans `build-deb.sh`
+lorsque ses certificats changent. Distribuez le trousseau actualisé sur les
+deux canaux avant de signer avec de nouvelles sous-clés.
 
-Chaque publication repart de ce qui est en ligne, vérifié avec la clé, et garde
-les cinq dernières versions de chaque canal. Changer de clé de signature demande
-de republier le dépôt à la main et de redistribuer la clé aux machines.
+La 1.3.0 cherche ses mises à jour sous l’ancien nom du dépôt GitHub. Gardez
+ce nom disponible pour que GitHub continue à rediriger ces serveurs.

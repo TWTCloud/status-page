@@ -145,3 +145,14 @@ jobs:
           OFFICIAL_IMAGE: ${{ steps.registries.outputs.ghcr }}
           FORMER_IMAGE: ${{ steps.registries.outputs.former }}
         run: bash .github/scripts/manifest.sh
+
+  apt:
+    needs: [test, manifest]
+    if: vars.PACKAGES_TWTSTATUS_COM_DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/apt-publish.yml
+    with:
+      channel: test
+      test_version: ${{ needs.test.outputs.version }}
+    permissions:
+      contents: read
+      packages: read

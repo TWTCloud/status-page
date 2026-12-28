@@ -57,6 +57,7 @@ Architecture: $arch
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: ca-certificates, systemd
+Recommends: twt-status-archive-keyring
 Conflicts: $other
 Section: net
 Priority: optional
@@ -69,3 +70,26 @@ CONTROL
   done
   dpkg-deb --root-owner-group -Zxz --build "$root" "$output/${package}_${debian_version}_$arch.deb"
 done
+
+package=twt-status-archive-keyring
+root="$work/$package"
+version=20261228
+install -d "$root/DEBIAN" "$root/usr/share/keyrings" "$root/usr/share/doc/$package"
+install -m 0644 "$packaging/../LICENSE" "$root/usr/share/doc/$package/copyright"
+for suite in stable test; do
+  install -m 0644 "$packaging/keys/$suite/archive-keyring.gpg" \
+    "$root/usr/share/keyrings/twt-status-$suite-archive-keyring.gpg"
+done
+cat > "$root/DEBIAN/control" <<CONTROL
+Package: $package
+Version: $version
+Architecture: all
+Maintainer: $maintainer
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Section: misc
+Priority: optional
+Description: OpenPGP certificates for the TWT Status APT repository
+CONTROL
+# Both architectures and all builds carrying these certificates must produce identical bytes.
+SOURCE_DATE_EPOCH="$(date -u -d "${version:0:4}-${version:4:2}-${version:6:2}" +%s)" \
+  dpkg-deb --root-owner-group -Zxz --build "$root" "$output/${package}_${version}_all.deb"

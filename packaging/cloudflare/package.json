@@ -1,5 +1,5 @@
 {
-  "name": "twt-status-packages-worker",
+  "name": "packages-twtstatus-com",
   "private": true,
   "license": "AGPL-3.0-only",
   "devDependencies": {

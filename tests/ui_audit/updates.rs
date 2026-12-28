@@ -262,7 +262,6 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
 
     let paths = apt::Paths {
         source: temp.path().join("twt-status.sources"),
-        keyring: "/etc/apt/keyrings/twt-status.gpg".into(),
         request: temp.path().join("update-request.json"),
         reports: temp.path().join("reports"),
     };
@@ -277,8 +276,8 @@ async fn a_packaged_server_offers_apt_and_no_docker_command() {
         if source {
             std::fs::write(
                 &paths.source,
-                "Types: deb\nURIs: https://packages.example.com/apt\nSuites: test\nComponents: main\n\
-                 Signed-By: /etc/apt/keyrings/twt-status.gpg\n",
+                "Types: deb\nURIs: https://packages.twtstatus.com/apt\nSuites: test\nComponents: main\n\
+                 Signed-By: /usr/share/keyrings/twt-status-test-archive-keyring.gpg\n",
             )
             .unwrap();
             std::fs::set_permissions(&paths.source, std::fs::Permissions::from_mode(0o644)).unwrap();
