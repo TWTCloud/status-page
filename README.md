@@ -428,6 +428,13 @@ encrypted at rest, and people who manage the page can list, export and delete
 them. In hosted mode, `max_emails_per_day` counts these messages apart from the
 alerts of the team, so that a large page cannot use up their share.
 
+Once an incident is over, a person can write its report: what happened, the
+impact, the cause if it is known, and what changes. It stays a draft until
+`POST /api/v1/incidents/{id}/report/publish`, then appears below the incident
+and in the feeds, with the dates, the duration and the components filled in.
+`{"notify_subscribers": true}` also emails it to the subscribers the incident
+concerned. Reopening the incident returns the report to draft.
+
 A page also has five appearance fields, in the API and in its settings form:
 `bar_style` (`solid`, `rounded` or `markers`), `layout` (`legend`, `list` or
 `cards`), `theme` (`auto`, `light` or `dark`), `powered_by` (the footer
