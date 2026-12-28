@@ -23,7 +23,7 @@ twt_status_install() (
       change_channel="To switch channels, edit Suites and Signed-By in the APT source."
       invalid_key="The APT certificate fingerprint does not match the selected channel."
       unavailable="Could not load the APT repository. Check that the selected channel has been published."
-      setup="For first-time setup, open https://$(hostname):8788/ and read the setup code with"
+      setup="For first-time setup, open https://$(hostname):8788/ and read the startup code with"
       pairing="Open the collector pairing page on the server. On this machine, run"
       ;;
   esac

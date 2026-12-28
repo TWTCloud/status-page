@@ -35,7 +35,7 @@ mène à `/app`. `/setup` fonctionne aussi sans JavaScript, quel que soit le
 réglage.
 
 1. Avec `docker run`, lisez `docker logs twt-status`. Dans les journaux,
-   repérez la ligne « Code de démarrage : » et gardez ce code privé.
+   repérez la ligne qui commence par `Startup code:` et gardez ce code privé.
    L’événement `setup_certificate` indique l’empreinte du certificat dans
    le champ `sha256`.
 2. Ouvrez `https://192.0.2.10:8787/` en utilisant l’adresse IP ou le nom
@@ -55,7 +55,7 @@ réglage.
 
 ### Reprendre dans un autre navigateur
 
-Ouvrez le serveur en HTTPS et saisissez le même code de configuration, lu dans
+Ouvrez le serveur en HTTPS et saisissez le même code de démarrage, lu dans
 les journaux. Vous retrouvez l’étape atteinte et le brouillon. Le navigateur
 précédent affiche à son tour l’écran de reprise et peut ressaisir le même
 code pour reprendre la main. Cette procédure s’applique aux parcours Serveur
@@ -72,7 +72,7 @@ parcours, y compris si vous changez de navigateur ou effacez le brouillon.
 Les essais sont limités sur toute l’instance. Le code devient invalide à la
 fin de la configuration. Si l’assistant signale que le code a expiré,
 relancez le conteneur avec `docker restart twt-status` et lisez la dernière
-ligne « Code de démarrage : ».
+ligne qui commence par `Startup code:`.
 Avec Compose, utilisez `docker compose -f examples/compose.yaml restart twt-status`.
 
 ### Vérifier le certificat depuis une autre machine

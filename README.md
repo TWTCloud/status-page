@@ -52,8 +52,8 @@ docker run -d --pull always --name twt-status --restart unless-stopped \
   "$image"
 ```
 
-Run `docker logs twt-status` and find the setup code on the line starting with
-`Code de démarrage :` (setup code). Open `https://192.0.2.10:8787/` using the Docker host's actual IP
+Run `docker logs twt-status` and find the line starting with `Startup code:`.
+Open `https://192.0.2.10:8787/` using the Docker host's actual IP
 address or DNS name. To publish only on the Docker host, use
 `--publish 127.0.0.1:8787:8788` and open
 [https://127.0.0.1:8787/](https://127.0.0.1:8787/). Compare the

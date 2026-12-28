@@ -33,9 +33,9 @@ at `/setup` and the homepage takes you to `/app`. `/setup` also works without
 JavaScript, whatever the setting.
 
 1. For `docker run`, read `docker logs twt-status`. In either set of logs,
-   find the line starting with `Code de démarrage :` (setup code, also the
-   `setup_code` event) and keep it private. The
-   `setup_certificate` event holds the certificate fingerprint in `sha256`.
+   find the line starting with `Startup code:` and keep the code private.
+   The code also appears in the `setup_code` event. The `setup_certificate`
+   event holds the certificate fingerprint in `sha256`.
 2. Open `https://192.0.2.10:8787/`, substituting the Docker host's IP
    address or DNS name and the published HTTPS port. On the Docker host
    you can also open [https://127.0.0.1:8787/](https://127.0.0.1:8787/).
@@ -52,7 +52,7 @@ JavaScript, whatever the setting.
 
 ### Resume in another browser
 
-Open the server over HTTPS and enter the same setup code from the logs. The
+Open the server over HTTPS and enter the same startup code from the logs. The
 assistant opens at the current step with your draft. The previous browser
 shows the same resume screen and can enter the code again to take over.
 This works for both Server and Collector setup.
@@ -67,8 +67,8 @@ first successful entry to finish setup, including after switching browsers
 or clearing the draft. Attempts share an instance-wide limit. The code becomes
 invalid when setup finishes.
 If the assistant says the code has expired, restart the container with
-`docker restart twt-status` and read the latest `Code de démarrage` line. With
-Compose, use `docker compose -f examples/compose.yaml restart twt-status`.
+`docker restart twt-status` and read the latest line starting with `Startup code:`.
+With Compose, use `docker compose -f examples/compose.yaml restart twt-status`.
 
 ### Verify the certificate from another machine
 
@@ -140,7 +140,7 @@ your password, unless a platform administrator chose otherwise under
 
 Copy the Docker command from the pairing screen and run it on the collector
 machine. If you have already started a container with an empty volume, open
-its assistant over HTTPS, enter its setup code and choose **Collector for an
+its assistant over HTTPS, enter its startup code and choose **Collector for an
 existing server**. Enter the server's public HTTPS address and the pairing
 code shown by the server.
 

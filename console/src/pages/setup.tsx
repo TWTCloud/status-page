@@ -312,7 +312,7 @@ function CodeStep({ state, busy, failure, send, lang }: StepProps & { lang: Loca
           </div>
           <div>
             <div className="mb-1.5 text-base font-medium">{t("2. Trouvez la ligne", "2. Find the line")}</div>
-            <p className="donnee m-0 rounded-lg bg-kumo-canvas px-3.5 py-3 break-words text-kumo-default ring ring-kumo-line">Code de démarrage : …</p>
+            <p className="donnee m-0 rounded-lg bg-kumo-canvas px-3.5 py-3 break-words text-kumo-default ring ring-kumo-line">Startup code: …</p>
           </div>
           <SecretField label={t("3. Collez le code", "3. Paste the code")} autoComplete="one-time-code" value={code} onValueChange={setCode} error={problem} />
         </div>

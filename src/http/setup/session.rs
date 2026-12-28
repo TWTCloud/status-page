@@ -344,11 +344,11 @@ fn log_code(code: &Secret) {
         event = "setup_code",
         code = code.expose(),
         expires_in_seconds = CODE_LIFETIME,
-        "First setup code"
+        "First startup code"
     );
     // The same code on a line a person can spot, on the same stream and under the same log level.
     if tracing::enabled!(tracing::Level::INFO) {
-        eprintln!("Code de démarrage : {}", code.expose());
+        eprintln!("Startup code: {}", code.expose());
     }
 }
 
