@@ -21,13 +21,16 @@ cleanup() {
 trap cleanup EXIT
 
 docker build --tag "$image" "$repository/packaging/test"
-docker run -d --name "$machine" --privileged --cgroupns=host \
-  --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  -v "$repository:/source:ro" -v "$debs:/debs:ro" "$image" >/dev/null
-for ((attempt = 0; attempt < 60; attempt++)); do
-  state="$(docker exec "$machine" systemctl is-system-running 2>/dev/null || true)"
-  [[ "$state" == running || "$state" == degraded ]] && break
-  sleep 1
+for role in server collector; do
+  docker run -d --name "$machine" --privileged --cgroupns=host \
+    --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+    -v "$repository:/source:ro" -v "$debs:/debs:ro" "$image" >/dev/null
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    state="$(docker exec "$machine" systemctl is-system-running 2>/dev/null || true)"
+    [[ "$state" == running || "$state" == degraded ]] && break
+    sleep 1
+  done
+  [[ "$state" == running || "$state" == degraded ]] || { echo "systemd did not start: $state" >&2; exit 1; }
+  docker exec --env "VERSION=$version" "$machine" bash /source/packaging/test/machine.sh "$role"
+  docker rm -fv "$machine" >/dev/null
 done
-[[ "$state" == running || "$state" == degraded ]] || { echo "systemd did not start: $state" >&2; exit 1; }
-docker exec --env "VERSION=$version" "$machine" bash /source/packaging/test/machine.sh

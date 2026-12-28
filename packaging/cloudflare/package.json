@@ -1,8 +1,8 @@
 {
-  "name": "twt-status-packages-worker",
+  "name": "packages-twtstatus-com",
   "private": true,
   "license": "AGPL-3.0-only",
   "devDependencies": {
-    "wrangler": "4.161.0"
+    "wrangler": "4.177.0"
   }
 }

@@ -53,7 +53,6 @@ pub(crate) fn release_version(package: &str, channel: Channel) -> Option<String>
 pub struct Paths {
     /// The APT source, which carries the repository address and the channel.
     pub source: PathBuf,
-    pub keyring: PathBuf,
     /// Written by the unprivileged program, watched by `twt-status-update.path`.
     pub request: PathBuf,
     /// Written by the update service only.
@@ -64,7 +63,6 @@ impl Default for Paths {
     fn default() -> Self {
         Self {
             source: "/etc/apt/sources.list.d/twt-status.sources".into(),
-            keyring: "/etc/apt/keyrings/twt-status.gpg".into(),
             request: "/run/twt-status/update-request.json".into(),
             reports: "/var/lib/twt-status-update".into(),
         }
@@ -79,7 +77,11 @@ pub struct Source {
 }
 
 impl Source {
-    fn deb822(&self, keyring: &Path) -> String {
+    fn keyring(channel: Channel) -> String {
+        format!("/usr/share/keyrings/twt-status-{}-archive-keyring.gpg", channel.name())
+    }
+
+    fn deb822(&self) -> String {
         let architectures = self
             .architectures
             .as_ref()
@@ -88,13 +90,13 @@ impl Source {
             "Types: deb\nURIs: {}\nSuites: {}\nComponents: main\n{architectures}Signed-By: {}\n",
             self.uri,
             self.channel.name(),
-            keyring.display()
+            Self::keyring(self.channel)
         )
     }
 }
 
 /// One signed source of one suite, and nothing APT would read that this does not check.
-fn parse_source(text: &str, keyring: &Path) -> Option<Source> {
+fn parse_source(text: &str) -> Option<Source> {
     let mut fields = BTreeMap::new();
     for line in text.lines().map(str::trim_end) {
         if line.is_empty() || line.starts_with('#') {
@@ -118,7 +120,7 @@ fn parse_source(text: &str, keyring: &Path) -> Option<Source> {
     let architectures = fields.remove("architectures");
     let accepted = fields.remove("types")? == "deb"
         && fields.remove("components")? == "main"
-        && Path::new(&fields.remove("signed-by")?) == keyring
+        && fields.remove("signed-by")? == Source::keyring(channel)
         && fields.remove("enabled").is_none_or(|enabled| enabled == "yes")
         && fields.is_empty()
         && !uri.contains(char::is_whitespace)
@@ -246,7 +248,7 @@ impl Paths {
         if !metadata.is_file() || metadata.mode() & 0o022 != 0 || !owned {
             return None;
         }
-        parse_source(&fs::read_to_string(&self.source).ok()?, &self.keyring)
+        parse_source(&fs::read_to_string(&self.source).ok()?)
     }
 
     fn report<T: Report>(&self) -> Option<T> {
@@ -536,10 +538,7 @@ impl<M: Machine> Updater<M> {
         fs::set_permissions(work.path(), readable.clone())?;
         fs::create_dir(work.path().join("lists"))?;
         fs::set_permissions(work.path().join("lists"), readable)?;
-        fs::write(
-            work.path().join("twt-status.sources"),
-            source.deb822(&self.paths.keyring),
-        )?;
+        fs::write(work.path().join("twt-status.sources"), source.deb822())?;
         Ok(work)
     }
 }
@@ -614,15 +613,13 @@ pub(crate) mod tests {
     pub(crate) fn paths(root: &Path, suite: &str) -> Paths {
         let paths = Paths {
             source: root.join("twt-status.sources"),
-            keyring: root.join("twt-status.gpg"),
             request: root.join("update-request.json"),
             reports: root.join("reports"),
         };
         fs::create_dir_all(&paths.reports).unwrap();
         let source = format!(
-            "# TWT Status\nTypes: deb\nURIs: https://packages.example.com/apt\nSuites: {suite}\n\
-             Components: main\nSigned-By: {}\n",
-            paths.keyring.display()
+            "# TWT Status\nTypes: deb\nURIs: https://packages.twtstatus.com/apt\nSuites: {suite}\n\
+             Components: main\nSigned-By: /usr/share/keyrings/twt-status-{suite}-archive-keyring.gpg\n"
         );
         fs::write(&paths.source, source).unwrap();
         fs::set_permissions(&paths.source, fs::Permissions::from_mode(0o644)).unwrap();
@@ -682,16 +679,17 @@ pub(crate) mod tests {
 
     #[test]
     fn only_a_signed_source_of_a_known_suite_is_accepted() {
-        let keyring = Path::new("/etc/apt/keyrings/twt-status.gpg");
-        let source = "Types: deb\nURIs: https://packages.example.com/apt\nSuites: stable\nComponents: main\n\
-                      Architectures: amd64\nSigned-By: /etc/apt/keyrings/twt-status.gpg\n";
-        let parsed = parse_source(source, keyring).unwrap();
+        let source = "Types: deb\nURIs: https://packages.twtstatus.com/apt\nSuites: stable\nComponents: main\n\
+                      Architectures: amd64\nSigned-By: /usr/share/keyrings/twt-status-stable-archive-keyring.gpg\n";
+        let parsed = parse_source(source).unwrap();
         assert!(parsed.channel == Channel::Stable);
-        assert_eq!(parsed.deb822(keyring), source);
+        assert_eq!(parsed.deb822(), source);
+        assert!(parse_source(&source.replace("stable", "test")).is_some());
         for refused in [
             source.replace("stable", "unstable"),
             source.replace("https:", "http:"),
-            source.replace("keyrings/twt-status", "keyrings/other"),
+            source.replace("keyrings/twt-status-stable", "keyrings/twt-status-test"),
+            source.replace("Suites: stable", "Suites: test"),
             source.replace("Types: deb", "Types: deb deb-src"),
             source.replace("/apt\n", "/apt https://other.example.com\n"),
             format!("{source}Trusted: yes\n"),
@@ -699,7 +697,7 @@ pub(crate) mod tests {
             format!("{source}\n{source}"),
             String::new(),
         ] {
-            assert_eq!(parse_source(&refused, keyring), None, "{refused}");
+            assert_eq!(parse_source(&refused), None, "{refused}");
         }
     }
 

@@ -103,3 +103,14 @@ jobs:
           TEST_VERSION: ${{ inputs.test_version }}
           RELEASE_NOTES: ${{ inputs.notes }}
         run: bash .github/scripts/promote-image.sh
+
+  apt:
+    needs: promote
+    if: vars.PACKAGES_TWTSTATUS_COM_DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/apt-publish.yml
+    with:
+      channel: stable
+      test_version: ${{ inputs.test_version }}
+    permissions:
+      contents: read
+      packages: read
