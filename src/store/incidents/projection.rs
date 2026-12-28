@@ -122,7 +122,7 @@ fn enrich(
     )?;
     event.updates = rows(
         conn,
-        "SELECT public_id, status, body_text, display_at FROM incident_update
+        "SELECT public_id, status, body_text, display_at, automatic FROM incident_update
          WHERE org_id = ?1 AND incident_id = ?2 ORDER BY id DESC",
         params![scope.org_id, id],
         |r| {
@@ -131,6 +131,7 @@ fn enrich(
                 status: r.get(1)?,
                 body: r.get(2)?,
                 display_at: r.get(3)?,
+                automatic: r.get(4)?,
             })
         },
     )?;

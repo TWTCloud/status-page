@@ -49,6 +49,7 @@ pub struct PublishedUpdate {
     pub body: String,
     /// UTC Unix seconds.
     pub display_at: i64,
+    pub automatic: bool,
 }
 
 pub struct Document {

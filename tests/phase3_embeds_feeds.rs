@@ -117,6 +117,7 @@ fn update(id: &str, name: &str, display_at: i64) -> SourceUpdate {
             event_name: name.into(),
             body: format!("{name} · mise à jour"),
             display_at,
+            automatic: false,
         },
     }
 }

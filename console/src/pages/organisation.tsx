@@ -251,6 +251,13 @@ const actionName = (action: string): string =>
     "incident.edit": t("Modification", "Change"),
     "incident.publish": t("Publication", "Publication"),
     "incident.resolve": t("Résolution", "Resolution"),
+    "incident.draft.automatic": t("Brouillon préparé", "Draft prepared"),
+    "incident.publish.automatic": t("Publication", "Publication"),
+    "incident.component.automatic": t("Ajout d’un service", "Service added"),
+    "incident.recovery.automatic": t("Retour à la normale annoncé", "Recovery announced"),
+    "incident.reopen.automatic": t("Reprise de l’incident", "Incident reopened"),
+    "incident.resolve.automatic": t("Résolution", "Resolution"),
+    "incident.take_over": t("Arrêt des messages automatiques", "Automatic messages stopped"),
     "incident.template.create": t("Création d’un gabarit", "Template creation"),
     "incident.template.edit": t("Modification d’un gabarit", "Template change"),
     "incident.update.create": t("Ajout d’une mise à jour", "Update added"),
@@ -261,6 +268,7 @@ const actionName = (action: string): string =>
     "page.publish": t("Publication", "Publication"),
     "page.unpublish": t("Dépublication", "Unpublication"),
     "page.delete": t("Suppression", "Deletion"),
+    "page.automation.update": t("Réglage des messages automatiques", "Automatic messages change"),
     "page.domain.create": t("Ajout d’un domaine", "Domain added"),
     "page.domain.delete": t("Retrait d’un domaine", "Domain removed"),
     "page.group.create": t("Création d’un groupe", "Group creation"),
@@ -295,6 +303,7 @@ export function AuditLog() {
   if (!read) return <NoAccess title={t("Vous ne consultez pas le journal", "You do not read the audit log")} />;
 
   const author = (entry: AuditEntry) => {
+    if (entry.actor_kind === "automation") return t("Automatique", "Automatic");
     if (entry.actor_kind === "token") {
       const token = names.data?.tokens.find((item) => item.id === entry.actor_id);
       return token ? t(`Jeton « ${token.name} »`, `Token “${token.name}”`) : t(`Jeton nº ${entry.actor_id}`, `Token no. ${entry.actor_id}`);

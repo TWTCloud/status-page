@@ -150,7 +150,9 @@ impl Runtime {
         admin.targets = targets.clone();
 
         let mail = MailWorker::new(store.clone(), key.clone(), settings.public_url.clone(), smtp.clone())?;
-        let mut notifications = Worker::new(store, key.clone())?.with_targets(targets);
+        let mut notifications = Worker::new(store, key.clone())?
+            .with_targets(targets)
+            .with_public_url(settings.public_url.clone());
         if let Some(smtp) = smtp {
             notifications = notifications.with_smtp(smtp);
         }

@@ -1,3 +1,4 @@
+use super::automation::{automation_in, take_over};
 use super::*;
 use crate::store::Store;
 use aws_lc_rs::digest::{digest, SHA256};
@@ -16,6 +17,7 @@ pub(super) struct Draft<'a> {
     pub name: &'a str,
     pub impact: Impact,
     pub markdown: &'a str,
+    pub text: String,
     pub components: &'a [AffectedComponent],
     pub automatic: bool,
     pub now: i64,
@@ -102,15 +104,16 @@ impl IncidentRepo {
         Ok(response)
     }
 
-    pub async fn get(&self, scope: &OrgScope, authority: &Authority, id: i64) -> Result<Incident> {
+    pub async fn get(&self, scope: &OrgScope, authority: &Authority, id: i64, now: i64) -> Result<Incident> {
         let scope = *scope;
         let authority = authority.clone();
         let repo = self.clone();
         self.store
             .read(move |conn| {
                 let tx = conn.unchecked_transaction()?;
-                let record = incident_in(&scope, &tx, id)?;
+                let mut record = incident_in(&scope, &tx, id)?;
                 repo.authorize_page(&scope, &tx, &authority, record.page_id)?;
+                record.automation = automation_in(&scope, &tx, &record, now)?;
                 Ok(record)
             })
             .await
@@ -166,7 +169,7 @@ impl IncidentRepo {
                 repo.authorize_page(&scope, &tx, &authority, incident.page_id)?;
                 let updates = rows(
                     &tx,
-                    "SELECT id, public_id, status, body_markdown, display_at FROM incident_update
+                    "SELECT id, public_id, status, body_markdown, display_at, automatic FROM incident_update
                  WHERE org_id = ?1 AND incident_id = ?2 AND (?3 IS NULL OR id < ?3)
                  ORDER BY id DESC LIMIT ?4",
                     params![scope.org_id, id, cursor.before, cursor.limit() + 1],
@@ -221,7 +224,11 @@ impl IncidentRepo {
                 authority.require_org_access()?;
                 return require_active_org(scope, conn);
             }
-            Command::Edit(id, _) | Command::PostUpdate(id, _) | Command::Publish(id) | Command::Resolve(id, _) => {
+            Command::Edit(id, _)
+            | Command::PostUpdate(id, _)
+            | Command::Publish(id)
+            | Command::Resolve(id, _)
+            | Command::TakeOver(id) => {
                 let record = incident_in(scope, conn, *id)?;
                 self.authorize_page(scope, conn, authority, record.page_id)?;
                 if matches!(command, Command::Publish(_))
@@ -244,12 +251,21 @@ impl IncidentRepo {
     }
 
     fn mutate(&self, scope: &OrgScope, tx: &Transaction<'_>, command: Command, now: i64) -> Result<Change> {
+        if let Command::Edit(id, _)
+        | Command::PostUpdate(id, _)
+        | Command::Publish(id)
+        | Command::Resolve(id, _)
+        | Command::TakeOver(id) = &command
+        {
+            take_over(scope, tx, *id)?;
+        }
         match command {
             Command::Create(input) => self.create(scope, tx, input, now),
             Command::Edit(id, input) => self.edit(scope, tx, id, input, now),
             Command::PostUpdate(id, input) => self.append(scope, tx, id, input, now),
             Command::Publish(id) => self.publish(scope, tx, id, now),
             Command::Resolve(id, markdown) => self.resolve(scope, tx, id, markdown, now),
+            Command::TakeOver(id) => Change::new(incident_in(scope, tx, id)?, id, None),
             Command::CreateTemplate(fields) => save_template(scope, tx, None, fields),
             Command::EditTemplate(id, fields) => save_template(scope, tx, Some(id), fields),
             Command::Announce(rule, input) => self.announce(scope, tx, rule, input, now),
@@ -283,6 +299,7 @@ impl IncidentRepo {
                 name: &name,
                 impact,
                 markdown: &markdown,
+                text: plain_text::body(&markdown)?,
                 components: &input.components,
                 automatic: false,
                 now,
@@ -308,7 +325,15 @@ impl IncidentRepo {
             ],
             |row| row.get(0),
         )?;
-        write_update(scope, tx, id, IncidentStatus::Investigating, draft.markdown, draft.now)?;
+        insert_update(
+            scope,
+            tx,
+            id,
+            IncidentStatus::Investigating,
+            (draft.markdown, &draft.text),
+            draft.now,
+            false,
+        )?;
         set_components(scope, tx, draft.page_id, id, draft.components)?;
         incident_in(scope, tx, id)
     }
@@ -359,7 +384,7 @@ impl IncidentRepo {
         Change::new(update, id, record.published_at.map(|_| record.page_id))
     }
 
-    fn publish(&self, scope: &OrgScope, tx: &Transaction<'_>, id: i64, now: i64) -> Result<Change> {
+    pub(super) fn publish(&self, scope: &OrgScope, tx: &Transaction<'_>, id: i64, now: i64) -> Result<Change> {
         let record = incident_in(scope, tx, id)?;
         if record.published_at.is_some() {
             return Err(invalid("published_at"));
@@ -444,7 +469,7 @@ pub(super) fn require_active_org(scope: &OrgScope, conn: &Connection) -> Result<
     .ok_or(Error::NotFound)
 }
 
-fn incident_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Incident> {
+pub(super) fn incident_in(scope: &OrgScope, conn: &Connection, id: i64) -> Result<Incident> {
     let record = conn
         .query_row(
             &format!("SELECT {INCIDENT_FIELDS} FROM incident WHERE org_id = ?1 AND id = ?2"),
@@ -470,6 +495,7 @@ pub(super) fn read_incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
         published_at: row.get(9)?,
         resolved_at: row.get(10)?,
         components: vec![],
+        automation: None,
     })
 }
 
@@ -496,6 +522,7 @@ fn read_update(row: &Row<'_>) -> rusqlite::Result<AdminUpdate> {
         status: row.get(2)?,
         body_markdown: row.get(3)?,
         display_at: row.get(4)?,
+        automatic: row.get(5)?,
     })
 }
 
@@ -508,15 +535,28 @@ fn write_update(
     now: i64,
 ) -> Result<AdminUpdate> {
     let text = plain_text::body(markdown)?;
+    insert_update(scope, conn, id, status, (markdown, &text), now, false)
+}
+
+/// The text visitors read is given beside its Markdown source.
+pub(super) fn insert_update(
+    scope: &OrgScope,
+    conn: &Connection,
+    id: i64,
+    status: IncidentStatus,
+    (markdown, text): (&str, &str),
+    now: i64,
+    automatic: bool,
+) -> Result<AdminUpdate> {
     Ok(conn.query_row(
-        "INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id, public_id, status, body_markdown, display_at",
-        params![scope.org_id, id, status, markdown, text, now],
+        "INSERT INTO incident_update (org_id, incident_id, status, body_markdown, body_text, display_at, automatic)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id, public_id, status, body_markdown, display_at, automatic",
+        params![scope.org_id, id, status, markdown, text, now, automatic],
         read_update,
     )?)
 }
 
-fn set_components(
+pub(super) fn set_components(
     scope: &OrgScope,
     tx: &Transaction<'_>,
     page_id: i64,
@@ -604,6 +644,7 @@ impl Command {
             Self::PostUpdate(..) => "incident.update.create",
             Self::Publish(_) => "incident.publish",
             Self::Resolve(..) => "incident.resolve",
+            Self::TakeOver(_) => "incident.take_over",
             Self::CreateTemplate(_) => "incident.template.create",
             Self::EditTemplate(..) => "incident.template.edit",
             Self::Announce(..) => "maintenance.announce",
@@ -619,6 +660,7 @@ impl Command {
             | Self::PostUpdate(id, _)
             | Self::Publish(id)
             | Self::Resolve(id, _)
+            | Self::TakeOver(id)
             | Self::EditTemplate(id, _)
             | Self::Announce(id, _) => format!("{action}/{id}"),
             Self::Withdraw(rule, id) => format!("{action}/{rule}/{id}"),

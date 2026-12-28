@@ -59,7 +59,7 @@ fn assert_payloads(event: &OutboxEvent, expected_event: &str, expected_text: &st
     if let Some(days) = days {
         expected["days"] = json!(days);
     }
-    let body = webhook::body(event, name, &message).unwrap();
+    let body = webhook::body(event, name, &message, &[]).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
     let discord = discord::body(&message.text).unwrap();
     assert_eq!(
@@ -122,6 +122,58 @@ mod certificate {
             "⚠️ [Example API] TLS certificate expires in 7 days (2026-01-08)",
             Some(7),
         );
+    }
+}
+
+mod slow {
+    use super::*;
+
+    #[test]
+    fn texts_match_exactly() {
+        let mut event = event(WHEN, Notify::Slow { threshold_ms: 800 }, Status::Up);
+        event.beat.ping_ms = Some(1200);
+        assert_payloads(
+            &event,
+            "slow",
+            "🟠 [Example API] is slow: 1200 ms, above 800 ms (2026-01-01 10:05 UTC)",
+            None,
+        );
+    }
+}
+
+mod incident {
+    use super::*;
+
+    #[test]
+    fn link_opens_the_screen_that_exists() {
+        let origin = Url::parse("https://status.example.com").unwrap();
+        let notice = |state| IncidentNotice {
+            organisation: "acme".into(),
+            page: "Services".into(),
+            incident_id: 7,
+            state,
+        };
+        let console = incident_url(&origin, &notice(NoticeState::Draft), true);
+        assert_eq!(
+            console.as_str(),
+            "https://status.example.com/console/#/incidents/7?organisation=acme"
+        );
+        let pages = incident_url(&origin, &notice(NoticeState::Draft), false);
+        assert_eq!(pages.as_str(), "https://status.example.com/app/o/acme/incidents/7");
+        for (state, expected) in [
+            (NoticeState::Draft, "A message for “Services” is ready, not published: "),
+            (
+                NoticeState::Scheduled(WHEN),
+                "A message goes out on “Services” at 2026-01-01 10:05 UTC: ",
+            ),
+            (NoticeState::Published, "A message is published on “Services”: "),
+        ] {
+            let notice = Notice {
+                incident: notice(state),
+                url: pages.clone(),
+            };
+            assert_eq!(notice.text(), format!("{expected}{pages}"));
+        }
     }
 }
 
@@ -243,6 +295,68 @@ async fn outbox_survives_restart() {
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     assert!(pending(&store).await.is_empty());
     assert_eq!(last_outcome(&store).await, (WHEN + 60, "sent".into()));
+}
+
+#[tokio::test]
+async fn outage_alert_waits_for_its_incident() {
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let endpoint = Endpoint::start(Router::new().route(
+        "/hook",
+        post({
+            let bodies = bodies.clone();
+            move |request: Request| async move {
+                let body = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
+                bodies.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
+                StatusCode::NO_CONTENT
+            }
+        }),
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("data")).await.unwrap();
+    configure(&store, &endpoint.url("/hook"), "webhook").await;
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO status_page (org_id, id, slug, lifecycle, visibility, title, description, locale, footer_links)
+                 VALUES (1, 1, 'services', 'published', 'public', 'Services', '', 'en', '[]');
+                 INSERT INTO page_component (org_id, page_id, id, monitor_id, public_id, name, published)
+                 VALUES (1, 1, 1, 1, 'c-api', 'API', 1);
+                 INSERT INTO page_automation (org_id, page_id, kind, mode, delay_s) VALUES (1, 1, 'outage', 'delayed', 300);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let origin = Url::parse("https://status.example.com").unwrap();
+    let phase3 =
+        crate::phase3::Phase3::new(store.clone(), &key(), origin.clone(), vec![], None, Arc::new(|| WHEN)).unwrap();
+    let worker = Worker::new(store.clone(), key()).unwrap().with_public_url(origin);
+
+    queue(&store, WHEN).await;
+    worker.deliver_due(|| WHEN).await.unwrap();
+    assert_eq!(pending(&store).await, [(WHEN, 0)]);
+    phase3.follow_incidents().await.unwrap();
+    worker.deliver_due(|| WHEN + 1).await.unwrap();
+    assert!(pending(&store).await.is_empty());
+    {
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 1);
+        let incident = &bodies[0]["incidents"][0];
+        assert_eq!(incident["state"], "scheduled");
+        assert_eq!(incident["publish_at"], WHEN + 300);
+        assert_eq!(incident["page"], "Services");
+        let text = bodies[0]["text"].as_str().unwrap();
+        assert!(text.contains("A message goes out on “Services” at 2026-01-01 10:10 UTC: https://status.example.com/"));
+        assert!(text.contains("/incidents/1"));
+    }
+
+    // An observer that no longer runs must not hold the alert back.
+    queue(&store, WHEN + 20).await;
+    worker.deliver_due(|| WHEN + 20).await.unwrap();
+    assert_eq!(pending(&store).await, [(WHEN + 20, 0)]);
+    worker.deliver_due(|| WHEN + 20 + INCIDENT_WAIT_S).await.unwrap();
+    assert_eq!(bodies.lock().unwrap().len(), 2);
 }
 
 async fn advance(now: &mut i64, to: i64) {

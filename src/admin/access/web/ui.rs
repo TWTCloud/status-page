@@ -1305,9 +1305,11 @@ async fn audit(
             // A dotted code names its own family: an announcement is stored as an incident.
             let (resource, _) = entry.action.split_once('.').unwrap_or((&entry.resource, ""));
             let token = entry.actor_kind == "token";
+            let automation = entry.actor_kind == "automation";
             let author = match authors.get(&(entry.actor_kind, entry.actor_id)) {
                 Some(name) if token => format!("{} · {name}", locale.text("access.audit.resource.token")),
                 Some(email) => email.clone(),
+                None if automation => locale.text("access.audit.author.automation").into(),
                 None if token => locale.text("access.audit.author.deleted_token").into(),
                 None => locale.text("access.audit.author.deleted_account").into(),
             };

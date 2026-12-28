@@ -1,6 +1,7 @@
-use super::Message;
+use super::{Message, Notice};
 use crate::engine::Status;
 use crate::error::{Context, Result};
+use crate::store::incidents::NoticeState;
 use crate::store::OutboxEvent;
 use serde::Serialize;
 
@@ -15,6 +16,18 @@ struct Webhook<'a> {
     text: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     days: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    incidents: Vec<Incident<'a>>,
+}
+
+#[derive(Serialize)]
+struct Incident<'a> {
+    id: i64,
+    page: &'a str,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publish_at: Option<i64>,
+    url: &'a str,
 }
 
 #[derive(Serialize)]
@@ -23,7 +36,7 @@ struct Monitor<'a> {
     name: &'a str,
 }
 
-pub(super) fn body(event: &OutboxEvent, name: &str, message: &Message) -> Result<Vec<u8>> {
+pub(super) fn body(event: &OutboxEvent, name: &str, message: &Message, notices: &[Notice]) -> Result<Vec<u8>> {
     serde_json::to_vec(&Webhook {
         version: 1,
         event: message.event,
@@ -36,6 +49,23 @@ pub(super) fn body(event: &OutboxEvent, name: &str, message: &Message) -> Result
         time: event.beat.time,
         text: &message.text,
         days: message.days,
+        incidents: notices
+            .iter()
+            .map(|Notice { incident, url }| {
+                let (state, publish_at) = match incident.state {
+                    NoticeState::Draft => ("draft", None),
+                    NoticeState::Scheduled(at) => ("scheduled", Some(at)),
+                    NoticeState::Published => ("published", None),
+                };
+                Incident {
+                    id: incident.incident_id,
+                    page: &incident.page,
+                    state,
+                    publish_at,
+                    url: url.as_str(),
+                }
+            })
+            .collect(),
     })
     .or_code("cannot encode webhook payload")
 }

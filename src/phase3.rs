@@ -115,6 +115,22 @@ impl Phase3 {
         Ok(())
     }
 
+    /// Follow the checks, then publish what the rules of each page allow.
+    pub async fn follow_incidents(&self) -> Result<()> {
+        self.reconcile_drafts().await?;
+        let now = (self.clock)();
+        for (scope, page, component) in self.incidents.changes_of_speed().await? {
+            self.incidents.reconcile_speed(&scope, page, component, now).await?;
+        }
+        for (scope, page) in self.incidents.automated_pages().await? {
+            // One page must not silence the others.
+            if let Err(error) = self.incidents.advance(&scope, page, now).await {
+                tracing::warn!(%error, page, "cannot advance the automatic incidents of a page");
+            }
+        }
+        Ok(())
+    }
+
     pub async fn publish_snapshots_once(&self) -> Result<()> {
         let job = self.snapshots.as_ref().ok_or(Error::Code("snapshots are disabled"))?;
         let now = (self.clock)();
@@ -149,8 +165,8 @@ impl Phase3 {
                 _ = shutdown.wait_for(|stop| *stop) => return,
                 _ = tick.tick() => {}
             }
-            if let Err(error) = self.reconcile_drafts().await {
-                tracing::warn!(%error, "cannot reconcile incident drafts");
+            if let Err(error) = self.follow_incidents().await {
+                tracing::warn!(%error, "cannot follow the incidents of status pages");
             }
         }
     }

@@ -82,6 +82,13 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
             &[(Method::POST, "Unpublish a page", 200)],
         ),
         (
+            "/api/v1/pages/{page}/automation",
+            &[
+                (Method::GET, "Read the automatic incident messages of a page", 200),
+                (Method::PUT, "Replace the automatic incident messages of a page", 200),
+            ],
+        ),
+        (
             "/api/v1/pages/{page}/groups",
             &[
                 (Method::GET, "List component groups", 200),
@@ -168,6 +175,10 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
             &[(Method::POST, "Resolve an incident", 200)],
         ),
         (
+            "/api/v1/incidents/{id}/take-over",
+            &[(Method::POST, "Stop the automation of an incident", 200)],
+        ),
+        (
             "/api/v1/incident-templates",
             &[
                 (Method::GET, "List incident templates", 200),
@@ -236,6 +247,7 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
         && !path.ends_with("/publish")
         && !path.ends_with("/unpublish")
         && !path.ends_with("/check")
+        && !path.ends_with("/take-over")
     {
         operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object"}}}});
     }

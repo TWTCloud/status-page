@@ -1,4 +1,5 @@
-use super::repo::{Draft, IncidentRepo};
+use super::automation::{recovered, Finding};
+use super::repo::IncidentRepo;
 use super::*;
 use rusqlite::{params, OptionalExtension};
 
@@ -75,22 +76,6 @@ impl DraftObserver {
                     return Ok(0);
                 }
                 let monitor = component.monitor_id;
-                let french = tx
-                    .query_row(
-                        "SELECT locale = 'fr' FROM status_page WHERE org_id = ?1 AND id = ?2",
-                        params![scope.org_id, page_id],
-                        |r| r.get::<_, bool>(0),
-                    )
-                    .optional()?
-                    .unwrap_or(false);
-                let (name, markdown) = if french {
-                    (
-                        "Perturbation du service",
-                        "Nous enquêtons sur une perturbation du service.",
-                    )
-                } else {
-                    ("Service disruption", "We are investigating a service disruption.")
-                };
                 let (mut position, mut episode) = tx
                     .query_row(
                         "SELECT position, episode FROM incident_observer
@@ -115,46 +100,24 @@ impl DraftObserver {
                     }
                     position = beat.position;
                     match beat.status {
-                        BeatStatus::Up | BeatStatus::Maintenance => episode = None,
+                        BeatStatus::Up => {
+                            episode = None;
+                            recovered(&scope, tx, page_id, component_id, AutomationKind::Outage, beat.time)?;
+                        }
+                        // The checks stopped: that says nothing about the service.
+                        BeatStatus::Maintenance => episode = None,
                         BeatStatus::Pending => {}
                         BeatStatus::Down if episode.is_some() => {}
                         BeatStatus::Down => {
-                            let inserted = tx.execute(
-                                "INSERT INTO incident_episode (org_id, page_id, component_id, episode)
-                             VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                                params![scope.org_id, page_id, component_id, beat.identity],
-                            )?;
+                            let found = Finding {
+                                page_id,
+                                component_id,
+                                kind: AutomationKind::Outage,
+                                identity: &beat.identity,
+                                at: beat.time,
+                            };
+                            drafts += usize::from(repo.report(&scope, tx, &found)?);
                             episode = Some(beat.identity);
-                            if inserted == 0 {
-                                continue;
-                            }
-                            let draft = repo.insert_draft(
-                                &scope,
-                                tx,
-                                Draft {
-                                    page_id,
-                                    name,
-                                    impact: Impact::Major,
-                                    markdown,
-                                    components: &[AffectedComponent {
-                                        id: component_id,
-                                        override_state: None,
-                                    }],
-                                    automatic: true,
-                                    now: beat.time,
-                                },
-                            )?;
-                            repo.ports.audit.record(
-                                &scope,
-                                tx,
-                                AuditEvent {
-                                    actor: None,
-                                    action: "incident.draft.automatic",
-                                    resource_id: draft.id,
-                                    time: beat.time,
-                                },
-                            )?;
-                            drafts += 1;
                         }
                     }
                 }

@@ -53,7 +53,11 @@ impl Feed {
                     link: escape(link.as_str()),
                     display_at: timestamp(update.display_at)?,
                     name: escape(&update.event_name),
-                    body: escape(&update.body),
+                    body: escape(&if update.automatic {
+                        format!("{}\n\n{}", update.body, automatic_mark(page.locale))
+                    } else {
+                        update.body
+                    }),
                 });
             }
         }
@@ -85,6 +89,13 @@ fn timestamp(seconds: i64) -> Result<DateTime, ProjectionError> {
         .ok()
         .filter(|date| date.year() >= 0)
         .ok_or(ProjectionError::Unavailable)
+}
+
+fn automatic_mark(locale: Locale) -> &'static str {
+    match locale {
+        Locale::En => "Automatic message",
+        Locale::Fr => "Message automatique",
+    }
 }
 
 fn language(locale: Locale) -> &'static str {
