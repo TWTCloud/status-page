@@ -83,10 +83,12 @@ def main():
     destination.mkdir(parents=True)
     (destination / "NOTICES.txt").write_text("\n".join(lines) + "\n")
 
-    library = destination / "rust-library"
+    # Contents only: the Rust image leaves its own files writable by everyone.
     rust = Path(output("rustc", "--print", "sysroot").strip()) / "share/doc/rust"
-    shutil.copytree(rust / "licenses", library / "licenses")
-    shutil.copyfile(rust / "COPYRIGHT-library.html", library / "COPYRIGHT-library.html")
+    library = destination / "rust-library"
+    (library / "licenses").mkdir(parents=True)
+    for source in [rust / "COPYRIGHT-library.html", *(rust / "licenses").iterdir()]:
+        shutil.copyfile(source, library / source.relative_to(rust))
     print(f"{len(components)} components, {len(shared)} texts")
 
 
