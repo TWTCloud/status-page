@@ -743,8 +743,15 @@ async fn wrong_org_cannot_target_or_end_maintenance() {
 }
 
 #[tokio::test]
-async fn calendar_marks_scheduled_and_active() {
+async fn calendar_marks_scheduled_and_active_per_rule_and_page() {
     let fixture = Fixture::new("2026-12-11T14:00:00Z").await;
+    let mut disabled = draft(
+        3,
+        json!({"kind": "single", "starts": "2026-12-13T20:00", "duration_minutes": 30}),
+    );
+    disabled["enabled"] = json!(false);
+    let (status, disabled) = fixture.api(Some(1), Method::POST, API, Some(disabled), None).await;
+    assert_eq!(status, StatusCode::CREATED);
     let active = fixture
         .create(
             3,
@@ -757,17 +764,11 @@ async fn calendar_marks_scheduled_and_active() {
             json!({"kind": "single", "starts": "2026-12-12T22:00", "duration_minutes": 30}),
         )
         .await;
-    let (status, body) = fixture
-        .api(
-            Some(1),
-            Method::GET,
-            &format!("{API}/calendar?week=2026-12-07"),
-            None,
-            None,
-        )
-        .await;
+    let calendar = format!("{API}/calendar?week=2026-12-07&limit=2");
+    let (status, body) = fixture.api(Some(1), Method::GET, &calendar, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["time_zone"], "UTC");
+    assert_eq!(body["items"].as_array().unwrap().len(), 2);
     assert_eq!(
         body["days"][4],
         json!({"date": "2026-12-11", "active": true, "scheduled": false})
@@ -783,6 +784,32 @@ async fn calendar_marks_scheduled_and_active() {
     );
     assert_eq!(body["items"][1]["maintenance"]["id"], active);
     assert_eq!(body["items"][1]["active"]["starts_at"], stamp("2026-12-11T13:45:00Z"));
+    assert_eq!(
+        body["items"][0]["days"][4],
+        json!({"date": "2026-12-11", "active": false, "scheduled": false})
+    );
+    assert_eq!(body["items"][0]["days"][5], body["days"][5]);
+    assert_eq!(body["items"][1]["days"][4], body["days"][4]);
+    assert_eq!(
+        body["items"][1]["days"][5],
+        json!({"date": "2026-12-12", "active": false, "scheduled": false})
+    );
+
+    let cursor = body["next_cursor"].as_str().unwrap();
+    let next = format!("{calendar}&cursor={cursor}");
+    let (status, page) = fixture.api(Some(1), Method::GET, &next, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["maintenance"]["id"], disabled["id"]);
+    assert_eq!(page["items"][0]["maintenance"]["enabled"], false);
+    assert_eq!(page["items"][0]["days"], page["days"]);
+    let days = page["days"].as_array().unwrap();
+    assert_eq!(days.len(), 7);
+    for day in days {
+        assert_eq!(day["active"], false);
+        assert_eq!(day["scheduled"], false);
+    }
+    assert_eq!(page["next_cursor"], Value::Null);
 }
 
 #[tokio::test]

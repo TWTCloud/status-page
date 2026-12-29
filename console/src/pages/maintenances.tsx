@@ -2,7 +2,7 @@
 import { Badge, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Select, Switch, cn } from "@cloudflare/kumo";
 import { CaretLeftIcon, CaretRightIcon, DotsThreeIcon, MegaphoneIcon, PencilSimpleIcon, PlayIcon, PlusIcon, StopIcon, TrashIcon, WrenchIcon } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
-import { ApiError, get, getAll, post, put, remove } from "../api.ts";
+import { ApiError, getAll, post, put, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useList } from "../data.ts";
 import { locale, t } from "../i18n.ts";
@@ -11,92 +11,14 @@ import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
 import { Card, ConfirmDialog, EmptyState, Expandable, FormDialog, Header, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError } from "../ui.tsx";
 import { Announcements } from "./announcements.tsx";
+import { loadWeek, type Entry, type Maintenance, type Occurrence, type Schedule, type Week } from "./maintenance-calendar.ts";
 
-/* ------------------------------------------------------------------ What the API says */
-
-type Schedule =
-  | { kind: "manual" }
-  | { kind: "single"; starts: string; duration_minutes: number }
-  | { kind: "interval"; starts: string; every_days: number; duration_minutes: number }
-  | { kind: "weekdays"; days: number[]; time: string; duration_minutes: number }
-  | { kind: "monthdays"; days: number[]; time: string; duration_minutes: number }
-  | { kind: "cron"; expression: string; duration_minutes: number };
 type Kind = Schedule["kind"];
-
-interface Maintenance {
-  id: number;
-  name: string;
-  description: string | null;
-  enabled: boolean;
-  started_at: number | null;
-  ended_at: number | null;
-  monitor_ids: number[];
-  schedule: Schedule;
-}
-
-interface Occurrence {
-  starts_at: number;
-  ends_at: number | null;
-}
-
-interface DayMarks {
-  active: boolean;
-  scheduled: boolean;
-}
-
-interface CalendarAnswer {
-  week: string;
-  time_zone: string;
-  days: (DayMarks & { date: string })[];
-  items: { maintenance: Maintenance; active: Occurrence | null; scheduled: Occurrence | null }[];
-  next_cursor: string | null;
-}
-
-interface Entry {
-  rule: Maintenance;
-  active: Occurrence | null;
-  scheduled: Occurrence | null;
-  days: DayMarks[];
-}
-
-interface Week {
-  monday: string;
-  zone: string;
-  dates: string[];
-  entries: Entry[];
-}
 
 interface Monitor {
   id: number;
   name: string;
   kind: string;
-}
-
-const MAX_RULES = 200;
-
-/**
- * Every rule with its occurrences in one week. The calendar marks the days for the rules of one
- * answer taken together, so it is asked one rule at a time to know which day belongs to which.
- */
-async function loadWeek(week: string | null, limit = MAX_RULES): Promise<Week> {
-  const entries: Entry[] = [];
-  let monday = week;
-  let zone = "UTC";
-  let dates: string[] = [];
-  let cursor: string | null = null;
-  for (let asked = 0; asked < limit; asked += 1) {
-    const query = new URLSearchParams({ limit: "1" });
-    if (monday) query.set("week", monday);
-    if (cursor) query.set("cursor", cursor);
-    const answer: CalendarAnswer = await get<CalendarAnswer>(`/api/v1/maintenances/calendar?${query.toString()}`);
-    monday = answer.week;
-    zone = answer.time_zone;
-    dates = answer.days.map((day) => day.date);
-    entries.push(...answer.items.map((item) => ({ rule: item.maintenance, active: item.active, scheduled: item.scheduled, days: answer.days })));
-    cursor = answer.next_cursor;
-    if (!cursor) break;
-  }
-  return { monday: monday ?? "", zone, dates, entries };
 }
 
 /* ------------------------------------------------------------------- Dates and words */
@@ -455,7 +377,7 @@ function MaintenanceRule({ id }: { id?: number }) {
   const manage = useCan("manage_maintenance");
   // The current week says whether the rule runs, and in which time zone its times are written.
   const resource = useCombined(`maintenance:${id ?? "new"}`, async () => {
-    const [week, monitors] = await Promise.all([loadWeek(null, id === undefined ? 1 : MAX_RULES), getAll<Monitor>("/api/v1/monitors")]);
+    const [week, monitors] = await Promise.all([loadWeek(null, id === undefined ? 1 : undefined), getAll<Monitor>("/api/v1/monitors")]);
     return { week, monitors };
   });
   const entry = id === undefined ? undefined : resource.data?.week.entries.find((item) => item.rule.id === id);
