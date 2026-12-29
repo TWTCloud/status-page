@@ -122,16 +122,22 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends apt-utils
           fi
-      - name: Sign the selected suite
+      - name: Sign the Test suite
+        if: inputs.channel == 'test'
         env:
-          APT_SIGNING_KEY: ${{ secrets[format('APT_{0}SIGNING_KEY', inputs.channel == 'test' && 'TEST_' || '')] }}
-          APT_SIGNING_PASSPHRASE: ${{ secrets[format('APT_{0}SIGNING_PASSPHRASE', inputs.channel == 'test' && 'TEST_' || '')] }}
+          APT_SIGNING_KEY: ${{ secrets.APT_TEST_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_TEST_SIGNING_PASSPHRASE }}
         run: |
-          if [[ "$CHANNEL" == test ]]; then
-            bash packaging/apt-repo.sh add "$REPOSITORY" packaging/keys "$RUNNER_TEMP"/debs/*.deb
-          else
-            bash packaging/apt-repo.sh promote "$REPOSITORY" packaging/keys "$TEST_VERSION"
-          fi
+          bash packaging/apt-repo.sh add "$REPOSITORY" packaging/keys "$RUNNER_TEMP"/debs/*.deb
+      - name: Sign the Stable suite
+        if: inputs.channel == 'stable'
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          bash packaging/apt-repo.sh promote "$REPOSITORY" packaging/keys "$TEST_VERSION"
+      - name: Add public archive keyrings
+        run: |
           for suite in stable test; do
             install -m 0644 "packaging/keys/$suite/archive-keyring.gpg" \
               "$REPOSITORY/twt-status-$suite-archive-keyring.gpg"
