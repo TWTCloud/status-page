@@ -91,12 +91,19 @@ existing screen; the existing screen keeps working in every case.
 The maintenance calendar returns day marks for each rule. The console reads
 rules in pages of 50, up to 200 rules.
 
+`GET /api/v1/incidents` lists incidents from the active organisation and accepts
+`phase=active`, `phase=drafts` or `phase=resolved`. The `page` filter remains
+available. Incident errors include a stable `code`. [Pull request 243](https://github.com/TWTCloud/twt-status/pull/243)
+
+`GET /api/v1/audit` accepts `include_actor_names=true`. The caller must have
+permission to list members or tokens to see the corresponding author names.
+The legacy audit screen applies the same permissions. [Pull request 244](https://github.com/TWTCloud/twt-status/pull/244)
+
 ## Left to do
 
 Additions to existing routes:
 
-- Author and object names in audit entries.
-- One incident list per organisation with a phase filter, and an error `code` on incident refusals.
+- Object names in audit entries.
 - A paused clone without credentials for the types that require them.
 
 Then: switching `/app`, removing the old templates, and the decision on the home page as first

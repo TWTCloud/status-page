@@ -119,21 +119,24 @@ Point 4, on a branch started from the merged pull request 161: format and lint c
 `cargo test --locked` (575 passed, 26 ignored). On a local server, a collector played over HTTP
 with its real pairing key received no order before it was asked, was refused without a
 confirmation, received it at its next contact and only with `self-update`, and its reported failure
-showed with its cause; both pages were looked at in a browser. The real replacement of a
-containerized collector runs in the `docker-update` workflow only. A security review found nothing
+showed with its cause; both pages were looked at in a browser. The `docker-update` workflow
+exercised replacement of a containerized collector. A security review found nothing
 exploitable and two reliability faults, both fixed: a rollback stayed silent when the replacement
 had already reached the server, and a launch cut by a restart had a test that did not match the
 Engine.
 
+On 2026-12-29, a server running `1.6.0-test.716` updated a paired Docker collector running
+`1.5.0-test.698` on a Debian 13 AMD64 Hyper-V test guest. The request used the console API after
+reauthentication. The replacement reached the server after 63.66 seconds and was healthy, still
+paired and using the same volume and mounts. The new image matched the server's published digest.
+
+[Pull request 164](https://github.com/TWTCloud/twt-status/pull/164) fixed the promotion checks for
+earlier Test builds by using the scripts of the promoted revision.
+
 ## To resume
 
-- Point 1 broke the promotion of Test builds older than its line: `promote-image.sh` checked them
-  with the scripts of `main`. Pull request 164 makes it use the scripts of the promoted revision.
-  Once it is merged, run Promote Stable again for `1.3.0-test.368` if the major tag is still wanted.
 - Point 3 left open for William: the account with neither a password nor a confirming provider,
   described above.
-- Point 4 has not run on one of our own collectors: install this version there by hand, with the
-  socket mount, then try the button with the next version.
 
 ## Not covered
 
