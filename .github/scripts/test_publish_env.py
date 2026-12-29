@@ -14,6 +14,22 @@ def environment(text, indent):
 
 
 class PublishEnvironment(unittest.TestCase):
+    def test_apt_suites_use_their_own_signing_secrets(self):
+        workflow = (ROOT / ".github/workflows/apt-publish.yml").read_text()
+        steps = re.split(r"^      - ", workflow, flags=re.M)
+        for channel, verb, secret_prefix in (("test", "add", "APT_TEST"), ("stable", "promote", "APT")):
+            with self.subTest(channel=channel):
+                command = rf"^ +bash packaging/apt-repo\.sh {verb}\b"
+                calls = [step for step in steps if re.search(command, step, re.M)]
+                self.assertEqual(len(calls), 1)
+                step = calls[0]
+                self.assertRegex(step, rf"(?m)^        if: inputs\.channel == '{channel}'$")
+                expected = {
+                    f"APT_SIGNING_{kind}": "${{ secrets." + f"{secret_prefix}_SIGNING_{kind}" + " }}"
+                    for kind in ("KEY", "PASSPHRASE")
+                }
+                self.assertEqual(environment(step, "        "), expected)
+
     def test_required_variables(self):
         channels = (ROOT / ".github/scripts/image-channels.sh").read_text()
         for workflow, job_id, script, arguments in (
