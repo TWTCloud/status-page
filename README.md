@@ -33,9 +33,9 @@ No build step is needed on the host. Choose a tag:
 | Tag | Follows |
 | --- | --- |
 | `stable`, `latest`, `1` | Stable channel, for normal use (`1` stays on 1.x) |
-| `1.4.0` | a specific Stable release |
-| `main`, `test` | Test channel, published after each merge to `main` |
-| `1.5.0-test.N`, `sha-<commit>` | a specific Test build |
+| `1.5.0` | a specific Stable release |
+| `main`, `test` | Test channel, published from `main` |
+| `1.6.0-test.N`, `sha-<commit>` | a specific Test build |
 
 Releases up to `1.3.0` are only available under the former image name,
 `status-page`.
@@ -91,7 +91,7 @@ HTTP mapping `127.0.0.1:8787:8787` under their existing TLS proxy.
 
 Open **Platform → Updates** as a platform administrator to see the running
 version, the latest version for its channel, and the changes in that version.
-Test receives a new numbered build after every merge to `main`. Stable reuses
+Numbered Test builds are published from `main`. Stable reuses
 all the layers of a published Test image and adds its channel and release
 version to the image configuration. Each installation follows its image's
 channel. To switch, recreate the container with `:test` or `:stable`, keeping
