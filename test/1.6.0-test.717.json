@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.717",
+  "revision": "d6dfce7aafabd6ca4551d64878f0bf77f4789f94",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:5ac10f466eb79712d1aae9fdb98c88d220fea057eb87d8fa36c49c5bba5a5561",
+  "notes": "Merge pull request #241 from TWTCloud/docs/twt-status-livraisons\n\nMettre à jour la documentation des livraisons TWT Status"
+}
