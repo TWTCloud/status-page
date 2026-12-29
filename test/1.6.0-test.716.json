@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.716",
+  "revision": "3421b8ee73474d9054305532e85238e963129e34",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:eb00aa1c52850d742e9c0fdfc15cefd1ff365206d0c616477ef42e009ad50213",
+  "notes": "Merge pull request #239 from TWTCloud/fix/tirets-console\n\nSay what is missing instead of printing a long dash"
+}

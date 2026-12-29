@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.715",
-  "revision": "b90b3d23154124a21d6238ebaa3470c2af45d1cf",
+  "version": "1.6.0-test.716",
+  "revision": "3421b8ee73474d9054305532e85238e963129e34",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:76bd6befc4b76afc4e1ef11211d6a73c3e41f36257ce4ebba047476f81bccdd0",
-  "notes": "Merge pull request #238 from TWTCloud/fix/petits-defauts-1.6\n\nName the startup code the same way in logs, setup and guides"
+  "digest": "sha256:eb00aa1c52850d742e9c0fdfc15cefd1ff365206d0c616477ef42e009ad50213",
+  "notes": "Merge pull request #239 from TWTCloud/fix/tirets-console\n\nSay what is missing instead of printing a long dash"
 }
