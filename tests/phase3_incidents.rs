@@ -136,6 +136,9 @@ impl Fixture {
         if code.is_client_error() {
             assert_eq!(response.headers()["content-type"], "application/problem+json");
         }
+        if code == StatusCode::UNAUTHORIZED {
+            assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        }
         let bytes = to_bytes(response.into_body(), 128 * 1024).await.unwrap();
         (code, serde_json::from_slice(&bytes).unwrap())
     }
@@ -381,20 +384,18 @@ fn incident(page_id: i64, component: i64) -> Value {
 #[tokio::test]
 async fn incident_writes_require_scope_and_csrf() {
     let db = Fixture::new().await;
-    for (actor, code) in [
-        ("", StatusCode::UNAUTHORIZED),
-        ("viewer", StatusCode::FORBIDDEN),
-        ("missing-csrf", StatusCode::FORBIDDEN),
-        ("read-only", StatusCode::FORBIDDEN),
-        ("push-only", StatusCode::FORBIDDEN),
-        ("wrong-page", StatusCode::NOT_FOUND),
-        ("other-writer", StatusCode::NOT_FOUND),
+    for (actor, status, code) in [
+        ("", StatusCode::UNAUTHORIZED, "unauthorized"),
+        ("viewer", StatusCode::FORBIDDEN, "forbidden"),
+        ("missing-csrf", StatusCode::FORBIDDEN, "forbidden"),
+        ("read-only", StatusCode::FORBIDDEN, "forbidden"),
+        ("push-only", StatusCode::FORBIDDEN, "forbidden"),
+        ("wrong-page", StatusCode::NOT_FOUND, "not_found"),
+        ("other-writer", StatusCode::NOT_FOUND, "not_found"),
     ] {
-        assert_eq!(
-            db.request(Method::POST, API, actor, None, incident(101, 201)).await.0,
-            code,
-            "{actor}"
-        );
+        let (actual, problem) = db.request(Method::POST, API, actor, None, incident(101, 201)).await;
+        assert_eq!(actual, status, "{actor}");
+        assert_eq!(problem["code"], code, "{actor}");
     }
     for (page, component) in [(101, 202), (101, 203), (103, 203)] {
         assert_eq!(
@@ -571,18 +572,18 @@ async fn resolve_clears_only_its_override() {
         .0,
         StatusCode::OK
     );
-    assert_eq!(
-        db.request(
+    let (status, problem) = db
+        .request(
             Method::POST,
             &format!("{API}/{a}/updates"),
             "editor",
             None,
-            json!({"status": "identified", "body_markdown": "A late update"})
+            json!({"status": "identified", "body_markdown": "A late update"}),
         )
-        .await
-        .0,
-        StatusCode::UNPROCESSABLE_ENTITY
-    );
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(problem["errors"][0]["field"], "status");
     let repo = db.repo.clone();
     let org = db.org;
     let (active, operator, archived) = db
@@ -633,12 +634,12 @@ async fn incident_write_retry_is_idempotent() {
     assert_eq!(first, replay);
     let mut different = input;
     different["name"] = json!("Another title");
-    assert_eq!(
-        db.request(Method::POST, API, "writer", Some("fixture-request"), different)
-            .await
-            .0,
-        StatusCode::CONFLICT
-    );
+    let (status, problem) = db
+        .request(Method::POST, API, "writer", Some("fixture-request"), different)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "idempotency_conflict");
+    assert_eq!(problem["title"], "Idempotency key already used with different data");
     assert_eq!(db.counts().await, (1, 1, 1));
     let publish = format!("{API}/{}/publish", first.1["id"]);
     for _ in 0..2 {
