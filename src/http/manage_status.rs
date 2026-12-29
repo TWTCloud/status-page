@@ -197,7 +197,11 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
         (
             "/api/v1/incidents",
             &[
-                (Method::GET, "List page incidents", 200),
+                (
+                    Method::GET,
+                    "List incidents across the organisation or on a selected page",
+                    200,
+                ),
                 (Method::POST, "Create a private incident draft", 201),
             ],
         ),
@@ -290,7 +294,13 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
     }
     if method == Method::GET && (path == "/api/v1/incidents" || path.ends_with("/updates")) {
         if path == "/api/v1/incidents" {
-            parameters.push(parameter("page_id", "query", true));
+            let mut page = parameter("page_id", "query", false);
+            page["description"] = json!("Required for a token restricted to specific pages.");
+            parameters.push(page);
+            parameters.push(json!({
+                "name": "phase", "in": "query",
+                "schema": {"type": "string", "enum": ["active", "draft", "resolved"]}
+            }));
         }
         parameters.push(parameter("cursor", "query", false));
         parameters.push(parameter("limit", "query", false));

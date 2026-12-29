@@ -126,19 +126,43 @@ impl IncidentRepo {
         page_id: i64,
         cursor: Cursor,
     ) -> Result<PageOf<Incident>> {
+        self.list_by_phase(scope, authority, Some(page_id), None, cursor).await
+    }
+
+    pub(crate) async fn list_by_phase(
+        &self,
+        scope: &OrgScope,
+        authority: &Authority,
+        page_id: Option<i64>,
+        phase: Option<IncidentPhase>,
+        cursor: Cursor,
+    ) -> Result<PageOf<Incident>> {
         let scope = *scope;
         let authority = authority.clone();
         let repo = self.clone();
         self.store
             .read(move |conn| {
                 let tx = conn.unchecked_transaction()?;
-                repo.authorize_page(&scope, &tx, &authority, page_id)?;
+                let page_filter = if let Some(page_id) = page_id {
+                    repo.authorize_page(&scope, &tx, &authority, page_id)?;
+                    "AND page_id = ?2"
+                } else {
+                    authority.require_org_access()?;
+                    require_active_org(&scope, &tx)?;
+                    ""
+                };
+                let phase_filter = match phase {
+                    Some(IncidentPhase::Active) => "AND published_at IS NOT NULL AND resolved_at IS NULL",
+                    Some(IncidentPhase::Draft) => "AND published_at IS NULL",
+                    Some(IncidentPhase::Resolved) => "AND resolved_at IS NOT NULL",
+                    None => "",
+                };
                 let records = rows(
                     &tx,
                     &format!(
                         "SELECT {INCIDENT_FIELDS} FROM incident
-                 WHERE org_id = ?1 AND page_id = ?2 AND (?3 IS NULL OR id < ?3)
-                 ORDER BY id DESC LIMIT ?4"
+                         WHERE org_id = ?1 {page_filter} AND (?3 IS NULL OR id < ?3) {phase_filter}
+                         ORDER BY id DESC LIMIT ?4"
                     ),
                     params![scope.org_id, page_id, cursor.before, cursor.limit() + 1],
                     read_incident,

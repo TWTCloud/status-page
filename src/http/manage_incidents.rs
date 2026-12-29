@@ -2,8 +2,8 @@
 
 use crate::error::{Error, Result};
 use crate::store::incidents::{
-    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, PublishReport,
-    ReportAction, SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
+    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentPhase, IncidentRepo,
+    PublishReport, ReportAction, SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
 };
 use crate::store::OrgScope;
 use axum::body::Bytes;
@@ -172,20 +172,34 @@ impl IntoResponse for Problem {
     }
 }
 
-fn query(raw: Option<String>) -> Api<(Option<i64>, Cursor)> {
-    let mut page = None;
-    let mut cursor = Cursor::default();
+#[derive(Default)]
+struct Listing {
+    page: Option<i64>,
+    phase: Option<IncidentPhase>,
+    cursor: Cursor,
+}
+
+fn query(raw: Option<String>, include_phase: bool) -> Api<Listing> {
+    let mut listing = Listing::default();
     for (field, value) in url::form_urlencoded::parse(raw.as_deref().unwrap_or("").as_bytes()) {
         let invalid = || Problem::new(StatusCode::BAD_REQUEST, "invalid_page_query", "Invalid page query");
         match field.as_ref() {
-            "page_id" if page.is_none() => {
-                page = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
+            "page_id" if listing.page.is_none() => {
+                listing.page = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
             }
-            "cursor" if cursor.before.is_none() => {
-                cursor.before = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
+            "phase" if include_phase && listing.phase.is_none() => {
+                listing.phase = Some(match value.as_ref() {
+                    "active" => IncidentPhase::Active,
+                    "draft" => IncidentPhase::Draft,
+                    "resolved" => IncidentPhase::Resolved,
+                    _ => return Err(invalid()),
+                })
             }
-            "limit" if cursor.limit.is_none() => {
-                cursor.limit = Some(
+            "cursor" if listing.cursor.before.is_none() => {
+                listing.cursor.before = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
+            }
+            "limit" if listing.cursor.limit.is_none() => {
+                listing.cursor.limit = Some(
                     value
                         .parse::<u16>()
                         .ok()
@@ -196,7 +210,7 @@ fn query(raw: Option<String>) -> Api<(Option<i64>, Cursor)> {
             _ => return Err(invalid()),
         }
     }
-    Ok((page, cursor))
+    Ok(listing)
 }
 
 fn read<T>(result: Result<T>) -> Api<Json<T>> {
@@ -234,10 +248,11 @@ async fn list(
     Extension(user): Extension<Identity>,
     RawQuery(raw): RawQuery,
 ) -> Api<Json<impl serde::Serialize>> {
-    let (page, cursor) = query(raw)?;
-    let page =
-        page.ok_or_else(|| Problem::new(StatusCode::BAD_REQUEST, "page_id_required", "A page ID is required"))?;
-    read(repo.list(&user.scope, &user.actor.authority, page, cursor).await)
+    let Listing { page, phase, cursor } = query(raw, true)?;
+    read(
+        repo.list_by_phase(&user.scope, &user.actor.authority, page, phase, cursor)
+            .await,
+    )
 }
 
 async fn show(
@@ -273,7 +288,7 @@ async fn updates(
     Resource(id): Resource<i64>,
     RawQuery(raw): RawQuery,
 ) -> Api<Json<impl serde::Serialize>> {
-    let (_, cursor) = query(raw)?;
+    let cursor = query(raw, false)?.cursor;
     read(repo.updates(&user.scope, &user.actor.authority, id, cursor).await)
 }
 
@@ -398,7 +413,7 @@ async fn templates(
     Extension(user): Extension<Identity>,
     RawQuery(raw): RawQuery,
 ) -> Api<Json<impl serde::Serialize>> {
-    let (_, cursor) = query(raw)?;
+    let cursor = query(raw, false)?.cursor;
     read(repo.templates(&user.scope, &user.actor.authority, cursor).await)
 }
 

@@ -304,6 +304,13 @@ pub struct Cursor {
     pub limit: Option<u16>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum IncidentPhase {
+    Active,
+    Draft,
+    Resolved,
+}
+
 #[derive(Debug, Serialize)]
 pub struct PageOf<T> {
     pub items: Vec<T>,

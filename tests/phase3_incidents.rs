@@ -382,6 +382,96 @@ fn incident(page_id: i64, component: i64) -> Value {
 }
 
 #[tokio::test]
+async fn incident_list_pages_through_the_selected_organisation_and_phase() {
+    let db = Fixture::new().await;
+    let first_draft = db.create(incident(101, 201)).await;
+    let second_draft = db.create(incident(102, 202)).await;
+    let active = db.create(incident(102, 202)).await;
+    let resolved = db.create(incident(101, 201)).await;
+    for id in [active, resolved] {
+        let (status, problem) = db
+            .request(
+                Method::POST,
+                &format!("{API}/{id}/publish"),
+                "writer",
+                None,
+                Value::Null,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{problem}");
+    }
+    let (status, problem) = db
+        .request(
+            Method::POST,
+            &format!("{API}/{resolved}/resolve"),
+            "writer",
+            None,
+            json!({"body_markdown": "Service restored."}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{problem}");
+    let (status, problem) = db
+        .request(Method::POST, API, "other-writer", None, incident(103, 203))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{problem}");
+
+    let ids = |page: Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    for (query, expected) in [
+        (String::new(), vec![resolved, active, second_draft, first_draft]),
+        ("?phase=active".into(), vec![active]),
+        ("?phase=resolved".into(), vec![resolved]),
+        (format!("?phase=draft&limit=1&cursor={second_draft}"), vec![first_draft]),
+    ] {
+        let (status, page) = db
+            .request(Method::GET, &format!("{API}{query}"), "read-only", None, Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(ids(page), expected, "{query}");
+    }
+    let (status, page) = db
+        .request(
+            Method::GET,
+            &format!("{API}?phase=draft&limit=1"),
+            "read-only",
+            None,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["next_cursor"], second_draft);
+    assert_eq!(ids(page), [second_draft]);
+
+    let (status, problem) = db.request(Method::GET, API, "page-writer", None, Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "forbidden");
+    let (status, page) = db
+        .request(
+            Method::GET,
+            &format!("{API}?page_id=101&phase=draft"),
+            "page-writer",
+            None,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(ids(page), [first_draft]);
+    for query in ["phase=unknown", "phase=draft&phase=active"] {
+        let (status, problem) = db
+            .request(Method::GET, &format!("{API}?{query}"), "read-only", None, Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(problem["code"], "invalid_page_query");
+    }
+}
+
+#[tokio::test]
 async fn incident_writes_require_scope_and_csrf() {
     let db = Fixture::new().await;
     for (actor, status, code) in [
