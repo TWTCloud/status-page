@@ -2,8 +2,8 @@
 
 use crate::error::{Error, Result};
 use crate::store::incidents::{
-    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentRepo, PublishReport,
-    ReportAction, SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
+    Actor, AddUpdate, AnnounceMaintenance, Command, CreateIncident, Cursor, EditIncident, IncidentPhase, IncidentRepo,
+    PublishReport, ReportAction, SaveReport, TemplateFields, FORBIDDEN, KEY_CONFLICT,
 };
 use crate::store::OrgScope;
 use axum::body::Bytes;
@@ -53,7 +53,11 @@ async fn authorized(req: Request, next: Next) -> Response {
     let permit = req
         .extensions()
         .get::<Identity>()
-        .ok_or(Problem::new(StatusCode::UNAUTHORIZED, "Authentication required"))
+        .ok_or(Problem::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Authentication required",
+        ))
         .and_then(|identity| {
             if matches!(*req.method(), Method::GET | Method::HEAD) {
                 identity.actor.authority.require_read()
@@ -80,7 +84,7 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Payload<T> {
         Json::<T>::from_request(req, state)
             .await
             .map(|Json(value)| Self(value))
-            .map_err(|error| Problem::new(error.status(), "Invalid JSON request"))
+            .map_err(|error| Problem::new(error.status(), "invalid_json", "Invalid JSON request"))
     }
 }
 
@@ -93,7 +97,7 @@ impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for Resourc
         Path::<T>::from_request_parts(parts, state)
             .await
             .map(|Path(value)| Self(value))
-            .map_err(|error| Problem::new(error.status(), "Invalid resource identifier"))
+            .map_err(|error| Problem::new(error.status(), "invalid_resource_id", "Invalid resource identifier"))
     }
 }
 
@@ -101,14 +105,16 @@ type Api<T> = std::result::Result<T, Problem>;
 
 struct Problem {
     status: StatusCode,
+    code: &'static str,
     title: &'static str,
     fields: Vec<Value>,
 }
 
 impl Problem {
-    fn new(status: StatusCode, title: &'static str) -> Self {
+    fn new(status: StatusCode, code: &'static str, title: &'static str) -> Self {
         Self {
             status,
+            code,
             title,
             fields: vec![],
         }
@@ -118,18 +124,27 @@ impl Problem {
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         match error {
-            FORBIDDEN => Self::new(StatusCode::FORBIDDEN, "Permission denied"),
-            KEY_CONFLICT => Self::new(StatusCode::CONFLICT, "Idempotency key already used with different data"),
-            Error::NotFound => Self::new(StatusCode::NOT_FOUND, "Not found"),
+            FORBIDDEN => Self::new(StatusCode::FORBIDDEN, "forbidden", "Permission denied"),
+            KEY_CONFLICT => Self::new(
+                StatusCode::CONFLICT,
+                "idempotency_conflict",
+                "Idempotency key already used with different data",
+            ),
+            Error::NotFound => Self::new(StatusCode::NOT_FOUND, "not_found", "Not found"),
             Error::Validation(fields) => Self {
                 status: StatusCode::UNPROCESSABLE_ENTITY,
+                code: "validation_failed",
                 title: "Validation failed",
                 fields: fields
                     .into_iter()
                     .map(|error| json!({"field": error.field, "code": error.code}))
                     .collect(),
             },
-            Error::Code(_) => Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
+            Error::Code(_) => Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Internal server error",
+            ),
         }
     }
 }
@@ -139,8 +154,15 @@ impl IntoResponse for Problem {
         let mut response = (
             self.status,
             [(header::CONTENT_TYPE, "application/problem+json")],
-            Json(json!({"type": "about:blank", "status": self.status.as_u16(), "title": self.title, "errors": self.fields})),
-        ).into_response();
+            Json(json!({
+                "type": "about:blank",
+                "status": self.status.as_u16(),
+                "title": self.title,
+                "code": self.code,
+                "errors": self.fields,
+            })),
+        )
+            .into_response();
         if self.status == StatusCode::UNAUTHORIZED {
             response
                 .headers_mut()
@@ -150,20 +172,34 @@ impl IntoResponse for Problem {
     }
 }
 
-fn query(raw: Option<String>) -> Api<(Option<i64>, Cursor)> {
-    let mut page = None;
-    let mut cursor = Cursor::default();
+#[derive(Default)]
+struct Listing {
+    page: Option<i64>,
+    phase: Option<IncidentPhase>,
+    cursor: Cursor,
+}
+
+fn query(raw: Option<String>, include_phase: bool) -> Api<Listing> {
+    let mut listing = Listing::default();
     for (field, value) in url::form_urlencoded::parse(raw.as_deref().unwrap_or("").as_bytes()) {
-        let invalid = || Problem::new(StatusCode::BAD_REQUEST, "Invalid page query");
+        let invalid = || Problem::new(StatusCode::BAD_REQUEST, "invalid_page_query", "Invalid page query");
         match field.as_ref() {
-            "page_id" if page.is_none() => {
-                page = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
+            "page_id" if listing.page.is_none() => {
+                listing.page = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
             }
-            "cursor" if cursor.before.is_none() => {
-                cursor.before = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
+            "phase" if include_phase && listing.phase.is_none() => {
+                listing.phase = Some(match value.as_ref() {
+                    "active" => IncidentPhase::Active,
+                    "drafts" => IncidentPhase::Drafts,
+                    "resolved" => IncidentPhase::Resolved,
+                    _ => return Err(invalid()),
+                })
             }
-            "limit" if cursor.limit.is_none() => {
-                cursor.limit = Some(
+            "cursor" if listing.cursor.before.is_none() => {
+                listing.cursor.before = Some(value.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(invalid)?)
+            }
+            "limit" if listing.cursor.limit.is_none() => {
+                listing.cursor.limit = Some(
                     value
                         .parse::<u16>()
                         .ok()
@@ -174,7 +210,7 @@ fn query(raw: Option<String>) -> Api<(Option<i64>, Cursor)> {
             _ => return Err(invalid()),
         }
     }
-    Ok((page, cursor))
+    Ok(listing)
 }
 
 fn read<T>(result: Result<T>) -> Api<Json<T>> {
@@ -188,7 +224,13 @@ async fn write(
     command: Command,
     status: StatusCode,
 ) -> Api<(StatusCode, Json<Value>)> {
-    let invalid = || Problem::new(StatusCode::BAD_REQUEST, "Invalid idempotency key");
+    let invalid = || {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_idempotency_key",
+            "Invalid idempotency key",
+        )
+    };
     let keys = headers.get_all("idempotency-key");
     let mut keys = keys.iter();
     let key = keys.next().map(|key| key.to_str().map_err(|_| invalid())).transpose()?;
@@ -206,9 +248,11 @@ async fn list(
     Extension(user): Extension<Identity>,
     RawQuery(raw): RawQuery,
 ) -> Api<Json<impl serde::Serialize>> {
-    let (page, cursor) = query(raw)?;
-    let page = page.ok_or_else(|| Problem::new(StatusCode::BAD_REQUEST, "A page ID is required"))?;
-    read(repo.list(&user.scope, &user.actor.authority, page, cursor).await)
+    let Listing { page, phase, cursor } = query(raw, true)?;
+    read(
+        repo.list_by_phase(&user.scope, &user.actor.authority, page, phase, cursor)
+            .await,
+    )
 }
 
 async fn show(
@@ -244,7 +288,7 @@ async fn updates(
     Resource(id): Resource<i64>,
     RawQuery(raw): RawQuery,
 ) -> Api<Json<impl serde::Serialize>> {
-    let (_, cursor) = query(raw)?;
+    let cursor = query(raw, false)?.cursor;
     read(repo.updates(&user.scope, &user.actor.authority, id, cursor).await)
 }
 
@@ -336,7 +380,7 @@ async fn publish_report(
         None
     } else {
         serde_json::from_slice::<Option<PublishReport>>(&body)
-            .map_err(|_| Problem::new(StatusCode::BAD_REQUEST, "Invalid JSON request"))?
+            .map_err(|_| Problem::new(StatusCode::BAD_REQUEST, "invalid_json", "Invalid JSON request"))?
     };
     write(
         repo,
@@ -369,7 +413,7 @@ async fn templates(
     Extension(user): Extension<Identity>,
     RawQuery(raw): RawQuery,
 ) -> Api<Json<impl serde::Serialize>> {
-    let (_, cursor) = query(raw)?;
+    let cursor = query(raw, false)?.cursor;
     read(repo.templates(&user.scope, &user.actor.authority, cursor).await)
 }
 

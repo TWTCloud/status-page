@@ -197,7 +197,11 @@ pub(crate) fn openapi() -> Vec<OpenApiOperation> {
         (
             "/api/v1/incidents",
             &[
-                (Method::GET, "List page incidents", 200),
+                (
+                    Method::GET,
+                    "List incidents across the organisation or on a selected page",
+                    200,
+                ),
                 (Method::POST, "Create a private incident draft", 201),
             ],
         ),
@@ -288,9 +292,16 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             parameters.push(json!({"$ref":"#/components/parameters/IdempotencyKey"}));
         }
     }
-    if method == Method::GET && (path == "/api/v1/incidents" || path.ends_with("/updates")) {
-        if path == "/api/v1/incidents" {
-            parameters.push(parameter("page_id", "query", true));
+    let incident_list = method == Method::GET && path == "/api/v1/incidents";
+    if incident_list || (method == Method::GET && path.ends_with("/updates")) {
+        if incident_list {
+            let mut page = parameter("page_id", "query", false);
+            page["description"] = json!("Restricts the list to a page in the selected organisation.");
+            parameters.push(page);
+            parameters.push(json!({
+                "name": "phase", "in": "query",
+                "schema": {"type": "string", "enum": ["active", "drafts", "resolved"]}
+            }));
         }
         parameters.push(parameter("cursor", "query", false));
         parameters.push(parameter("limit", "query", false));
@@ -307,6 +318,15 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             "422": {"description": "Validation failed"}
         }
     });
+    if incident_list {
+        operation["responses"]["400"] = json!({
+            "description": "Invalid page, phase, cursor or limit",
+            "content": {"application/problem+json": {"example": {
+                "type": "about:blank", "status": 400, "title": "Invalid page query",
+                "code": "invalid_page_query", "errors": []
+            }}}
+        });
+    }
     if matches!(method, Method::PUT | Method::PATCH | Method::POST)
         && !path.ends_with("/publish")
         && !path.ends_with("/unpublish")
