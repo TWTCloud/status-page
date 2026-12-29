@@ -144,7 +144,7 @@ function render() {
   if (!currentData) {
     setOverall('unknown', 'Status temporarily unavailable', 'The status data cannot be reached right now.', 'Unknown');
     $('#freshness').textContent = 'Last check: unavailable';
-    $('#service-count').textContent = '—';
+    $('#service-count').textContent = '';
     message(list, 'Services cannot be loaded. Try again in a moment.');
     return;
   }

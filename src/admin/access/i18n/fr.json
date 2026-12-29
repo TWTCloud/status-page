@@ -81,6 +81,7 @@
   "access.audit.resource.tag": "Étiquette",
   "access.audit.resource.token": "Jeton",
   "access.audit.success": "Réussite",
+  "access.audit.no_role": "Aucun",
   "access.audit.unknown": "Inconnu",
   "access.back": "Retour",
   "access.choose": "Choisir une organisation",

@@ -1,4 +1,7 @@
 {
+  "common.range_to": "to",
+  "common.unknown": "Unknown",
+  "common.unknown_feminine": "Unknown",
   "error.failed": "The request failed",
   "error.failed.help": "Go back and try again.",
   "error.forbidden": "Action not allowed",

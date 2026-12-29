@@ -534,9 +534,9 @@ function MonitorRow({ line, choice, fold, actions }: {
         {domain && monitor.status !== "paused" ? <span className="text-sm text-kumo-subtle">{monitorType(monitor.kind).name}</span> : <MonitorBadge status={monitor.status} />}
         <span className="mt-1 block text-sm whitespace-nowrap text-kumo-subtle">{stateSince(monitor)}</span>
       </Table.Cell>
-      <Table.Cell>{domain ? "–" : <CheckBars statuses={monitor.recent} />}</Table.Cell>
+      <Table.Cell>{domain ? t("Aucune", "None") : <CheckBars statuses={monitor.recent} />}</Table.Cell>
       <Table.Cell><span className="chiffres whitespace-nowrap text-kumo-default">{ratio(monitor.uptime_24h)}</span></Table.Cell>
-      <Table.Cell className="@max-[980px]:hidden"><span className="whitespace-nowrap text-kumo-subtle">{domain || monitor.kind === "group" ? "–" : collectorName(monitor.collector)}</span></Table.Cell>
+      <Table.Cell className="@max-[980px]:hidden"><span className="whitespace-nowrap text-kumo-subtle">{domain || monitor.kind === "group" ? t("Aucun", "None") : collectorName(monitor.collector)}</span></Table.Cell>
       <Table.Cell><span className="flex justify-end"><MonitorMenu monitor={monitor} actions={actions} /></span></Table.Cell>
     </Table.Row>
   );
@@ -814,7 +814,7 @@ function Overview({ monitor }: { monitor: Detail }) {
                 },
                 {
                   label: t("Affiché sur", "Shown on"),
-                  value: placements.data === undefined ? "–"
+                  value: placements.data === undefined ? t("Indisponible", "Unavailable")
                     : placements.data.length === 0 ? subtle(t("Aucune page", "No page"))
                       : placements.data.map((page, i) => <Fragment key={page.id}>{i > 0 && ", "}<a className="text-kumo-link" href={href(`/pages/${page.id}`)}>{page.title}</a></Fragment>),
                 },
@@ -1014,7 +1014,7 @@ function Checks({ monitor }: { monitor: Detail }) {
                     <span className="chiffres w-32 text-sm whitespace-nowrap text-kumo-subtle">{dayMonth(beat.time)} {timeSeconds(beat.time)}</span>
                     <MonitorBadge status={beat.status} />
                     {beat.cause && <span className="min-w-0 flex-1 text-sm text-pretty break-words text-kumo-subtle max-sm:order-last max-sm:basis-full">{causeText(beat.cause)}</span>}
-                    <span className="chiffres ml-auto text-sm text-kumo-subtle">{push && !beat.ping_ms ? "–" : latency(beat.ping_ms)}</span>
+                    <span className="chiffres ml-auto text-sm text-kumo-subtle">{latency(push && !beat.ping_ms ? null : beat.ping_ms)}</span>
                   </li>
                 ))}
               </ul>

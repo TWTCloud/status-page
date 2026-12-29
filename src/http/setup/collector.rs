@@ -180,7 +180,10 @@ async fn show_status(State(status): State<Status>, headers: HeaderMap) -> Respon
             home_href: "/collector",
             csrf_token: None,
         },
-        server: status.server.as_deref().unwrap_or("—"),
+        server: status
+            .server
+            .as_deref()
+            .unwrap_or_else(|| locale.text("common.unknown")),
         last_contact: reading.last_contact,
         monitors: locale.format_count(reading.monitors as u64),
         error: reading.error,

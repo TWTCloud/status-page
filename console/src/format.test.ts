@@ -17,7 +17,9 @@ test("numbers and dates follow the account", () => {
   setLocale("fr");
   setTimeZone("Europe/Paris");
   assert.equal(percent(99.987), "99,99 %");
-  assert.equal(percent(null), "–");
+  assert.equal(percent(null), "Aucune mesure");
   assert.equal(count(1, "moniteur", "moniteurs"), "1 moniteur");
   assert.match(dateTime(1_798_106_400), /2026/);
+  setLocale("en");
+  assert.equal(percent(null), "No measurement");
 });

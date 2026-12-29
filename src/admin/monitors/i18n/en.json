@@ -172,7 +172,7 @@
   "monitors.no_certificate": "No certificate observed.",
   "monitors.no_channels": "No notification channels available.",
   "monitors.no_children": "There are no monitors to add.",
-  "monitors.no_data": "—",
+  "monitors.no_data": "No measurement",
   "monitors.no_events": "No important events.",
   "monitors.no_parent": "None",
   "monitors.no_samples": "No response-time measurements for this period.",

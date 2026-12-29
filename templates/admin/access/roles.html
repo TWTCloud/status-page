@@ -32,7 +32,7 @@
             {% if row.can_duplicate %}{% call ui::link_button((base ~ "/" ~ row.key ~ "/duplicate"), shell.page.text("access.roles.duplicate_action"), "", true) %}{% endcall %}{% endif %}
             {% if row.can_edit %}{% call ui::link_button((base ~ "/" ~ row.key ~ "/delete"), shell.page.text("access.roles.delete_action"), "", true) %}{% endcall %}{% endif %}
           </div>
-          {% else %}—{% endif %}
+          {% else %}{{ shell.page.text("access.none") }}{% endif %}
         </td>
       </tr>
       {% endfor %}

@@ -139,7 +139,7 @@ function period(incident: Incident): string {
   const start = incident.published_at ?? incident.created_at;
   const end = incident.resolved_at;
   if (end === null) return dateTime(start);
-  return `${dateTime(start)} – ${date(start) === date(end) ? time(end) : dateTime(end)}`;
+  return `${dateTime(start)}${t(" à ", " to ")}${date(start) === date(end) ? time(end) : dateTime(end)}`;
 }
 
 function IncidentBadge({ incident }: { incident: Incident }) {

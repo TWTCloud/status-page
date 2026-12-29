@@ -172,7 +172,7 @@
   "monitors.no_certificate": "Aucun certificat observé.",
   "monitors.no_channels": "Aucun canal de notification disponible.",
   "monitors.no_children": "Aucun moniteur à ajouter.",
-  "monitors.no_data": "—",
+  "monitors.no_data": "Aucune mesure",
   "monitors.no_events": "Aucun événement important.",
   "monitors.no_parent": "Aucun",
   "monitors.no_samples": "Aucune mesure du temps de réponse sur cette période.",

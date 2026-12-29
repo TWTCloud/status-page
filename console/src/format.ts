@@ -20,9 +20,9 @@ export const dayMonth = (seconds: number): string => format(seconds, { day: "num
 
 export const number = (value: number, digits = 0): string => value.toLocaleString(tag(), { maximumFractionDigits: digits });
 export const percent = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "–" : `${number(value, 2)}${locale() === "fr" ? " " : ""}%`;
+  value === null || value === undefined ? t("Aucune mesure", "No measurement") : `${number(value, 2)}${locale() === "fr" ? " " : ""}%`;
 export const milliseconds = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "–" : `${number(value)} ms`;
+  value === null || value === undefined ? t("Aucune mesure", "No measurement") : `${number(value)} ms`;
 
 /** A length of time in its largest unit: "3 j", "5 min". */
 export function duration(seconds: number): string {

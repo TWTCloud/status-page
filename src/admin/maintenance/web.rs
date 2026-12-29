@@ -363,15 +363,15 @@ fn label_date(locale: Locale, first: Date, last: Date) -> String {
     let month = |date: Date| locale.text(MONTHS[(date.month() - 1) as usize]);
     if first.year() == last.year() && first.month() == last.month() {
         return match locale {
-            Locale::Fr => format!("{}–{} {} {}", first.day(), last.day(), month(first), first.year()),
-            Locale::En => format!("{} {}–{}, {}", month(first), first.day(), last.day(), first.year()),
+            Locale::Fr => format!("{} à {} {} {}", first.day(), last.day(), month(first), first.year()),
+            Locale::En => format!("{} {} to {}, {}", month(first), first.day(), last.day(), first.year()),
         };
     }
     let full = |date: Date| match locale {
         Locale::Fr => format!("{} {} {}", date.day(), month(date), date.year()),
         Locale::En => format!("{} {}, {}", month(date), date.day(), date.year()),
     };
-    format!("{} – {}", full(first), full(last))
+    format!("{} {} {}", full(first), locale.text("common.range_to"), full(last))
 }
 
 impl RuleView {

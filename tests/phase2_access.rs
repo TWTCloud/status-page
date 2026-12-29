@@ -1311,7 +1311,7 @@ async fn legacy_token_expiry_still_authenticates_and_the_list_keeps_its_row() {
         .split_once("</tr>")
         .unwrap()
         .0;
-    assert!(row.contains("</span>—</td>"), "{row}");
+    assert!(row.contains("Expiration</span>Inconnue</td>"), "{row}");
 }
 
 #[tokio::test]

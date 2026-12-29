@@ -422,8 +422,8 @@ async fn compose_uses_scoped_published_targets_and_calendar_occurrences() {
     for value in [
         "lang=\"fr\"",
         "Europe/Paris",
-        "30/03/2025 22:00 +02:00 – 22:50 +02:00",
-        "06/04/2025 22:00 +02:00 – 22:50 +02:00",
+        "30/03/2025 22:00 +02:00 à 22:50 +02:00",
+        "06/04/2025 22:00 +02:00 à 22:50 +02:00",
         "Public services",
         "Direct component",
         "Ancestor component",
@@ -679,7 +679,7 @@ async fn time_zone_forms_keep_the_same_names_and_order_without_zoneinfo() {
         .get(3, &maintenance_announcements("default", rule))
         .await
         .expect(StatusCode::OK);
-    assert!(response.2.contains("30/03/2025 22:00 +02:00 – 22:50 +02:00"));
+    assert!(response.2.contains("30/03/2025 22:00 +02:00 à 22:50 +02:00"));
 }
 
 #[tokio::test]

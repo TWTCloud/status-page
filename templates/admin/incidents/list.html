@@ -46,7 +46,7 @@
             <h3>{% if let Some(href) = row.href %}<a href="{{ href }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</h3>
             <p class="small muted">
               {{ row.page }}{% if let Some(impact) = row.impact %} · {{ shell.page.text(impact) }}{% endif %} ·
-              {% call ui::date(row.start.iso, row.start.label) %}{% endcall %}{% if let Some(end) = row.end %} – {% call ui::date(end.iso, end.label) %}{% endcall %}{% endif %}
+              {% call ui::date(row.start.iso, row.start.label) %}{% endcall %}{% if let Some(end) = row.end %} {{ shell.page.text("common.range_to") }} {% call ui::date(end.iso, end.label) %}{% endcall %}{% endif %}
               {% if row.automatic %} · {{ shell.page.text("incidents.automatic") }}{% endif %}
             </p>
           </div>

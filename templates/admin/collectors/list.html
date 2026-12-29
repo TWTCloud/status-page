@@ -37,12 +37,12 @@
           <td role="cell">{% if let Some(href) = row.href %}<a href="{{ href }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.kind") }}</span>{{ shell.page.text(row.kind) }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.state") }}</span>
-            {% if let Some(state) = row.state %}{% call ui::badge(state.class(), state.label(shell.page.locale)) %}{% endcall %}{% else %}<span class="muted">—</span>{% endif %}
+            {% if let Some(state) = row.state %}{% call ui::badge(state.class(), state.label(shell.page.locale)) %}{% endcall %}{% else %}<span class="muted">{{ shell.page.text("common.unknown") }}</span>{% endif %}
           </td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.contact") }}</span>
             {% if let Some(contact) = row.contact %}{% call ui::date(contact.iso, contact.label) %}{% endcall %}
             {% else if row.href.is_some() %}<span class="muted">{{ shell.page.text("collectors.never") }}</span>
-            {% else %}<span class="muted">—</span>{% endif %}
+            {% else %}<span class="muted">{{ shell.page.text("collectors.contact_unavailable") }}</span>{% endif %}
           </td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.probes") }}</span>{{ row.assignments }}</td>
         </tr>

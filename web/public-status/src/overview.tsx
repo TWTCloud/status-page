@@ -79,7 +79,7 @@ function AffectedNow({ components }: { components: Component[] }) {
 
 function DaysShown({ first, last }: { first: string; last: string }) {
   const { copy } = usePage();
-  return <p class="meta period"><span class="sr-only">{copy.utcPeriod} · </span><Time value={first} as={first.slice(0, 4) === last.slice(0, 4) ? "shortDate" : "yearDate"} utc={false} /> – <Time value={last} as="yearDate" utc={false} /></p>;
+  return <p class="meta period"><span class="sr-only">{copy.utcPeriod} · </span><Time value={first} as={first.slice(0, 4) === last.slice(0, 4) ? "shortDate" : "yearDate"} utc={false} />{copy.until}<Time value={last} as="yearDate" utc={false} /></p>;
 }
 
 function Legend() {

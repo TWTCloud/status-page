@@ -1274,7 +1274,7 @@ async fn audit(
     .await?;
     let locale = context.locale();
     let role_name = |key: Option<RoleKey>| match key {
-        None => "—".to_owned(),
+        None => locale.text("access.audit.no_role").to_owned(),
         Some(key) => key.builtin().map_or_else(
             || key.to_string(),
             |role| organisations::role_label(locale, role, None).to_owned(),
@@ -1282,7 +1282,7 @@ async fn audit(
     };
     let permission_names = |permissions: Vec<Permission>| {
         if permissions.is_empty() {
-            "—".to_owned()
+            locale.text("access.none").to_owned()
         } else {
             permissions
                 .into_iter()

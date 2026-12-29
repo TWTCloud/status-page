@@ -127,7 +127,7 @@ function later(clock: string, minutes: number): string {
 }
 
 /** The short form of a day of the week view. */
-const span = (start: string, minutes: number) => (minutes < 1440 ? `${start} – ${later(start, minutes)}` : `${start}, ${lasting(minutes)}`);
+const span = (start: string, minutes: number) => (minutes < 1440 ? `${start}${t(" à ", " to ")}${later(start, minutes)}` : `${start}, ${lasting(minutes)}`);
 
 /** The same in a sentence. */
 function hours(start: string, minutes: number): string {
