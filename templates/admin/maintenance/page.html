@@ -52,7 +52,7 @@
           <p class="muted small">
             {% if row.targets.is_empty() %}{{ shell.page.text("maintenance.no_targets") }}{% else %}{{ row.targets }}{% endif %}
             {% if let Some(start) = row.start %} · {% call ui::date(start.iso, start.label) %}{% endcall %}{% endif %}
-            {% if let Some(end) = row.end %} – {% call ui::date(end.iso, end.label) %}{% endcall %}{% endif %}
+            {% if let Some(end) = row.end %} {{ shell.page.text("common.range_to") }} {% call ui::date(end.iso, end.label) %}{% endcall %}{% endif %}
           </p>
         </div>
         {% if editor.is_some() || row.announcement.is_some() %}

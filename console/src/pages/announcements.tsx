@@ -51,7 +51,7 @@ export function zonedWindow(starts: number, ends: number | null, zone: string): 
   const full = (seconds: number) => inZone(seconds, zone, { dateStyle: "medium", timeStyle: "short" });
   if (ends === null) return t(`à partir du ${full(starts)}`, `from ${full(starts)}`);
   const sameDay = inZone(starts, zone, { dateStyle: "short" }) === inZone(ends, zone, { dateStyle: "short" });
-  return `${full(starts)} – ${sameDay ? inZone(ends, zone, { timeStyle: "short" }) : full(ends)}`;
+  return `${full(starts)}${t(" à ", " to ")}${sameDay ? inZone(ends, zone, { timeStyle: "short" }) : full(ends)}`;
 }
 
 const standings = (): Record<Announced["status"], { label: string; tone: Tone }> => ({

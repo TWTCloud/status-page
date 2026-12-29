@@ -1,4 +1,7 @@
 {
+  "common.range_to": "à",
+  "common.unknown": "Inconnu",
+  "common.unknown_feminine": "Inconnue",
   "error.failed": "La demande a échoué",
   "error.failed.help": "Revenez en arrière et réessayez.",
   "error.forbidden": "Action non autorisée",

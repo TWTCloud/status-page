@@ -18,7 +18,7 @@
       </tr></thead>
       <tbody role="rowgroup">{% for event in events %}
         <tr role="row">
-          <td role="cell">{% if let Some(date) = event.date %}{% call ui::date(date.iso, date.label) %}{% endcall %}{% else %}—{% endif %}</td>
+          <td role="cell">{% if let Some(date) = event.date %}{% call ui::date(date.iso, date.label) %}{% endcall %}{% else %}{{ shell.page.text("common.unknown_feminine") }}{% endif %}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.author") }}</span>{{ event.author }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>{{ event.action }}</td>
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.audit.resource") }}</span>{{ event.resource }}

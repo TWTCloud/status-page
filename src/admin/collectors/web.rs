@@ -398,7 +398,7 @@ async fn show(State(state): State<AdminState>, caller: Caller, resource: Resourc
             row,
             region,
             queue: summary.queue.map(|q| page.locale.format_count(q.pending.into())),
-            version: summary.binary_version.as_deref().unwrap_or("—"),
+            version: summary.binary_version.as_deref().unwrap_or_else(|| page.text("common.unknown_feminine")),
             probes,
             show_details,
             paired,

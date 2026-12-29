@@ -39,7 +39,7 @@
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
             {% if group.manageable && fresh %}
               {% call ui::confirmation(shell.page, (root ~ "/members/" ~ member.account_id ~ "/remove"), member.email, shell.page.text("platform.groups.remove_member"), shell.page.text("platform.groups.remove_member_help"), shell.page.text("platform.groups.remove_member")) %}{% endcall %}
-            {% else %}—{% endif %}
+            {% else %}{{ shell.page.text("access.none") }}{% endif %}
           </td>
         </tr>
         {% endfor %}
@@ -79,7 +79,7 @@
           <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("access.action") }}</span>
             {% if grant.removable && fresh %}
               {% call ui::confirmation(shell.page, (root ~ "/organisations/" ~ grant.id ~ "/remove"), grant.name, shell.page.text("platform.groups.withdraw"), shell.page.text("platform.groups.withdraw_help"), shell.page.text("platform.groups.withdraw")) %}{% endcall %}
-            {% else %}—{% endif %}
+            {% else %}{{ shell.page.text("access.none") }}{% endif %}
           </td>
         </tr>
         {% endfor %}

@@ -30,6 +30,65 @@ use twt_status::import::{export, import};
 use twt_status::store::{OrgScope, Store};
 use url::Url;
 
+#[test]
+fn product_copy_uses_words_instead_of_dashes() {
+    let forbidden = regex_automata::meta::Regex::new(concat!(
+        r"(?i)[\x{2013}-\x{2015}]|&(?:[mn]dash|horbar|HorizontalLine);|&#(?:0*821[123]|x0*201[345]);?",
+        r"|\\(?:u(?:201[345]|0000201[345]|\{0*201[345]\})|x(?:e2\\x80\\x9[345]|\{0*201[345]\})",
+        r"|0{0,2}201[345](?:[^a-f0-9]|$)|342\\200\\22[345])|%e2%80%9[345]|%u201[345]",
+    ))
+    .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut directories = ["templates", "src", "console/src", "web"]
+        .map(|dir| root.join(dir))
+        .to_vec();
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                if !matches!(name.as_ref(), "docs" | "migrations" | "node_modules")
+                    && !path.ends_with("web/public-status/dist")
+                    && !path.ends_with("web/public-status/src/generated")
+                {
+                    directories.push(path);
+                }
+            } else if kind.is_file()
+                && !name.ends_with(".md")
+                && !name.ends_with(".lock")
+                && name != "package-lock.json"
+            {
+                let bytes = std::fs::read(&path).unwrap();
+                let Ok(source) = std::str::from_utf8(&bytes) else {
+                    continue;
+                };
+                for (line_number, line) in source.lines().enumerate() {
+                    // These email separators are punctuation outside a date or time range.
+                    if path.ends_with("src/subscribers/message.rs")
+                        && matches!(
+                            line.trim(),
+                            "subject: one_line(&format!(\"[{}] {} \u{2013} {status}\", news.page, news.incident)),"
+                                | "\"{} \u{2013} {}\\r\\n\\r\\n{}\\r\\n\","
+                                | "subject: one_line(&format!(\"[{page}] {name} \u{2013} {status}\")),"
+                        )
+                    {
+                        continue;
+                    }
+                    assert!(
+                        !forbidden.is_match(line),
+                        "{}:{}: {line}",
+                        path.strip_prefix(root).unwrap().display(),
+                        line_number + 1
+                    );
+                }
+            }
+        }
+    }
+}
+
 const DEFAULT: OrgScope = OrgScope { org_id: 1 };
 const OTHER: OrgScope = OrgScope { org_id: 2 };
 

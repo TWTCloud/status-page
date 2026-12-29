@@ -599,7 +599,7 @@ export function CollectorDetail({ id, shared = false }: { id: number; shared?: b
                                 label: t("Résultats en attente", "Results waiting"),
                                 value: collector.queue
                                   ? `${number(collector.queue.pending)}${collector.state === "online" ? "" : t(" (dernière valeur signalée)", " (last reported value)")}`
-                                  : "–",
+                                  : t("Pas encore de mesure", "No measurements yet"),
                               },
                             ]
                           : []),

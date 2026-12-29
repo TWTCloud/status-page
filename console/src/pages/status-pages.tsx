@@ -1306,10 +1306,10 @@ function SettingsDetails({ page }: { page: StatusPage }) {
               ? <a className="text-kumo-link" href={page.public_url} target="_blank" rel="noopener noreferrer">{shownAddress(page.public_url)}</a>
               : <>{shownAddress(page.public_url)} · {t("disponible à la publication", "available once published")}</>,
           },
-          { label: t("Titre", "Title"), value: page.title || "–" },
+          { label: t("Titre", "Title"), value: page.title || t("Absent", "Missing") },
           { label: t("Visibilité", "Visibility"), value: visibilityLabel(page.visibility) },
           { label: t("Langue", "Language"), value: languages()[page.locale] },
-          { label: "Description", value: page.description || "–" },
+          { label: "Description", value: page.description || t("Aucune", "None") },
           { label: t("Mention TWT Cloud", "TWT Cloud mention"), value: page.powered_by ? t("Affichée", "Shown") : t("Masquée", "Hidden") },
           { label: t("Bouton GitHub", "GitHub button"), value: page.github_link ? t("Affiché", "Shown") : t("Masqué", "Hidden") },
         ]}

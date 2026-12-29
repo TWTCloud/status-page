@@ -144,9 +144,9 @@ impl WindowDates {
         Some(Self { start: start_date, end: end_date })
     }
 
-    fn option_label(&self) -> String {
+    fn option_label(&self, locale: Locale) -> String {
         match &self.end {
-            Some(end) => format!("{} – {}", self.start.label, end.label),
+            Some(end) => format!("{} {} {}", self.start.label, locale.text("common.range_to"), end.label),
             None => self.start.label.clone(),
         }
     }
@@ -162,8 +162,8 @@ mod tests {
         let start = -2_838_888_000; // 1880-01-15 12:00 UTC, Chicago local mean time.
         let window = WindowDates::new(Locale::En, zone, start, Some(start + 50 * 60)).unwrap();
         assert_eq!(
-            window.option_label(),
-            "Jan 15, 1880, 06:09 -05:51 – 06:59 -05:51"
+            window.option_label(Locale::En),
+            "Jan 15, 1880, 06:09 -05:51 to 06:59 -05:51"
         );
         assert_eq!(window.start.iso, "1880-01-15T12:00:00+00:00");
         assert_eq!(window.end.unwrap().iso, "1880-01-15T12:50:00+00:00");
@@ -207,7 +207,10 @@ pub(super) fn editor(
         .map(|window| Occurrence {
             key: window.starts_at.to_string(),
             label: WindowDates::new(ws.locale, zone, window.starts_at, window.ends_at)
-                .map_or_else(|| "—".into(), |dates| dates.option_label()),
+                .map_or_else(
+                    || ws.locale.text("maintenance_announcements.unavailable").into(),
+                    |dates| dates.option_label(ws.locale),
+                ),
         })
         .collect();
     let history_href = format!("{}/history", ws.base);

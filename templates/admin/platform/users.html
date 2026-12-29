@@ -83,8 +83,8 @@
               </form>
               {% else if !row.self_account %}
               {% call ui::confirmation(shell.page, ("/platform/users/" ~ id ~ "/disable"), row.user.email, shell.page.text("platform.users.disable"), shell.page.text("platform.users.disable_help"), shell.page.text("platform.users.disable")) %}{% endcall %}
-              {% else %}—{% endif %}
-            {% else %}—{% endif %}
+              {% else %}{{ shell.page.text("access.none") }}{% endif %}
+            {% else %}{{ shell.page.text("access.none") }}{% endif %}
           </td>
         </tr>
         {% endfor %}

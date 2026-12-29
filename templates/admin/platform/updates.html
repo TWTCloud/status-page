@@ -40,7 +40,7 @@
       </div>
       <div>
         <dt>{{ shell.page.text("updates.latest") }}</dt>
-        <dd>{% if let Some(release) = updates.latest %}<code>{{ release.version }}</code>{% else %}<span class="muted">—</span>{% endif %}</dd>
+        <dd>{% if let Some(release) = updates.latest %}<code>{{ release.version }}</code>{% else %}<span class="muted">{{ shell.page.text("common.unknown_feminine") }}</span>{% endif %}</dd>
         <dd>{% call ui::badge(self.check_tone(), shell.page.text(updates.check_state_key)) %}{% endcall %}</dd>
       </div>
     </dl>

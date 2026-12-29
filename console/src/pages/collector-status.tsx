@@ -36,7 +36,7 @@ export function CollectorStatus() {
               <Card title={t("Collecteur", "Collector")}>
                 <DetailList
                   rows={[
-                    { label: t("Serveur", "Server"), value: data.server ?? "—" },
+                    { label: t("Serveur", "Server"), value: data.server ?? t("Inconnu", "Unknown") },
                     { label: t("Dernier contact", "Last contact"), value: data.last_contact ?? t("En attente d’un premier contact", "Waiting for first contact") },
                     { label: t("Moniteurs attribués", "Assigned monitors"), value: number(data.monitors) },
                   ]}

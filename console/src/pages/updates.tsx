@@ -379,12 +379,12 @@ function Installed({ status }: { status: Status }) {
               label: t("Dernière version du canal", "Latest on this channel"),
               value: (
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="chiffres">{latest?.version ?? "—"}</span>
+                  <span className="chiffres">{latest?.version ?? t("Inconnue", "Unknown")}</span>
                   <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
                 </span>
               ),
             },
-            { label: t("Dernière vérification", "Last check"), value: check.at === null ? "—" : dateTime(check.at) },
+            { label: t("Dernière vérification", "Last check"), value: check.at === null ? t("Jamais", "Never") : dateTime(check.at) },
             ...(status.collectors.length === 0 ? [{ label: t("Collecteurs", "Collectors"), value: t("Aucun ne signale une version différente du serveur.", "None reports a version different from the server.") }] : []),
           ]}
         />

@@ -73,7 +73,7 @@ export function ResponseTime({ id, name, series }: { id: string; name: string; s
           <div class="response-time-heading">
             <Choice joined name={`period-${id}`} legend={`${copy.responsePeriod} · ${name}`} value={period} onChange={setPeriod}
               options={periods.map((value) => ({ value, label: value === "24h" ? copy.hours(24) : copy.days(value === "7d" ? 7 : 90) }))} />
-            <p class="meta">{label(0)} – <span class="unbroken">{label(values.length - 1)}</span></p>
+            <p class="meta">{label(0)}{copy.until}<span class="unbroken">{label(values.length - 1)}</span></p>
           </div>
           {measured.length === 0
             ? <p class="meta">{copy.noResponseValues}</p>

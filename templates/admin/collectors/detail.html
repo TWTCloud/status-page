@@ -26,7 +26,7 @@
       </dd></div>
       <div><dt>{{ shell.page.text("collectors.version") }}</dt><dd data-collector-version>{{ version }}</dd></div>
       <div><dt>{{ shell.page.text("collectors.queue") }}</dt><dd>
-        {% if let Some(queue) = queue %}{{ queue }}{% else %}—{% endif %}
+        {% if let Some(queue) = queue %}{{ queue }}{% else %}{{ shell.page.text("collectors.no_queue_data") }}{% endif %}
       </dd>
         {% if let Some(state) = row.state %}
         {% if !matches!(state, StateCode::Online) && queue.is_some() %}<small class="muted">{{ shell.page.text("collectors.queue_stale") }}</small>{% endif %}
@@ -57,7 +57,7 @@
             <td role="cell">{% if let Some(href) = probe.href %}<a href="{{ href }}">{{ probe.name }}</a>{% else %}{{ probe.name }}{% endif %}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.kind") }}</span>{{ probe.kind }}</td>
             <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.state") }}</span>{% call ui::badge(probe.class, probe.status) %}{% endcall %}</td>
-            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.last_beat") }}</span>{% if let Some(last) = probe.last %}{% call ui::date(last.iso, last.label) %}{% endcall %}{% else %}—{% endif %}</td>
+            <td role="cell"><span class="mobile-label" aria-hidden="true">{{ shell.page.text("collectors.last_beat") }}</span>{% if let Some(last) = probe.last %}{% call ui::date(last.iso, last.label) %}{% endcall %}{% else %}{{ shell.page.text("collectors.never") }}{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
