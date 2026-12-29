@@ -665,10 +665,22 @@ async fn revoke_token(State(state): State<AdminState>, Id(id): Id, request: Muta
         .await
 }
 
+#[derive(Deserialize)]
+struct AuditParameters {
+    limit: Option<u32>,
+    cursor: Option<String>,
+    #[serde(default)]
+    include_actor_names: bool,
+}
+
 async fn audit(
     State(state): State<AdminState>,
     request: OrgRequest,
-    Parameters(p): Parameters<Pagination>,
+    Parameters(p): Parameters<AuditParameters>,
 ) -> CommandResult<Response> {
-    Ok(Json(json!(audit_page(&state, request.actor(), p).await?)).into_response())
+    let pagination = Pagination {
+        limit: p.limit,
+        cursor: p.cursor,
+    };
+    Ok(Json(json!(audit_page(&state, request.actor(), pagination, p.include_actor_names).await?)).into_response())
 }

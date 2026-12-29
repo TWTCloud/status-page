@@ -82,7 +82,7 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
             "id": {"type": "integer"},
             "actor_kind": {"enum": ["account", "token", "automation"]},
             "actor_id": {"type": "integer"},
-            "actor_name": {"type": "string", "description": "Account email or token name within this organisation, when the caller can list the corresponding members or tokens."},
+            "actor_name": {"type": "string", "description": "Account email or token name within this organisation, when requested and the caller can list the corresponding members or tokens."},
             "resource": {"type": "string"},
             "resource_id": {"type": ["integer", "null"]},
             "action": {"type": "string"},
@@ -339,6 +339,14 @@ pub fn openapi() -> Vec<OpenApiOperation> {
                 "type": "integer", "minimum": 1, "maximum": 100
             }}));
             parameters.push(json!({"in": "query", "name": "cursor", "schema": {"type": "string"}}));
+        }
+        if path == AUDIT {
+            parameters.push(json!({
+                "in": "query",
+                "name": "include_actor_names",
+                "description": "Include author names where the caller has access to the corresponding members or tokens.",
+                "schema": {"type": "boolean", "default": false}
+            }));
         }
         let mut operation = json!({
             "summary": summary,

@@ -779,12 +779,25 @@ async fn audit_author_names_require_the_matching_permission_and_organisation() {
         .await
         .unwrap();
 
-    let mut baseline = None;
+    let baseline = f.session(1, "default", Method::GET, "/api/v1/audit", Value::Null).await;
+    assert_eq!(baseline.status(), StatusCode::OK);
+    let baseline = json_body(baseline).await;
+    assert!(baseline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| entry.get("actor_name").is_none()));
     for (account, accounts_visible, tokens_visible) in
         [(1, true, true), (3, false, false), (4, true, false), (5, false, true)]
     {
         let response = f
-            .session(account, "default", Method::GET, "/api/v1/audit", Value::Null)
+            .session(
+                account,
+                "default",
+                Method::GET,
+                "/api/v1/audit?include_actor_names=true",
+                Value::Null,
+            )
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         let mut audit = json_body(response).await;
@@ -806,11 +819,7 @@ async fn audit_author_names_require_the_matching_permission_and_organisation() {
             }
             entry.as_object_mut().unwrap().remove("actor_name");
         }
-        if let Some(baseline) = &baseline {
-            assert_eq!(&audit, baseline, "only the optional author name should differ");
-        } else {
-            baseline = Some(audit);
-        }
+        assert_eq!(audit, baseline, "only the optional author name should differ");
 
         let page = f
             .browser(account, Method::GET, "/app/o/default/audit", &[], false)

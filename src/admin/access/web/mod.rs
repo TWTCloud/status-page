@@ -145,7 +145,12 @@ fn audit_author_permission(kind: &str) -> Option<Permission> {
     }
 }
 
-async fn audit_page(state: &AdminState, actor: &Actor, pagination: Pagination) -> CommandResult<Page<AuditItem>> {
+async fn audit_page(
+    state: &AdminState,
+    actor: &Actor,
+    pagination: Pagination,
+    include_actor_names: bool,
+) -> CommandResult<Page<AuditItem>> {
     let resource = "audit";
     let (size, before) = pagination.decode(state, actor.scope(), resource)?;
     actor.require(Permission::ReadAudit)?;
@@ -153,7 +158,10 @@ async fn audit_page(state: &AdminState, actor: &Actor, pagination: Pagination) -
     let visible_actors: HashSet<_> = page
         .entries
         .iter()
-        .filter(|entry| audit_author_permission(&entry.actor_kind).is_some_and(|permission| actor.allows(permission)))
+        .filter(|entry| {
+            include_actor_names
+                && audit_author_permission(&entry.actor_kind).is_some_and(|permission| actor.allows(permission))
+        })
         .map(|entry| (entry.actor_kind.clone(), entry.actor_id))
         .collect();
     let authors = if visible_actors.is_empty() {

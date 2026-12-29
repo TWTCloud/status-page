@@ -1261,7 +1261,7 @@ async fn audit(
     Parameters(p): Parameters<Pagination>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
-    let result = audit_page(&state, &context.actor, p).await?;
+    let result = audit_page(&state, &context.actor, p, true).await?;
     let locale = context.locale();
     let role_name = |key: Option<RoleKey>| match key {
         None => locale.text("access.audit.no_role").to_owned(),
