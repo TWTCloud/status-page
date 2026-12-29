@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.718",
+  "revision": "ed33b83c7470d8aae901c04c0085fb828937f4fb",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:1c66fc44b420af97af755e2bd5c753560535a27e70c44bf66b7564e5b05bc762",
+  "notes": "Merge pull request #240 from TWTCloud/fix/apt-signing-secret-scope\n\nLimit APT signing steps to their suite credentials"
+}
