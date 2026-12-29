@@ -292,10 +292,11 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             parameters.push(json!({"$ref":"#/components/parameters/IdempotencyKey"}));
         }
     }
-    if method == Method::GET && (path == "/api/v1/incidents" || path.ends_with("/updates")) {
-        if path == "/api/v1/incidents" {
+    let incident_list = method == Method::GET && path == "/api/v1/incidents";
+    if incident_list || (method == Method::GET && path.ends_with("/updates")) {
+        if incident_list {
             let mut page = parameter("page_id", "query", false);
-            page["description"] = json!("Required for a token restricted to specific pages.");
+            page["description"] = json!("Restricts the list to a page in the selected organisation.");
             parameters.push(page);
             parameters.push(json!({
                 "name": "phase", "in": "query",
@@ -317,6 +318,15 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             "422": {"description": "Validation failed"}
         }
     });
+    if incident_list {
+        operation["responses"]["400"] = json!({
+            "description": "Invalid page, phase, cursor or limit",
+            "content": {"application/problem+json": {"example": {
+                "type": "about:blank", "status": 400, "title": "Invalid page query",
+                "code": "invalid_page_query", "errors": []
+            }}}
+        });
+    }
     if matches!(method, Method::PUT | Method::PATCH | Method::POST)
         && !path.ends_with("/publish")
         && !path.ends_with("/unpublish")
