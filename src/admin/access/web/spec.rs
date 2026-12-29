@@ -82,6 +82,7 @@ pub(crate) fn openapi_schemas() -> Map<String, Value> {
             "id": {"type": "integer"},
             "actor_kind": {"enum": ["account", "token", "automation"]},
             "actor_id": {"type": "integer"},
+            "actor_name": {"type": "string", "description": "Account email or token name within this organisation, when the caller can list the corresponding members or tokens."},
             "resource": {"type": "string"},
             "resource_id": {"type": ["integer", "null"]},
             "action": {"type": "string"},

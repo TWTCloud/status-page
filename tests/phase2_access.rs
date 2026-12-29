@@ -18,7 +18,7 @@ use twt_status::http::admin::contract::{
     AccessLookup, AccountMail, AdapterFuture, IdentityLookup, MailKind, MailQueue, Role, SessionIdentity,
 };
 use twt_status::http::admin::{
-    credential_digest, csrf_token, AdminState, ApiProblem, Locale, OrgRequest, Permission, SESSION_COOKIE,
+    credential_digest, csrf_token, AdminState, ApiProblem, Locale, OrgRequest, Permission, Permissions, SESSION_COOKIE,
 };
 use twt_status::http::{router_with_admin, AppState};
 use twt_status::probe::ProbeCtx;
@@ -724,6 +724,109 @@ async fn audit_screen_names_every_action_and_its_author() {
         announcement.contains("Maintenance") && !announcement.contains("Incident"),
         "{announcement}"
     );
+}
+
+#[tokio::test]
+async fn audit_author_names_require_the_matching_permission_and_organisation() {
+    let f = Fixture::new().await;
+    let (token, _) = f.issue("read", json!({"name": "Audit test key"})).await;
+    let foreign = f
+        .session(
+            1,
+            "other",
+            Method::POST,
+            "/api/v1/tokens",
+            json!({"name": "Other organisation key", "scope": "read"}),
+        )
+        .await;
+    assert_eq!(foreign.status(), StatusCode::CREATED);
+    let foreign_token = json_body(foreign).await["id"].as_i64().unwrap();
+    let detail = json!({"kind": "role_assigned", "before": "viewer", "after": "editor"});
+    let detail_json = detail.to_string();
+    f.store
+        .write(move |tx| {
+            for (account, extra) in [
+                (3, None),
+                (4, Some(Permission::ManageMembers)),
+                (5, Some(Permission::ReadTokens)),
+            ] {
+                let permissions =
+                    Permissions::from_permissions([Permission::Read, Permission::ReadAudit].into_iter().chain(extra));
+                let name = format!("Audit reader {account}");
+                let id: i64 = tx.query_row(
+                    "INSERT INTO organization_role (org_id, name, name_key, permissions)
+                     VALUES (1, ?1, ?1, ?2) RETURNING id",
+                    params![name, permissions.mask()],
+                    |row| row.get(0),
+                )?;
+                tx.execute(
+                    "UPDATE membership SET role = ?1 WHERE org_id = 1 AND account_id = ?2",
+                    params![format!("role-{id}"), account],
+                )?;
+            }
+            // A historical event can refer to an account no longer in this organisation.
+            tx.execute(
+                "INSERT INTO audit_event (org_id, actor_kind, actor_id, resource, resource_id, action, occurred_at, detail)
+                 VALUES (1, 'account', 2, 'membership', 3, 'updated', ?3, ?4),
+                        (1, 'token', ?1, 'monitor', 1, 'paused', ?3, NULL),
+                        (1, 'account', 6, 'monitor', 1, 'resumed', ?3, NULL),
+                        (1, 'token', ?2, 'monitor', 1, 'resumed', ?3, NULL),
+                        (1, 'automation', 0, 'incident', 1, 'incident.publish.automatic', ?3, NULL)",
+                params![token, foreign_token, NOW, detail_json],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let mut baseline = None;
+    for (account, accounts_visible, tokens_visible) in
+        [(1, true, true), (3, false, false), (4, true, false), (5, false, true)]
+    {
+        let response = f
+            .session(account, "default", Method::GET, "/api/v1/audit", Value::Null)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut audit = json_body(response).await;
+        let entries = audit["items"].as_array_mut().unwrap();
+        assert_eq!(entries.len(), 6);
+        for entry in entries {
+            let expected = match (
+                entry["actor_kind"].as_str().unwrap(),
+                entry["actor_id"].as_i64().unwrap(),
+            ) {
+                ("account", 1) if accounts_visible => Some(email(1)),
+                ("account", 2) if accounts_visible => Some(email(2)),
+                ("token", id) if id == token && tokens_visible => Some("Audit test key".into()),
+                _ => None,
+            };
+            assert_eq!(entry.get("actor_name"), expected.map(Value::String).as_ref());
+            if entry["resource"] == "membership" {
+                assert_eq!(entry["detail"], detail);
+            }
+            entry.as_object_mut().unwrap().remove("actor_name");
+        }
+        if let Some(baseline) = &baseline {
+            assert_eq!(&audit, baseline, "only the optional author name should differ");
+        } else {
+            baseline = Some(audit);
+        }
+
+        let page = f
+            .browser(account, Method::GET, "/app/o/default/audit", &[], false)
+            .await;
+        assert_eq!(page.status(), StatusCode::OK);
+        let page = body_text(page).await;
+        assert_eq!(page.contains(&email(2)), accounts_visible);
+        assert_eq!(page.contains("Audit test key"), tokens_visible);
+        assert!(!page.contains(&email(6)) && !page.contains("Other organisation key"));
+        if !accounts_visible {
+            assert!(page.contains("Account no. 2"));
+        }
+        if !tokens_visible {
+            assert!(page.contains(&format!("Token no. {token}")));
+        }
+    }
 }
 
 #[tokio::test]
