@@ -30,7 +30,7 @@ pub(super) struct Calendar {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Day {
     #[serde(serialize_with = "serialize_date")]
     pub date: Date,
@@ -47,6 +47,7 @@ pub(super) struct Entry {
     pub maintenance: Maintenance,
     pub active: Option<Occurrence>,
     pub scheduled: Option<Occurrence>,
+    pub days: Vec<Day>,
 }
 
 #[derive(Serialize)]
@@ -118,7 +119,7 @@ fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<
         let end = resolve(&time_zone, Date::MAX.at(23, 59, 59, 0)).map_or(LAST_CIVIL_SECOND, |end| end.min(LAST_CIVIL_SECOND));
         times.push(end + 1);
     }
-    let mut days: Vec<_> = dates
+    let unmarked_days: Vec<_> = dates
         .into_iter()
         .take(7)
         .map(|date| Day {
@@ -127,10 +128,12 @@ fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<
             scheduled: false,
         })
         .collect();
+    let mut days = unmarked_days.clone();
     let future = now.saturating_add(1);
     let mut items = Vec::with_capacity(rules.len());
     for maintenance in rules {
         let (mut active, mut scheduled) = (None, None);
+        let mut rule_days = unmarked_days.clone();
         if maintenance.enabled {
             let timing = maintenance.timing(zone)?;
             let from = times[0];
@@ -139,17 +142,20 @@ fn project(rules: Vec<Maintenance>, week: Date, zone: Zone, now: i64) -> Result<
                 .intersect(from.max(now), to, i64::MIN, future)
                 .map(Occurrence::from);
             scheduled = timing.intersect(from, to, future, i64::MAX).map(Occurrence::from);
-            for (day, limits) in days.iter_mut().zip(times.windows(2)) {
+            for ((day, rule_day), limits) in days.iter_mut().zip(&mut rule_days).zip(times.windows(2)) {
                 let from = limits[0];
                 let to = limits[1];
-                day.active |= timing.intersect(from.max(now), to, i64::MIN, future).is_some();
-                day.scheduled |= timing.intersect(from, to, future, i64::MAX).is_some();
+                rule_day.active = timing.intersect(from.max(now), to, i64::MIN, future).is_some();
+                rule_day.scheduled = timing.intersect(from, to, future, i64::MAX).is_some();
+                day.active |= rule_day.active;
+                day.scheduled |= rule_day.scheduled;
             }
         }
         items.push(Entry {
             maintenance,
             active,
             scheduled,
+            days: rule_days,
         });
     }
     Ok(Calendar {

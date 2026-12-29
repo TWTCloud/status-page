@@ -181,16 +181,25 @@ fn calendar() -> Value {
         }
     });
     let mut page = page(json!({
-        "type": "object", "properties": {"maintenance": rule(true), "active": occurrence, "scheduled": occurrence}
+        "type": "object", "properties": {
+            "maintenance": rule(true),
+            "active": occurrence,
+            "scheduled": occurrence,
+            "days": calendar_days("Daily status indicators for this rule")
+        }
     }));
     page["properties"]["week"] = json!({"type": "string", "format": "date"});
     page["properties"]["time_zone"] = json!({"type": "string"});
-    page["properties"]["days"] = json!({
-        "type": "array", "description": "Daily status indicators for the returned rules",
+    page["properties"]["days"] = calendar_days("Daily status indicators for all the rules in this page");
+    page
+}
+
+fn calendar_days(description: &str) -> Value {
+    json!({
+        "type": "array", "description": description,
         "items": {"type": "object", "properties": {
             "date": {"type": "string", "format": "date"},
             "active": {"type": "boolean"}, "scheduled": {"type": "boolean"}
         }}
-    });
-    page
+    })
 }

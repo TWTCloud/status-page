@@ -88,12 +88,14 @@ existing screen; the existing screen keeps working in every case.
 | Setup assistant | first configuration | console; `/setup` keeps the previous pages |
 | Collector status page | server, last contact, assigned monitors, error | console; `/collector` keeps the previous page |
 
+The maintenance calendar returns day marks for each rule. The console reads
+rules in pages of 50, up to 200 rules.
+
 ## Left to do
 
 Additions to existing routes:
 
 - Author and object names in audit entries.
-- Day marks per maintenance rule in the calendar (the console reads one rule per request).
 - One incident list per organisation with a phase filter, and an error `code` on incident refusals.
 - A paused clone without credentials for the types that require them.
 
