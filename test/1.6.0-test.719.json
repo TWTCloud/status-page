@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.719",
+  "revision": "28153af1a408c96fc68fab3b1494df1984d0d3d6",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:e903ad2d97383afc737ead06fee9fb5717e557a064f677f0add73bdca00c0142",
+  "notes": "Merge pull request #242 from TWTCloud/fix/jours-calendrier-maintenance\n\nCharger le calendrier de maintenance par pages"
+}

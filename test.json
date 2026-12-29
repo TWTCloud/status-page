@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.718",
-  "revision": "ed33b83c7470d8aae901c04c0085fb828937f4fb",
+  "version": "1.6.0-test.719",
+  "revision": "28153af1a408c96fc68fab3b1494df1984d0d3d6",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:1c66fc44b420af97af755e2bd5c753560535a27e70c44bf66b7564e5b05bc762",
-  "notes": "Merge pull request #240 from TWTCloud/fix/apt-signing-secret-scope\n\nLimit APT signing steps to their suite credentials"
+  "digest": "sha256:e903ad2d97383afc737ead06fee9fb5717e557a064f677f0add73bdca00c0142",
+  "notes": "Merge pull request #242 from TWTCloud/fix/jours-calendrier-maintenance\n\nCharger le calendrier de maintenance par pages"
 }
