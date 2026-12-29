@@ -2,7 +2,7 @@ mod role_views;
 
 use super::super::super::contract::{RoleKey, TokenScope};
 use super::super::{account_roles, groups, members, organisations, random_secret, roles, tokens, CommandResult};
-use super::{audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
+use super::{audit_author_permission, audit_page, delete_organisation, page, scoped_read, Id, Pagination, Parameters};
 use crate::crypto::Secret;
 use crate::error::{invalid, Result};
 use crate::http::admin::status_admin::{DisplayDate, StatusNavigation, StatusSection};
@@ -19,7 +19,6 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde::Deserialize;
-use std::collections::HashSet;
 
 const CHOOSER: &str = "/app/organisations";
 const CREATE_ORGANISATION: &str = "/app/organisations/new";
@@ -1262,16 +1261,7 @@ async fn audit(
     Parameters(p): Parameters<Pagination>,
 ) -> CommandResult<Response> {
     let context = Context::new(&state, &request)?;
-    let result = audit_page(&state, &context.actor, p).await?;
-    let actors: HashSet<_> = result
-        .items
-        .iter()
-        .map(|entry| (entry.actor_kind.clone(), entry.actor_id))
-        .collect();
-    let authors = scoped_read(&state, &context.actor, move |conn, scope| {
-        members::authors(conn, scope, actors)
-    })
-    .await?;
+    let result = audit_page(&state, &context.actor, p, true).await?;
     let locale = context.locale();
     let role_name = |key: Option<RoleKey>| match key {
         None => locale.text("access.audit.no_role").to_owned(),
@@ -1301,15 +1291,26 @@ async fn audit(
     let events = result
         .items
         .into_iter()
-        .map(|entry| {
+        .map(|item| {
+            let entry = item.entry;
             // A dotted code names its own family: an announcement is stored as an incident.
             let (resource, _) = entry.action.split_once('.').unwrap_or((&entry.resource, ""));
             let token = entry.actor_kind == "token";
             let automation = entry.actor_kind == "automation";
-            let author = match authors.get(&(entry.actor_kind, entry.actor_id)) {
+            let may_name =
+                audit_author_permission(&entry.actor_kind).is_some_and(|permission| context.actor.allows(permission));
+            let author = match item.actor_name {
                 Some(name) if token => format!("{} · {name}", locale.text("access.audit.resource.token")),
-                Some(email) => email.clone(),
+                Some(email) => email,
                 None if automation => locale.text("access.audit.author.automation").into(),
+                None if !may_name => {
+                    let label = if token {
+                        "access.audit.author.token_number"
+                    } else {
+                        "access.audit.author.account_number"
+                    };
+                    format!("{} {}", locale.text(label), entry.actor_id)
+                }
                 None if token => locale.text("access.audit.author.deleted_token").into(),
                 None => locale.text("access.audit.author.deleted_account").into(),
             };

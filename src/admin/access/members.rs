@@ -297,23 +297,23 @@ pub(super) fn invite(
     Ok(invite)
 }
 
-/// The address or token name behind each audit actor that still exists.
+/// The address or token name behind each audit actor still in the organisation.
 pub(super) fn authors(
     conn: &Connection,
     scope: OrgScope,
     actors: HashSet<(String, i64)>,
 ) -> Result<HashMap<(String, i64), String>> {
-    let mut accounts = conn.prepare("SELECT email FROM account WHERE id = ?1")?;
+    let mut accounts = conn.prepare(
+        "SELECT a.email FROM membership m JOIN account a ON a.id = m.account_id
+         WHERE m.org_id = ?1 AND m.account_id = ?2",
+    )?;
     let mut tokens = conn.prepare("SELECT name FROM api_token WHERE org_id = ?1 AND id = ?2")?;
     let mut authors = HashMap::new();
     for actor in actors {
-        if actor.0 == "automation" {
-            continue;
-        }
-        let name = if actor.0 == "token" {
-            tokens.query_row([scope.org_id, actor.1], |row| row.get(0))
-        } else {
-            accounts.query_row([actor.1], |row| row.get(0))
+        let name = match actor.0.as_str() {
+            "account" => accounts.query_row([scope.org_id, actor.1], |row| row.get(0)),
+            "token" => tokens.query_row([scope.org_id, actor.1], |row| row.get(0)),
+            _ => continue,
         };
         if let Some(name) = name.optional()? {
             authors.insert(actor, name);

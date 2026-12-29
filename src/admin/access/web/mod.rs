@@ -7,7 +7,7 @@ pub(crate) use spec::{openapi_responses, openapi_schemas};
 
 use super::super::contract::RoleKey;
 use super::super::{list_audit, AdminState, AuditEntry, AuditFilter, PageSize};
-use super::CommandResult;
+use super::{members, CommandResult};
 use crate::error::Result;
 use crate::http::admin::{Actor, ApiProblem, Permission};
 use crate::store::OrgScope;
@@ -16,6 +16,7 @@ use axum::http::request::Parts;
 use axum::Router;
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 pub fn routes() -> Router<AdminState> {
     api::routes().merge(ui::routes())
@@ -128,17 +129,59 @@ async fn page<T: Send + 'static>(
     Ok(Page { items, next_cursor })
 }
 
-async fn audit_page(state: &AdminState, actor: &Actor, pagination: Pagination) -> CommandResult<Page<AuditEntry>> {
+#[derive(Serialize)]
+struct AuditItem {
+    #[serde(flatten)]
+    entry: AuditEntry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actor_name: Option<String>,
+}
+
+fn audit_author_permission(kind: &str) -> Option<Permission> {
+    match kind {
+        "account" => Some(Permission::ManageMembers),
+        "token" => Some(Permission::ReadTokens),
+        _ => None,
+    }
+}
+
+async fn audit_page(
+    state: &AdminState,
+    actor: &Actor,
+    pagination: Pagination,
+    include_actor_names: bool,
+) -> CommandResult<Page<AuditItem>> {
     let resource = "audit";
     let (size, before) = pagination.decode(state, actor.scope(), resource)?;
     actor.require(Permission::ReadAudit)?;
     let page = list_audit(&state.store, actor.scope(), AuditFilter::default(), before, size).await?;
+    let visible_actors: HashSet<_> = page
+        .entries
+        .iter()
+        .filter(|entry| {
+            include_actor_names
+                && audit_author_permission(&entry.actor_kind).is_some_and(|permission| actor.allows(permission))
+        })
+        .map(|entry| (entry.actor_kind.clone(), entry.actor_id))
+        .collect();
+    let authors = if visible_actors.is_empty() {
+        HashMap::new()
+    } else {
+        scoped_read(state, actor, move |conn, scope| members::authors(conn, scope, visible_actors)).await?
+    };
     let next_cursor = page
         .next_position
         .map(|position| state.cursor_codec()?.encode(actor.scope(), resource, b"", &position))
         .transpose()?;
     Ok(Page {
-        items: page.entries,
+        items: page
+            .entries
+            .into_iter()
+            .map(|entry| AuditItem {
+                actor_name: authors.get(&(entry.actor_kind.clone(), entry.actor_id)).cloned(),
+                entry,
+            })
+            .collect(),
         next_cursor,
     })
 }
