@@ -50,7 +50,7 @@ pub enum IncidentPhase {
 }
 
 impl IncidentPhase {
-    fn condition(self) -> &'static str {
+    pub(super) fn condition(self) -> &'static str {
         match self {
             Self::Drafts => "published_at IS NULL",
             Self::Active => "published_at IS NOT NULL AND resolved_at IS NULL",

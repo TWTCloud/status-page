@@ -151,17 +151,12 @@ impl IncidentRepo {
                     require_active_org(&scope, &tx)?;
                     ""
                 };
-                let phase_filter = match phase {
-                    Some(IncidentPhase::Active) => "AND published_at IS NOT NULL AND resolved_at IS NULL",
-                    Some(IncidentPhase::Draft) => "AND published_at IS NULL",
-                    Some(IncidentPhase::Resolved) => "AND resolved_at IS NOT NULL",
-                    None => "",
-                };
+                let phase_filter = phase.map_or("1 = 1", IncidentPhase::condition);
                 let records = rows(
                     &tx,
                     &format!(
                         "SELECT {INCIDENT_FIELDS} FROM incident
-                         WHERE org_id = ?1 {page_filter} AND (?3 IS NULL OR id < ?3) {phase_filter}
+                         WHERE org_id = ?1 {page_filter} AND (?3 IS NULL OR id < ?3) AND ({phase_filter})
                          ORDER BY id DESC LIMIT ?4"
                     ),
                     params![scope.org_id, page_id, cursor.before, cursor.limit() + 1],

@@ -299,7 +299,7 @@ fn operation(path: &'static str, method: Method, summary: &str, status: u16) -> 
             parameters.push(page);
             parameters.push(json!({
                 "name": "phase", "in": "query",
-                "schema": {"type": "string", "enum": ["active", "draft", "resolved"]}
+                "schema": {"type": "string", "enum": ["active", "drafts", "resolved"]}
             }));
         }
         parameters.push(parameter("cursor", "query", false));

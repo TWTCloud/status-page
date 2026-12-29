@@ -427,7 +427,10 @@ async fn incident_list_pages_through_the_selected_organisation_and_phase() {
         (String::new(), vec![resolved, active, second_draft, first_draft]),
         ("?phase=active".into(), vec![active]),
         ("?phase=resolved".into(), vec![resolved]),
-        (format!("?phase=draft&limit=1&cursor={second_draft}"), vec![first_draft]),
+        (
+            format!("?phase=drafts&limit=1&cursor={second_draft}"),
+            vec![first_draft],
+        ),
     ] {
         let (status, page) = db
             .request(Method::GET, &format!("{API}{query}"), "read-only", None, Value::Null)
@@ -438,7 +441,7 @@ async fn incident_list_pages_through_the_selected_organisation_and_phase() {
     let (status, page) = db
         .request(
             Method::GET,
-            &format!("{API}?phase=draft&limit=1"),
+            &format!("{API}?phase=drafts&limit=1"),
             "read-only",
             None,
             Value::Null,
@@ -454,7 +457,7 @@ async fn incident_list_pages_through_the_selected_organisation_and_phase() {
     let (status, page) = db
         .request(
             Method::GET,
-            &format!("{API}?page_id=101&phase=draft"),
+            &format!("{API}?page_id=101&phase=drafts"),
             "page-writer",
             None,
             Value::Null,
@@ -462,7 +465,7 @@ async fn incident_list_pages_through_the_selected_organisation_and_phase() {
         .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(ids(page), [first_draft]);
-    for query in ["phase=unknown", "phase=draft&phase=active"] {
+    for query in ["phase=unknown", "phase=drafts&phase=active"] {
         let (status, problem) = db
             .request(Method::GET, &format!("{API}?{query}"), "read-only", None, Value::Null)
             .await;

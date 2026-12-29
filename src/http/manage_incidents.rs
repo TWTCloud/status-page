@@ -190,7 +190,7 @@ fn query(raw: Option<String>, include_phase: bool) -> Api<Listing> {
             "phase" if include_phase && listing.phase.is_none() => {
                 listing.phase = Some(match value.as_ref() {
                     "active" => IncidentPhase::Active,
-                    "draft" => IncidentPhase::Draft,
+                    "drafts" => IncidentPhase::Drafts,
                     "resolved" => IncidentPhase::Resolved,
                     _ => return Err(invalid()),
                 })
