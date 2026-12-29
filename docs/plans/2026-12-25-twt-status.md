@@ -3,33 +3,32 @@
 The product is now called **TWT Status**. The public page follows the mockup
 validated on 2026-12-25, with the GitHub button as an icon only.
 
-## Done on `feat/twt-status` (pull request #187)
+## Display name and public page
 
 - Header: a GitHub button after the theme toggle, linking to the repository.
-- Footer: "Powered by TWT Status · TWT Cloud".
+- Footer: "TWT Status · Powered by TWT Cloud", as updated in
+  [#214](https://github.com/TWTCloud/twt-status/pull/214).
 - Page settings, on by default: `github_link` (new, hides the button) and
   `powered_by` (hides the whole footer line). The public JSON sends each only
   when `false`.
 - Display name in the public page, setup assistant, administration messages,
   OpenAPI title, README and operations guides.
+- The React console exposes the `github_link` switch next to `powered_by` in
+  the page settings.
 
-## Left to do
+[#187](https://github.com/TWTCloud/twt-status/pull/187) merged on 2026-12-25.
+Its [ARM64 validation](https://github.com/TWTCloud/twt-status/pull/187#issuecomment-8061017509)
+covers the public layout, the two settings, the SQLite upgrade and export/import.
 
-1. Read the CI results and the visual comparison, then try the pull request
-   ("À essayer" in its description). Nothing was built or tested locally.
-2. `MIGRATION_STEPS` follows the order in which the steps reached `main`, not the
-   file numbers: `0025` and `0026` come right after `0022`, then `0023` and `0024`.
-3. React console: the `github_link` switch is next to `powered_by` in the page
-   settings. Try it: hide the button, save, reload the console and the public
-   page. Nothing was built or tested locally.
+`MIGRATION_STEPS` follows the order in which the steps reached `main`.
+`0025` and `0026` come right after `0022`, followed by `0023` and `0024`.
 
-## Rename left for later
+## Program rename and upgrades
 
-After the open pull requests are merged and before any APT publication: the
-repository and the links to it, Debian packages and their descriptions, systemd
-units, system user, images and OCI labels, binary, `STATUS_PAGE_*` variables,
-paths and file names, crate name, probe identifiers (SIP, RADIUS, Kafka) and the
-"Status Page" strings that the open pull requests add, mostly in the console.
+The repository is `TWTCloud/twt-status`. [#209](https://github.com/TWTCloud/twt-status/pull/209)
+merged on 2026-12-27 and renamed the program, images, packages, directories and
+configuration variables. Follow the [1.3.0 upgrade guide](../operations/upgrade-from-1.3.en.md)
+for the legacy names and rollback procedure.
 
 Do not rename these without a transition: encryption and signature contexts
 (`status-page platform settings …`, `status-page browser CSRF v1`,

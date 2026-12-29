@@ -1,22 +1,20 @@
 # Visitor notifications and page functions
 
-Decided on 2026-12-27. These functions close the gaps listed in
-[automatic incident messages](2026-12-27-automatic-incident-messages.md). Code
-them after that plan, one pull request each, in this order. The first two are
-built.
+Decided on 2026-12-27. These functions address the gaps listed in
+[automatic incident messages](2026-12-27-automatic-incident-messages.md).
 
-| Order | Function |
-| --- | --- |
-| 1 | Automatic messages (the other plan) |
-| 2 | Email subscriptions |
-| 3 | Browser notifications — implemented, real-device checks pending |
-| 4 | SMS for people added by the organisation — HTTPS gateway implemented |
-| 5 | Reminder before a maintenance — implemented |
-| 6 | Report after an incident |
-| 7 | Public charts |
-| 8 | Supplier status |
-| 9 | Private pages |
-| 10 | Domain monitoring |
+| Order | Function | Status on main |
+| --- | --- | --- |
+| 1 | Automatic messages | Merged in [#218](https://github.com/TWTCloud/twt-status/pull/218) |
+| 2 | Email subscriptions | Merged in [#219](https://github.com/TWTCloud/twt-status/pull/219) |
+| 3 | Browser notifications | Merged in [#232](https://github.com/TWTCloud/twt-status/pull/232). Real iPhone and Android checks pending. |
+| 4 | SMS for people added by the organisation | HTTPS gateway merged in [#232](https://github.com/TWTCloud/twt-status/pull/232). Real gateway check pending. |
+| 5 | Reminder before a maintenance | Merged in [#232](https://github.com/TWTCloud/twt-status/pull/232) |
+| 6 | Report after an incident | Merged in [#220](https://github.com/TWTCloud/twt-status/pull/220) |
+| 7 | Public charts | Merged in [#221](https://github.com/TWTCloud/twt-status/pull/221) |
+| 8 | Supplier status | Merged in [#224](https://github.com/TWTCloud/twt-status/pull/224) |
+| 9 | Private pages | Planned |
+| 10 | Domain monitoring | Expiry in [#225](https://github.com/TWTCloud/twt-status/pull/225), DNS changes in [#226](https://github.com/TWTCloud/twt-status/pull/226) |
 
 RSS and Atom stay as they are. They carry the same content in two formats read by
 the same applications, and cost almost nothing to keep.
@@ -74,8 +72,8 @@ no provider account to open and no price per message.
   frozen copy, browser without support.
 
 **iPhone and iPad.** Notifications only work once the page is added to the Home
-Screen. The button explains how. This needs a web app manifest for each page, and
-`manifest-src 'self'` in the page's security policy, which blocks it today.
+Screen. The button explains how. The page has a web app manifest, allowed by
+`manifest-src 'self'` in the page's security policy.
 
 **Page address.** A subscription belongs to the address of the page. Changing the
 address or the domain loses the subscribers: the console says so before the
@@ -203,9 +201,8 @@ hides the address.
 
 ## 10. Domain monitoring
 
-For the team, not for visitors: a domain lost by mistake takes the website and
-the mail down together. Today the tool warns before a certificate expires, not
-before a domain does.
+These checks alert the team about domain expiry and changes to DNS settings.
+A domain lost by mistake can take the website and mail down together.
 
 **Expiry.** A new `domain` monitor reads the registration over RDAP, using the
 list of servers published by IANA.
