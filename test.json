@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.719",
-  "revision": "28153af1a408c96fc68fab3b1494df1984d0d3d6",
+  "version": "1.6.0-test.722",
+  "revision": "bdabe5a1a986a84bb09757798320d3ee617addf6",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:e903ad2d97383afc737ead06fee9fb5717e557a064f677f0add73bdca00c0142",
-  "notes": "Merge pull request #242 from TWTCloud/fix/jours-calendrier-maintenance\n\nCharger le calendrier de maintenance par pages"
+  "digest": "sha256:d6b887b2cbf498788d3f699211e720b4e35055a09ba3b89f61d3e94180ee0708",
+  "notes": "Merge pull request #245 from TWTCloud/docs/qualifications-console-collecteurs\n\nConsigner les qualifications de la console et du collecteur"
 }
