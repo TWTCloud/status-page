@@ -4,6 +4,11 @@ First two lots of phase 6 of the [design](../design/all-in-one.md) (§6, §7, §
 are a separate pull request. No price, payment or licence: they are not decided, and nothing here
 depends on them.
 
+Sections 1 and 2 describe the original quotas and sign-up rules. [#189](https://github.com/TWTCloud/twt-status/pull/189)
+added the target policy, per-host limits and email quotas. [#191](https://github.com/TWTCloud/twt-status/pull/191)
+added the React screens for organisation limits, sign-up and allowed targets. See the
+[operator guide](../operations/hosted-mode.md) for the current settings.
+
 ## 1. Choices
 
 | Question | Choice | Why |
@@ -40,26 +45,28 @@ depends on them.
 | --- | --- |
 | Quota, counting, checks | `src/store/quotas.rs` |
 | Platform API and screens | `src/admin/platform/organisations.rs` and its `api.rs`, `web.rs` |
+| React platform screen | `console/src/pages/platform-organisations.tsx` |
 | Sign-up | `src/admin/identity/signup.rs`, routes in `src/admin/identity/web/mod.rs` |
 | Operation guide | `docs/operations/hosted-mode.md` |
 
 ## 4. Before opening sign-up to the Internet
 
-The switch is enough for a company or a trusted network. These were missing for strangers. The
-[target policy](2026-12-25-target-policy.md) covers them:
+The [target policy](2026-12-25-target-policy.md) is off by default. The platform sign-up settings
+show a warning while it is off. Follow the [steps before turning it on](../operations/hosted-mode.md#before-turning-it-on)
+and the [open sign-up instructions](../operations/hosted-mode.md#open-sign-up).
 
-1. **Target policy (§7).** Nothing stops a monitor on the built-in or a shared collector, or a
-   webhook channel, from reaching a private address. The check belongs on the address actually
-   connected to, after each redirect, in `src/probe/` and `src/notify/`.
-2. **Mail sent by organisations.** Invitations and email channels have no limit per organisation.
-3. **Per-host limit** of 12 checks a minute for the whole instance (§7).
+1. **Allowed targets.** When enabled, the policy checks monitors on the built-in and shared
+   collectors, including Test now, and notification destinations within its scope.
+2. **Mail sent by organisations.** Invitations and email channels count towards the daily email
+   quota. This quota is required alongside the original four when opening sign-up.
+3. **Per-host limit.** When the policy is on, the built-in and active shared collectors divide
+   twelve checks a minute per host, with at least one check per collector.
 
 ## 5. Not done here
 
 - Named plans, allowed monitor types, retention and channel limits (§6), search in the list of
   organisations, abuse reports, data export and account deletion (§6, privacy).
 - A challenge such as a CAPTCHA, and a list of disposable addresses.
-- The screens in the React console, which is not on `main` yet: these are rendered by the server.
 
 ## 6. Checks
 
