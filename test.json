@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.723",
-  "revision": "a6bd29862708004fc01a76ecf29e3693b620cc39",
+  "version": "1.6.0-test.724",
+  "revision": "968b5768573244efb6c89c3865256ecb68095072",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:8458c37c56b57c14c78df3520eccf48c0f299468a2da713ea22a0a8c7fbd6f2e",
-  "notes": "Merge pull request #246 from TWTCloud/feat/reset-local-admin-password\n\nPermettre la récupération locale d’un administrateur"
+  "digest": "sha256:28dfe468763e4e64ba794baf980ba5c3626db03ec622e055be36b097eeb7d370",
+  "notes": "Merge pull request #249 from TWTCloud/docs/etat-console-et-extensions\n\nActualiser le suivi de la console et des extensions"
 }
