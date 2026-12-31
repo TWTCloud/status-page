@@ -317,8 +317,8 @@ impl Composer {
         Ok(Ok(Review {
             text,
             command,
+            window,
             fingerprint,
-            end: window.ends_at,
             announcement: self.notice,
         }))
     }
@@ -358,8 +358,8 @@ const REVIEW: &str = "status_admin.maintenance_announcement_review.v1";
 pub(super) struct Review {
     pub text: String,
     pub command: Command,
+    pub window: Window,
     fingerprint: [u8; 32],
-    end: Option<i64>,
     announcement: Option<i64>,
 }
 
@@ -380,7 +380,7 @@ impl Review {
             actor.incident_actor().id.as_bytes(),
             &Confirmation {
                 fingerprint: self.fingerprint,
-                end: self.end,
+                end: self.window.ends_at,
                 announcement: self.announcement,
                 key: key.expose().to_owned(),
             },
@@ -401,7 +401,7 @@ impl Review {
             .ok()
             .filter(|review| {
                 review.fingerprint == self.fingerprint
-                    && review.end == self.end
+                    && review.end == self.window.ends_at
                     && review.announcement == self.announcement
             })
             .map(|review| review.key))

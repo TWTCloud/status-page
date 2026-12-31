@@ -55,6 +55,32 @@ impl IncidentRepo {
         key: Option<&str>,
         now: i64,
     ) -> Result<Value> {
+        self.execute_command(scope, actor, command, key, None, move || now)
+            .await
+    }
+
+    pub(crate) async fn execute_reviewed_announcement(
+        &self,
+        scope: &OrgScope,
+        actor: &Actor,
+        command: Command,
+        key: &str,
+        window: Window,
+        now: impl FnOnce() -> i64 + Send + 'static,
+    ) -> Result<Value> {
+        self.execute_command(scope, actor, command, Some(key), Some(window), now)
+            .await
+    }
+
+    async fn execute_command(
+        &self,
+        scope: &OrgScope,
+        actor: &Actor,
+        command: Command,
+        key: Option<&str>,
+        reviewed_window: Option<Window>,
+        now: impl FnOnce() -> i64 + Send + 'static,
+    ) -> Result<Value> {
         actor.authority.require_write()?;
         let request = key.map(|key| RequestKey::new(key, &command)).transpose()?;
         let scope = *scope;
@@ -70,8 +96,9 @@ impl IncidentRepo {
                     }
                 }
 
+                let now = now();
                 let action = command.action();
-                let change = repo.mutate(&scope, tx, command, now)?;
+                let change = repo.mutate(&scope, tx, command, reviewed_window, now)?;
                 repo.ports.audit.record(
                     &scope,
                     tx,
@@ -270,7 +297,14 @@ impl IncidentRepo {
         Ok(())
     }
 
-    fn mutate(&self, scope: &OrgScope, tx: &Transaction<'_>, command: Command, now: i64) -> Result<Change> {
+    fn mutate(
+        &self,
+        scope: &OrgScope,
+        tx: &Transaction<'_>,
+        command: Command,
+        reviewed_window: Option<Window>,
+        now: i64,
+    ) -> Result<Change> {
         if let Command::Edit(id, _)
         | Command::PostUpdate(id, _)
         | Command::Publish(id)
@@ -289,7 +323,7 @@ impl IncidentRepo {
             Command::Report(id, action) => self.change_report(scope, tx, id, action, now),
             Command::CreateTemplate(fields) => save_template(scope, tx, None, fields),
             Command::EditTemplate(id, fields) => save_template(scope, tx, Some(id), fields),
-            Command::Announce(rule, input) => self.announce(scope, tx, rule, input, now),
+            Command::Announce(rule, input) => self.announce(scope, tx, rule, input, reviewed_window, now),
             Command::Withdraw(rule, id) => self.withdraw(scope, tx, rule, id, now),
         }
     }

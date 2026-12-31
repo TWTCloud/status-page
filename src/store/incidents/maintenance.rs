@@ -68,6 +68,7 @@ impl IncidentRepo {
         tx: &Transaction<'_>,
         rule: i64,
         input: AnnounceMaintenance,
+        reviewed_window: Option<Window>,
         now: i64,
     ) -> Result<Change> {
         self.require_published_page(scope, tx, input.page_id)?;
@@ -79,7 +80,13 @@ impl IncidentRepo {
         let text = plain_text::body(&input.body_markdown)?;
         let components =
             self.validate_components(scope, tx, input.page_id, input.component_ids.iter().copied(), true)?;
-        let window = self.occurrence(scope, tx, input.page_id, rule, &input.occurrence, &components)?;
+        let window = match self.occurrence(scope, tx, input.page_id, rule, &input.occurrence, &components) {
+            Err(Error::NotFound) if reviewed_window.is_some() => return Err(invalid("occurrence")),
+            current => current?,
+        };
+        if reviewed_window.is_some_and(|expected| window != expected || window.starts_at <= now) {
+            return Err(invalid("occurrence"));
+        }
         if input.reminder_hours == Some(0) || input.reminder_hours.is_some() && input.notify_subscribers != Some(true) {
             return Err(invalid("reminder_hours"));
         }

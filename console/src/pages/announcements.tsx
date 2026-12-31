@@ -43,6 +43,13 @@ interface Announced {
   status: "scheduled" | "in_progress" | "completed" | "unavailable";
 }
 
+interface Review {
+  preview: string;
+  review: string;
+  starts_at: number;
+  ends_at: number | null;
+}
+
 const inZone = (seconds: number, zone: string, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(locale() === "fr" ? "fr-FR" : "en-GB", { timeZone: zone, ...options }).format(new Date(seconds * 1000));
 
@@ -77,6 +84,7 @@ function refusals(error: unknown): Record<string, string> {
     body_markdown: t("Écrivez un message de 16 Ko au maximum, avec du texte visible.", "Write a message of at most 16 KB, with visible text."),
     notify_subscribers: t("Activez les abonnements par e-mail pour cette page et choisissez une occurrence à venir.", "Enable email subscriptions for this page and choose an upcoming occurrence."),
     reminder_hours: t("Saisissez un nombre entier d’heures supérieur à zéro.", "Enter a whole number of hours greater than zero."),
+    review: t("Prévisualisez cette annonce à nouveau avant de la publier.", "Preview this announcement again before publishing it."),
   };
   return Object.fromEntries(Object.entries(fieldErrors(error)).map(([field, message]) => [field, messages[field] ?? message]));
 }
@@ -100,7 +108,7 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
   const [chosen, setChosen] = useState<number[]>();
   const [sendEmail, setSendEmail] = useState(false);
   const [reminder, setReminder] = useState<string | null>();
-  const [reviewed, setReviewed] = useState<{ input: string; text: string }>();
+  const [reviewed, setReviewed] = useState<{ input: string; result: Review }>();
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const valid = Number.isInteger(ruleId);
@@ -134,36 +142,46 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
           const lead = reminder === undefined ? data.reminder_hours?.toString() ?? null : reminder;
           const hours = lead === null ? null : Number(lead);
           const validReminder = !notify || hours === null || (Number.isInteger(hours) && hours > 0 && hours <= 4_294_967_295);
-          const input = {
-            page_id: data.page_id, occurrence: data.occurrence, ...values,
+          const draft = {
+            announcement: data.announcement, page_id: data.page_id, occurrence: data.occurrence, ...values,
             ...(notify && { notify_subscribers: true, reminder_hours: hours }),
           };
-          const signature = JSON.stringify(input);
+          const signature = JSON.stringify(draft);
           // The review holds only for exactly what was reviewed; the saved text holds until retyped.
           const review = reviewed?.input === signature ? reviewed : undefined;
           const checked = review !== undefined;
-          const shownText = review?.text ?? (body === undefined ? data.preview : null);
+          const shownText = review?.result.preview ?? (body === undefined ? data.preview : null);
           const selecting = announce && data.announcement === null && data.occurrences.length > 0 && data.pages.length > 0;
           const occurrenceLabel = data.occurrences.find((item) => item.key === data.occurrence);
+          const previewWindow = review?.result ?? occurrenceLabel;
           const affected = data.components.filter((component) => values.component_ids.includes(component.id));
 
           const preview = async () => {
             setErrors({});
+            setReviewed(undefined);
             await run(
               async () => {
-                const answer = await post<{ preview: string }>(`${base}/preview`, { announcement: data.announcement, ...input });
-                setReviewed({ input: signature, text: answer.preview });
+                const result = await post<Review>(`${base}/preview`, draft);
+                setReviewed({ input: signature, result });
               },
               undefined,
               refused,
             );
           };
           const publish = async () => {
+            if (!review) return;
             setErrors({});
             const done = await run(
-              () => post(base, input),
+              () => post(`${base}/publish`, { draft, review: review.result.review }),
               data.announcement === null ? t("Annonce publiée", "Announcement published") : t("Annonce enregistrée", "Announcement saved"),
-              refused,
+              (error) => {
+                const fields = refusals(error);
+                if (fields["review"] || fields["occurrence"]) {
+                  setReviewed(undefined);
+                  composition.reload();
+                }
+                setErrors(fields);
+              },
             );
             if (!done) return;
             setReviewed(undefined);
@@ -271,6 +289,7 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
                                 )}
                               </>
                             )}
+                            {(errors["review"] || errors["occurrence"]) && <p role="alert" className="m-0 text-sm text-kumo-danger">{errors["review"] ?? errors["occurrence"]}</p>}
                             <div className="flex flex-wrap justify-end gap-2 max-sm:[&>*]:flex-1 max-sm:[&>*]:justify-center">
                               <Button variant={checked ? "secondary" : "primary"} disabled={busy || !validReminder} onClick={() => void preview()}>{t("Prévisualiser", "Preview")}</Button>
                               <Button variant={checked ? "primary" : "secondary"} disabled={busy || !checked || !validReminder} onClick={() => void publish()}>
@@ -295,7 +314,7 @@ function Composer({ ruleId, announcement }: { ruleId: number; announcement: stri
                   <div className="min-w-0 lg:sticky lg:top-6">
                     <Card title={t("Aperçu", "Preview")} bodyClassName="p-5">
                       <p className="m-0 text-base font-medium break-words text-kumo-default">{values.name.trim() || t("Titre de l’annonce", "Announcement title")}</p>
-                      {occurrenceLabel && <p className="m-0 mt-1 text-sm text-kumo-subtle">{zonedWindow(occurrenceLabel.starts_at, occurrenceLabel.ends_at, data.time_zone)}</p>}
+                      {previewWindow && <p className="m-0 mt-1 text-sm text-kumo-subtle">{zonedWindow(previewWindow.starts_at, previewWindow.ends_at, data.time_zone)}</p>}
                       <p className="m-0 mt-3 text-base break-words whitespace-pre-line text-kumo-default">{shownText ?? t("Prévisualisez l’annonce pour relire le texte public.", "Preview the announcement to read the public text.")}</p>
                       {affected.length > 0 && <p className="m-0 mt-3 text-sm text-kumo-subtle">{affected.map((component) => component.name).join(", ")}</p>}
                     </Card>

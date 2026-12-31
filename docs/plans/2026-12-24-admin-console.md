@@ -58,7 +58,7 @@ server-rendered screen.
 | Incidents, templates | list, create, edit, preview, use | console |
 | Incidents, scheduled announcements | list and follow | console |
 | Maintenance | week, rules, create, edit, delete, start, end, immediate maintenance | console; the week shows current and coming windows only |
-| Maintenance, announcements | compose, preview, publish, withdraw, history | console; the publish route, unlike the form, does not require a review token nor a future occurrence |
+| Maintenance, announcements | compose, preview, publish, withdraw, history | console; the server checks that the preview still matches the submitted announcement and that the occurrence is still upcoming |
 | Notifications | list, create, edit, assigned monitors, test, delete | console |
 | Collectors | list, states, detail, assigned monitors, create, revoke, delete | console |
 | Collectors, pairing | one-time command, first contact, replace a container, recent events | console |
