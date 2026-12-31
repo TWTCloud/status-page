@@ -42,7 +42,8 @@ type State =
   | { step: "ready"; me: Me; account: Account; slug: string | null };
 
 function Screen() {
-  const { segments, params } = useRoute();
+  const { segments, params, malformed } = useRoute();
+  if (malformed) return <NotFound />;
   const [a, b, c, d] = segments;
   const id = Number(b);
   if (!a) return <Home />;
