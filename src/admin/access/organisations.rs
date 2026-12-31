@@ -2,6 +2,7 @@ use super::super::contract::{Membership, Role};
 use super::super::{append_audit, append_audit_detail, append_audit_for, AuditAction, AuditDetail, AuditResource};
 use super::lookup::{account_roles, combined, membership, read_organisation, require_current, scoped, Access};
 use super::random_secret;
+use super::roles::require_recent;
 use crate::error::{invalid, Error, Result};
 use crate::http::admin::platform::permissions;
 use crate::http::admin::status_admin::{StatusNavigation, StatusSection};
@@ -356,7 +357,7 @@ pub(super) async fn delete(
     store
         .write_with(move |tx| {
             require_current(tx, &actor, Permission::DeleteOrganisation, now)?;
-            actor.require_recent_reauthentication(now)?;
+            require_recent(tx, &actor, now)?;
             let scope = actor.scope();
             if settings(tx, scope)?.name != confirm {
                 return Err(invalid("confirm").into());

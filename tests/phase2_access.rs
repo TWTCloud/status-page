@@ -256,6 +256,19 @@ impl Fixture {
         (body["id"].as_i64().unwrap(), body["secret"].as_str().unwrap().into())
     }
 
+    async fn confirm_owner_session(&self) {
+        self.store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE account_session SET reauthenticated_at = ?1 WHERE account_id = 1",
+                    [NOW],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
     async fn set_role(&self, target: i64, role: Role) {
         assert_eq!(
             self.session(
@@ -1033,6 +1046,7 @@ fn assert_marked(page: &str, control: &str, field: &str, message: &str) {
 #[tokio::test]
 async fn refused_access_forms_keep_their_values_and_mark_the_field() {
     let f = Fixture::new().await;
+    f.confirm_owner_session().await;
     f.invite(6).await;
     let owner = email(1);
     let pending = email(6);
@@ -1490,8 +1504,27 @@ async fn warnings_are_told_only_to_those_who_can_act_on_them() {
 }
 
 #[tokio::test]
+async fn organisation_deletion_requires_the_current_session_confirmation() {
+    let f = Fixture::new().await;
+    f.store
+        .write(|tx| twt_status::http::admin::contract::Confirmation::Code.save(tx, 1, NOW))
+        .await
+        .unwrap();
+    let path = "/api/v1/organisation";
+    let refusal = f
+        .session(1, "default", Method::DELETE, path, json!({"confirm": "Default"}))
+        .await;
+    assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(refusal).await["code"], "reauthentication_required");
+    let settings = f.session(1, "default", Method::GET, path, Value::Null).await;
+    assert_eq!(settings.status(), StatusCode::OK);
+    assert_eq!(json_body(settings).await["name"], "Default");
+}
+
+#[tokio::test]
 async fn deleting_org_preserves_other_memberships() {
     let f = Fixture::new().await;
+    f.confirm_owner_session().await;
     f.invite(7).await;
     f.issue("read", json!({})).await;
     f.store
@@ -1517,9 +1550,8 @@ async fn deleting_org_preserves_other_memberships() {
         StatusCode::FORBIDDEN
     );
     f.set_role(5, Role::Owner).await;
-    let stale = f.session(5, "default", Method::DELETE, path, input.clone()).await;
-    assert_eq!(stale.status(), StatusCode::FORBIDDEN);
-    assert_eq!(json_body(stale).await["code"], "reauthentication_required");
+    let revoked = f.session(5, "default", Method::DELETE, path, input.clone()).await;
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         f.session(1, "default", Method::DELETE, path, input).await.status(),
         StatusCode::NO_CONTENT
