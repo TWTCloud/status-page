@@ -54,8 +54,8 @@ server-rendered screen.
 | Status pages, content | components, groups, visibility with confirmation, forced status and its private reason, reorder | console |
 | Status pages, images | logo and favicon upload and removal | console |
 | Status pages, custom domains | add, DNS records, check, remove | console only |
-| Incidents | list by view, create with template, preview, publish, updates, edit, resolve | console; the preview shows the text as typed, not as published |
-| Incidents, templates | list, create, edit, use | console, without preview |
+| Incidents | list by view, create with template, preview, publish, updates, edit, resolve | console; the message preview uses the same plain text as the public page |
+| Incidents, templates | list, create, edit, preview, use | console |
 | Incidents, scheduled announcements | list and follow | console |
 | Maintenance | week, rules, create, edit, delete, start, end, immediate maintenance | console; the week shows current and coming windows only |
 | Maintenance, announcements | compose, preview, publish, withdraw, history | console; the publish route, unlike the form, does not require a review token nor a future occurrence |

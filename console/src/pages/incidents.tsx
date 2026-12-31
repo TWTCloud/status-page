@@ -534,11 +534,38 @@ function NewIncidentForm({ pages, templates, components }: Setup) {
             <StatusBadge tone={STATUS_TONES.investigating}>{statuses().investigating}</StatusBadge>
             <span className="text-sm text-kumo-subtle">{impacts()[impact]}</span>
           </div>
-          <p className="m-0 mt-3 text-base break-words whitespace-pre-line text-kumo-default">{message.trim() || t("Votre premier message.", "Your first message.")}</p>
+          <div className="mt-3">
+            <IncidentMessagePreview message={message} placeholder={t("Votre premier message.", "Your first message.")} />
+          </div>
           {affected.length > 0 && <p className="m-0 mt-3 text-sm text-kumo-subtle">{affected.map(componentName).join(", ")}</p>}
         </Card>
       </div>
     </form>
+  );
+}
+
+function IncidentMessagePreview({ message, placeholder }: { message: string; placeholder?: string }) {
+  const [busy, run] = useAction();
+  const [preview, setPreview] = useState<{ source: string; text: string }>();
+  const source = message.trim();
+  const visible = preview?.source === source ? preview.text : !source ? placeholder : undefined;
+  const refresh = () => run(async () => {
+    const result = await post<{ preview: string }>("/api/v1/incidents/preview", { body_markdown: source });
+    setPreview({ source, text: result.preview });
+  });
+
+  if (!source && !placeholder) return null;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      {source && (
+        <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => void refresh()}>
+          {t("Prévisualiser le message", "Preview message")}
+        </Button>
+      )}
+      <div aria-live="polite">
+        {visible && <p className="m-0 text-base break-words whitespace-pre-line text-kumo-default">{visible}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -973,6 +1000,7 @@ function NewsForm({ incident, done }: { incident: Incident; done: () => void }) 
               ? fieldError(refused.body_markdown)
               : { description: t("Visible tout de suite sur la page de statut, en texte simple.", "Shows on the status page at once, as plain text.") })}
         />
+        <IncidentMessagePreview message={message} />
         <div className="flex justify-end"><Button type="submit" variant="primary" disabled={busy}>{t("Publier la mise à jour", "Publish the update")}</Button></div>
       </form>
     </Card>
@@ -1179,6 +1207,7 @@ function TemplateEditor({ template }: { template?: Template }) {
                 ? fieldError(refused.body_markdown)
                 : { description: t("Publié en texte simple, sans mise en forme.", "Published as plain text, without formatting.") })}
           />
+          <IncidentMessagePreview message={message} />
         </div>
       </Card>
       <div className="flex flex-wrap justify-end gap-2">

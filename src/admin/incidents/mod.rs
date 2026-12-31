@@ -5,11 +5,11 @@ mod create;
 mod detail;
 mod forms;
 mod list;
+mod preview;
 mod templates;
 
-pub use api::openapi;
 use super::status_admin::{paths, DisplayDate, StatusActor, StatusNavigation, StatusSection};
-use crate::http::admin::{time_iso, Zone, embedded_asset, AdminState, ApiProblem, AppShell, Locale, NavigationLink, Permission, Shell};
+use crate::http::admin::{time_iso, Zone, embedded_asset, AdminState, ApiProblem, AppShell, Locale, NavigationLink, OpenApiOperation, Permission, Shell};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,6 +19,7 @@ use crate::store::pages::Page;
 pub fn routes() -> Router<AdminState> {
     Router::new()
         .merge(api::routes())
+        .merge(preview::routes())
         .route(paths::INCIDENTS, get(list::show))
         .route("/app/o/{slug}/incidents/new", get(create::show).post(create::save))
         .route("/app/o/{slug}/incidents/new/preview", post(create::preview))
@@ -35,6 +36,12 @@ pub fn routes() -> Router<AdminState> {
         .route("/assets/admin/incidents.js", get(|| async {
             embedded_asset("text/javascript; charset=utf-8", include_bytes!("../../../assets/admin/incidents.js"))
         }))
+}
+
+pub fn openapi() -> Vec<OpenApiOperation> {
+    let mut operations = api::openapi();
+    operations.push(preview::openapi());
+    operations
 }
 
 struct Screen<'a> {
