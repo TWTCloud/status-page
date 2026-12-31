@@ -177,7 +177,7 @@ fn load_targets(conn: &Connection, scope: OrgScope, rule: &mut Maintenance) -> S
     Ok(())
 }
 
-fn get_in(conn: &Connection, scope: OrgScope, id: i64) -> StoreResult<Maintenance> {
+pub(super) fn get_in(conn: &Connection, scope: OrgScope, id: i64) -> StoreResult<Maintenance> {
     let row = conn
         .query_row(
             &format!("SELECT {FIELDS} FROM maintenance WHERE org_id = ?1 AND id = ?2"),
