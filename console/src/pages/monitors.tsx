@@ -1,5 +1,5 @@
 /** Monitors: the list with its filters and groups, and one monitor's detail. */
-import { Badge, Button, DropdownMenu, InputGroup, LayerCard, LinkButton, Loader, Select, Table, Toolbar, cn, useSidebar } from "@cloudflare/kumo";
+import { Badge, Button, DropdownMenu, InputGroup, LayerCard, LinkButton, Loader, Select, Table, Toolbar, cn } from "@cloudflare/kumo";
 import {
   ArrowSquareOutIcon, BracketsCurlyIcon, BroadcastIcon, BrowserIcon, CalendarIcon, CaretRightIcon, CheckCircleIcon, CopySimpleIcon, CubeIcon, DatabaseIcon, DotsThreeIcon, EnvelopeSimpleIcon, EyeIcon, FolderIcon, FunnelSimpleIcon, GameControllerIcon, GlobeHemisphereWestIcon, GlobeSimpleIcon, HardDrivesIcon, KeyIcon, LightningIcon, MagnifyingGlassIcon, NetworkIcon, PauseIcon, PencilSimpleIcon, PhoneIcon, PlayIcon, PlugIcon, PlugsConnectedIcon, PlusIcon, PulseIcon, QueueIcon, TagIcon, TextAaIcon, TrashIcon, TreeStructureIcon, WarningOctagonIcon, WaveformIcon, XIcon, type Icon,
 } from "@phosphor-icons/react";
@@ -27,6 +27,7 @@ const PAGE_SIZE = 50;
 const BATCH = 100;
 /** A filter that filters nothing: a tag cannot hold a line break, so none can be mistaken for it. */
 const ANY = "\n";
+const MOBILE_FILTER = "max-md:h-auto max-md:min-h-9 max-md:w-full max-md:py-1 max-md:text-left max-md:[&>svg]:shrink-0 max-md:[&_.truncate]:wrap-anywhere max-md:[&_.truncate]:whitespace-normal";
 
 export interface MonitorItem {
   id: number;
@@ -302,7 +303,6 @@ interface RowActions {
 
 export function Monitors() {
   const { organisation } = useSession();
-  const { isMobile } = useSidebar();
   const manage = useCan("manage_monitors");
   const operate = useCan("operate_monitors");
   const [text, setText] = useState("");
@@ -410,17 +410,17 @@ export function Monitors() {
           const all = data.items.every((monitor) => chosen.includes(monitor.id));
           return (
             <>
-              <Toolbar className="mb-4 w-full">
+              <Toolbar className="mb-4 w-full max-md:grid max-md:grid-cols-2">
                 <Toolbar.InputGroup aria-label={t("Rechercher un moniteur", "Search for a monitor")} className="min-w-0 flex-1">
                   <InputGroup.Addon><MagnifyingGlassIcon /></InputGroup.Addon>
                   <InputGroup.Input placeholder={t("Nom du moniteur", "Monitor name")} value={text} maxLength={200} onChange={(event) => type(event.target.value)} />
                 </Toolbar.InputGroup>
-                <Select aria-label={t("Filtrer par état", "Filter by state")} value={state} onValueChange={filter(setState)} render={<Toolbar.Button icon={FunnelSimpleIcon} className="max-sm:[&>span]:hidden" />}
+                <Select aria-label={t("Filtrer par état", "Filter by state")} value={state} onValueChange={filter(setState)} render={<Toolbar.Button icon={FunnelSimpleIcon} className={MOBILE_FILTER} />}
                   items={{ [ANY]: t("Tous les états", "All states"), ...Object.fromEntries(COUNTED.map((status) => [status, monitorStatus(status).label])) }} />
-                {!isMobile && <Select aria-label={t("Filtrer par type", "Filter by type")} value={kind} onValueChange={filter(setKind)} render={<Toolbar.Button icon={PulseIcon} />}
-                  items={{ [ANY]: t("Tous les types", "All types"), ...Object.fromEntries(kinds.map((code) => [code, monitorType(code).name])) }} />}
-                {!isMobile && <Select aria-label={t("Filtrer par étiquette", "Filter by tag")} value={tag} onValueChange={filter(setTag)} render={<Toolbar.Button icon={TagIcon} />}
-                  items={{ [ANY]: t("Toutes les étiquettes", "All tags"), ...Object.fromEntries(tags.map((name) => [name, name])) }} />}
+                <Select aria-label={t("Filtrer par type", "Filter by type")} value={kind} onValueChange={filter(setKind)} render={<Toolbar.Button icon={PulseIcon} className={cn(MOBILE_FILTER, "max-md:border-t max-md:border-t-kumo-line max-md:border-l-0!")} />}
+                  items={{ [ANY]: t("Tous les types", "All types"), ...Object.fromEntries(kinds.map((code) => [code, monitorType(code).name])) }} />
+                <Select aria-label={t("Filtrer par étiquette", "Filter by tag")} value={tag} onValueChange={filter(setTag)} render={<Toolbar.Button icon={TagIcon} className={cn(MOBILE_FILTER, "max-md:border-t max-md:border-t-kumo-line")} />}
+                  items={{ [ANY]: t("Toutes les étiquettes", "All tags"), ...Object.fromEntries(tags.map((name) => [name, name])) }} />
               </Toolbar>
               <LayerCard>
                 <LayerCard.Secondary className="flex min-h-[56px] flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 font-normal">
