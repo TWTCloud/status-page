@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.731",
+  "revision": "58fdd496787ed1a4554d18ea5e794b443a18ac0f",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:6e3e4ba9ba5f2c8cc8494d9b611ac98379521752238f31e4c1721af1e47957ea",
+  "notes": "Merge pull request #254 from TWTCloud/fix/console-apercu-incidents\n\nAfficher le texte public dans les aperçus d’incident de la console"
+}
