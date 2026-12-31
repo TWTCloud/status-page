@@ -6,7 +6,7 @@ use super::{existing, query, resource_id, resource_problem, view, Ids, Result};
 use crate::error::{Error, FieldError};
 use crate::http::admin::status_admin::{StatusActor, StatusSession};
 use crate::http::admin::{AdminState, ApiJson, ApiProblem, OpenApiOperation, PageSize, Permission};
-use crate::store::incidents::{preview_text, Window};
+use crate::store::incidents::{preview_text, ReviewedAnnouncement, Window};
 use axum::extract::{DefaultBodyLimit, OriginalUri, Path, State};
 use axum::http::Method;
 use axum::routing::{get, post};
@@ -244,11 +244,12 @@ async fn publish(
         starts_at: review.window.starts_at,
         ends_at: review.window.ends_at.ok_or_else(|| refused(Invalid::Occurrence))?,
     };
+    let reviewed = ReviewedAnnouncement { window, announcement: review.announcement };
     let clock = state.clone();
     let result = state
         .status_admin()?
         .incidents
-        .execute_reviewed_announcement(&actor.scope(), &actor.incident_actor(), review.command, &key, window, move || clock.now())
+        .execute_reviewed_announcement(&actor.scope(), &actor.incident_actor(), review.command, &key, reviewed, move || clock.now())
         .await
         .map_err(resource_problem)?;
     Ok(Json(result))

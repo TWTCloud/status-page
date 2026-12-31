@@ -65,10 +65,10 @@ impl IncidentRepo {
         actor: &Actor,
         command: Command,
         key: &str,
-        window: Window,
+        review: ReviewedAnnouncement,
         now: impl FnOnce() -> i64 + Send + 'static,
     ) -> Result<Value> {
-        self.execute_command(scope, actor, command, Some(key), Some(window), now)
+        self.execute_command(scope, actor, command, Some(key), Some(review), now)
             .await
     }
 
@@ -78,7 +78,7 @@ impl IncidentRepo {
         actor: &Actor,
         command: Command,
         key: Option<&str>,
-        reviewed_window: Option<Window>,
+        review: Option<ReviewedAnnouncement>,
         now: impl FnOnce() -> i64 + Send + 'static,
     ) -> Result<Value> {
         actor.authority.require_write()?;
@@ -98,7 +98,7 @@ impl IncidentRepo {
 
                 let now = now();
                 let action = command.action();
-                let change = repo.mutate(&scope, tx, command, reviewed_window, now)?;
+                let change = repo.mutate(&scope, tx, command, review, now)?;
                 repo.ports.audit.record(
                     &scope,
                     tx,
@@ -302,7 +302,7 @@ impl IncidentRepo {
         scope: &OrgScope,
         tx: &Transaction<'_>,
         command: Command,
-        reviewed_window: Option<Window>,
+        review: Option<ReviewedAnnouncement>,
         now: i64,
     ) -> Result<Change> {
         if let Command::Edit(id, _)
@@ -323,7 +323,7 @@ impl IncidentRepo {
             Command::Report(id, action) => self.change_report(scope, tx, id, action, now),
             Command::CreateTemplate(fields) => save_template(scope, tx, None, fields),
             Command::EditTemplate(id, fields) => save_template(scope, tx, Some(id), fields),
-            Command::Announce(rule, input) => self.announce(scope, tx, rule, input, reviewed_window, now),
+            Command::Announce(rule, input) => self.announce(scope, tx, rule, input, review, now),
             Command::Withdraw(rule, id) => self.withdraw(scope, tx, rule, id, now),
         }
     }

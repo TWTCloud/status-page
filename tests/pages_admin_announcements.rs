@@ -574,11 +574,29 @@ async fn console_publishes_only_the_reviewed_upcoming_occurrence() {
     assert_eq!(retry["id"], saved["id"]);
     assert_eq!(f.effects().await, after_publish);
 
+    let mut edit = draft;
+    edit["announcement"] = saved["id"].clone();
+    edit["body_markdown"] = json!("Edited public message");
+    let reviewed = f.post_json(3, &preview, &edit).await.expect(StatusCode::OK).json();
+    api(
+        &f.app,
+        Method::DELETE,
+        "default",
+        &format!("/api/v1/maintenances/{rule}/announcements/{}", saved["id"]),
+        Value::Null,
+    )
+    .await;
+    let after_withdraw = f.effects().await;
+    f.post_json(3, &publish, &json!({"draft": edit, "review": reviewed["review"]}))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    assert_eq!(f.effects().await, after_withdraw);
+
     f.now.store(starts, Ordering::Relaxed);
     f.post_json(3, &publish, &publication)
         .await
         .expect(StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(f.effects().await, after_publish);
+    assert_eq!(f.effects().await, after_withdraw);
 }
 
 // Names and order from chrono-tz 0.10.4 TZ_VARIANTS.

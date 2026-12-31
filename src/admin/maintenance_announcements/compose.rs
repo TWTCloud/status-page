@@ -359,8 +359,8 @@ pub(super) struct Review {
     pub text: String,
     pub command: Command,
     pub window: Window,
+    pub announcement: Option<i64>,
     fingerprint: [u8; 32],
-    announcement: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
