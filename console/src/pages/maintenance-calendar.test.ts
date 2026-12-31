@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { loadWeek } from "./maintenance-calendar.ts";
+import { locale, setLocale } from "../i18n.ts";
+import { emptyWeekText, loadMaintenanceRule, loadWeek } from "./maintenance-calendar.ts";
 
 const week = "2026-12-07";
 const time_zone = "UTC";
@@ -11,18 +12,19 @@ const days = (first: boolean, second: boolean) => [
   { date: dates[1], active: false, scheduled: second },
 ];
 
-test("the calendar reads up to 200 rules in pages of 50 and uses the marks of each rule", async (t) => {
+test("the calendar reads 200 rules initially and keeps the remaining pages available for the same week", async (t) => {
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (path: string) => {
     requests.push(path);
+    if (path === "/api/v1/maintenances/201") return Response.json(rule(201).maintenance);
     const query = new URL(path, "http://console.invalid").searchParams;
     assert.equal(query.get("limit"), "50");
     const cursor = Number(query.get("cursor") ?? 0);
-    const items = Array.from({ length: 50 }, (_, index) => {
+    const items = Array.from({ length: Math.min(50, 252 - cursor) }, (_, index) => {
       const id = cursor + index + 1;
-      return { ...rule(id), days: days(id === 1, id === 2) };
+      return { ...rule(id), days: days(id === 1, id === 201) };
     });
-    return Response.json({ week, time_zone, days: days(true, true), items, next_cursor: String(cursor + 50) });
+    return Response.json({ week, time_zone, days: days(true, true), items, next_cursor: cursor + 50 < 252 ? String(cursor + 50) : null });
   });
 
   const result = await loadWeek(null);
@@ -35,7 +37,37 @@ test("the calendar reads up to 200 rules in pages of 50 and uses the marks of ea
   assert.deepEqual(result.dates, dates);
   assert.deepEqual(result.entries.map((entry) => entry.rule.id), Array.from({ length: 200 }, (_, index) => index + 1));
   assert.deepEqual(result.entries[0]?.days, days(true, false));
-  assert.deepEqual(result.entries[1]?.days, days(false, true));
+  assert.deepEqual(result.entries[1]?.days, days(false, false));
+
+  assert.ok(result.next);
+  const following = await loadWeek(result.monday, { next: result.next });
+  assert.deepEqual(requests.slice(4), [`/api/v1/maintenances/calendar?limit=50&week=${week}&cursor=200`]);
+  assert.deepEqual(following.entries.map((entry) => entry.rule.id), Array.from({ length: 50 }, (_, index) => 201 + index));
+  assert.deepEqual(following.entries[0]?.days, days(false, true));
+
+  assert.ok(following.next);
+  const last = await loadWeek(following.monday, { next: following.next });
+  assert.deepEqual(requests.slice(5), [`/api/v1/maintenances/calendar?limit=50&week=${week}&cursor=250`]);
+  assert.deepEqual(last.entries.map((entry) => entry.rule.id), [251, 252]);
+  assert.equal(last.next, null);
+
+  const details = await loadMaintenanceRule(201);
+  assert.deepEqual(requests.slice(6), [...requests.slice(0, 4), "/api/v1/maintenances/201"]);
+  assert.equal(details.rule?.id, 201);
+  assert.equal(details.entry, undefined);
+});
+
+test("the creation form only reads one rule to find the organisation time zone", async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    requests.push(path);
+    return Response.json({ week, time_zone: "Europe/Paris", days: days(false, false), items: [rule(1)], next_cursor: "older" });
+  });
+
+  const details = await loadMaintenanceRule(undefined);
+  assert.deepEqual(requests, ["/api/v1/maintenances/calendar?limit=1"]);
+  assert.equal(details.zone, "Europe/Paris");
+  assert.equal(details.rule, undefined);
 });
 
 test("an older calendar retries with one rule per page to keep their marks separate", async (t) => {
@@ -61,4 +93,31 @@ test("an older calendar retries with one rule per page to keep their marks separ
   assert.deepEqual(result.entries.map((entry) => entry.rule.id), [1, 2]);
   assert.deepEqual(result.entries[0]?.days, days(true, false));
   assert.deepEqual(result.entries[1]?.days, days(false, true));
+});
+
+test("a continuation against an older calendar still reads just one rule with its day marks", async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    requests.push(path);
+    return Response.json({ week, time_zone, days: days(false, true), items: [rule(201)], next_cursor: "older" });
+  });
+
+  const result = await loadWeek(week, { next: { cursor: "old-cursor", pageSize: 1 } });
+  assert.deepEqual(requests, [`/api/v1/maintenances/calendar?limit=1&week=${week}&cursor=old-cursor`]);
+  assert.deepEqual(result.entries[0]?.days, days(false, true));
+  assert.deepEqual(result.next, { cursor: "older", pageSize: 1 });
+});
+
+test("the empty state describes only the rules shown when more pages exist, in French and English", () => {
+  const previous = locale();
+  try {
+    setLocale("fr");
+    assert.equal(emptyWeekText(true), "Aucune fenêtre dans les règles affichées.");
+    assert.equal(emptyWeekText(false), "Aucune maintenance prévue cette semaine.");
+    setLocale("en");
+    assert.equal(emptyWeekText(true), "No windows in the rules shown.");
+    assert.equal(emptyWeekText(false), "No maintenance planned this week.");
+  } finally {
+    setLocale(previous);
+  }
 });

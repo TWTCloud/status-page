@@ -1,7 +1,7 @@
 /** Maintenance: the week in the organisation's time zone, the rules, and the editor of one rule. */
 import { Badge, Button, Checkbox, DropdownMenu, Input, InputArea, LinkButton, Select, Switch, cn } from "@cloudflare/kumo";
 import { CaretLeftIcon, CaretRightIcon, DotsThreeIcon, MegaphoneIcon, PencilSimpleIcon, PlayIcon, PlusIcon, StopIcon, TrashIcon, WrenchIcon } from "@phosphor-icons/react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, getAll, post, put, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useList } from "../data.ts";
@@ -11,7 +11,7 @@ import { useCan } from "../session.ts";
 import { useAction } from "../toast.ts";
 import { Card, ConfirmDialog, EmptyState, Expandable, FormDialog, Header, NoAccess, NotFound, Page, Read, Row, StatusBadge, fieldError } from "../ui.tsx";
 import { Announcements } from "./announcements.tsx";
-import { loadWeek, type Entry, type Maintenance, type Occurrence, type Schedule, type Week } from "./maintenance-calendar.ts";
+import { emptyWeekText, loadMaintenanceRule, loadWeek, type Entry, type Maintenance, type Occurrence, type Schedule, type Week } from "./maintenance-calendar.ts";
 
 type Kind = Schedule["kind"];
 
@@ -156,7 +156,7 @@ function cellHours(entry: Entry, day: string, zone: string): string {
   return occurrence ? span(clockIn(occurrence.starts_at, zone), schedule.duration_minutes) : "";
 }
 
-function WeekCard({ week, offset, onOffset }: { week: Week; offset: number; onOffset: (offset: number) => void }) {
+function WeekCard({ week, offset, onOffset, more }: { week: Week; offset: number; onOffset: (offset: number) => void; more: ReactNode }) {
   const today = localNow(week.zone).slice(0, 10);
   const marked = (entry: Entry, index: number) => Boolean(entry.days[index]?.active || entry.days[index]?.scheduled);
   const monday = dayText(week.monday, { day: "numeric", month: "long" });
@@ -173,7 +173,12 @@ function WeekCard({ week, offset, onOffset }: { week: Week; offset: number; onOf
           </span>
         </>
       }
-      footer={t(`Heures du fuseau ${week.zone}, celui de l’organisation. Les fenêtres terminées ne sont plus affichées.`, `Times in ${week.zone}, the organisation’s zone. Finished windows are no longer shown.`)}
+      footer={(
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {t(`Heures du fuseau ${week.zone}, celui de l’organisation. Les fenêtres terminées ne sont plus affichées.`, `Times in ${week.zone}, the organisation’s zone. Finished windows are no longer shown.`)}
+          {more}
+        </div>
+      )}
     >
       <ol className="m-0 grid list-none p-0 md:grid-cols-7">
         {week.dates.map((day, index) => {
@@ -202,10 +207,32 @@ function WeekCard({ week, offset, onOffset }: { week: Week; offset: number; onOf
         })}
       </ol>
       {!week.entries.some((entry) => week.dates.some((_, index) => marked(entry, index))) && (
-        <p className="m-0 border-t border-kumo-hairline px-4 py-4 text-sm text-kumo-subtle">{t("Aucune maintenance prévue cette semaine.", "No maintenance planned this week.")}</p>
+        <p className="m-0 border-t border-kumo-hairline px-4 py-4 text-sm text-kumo-subtle">{emptyWeekText(week.next !== null)}</p>
       )}
     </Card>
   );
+}
+
+function useMaintenanceWeek(week: string | null, enabled = true) {
+  const first = useCombined(enabled ? week ?? "maintenances" : null, () => loadWeek(week));
+  const [following, setFollowing] = useState<{ first: Week; data: Week }>();
+  const [busy, run] = useAction();
+  // Keep extra pages tied to the calendar read that produced their cursor.
+  const data = following && following.first === first.data ? following.data : first.data;
+  const more = () => {
+    if (!first.data || !data?.next || busy) return;
+    const initial = first.data;
+    const { monday, next, entries } = data;
+    void run(async () => {
+      const page = await loadWeek(monday, { next });
+      setFollowing({ first: initial, data: { ...page, entries: [...entries, ...page.entries] } });
+    });
+  };
+  return { ...first, data, more, busy };
+}
+
+function MoreMaintenanceRules({ data, more, busy }: ReturnType<typeof useMaintenanceWeek>) {
+  return data?.next && <Button size="sm" variant="secondary" loading={busy} onClick={more}>{t("Afficher d’autres règles", "Show more rules")}</Button>;
 }
 
 /* ------------------------------------------------------------------------------ List */
@@ -222,9 +249,10 @@ export function Maintenances() {
   const [removal, setRemoval] = useState<Maintenance | null>(null);
   const [removing, setRemoving] = useState(false);
 
-  const current = useCombined("maintenances", () => loadWeek(null));
-  const monday = current.data?.monday;
-  const other = useCombined(offset !== 0 && monday ? `maintenances:${offset}` : null, () => loadWeek(addDays(monday as string, offset * 7)));
+  const current = useMaintenanceWeek(null);
+  const selectedWeek = offset !== 0 && current.data ? addDays(current.data.monday, offset * 7) : null;
+  const other = useMaintenanceWeek(selectedWeek, selectedWeek !== null);
+  const visibleWeek = offset === 0 ? current : other;
   const monitors = useList<Monitor>("/api/v1/monitors");
   const reload = () => {
     current.reload();
@@ -268,11 +296,11 @@ export function Maintenances() {
                 .sort((a, b) => ORDER[a.state] - ORDER[b.state]);
               return (
                 <div className="flex flex-col gap-6">
-                  <Read resource={offset === 0 ? current : other} what={t("cette semaine", "this week")} rows={3}>
-                    {(week) => <WeekCard week={week} offset={offset} onOffset={setOffset} />}
+                  <Read resource={visibleWeek} what={t("cette semaine", "this week")} rows={3}>
+                    {(week) => <WeekCard week={week} offset={offset} onOffset={setOffset} more={<MoreMaintenanceRules {...visibleWeek} />} />}
                   </Read>
                   {rules.length > 0 && (
-                    <Card title={t("Toutes les maintenances", "All maintenance rules")} bodyClassName="p-0">
+                    <Card title={t("Toutes les maintenances", "All maintenance rules")} bodyClassName="p-0" footer={current.data?.next && <MoreMaintenanceRules {...current} />}>
                       {rules.map(({ rule, state }) => {
                         const name = ruleName(rule);
                         const byHand = rule.schedule.kind === "manual";
@@ -377,29 +405,28 @@ function MaintenanceRule({ id }: { id?: number }) {
   const manage = useCan("manage_maintenance");
   // The current week says whether the rule runs, and in which time zone its times are written.
   const resource = useCombined(`maintenance:${id ?? "new"}`, async () => {
-    const [week, monitors] = await Promise.all([loadWeek(null, id === undefined ? 1 : undefined), getAll<Monitor>("/api/v1/monitors")]);
-    return { week, monitors };
+    const [details, monitors] = await Promise.all([loadMaintenanceRule(id), getAll<Monitor>("/api/v1/monitors")]);
+    return { ...details, monitors };
   });
-  const entry = id === undefined ? undefined : resource.data?.week.entries.find((item) => item.rule.id === id);
-  useCrumb(entry ? ruleName(entry.rule) : undefined);
+  const rule = resource.data?.rule;
+  useCrumb(rule ? ruleName(rule) : undefined);
 
   if (id === undefined && !manage) return <NoAccess title={t("Vous ne pouvez pas planifier de maintenance", "You cannot schedule maintenance")} />;
-  if (id !== undefined && resource.data && !entry)
+  if (id !== undefined && resource.error instanceof ApiError && resource.error.status === 404)
     return <NotFound title={t("Cette maintenance n’existe pas", "This maintenance does not exist")} back="/maintenances" label={t("Voir les maintenances", "See maintenance")} />;
   return (
     <Page narrow>
       <Read resource={resource} what={t("cette maintenance", "this maintenance")} rows={3}>
-        {({ week, monitors }) => <RuleSheet entry={entry} zone={week.zone} monitors={monitors} />}
+        {(details) => <RuleSheet {...details} />}
       </Read>
     </Page>
   );
 }
 
-function RuleSheet({ entry, zone, monitors }: { entry: Entry | undefined; zone: string; monitors: Monitor[] }) {
+function RuleSheet({ rule, entry, zone, monitors }: { rule: Maintenance | undefined; entry: Entry | undefined; zone: string; monitors: Monitor[] }) {
   const manage = useCan("manage_maintenance");
   const announce = useCan("manage_incidents");
   const [removing, setRemoving] = useState(false);
-  const rule = entry?.rule;
   return (
     <>
       <Header

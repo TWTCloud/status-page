@@ -1,4 +1,5 @@
 import { get } from "../api.ts";
+import { t } from "../i18n.ts";
 
 export type Schedule =
   | { kind: "manual" }
@@ -56,18 +57,27 @@ export interface Week {
   zone: string;
   dates: string[];
   entries: Entry[];
+  next: { cursor: string; pageSize: number } | null;
 }
 
 const PAGE_SIZE = 50;
-const MAX_RULES = 200;
+const FIRST_BATCH_SIZE = 200;
 
-export async function loadWeek(week: string | null, limit = MAX_RULES): Promise<Week> {
+export const emptyWeekText = (hasMore: boolean): string => hasMore
+  ? t("Aucune fenêtre dans les règles affichées.", "No windows in the rules shown.")
+  : t("Aucune maintenance prévue cette semaine.", "No maintenance planned this week.");
+
+export async function loadWeek(
+  week: string | null,
+  { next = null, initialLimit = FIRST_BATCH_SIZE }: { next?: Week["next"]; initialLimit?: number } = {},
+): Promise<Week> {
   const entries: Entry[] = [];
   let monday = week;
   let zone = "UTC";
   let dates: string[] = [];
-  let cursor: string | null = null;
-  let pageSize = PAGE_SIZE;
+  let cursor = next?.cursor ?? null;
+  let pageSize = next?.pageSize ?? PAGE_SIZE;
+  const limit = next ? pageSize : initialLimit;
   while (entries.length < limit) {
     const query = new URLSearchParams({ limit: String(Math.min(pageSize, limit - entries.length)) });
     if (monday) query.set("week", monday);
@@ -85,7 +95,14 @@ export async function loadWeek(week: string | null, limit = MAX_RULES): Promise<
       rule: item.maintenance, active: item.active, scheduled: item.scheduled, days: item.days ?? answer.days,
     })));
     cursor = answer.next_cursor;
-    if (!cursor) break;
+    if (!cursor || next) break;
   }
-  return { monday: monday ?? "", zone, dates, entries };
+  return { monday: monday ?? "", zone, dates, entries, next: cursor ? { cursor, pageSize } : null };
+}
+
+export async function loadMaintenanceRule(id: number | undefined) {
+  const week = await loadWeek(null, { initialLimit: id === undefined ? 1 : FIRST_BATCH_SIZE });
+  const entry = week.entries.find(({ rule }) => rule.id === id);
+  const rule = entry?.rule ?? (id === undefined ? undefined : await get<Maintenance>(`/api/v1/maintenances/${id}`));
+  return { zone: week.zone, entry, rule };
 }
