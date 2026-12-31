@@ -751,6 +751,7 @@ fn report_in(
     })
 }
 
+#[derive(Serialize)]
 pub(crate) struct ShortHistory {
     pub since_creation: bool,
     pub checks: u64,

@@ -25,7 +25,7 @@ use axum::{Json, Router};
 use futures_util::stream;
 use model::{configuration, CloneInput, Filters, Health, MonitorInput, MonitorType, Period};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -85,14 +85,16 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         let query = match operation_id {
             "listMonitors" | "monitorEvents" => &["search", "status", "kind", "tag", "cursor", "limit"][..],
             "monitorHeartbeats" => &["important", "cursor", "limit"],
-            "monitorStatistics" => &["period"],
+            "monitorStatistics" => &["period", "chart"],
             _ => &[],
         };
         for name in query {
             let schema = match *name {
                 "limit" => json!({"type": "integer", "minimum": 1, "maximum": 100}),
                 "important" => json!({"type": "boolean"}),
-                "period" => json!({"type": "string", "enum": ["24h", "7d", "30d", "1y"], "default": "24h"}),
+                "period" => json!({"type": "string", "enum": Period::ALL.map(Period::code), "default": "24h"}),
+                "chart" => json!({"type": "boolean", "default": false,
+                    "description": "Use the periods allowed by the measurement history and include available_periods and short_history. An unavailable requested period falls back to 24h."}),
                 "kind" => json!({"type": "string", "enum": MonitorType::ALL.map(MonitorType::code)}),
                 "status" => json!({"type": "string", "enum": Health::ALL.map(Health::code)}),
                 _ => json!({"type": "string"}),
@@ -111,6 +113,15 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             }),
             _ => json!({"description": "Success", "content": {"application/json": {"schema": {"type": "object"}}}}),
         };
+        if operation_id == "monitorStatistics" {
+            success["content"]["application/json"]["schema"]["properties"] = json!({
+                "available_periods": {"type": "array", "items": {"type": "string", "enum": Period::ALL.map(Period::code)}},
+                "short_history": {"type": ["object", "null"], "required": ["since_creation", "checks"], "properties": {
+                    "since_creation": {"type": "boolean"},
+                    "checks": {"type": "integer", "minimum": 0}
+                }}
+            });
+        }
         if operation_id == "getMonitor" {
             success["content"]["application/json"]["schema"]["properties"]["domain"] = json!({
                 "type": ["object", "null"],
@@ -336,6 +347,8 @@ async fn heartbeats(
 #[derive(Default, Deserialize)]
 struct StatsQuery {
     period: Option<String>,
+    #[serde(default)]
+    chart: bool,
 }
 
 impl StatsQuery {
@@ -346,15 +359,34 @@ impl StatsQuery {
     }
 }
 
+#[derive(Serialize)]
+struct ChartStats {
+    #[serde(flatten)]
+    report: repo::Report,
+    available_periods: Vec<&'static str>,
+    short_history: Option<repo::ShortHistory>,
+}
+
 async fn stats(
     State(state): State<AdminState>, org: OrgRequest, MonitorId(id): MonitorId, OriginalUri(uri): OriginalUri,
-) -> Result<Json<repo::Report>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let actor = org.actor();
     let scope = actor.scope();
     repo::exists(&state.store, scope, id).await?;
     actor.require(Permission::Read)?;
-    let period = query::<StatsQuery>(&uri)?.period()?;
-    Ok(Json(repo::report(&state.store, scope, id, period, state.now()).await?))
+    let query = query::<StatsQuery>(&uri)?;
+    let period = query.period()?;
+    let now = state.now();
+    if query.chart {
+        let chart = repo::chart_report(&state.store, scope, id, period, now, false).await?;
+        let stats = ChartStats {
+            report: chart.report,
+            available_periods: chart.periods.into_iter().map(Period::code).collect(),
+            short_history: chart.short_history,
+        };
+        return Ok(Json(stats).into_response());
+    }
+    Ok(Json(repo::report(&state.store, scope, id, period, now).await?).into_response())
 }
 
 async fn api_events(

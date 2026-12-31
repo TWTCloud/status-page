@@ -17,7 +17,7 @@ import {
   Card, CheckBars, ConfirmDialog, CopyValue, DetailList, EmptyState, Expandable, Header, IconFrame, Loading, MonitorBadge, NotFound, Page, Read, RouteTabs, monitorStatus, type MonitorStatus,
 } from "../ui.tsx";
 import { causeText, type Cause } from "./cause.ts";
-import { Measures, ResponseChart, latency, periodName, ratio, type Bucket, type Period, type Summary } from "./chart.tsx";
+import { Measures, ResponseChart, historyName, latency, periodName, ratio, type Bucket, type Period, type ShortHistory, type Summary } from "./chart.tsx";
 import { DomainSettings } from "./domain-settings.tsx";
 import { locationReason } from "./monitor-spec.ts";
 
@@ -90,6 +90,8 @@ interface Detail {
 
 interface Report {
   period: Period;
+  available_periods: Period[];
+  short_history: ShortHistory | null;
   uptime: Partial<Record<Period, number | null>>;
   summaries: Summary[];
   buckets: Bucket[];
@@ -736,7 +738,7 @@ function Overview({ monitor }: { monitor: Detail }) {
   const issueTokens = useCan("issue_tokens");
   const manage = useCan("manage_monitors");
   const [period, setPeriod] = useState<Period>("24h");
-  const stats = useResource<Report>(`/api/v1/monitors/${monitor.id}/stats?period=${period}`, 60_000);
+  const stats = useResource<Report>(`/api/v1/monitors/${monitor.id}/stats?period=${period}&chart=true`, 60_000);
   const report = useKept(stats.data);
   const beats = useResource<Paginated<Beat>>(`/api/v1/monitors/${monitor.id}/heartbeats?limit=40`, REFRESH);
   const placements = useCombined(`placements:${monitor.id}`, () => readPlacements(monitor.id));
@@ -747,6 +749,9 @@ function Overview({ monitor }: { monitor: Detail }) {
   const group = kind === "group";
   const latest = [...(beats.data?.items ?? [])].reverse().map((beat) => beat.status);
   const selected = report?.summaries.find((summary) => summary.period === report.period);
+  const periods = report?.available_periods ?? [];
+  const historyTitle = report?.short_history ? historyName(report.short_history) : undefined;
+  const uptimePeriods = (["24h", "30d", "1y"] as const).filter((code) => periods.includes(code));
   const timed = report !== undefined && (!push || report.buckets.some((bucket) => (bucket.ping_max ?? 0) > 0));
   const told = monitor.notifications.map((id) => channels.data?.find((channel) => channel.id === id)?.name).filter(Boolean);
   const address = `${window.location.origin}/api/v1/monitors/${monitor.id}/heartbeats`;
@@ -755,7 +760,9 @@ function Overview({ monitor }: { monitor: Detail }) {
   const availability = (
     <Card
       title={push || group ? t("Disponibilité", "Uptime") : t("Temps de réponse", "Response time")}
-      control={<Select aria-label={t("Période", "Period")} size="sm" value={period} onValueChange={(value) => setPeriod(String(value) as Period)} items={Object.fromEntries((["24h", "7d", "30d", "1y"] as const).map((code) => [code, periodName(code)]))} />}
+      control={historyTitle ? <span className="text-sm text-kumo-subtle">{historyTitle}</span> : report && periods.length > 0 && (
+        <Select aria-label={t("Période", "Period")} size="sm" value={periods.includes(period) ? period : report.period} onValueChange={(value) => setPeriod(String(value) as Period)} items={Object.fromEntries(periods.map((code) => [code, periodName(code)]))} />
+      )}
     >
       {report === undefined ? (
         stats.error !== undefined ? (
@@ -768,7 +775,7 @@ function Overview({ monitor }: { monitor: Detail }) {
         <div className="flex flex-col gap-4">
           <p className="m-0 text-base text-kumo-subtle">
             {selected?.uptime === null || selected === undefined ? t("Aucune mesure sur cette période.", "Nothing was measured over this period.") : (
-              <>{t("Disponible ", "Up ")}<span className="chiffres font-medium text-kumo-default">{ratio(selected.uptime)}</span>{t(` du temps sur ${periodName(report.period).toLowerCase()}`, ` of the time over ${periodName(report.period).toLowerCase()}`)}</>
+              <>{t("Disponible ", "Up ")}<span className="chiffres font-medium text-kumo-default">{ratio(selected.uptime)}</span>{historyTitle ? t(" du temps", " of the time") : t(` du temps sur ${periodName(report.period).toLowerCase()}`, ` of the time over ${periodName(report.period).toLowerCase()}`)}</>
             )}
           </p>
           {timed && !group && <ResponseChart buckets={report.buckets} period={report.period} average={selected?.average ?? null} peak={selected?.peak ?? null} />}
@@ -780,7 +787,7 @@ function Overview({ monitor }: { monitor: Detail }) {
           )}
           {!group && (
             <Expandable title={t("Voir les mesures", "View the figures")}>
-              <Measures summaries={report.summaries} buckets={report.buckets} period={report.period} />
+              <Measures summaries={report.summaries.filter((summary) => periods.includes(summary.period))} buckets={report.buckets} period={report.period} shortHistory={report.short_history} />
             </Expandable>
           )}
         </div>
@@ -825,7 +832,7 @@ function Overview({ monitor }: { monitor: Detail }) {
           </Card>
           {report && (
             <Card title={t("Disponibilité", "Uptime")}>
-              <DetailList rows={(["24h", "30d", "1y"] as const).map((code) => ({ label: periodName(code), value: <span className="chiffres">{ratio(report.uptime[code])}</span> }))} />
+              <DetailList rows={historyTitle ? [{ label: historyTitle, value: <span className="chiffres">{ratio(selected?.uptime)}</span> }] : uptimePeriods.map((code) => ({ label: periodName(code), value: <span className="chiffres">{ratio(report.uptime[code])}</span> }))} />
             </Card>
           )}
           <Certificate monitor={monitor} />
