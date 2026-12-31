@@ -10,7 +10,7 @@ use rusqlite::{params, Row};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct IncidentSummary {
     pub id: i64,
     pub page_id: i64,
@@ -80,7 +80,7 @@ pub struct AnnouncementSummary {
     pub window: Option<Window>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct AdminPage<T> {
     pub items: Vec<T>,
     pub next_cursor: Option<String>,
