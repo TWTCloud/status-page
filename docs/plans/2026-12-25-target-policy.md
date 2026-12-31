@@ -1,14 +1,15 @@
 # Target policy for hosted mode
 
 Third lot of phase 6 of the [design](../design/all-in-one.md) (§7), listed in the
-[hosted mode plan](2026-12-25-hosted-mode.md) §4. It removes what prevents opening sign-up to the
-Internet: without it a stranger can make a monitor or a webhook reach an address of the internal
-network.
+[hosted mode plan](2026-12-25-hosted-mode.md) §4. When enabled, it prevents monitors and channels
+within its scope from reaching private, local and reserved addresses.
 
-Status: written, in review. The base is 183 and 186 merged together (§1). The guide for operators is
-[hosted-mode.md](../operations/hosted-mode.md).
+The policy, per-host limits and email quotas landed in [#189](https://github.com/TWTCloud/twt-status/pull/189).
+The React controls followed in [#191](https://github.com/TWTCloud/twt-status/pull/191). The policy is
+off by default. See the [operator guide](../operations/hosted-mode.md#allowed-targets) for setup,
+collector compatibility and limits.
 
-## 1. Base
+## 1. Original base
 
 None of the pull requests that change the same files was merged when this lot started.
 
@@ -55,14 +56,14 @@ only, nothing was compiled).
 - **Networks added by the operator:** an optional list next to the switch. The public address of the
   server is not private, yet reaching it from the inside can bypass the firewall in front of it.
 
-## 3. Connection points to cover
+## 3. Connection points identified before implementation
 
-Read on the tips of 183 and 186. "Common resolver" is `ProbeCtx::resolve` in `src/probe/mod.rs`:
-the context carries the policy, so the check is written once for all the types that use it.
+The tables record the audit of the tips of 183 and 186 and the work planned for #189.
+"Common resolver" is `ProbeCtx::resolve` in `src/probe/mod.rs`.
 
 ### Monitors
 
-| Type | Connects in | Today | To do |
+| Type | Connects in | Before #189 | Planned for #189 |
 | --- | --- | --- | --- |
 | `http`, `keyword`, `json-query` | `http.rs`, `final_response` and `follow_redirects` | `reqwest` resolves by itself | Guarded clients with their own resolver. Also check the host of every hop when it is a literal address: `reqwest` skips the resolver for those |
 | Same, certificate reading | `tls.rs`, `CertificateProbe::read` | Reuses the address of the response | Nothing: that address was already checked. Covered by a test |
@@ -102,7 +103,7 @@ A change reaches a collector at its next poll, 30 seconds at most.
 
 All go through one client in `src/notify/mod.rs`, which already follows no redirect.
 
-| Channel | Address chosen by | To do |
+| Channel | Address chosen by | Planned for #189 |
 | --- | --- | --- |
 | `webhook`, `discord`, `slack`, `teams`, `ntfy` | Organisation | Guarded client and literal address check |
 | `google_chat`, `mattermost`, `gotify`, `matrix` (177) | Organisation | Same |
@@ -146,7 +147,7 @@ operator sets those addresses. Custom domains (178) open no outgoing connection.
 - **Consequence to know:** 12 monitors at 60 seconds fill one host for the whole instance, all
   organisations included. A popular site monitored by many customers is checked less often.
 
-## 6. Order of work
+## 6. Original implementation order
 
 1. Policy: ranges, setting, resolver, unit tests of the ranges.
 2. Monitors: `http` and redirects, `ping`, `port`, `dns`, common resolver, refused types.
@@ -157,7 +158,7 @@ operator sets those addresses. Custom domains (178) open no outgoing connection.
 7. Platform screen and API (switch, networks, emails a day), French and English texts, conditional
    warning, `docs/operations/hosted-mode.md`.
 
-## 7. Tests
+## 7. Original test plan
 
 - **Ranges:** first and last address of each range, the neighbours outside, IPv4-mapped, 6to4,
   Teredo, NAT64, Azure, operator networks.
@@ -172,7 +173,8 @@ operator sets those addresses. Custom domains (178) open no outgoing connection.
 - **Limits:** the 13th check in a minute waits, a redirect counts on its host, shares with 0, 1 and
   12 shared collectors. The email limit for an invitation, an alert and a test.
 
-Run by the CI of the pull request only, as for the previous lots.
+See `src/target_policy/tests.rs`, `tests/hosted_mode.rs`, `tests/phase2_channels.rs` and
+`tests/phase4_agent_api.rs` for coverage on `main`.
 
 ## 8. Known limits
 
