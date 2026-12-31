@@ -7,6 +7,9 @@ use axum::{Extension, Router};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -268,6 +271,28 @@ impl Fixture {
                 .unwrap(),
         )
         .await
+    }
+
+    fn reset_admin_cli(&self, email: &str, password_file: &Path, mode: &str) -> Output {
+        let settings = self._dir.path().join("settings.json");
+        std::fs::write(
+            &settings,
+            json!({
+                "mode": mode,
+                "public_url": ORIGIN,
+                "data_dir": self._dir.path().join("data"),
+                "secret_key_file": self._dir.path().join("data").join("instance.key"),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_twt-status"))
+            .args(["reset-admin-password", "--email", email, "--password-file"])
+            .arg(password_file)
+            .arg("--settings")
+            .arg(settings)
+            .output()
+            .unwrap()
     }
 
     /// What the platform settings ask for before sensitive actions.
@@ -695,6 +720,141 @@ async fn reset_is_generic_and_revokes_sessions() {
         .status(),
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn operator_reset_preserves_admin_and_mfa_and_revokes_access() {
+    let f = Fixture::new().await;
+    let (session, seed, recovery) = f.enrol(&f.login(PASSWORD).await).await;
+    let old_mfa = f.pending(PASSWORD).await;
+    let pre = f.pre().await;
+    let path = format!("{AUTH}recover");
+    assert_eq!(
+        f.post(&path, &pre, json!({"email": EMAIL})).await.status(),
+        StatusCode::ACCEPTED
+    );
+    let old_reset = f.mailed(MailKind::ResetPassword).await;
+    let password_file = tempfile::NamedTempFile::new_in(&f._dir).unwrap();
+    std::fs::write(password_file.path(), format!("{NEW_PASSWORD}\r\n")).unwrap();
+
+    let result = f.reset_admin_cli("ADMIN@example.com", password_file.path(), "self-hosted");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(!result
+        .stdout
+        .windows(NEW_PASSWORD.len())
+        .any(|bytes| bytes == NEW_PASSWORD.as_bytes()));
+    assert!(!String::from_utf8_lossy(&result.stderr).contains(NEW_PASSWORD));
+    assert_eq!(f.account(&session).await.status(), StatusCode::UNAUTHORIZED);
+    f.at(START + 61);
+    assert_eq!(
+        f.post(
+            &format!("{AUTH}second-factor"),
+            &old_mfa,
+            json!({"totp": totp(&seed, f.clock())})
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.post(
+            &format!("{path}/confirm"),
+            &pre,
+            json!({"code": old_reset.expose(), "password": PASSWORD})
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        f.sign_in(&f.pre().await, EMAIL, PASSWORD).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let pending = f.pending(NEW_PASSWORD).await;
+    assert_eq!(
+        f.post(
+            &format!("{AUTH}second-factor"),
+            &pending,
+            json!({"totp": totp(&seed, f.clock())})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let pending = f.pending(NEW_PASSWORD).await;
+    assert_eq!(
+        f.post(
+            &format!("{AUTH}second-factor"),
+            &pending,
+            json!({"recovery_code": recovery[0].expose()})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let rights = f
+        .store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT account.platform_admin, membership.role
+             FROM account JOIN membership ON membership.account_id = account.id
+             WHERE account.email = ?1",
+                [EMAIL],
+                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rights, (true, "owner".into()));
+}
+
+#[tokio::test]
+async fn operator_reset_requires_private_input_and_an_active_local_platform_admin() {
+    let f = Fixture::new().await;
+    f.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO account (email, password_hash, created_at, disabled_at, platform_admin)
+             SELECT 'member@example.com', password_hash, created_at, NULL, 0 FROM account WHERE email = ?1
+             UNION ALL
+             SELECT 'disabled@example.com', password_hash, created_at, created_at, 1 FROM account WHERE email = ?1
+             UNION ALL
+             SELECT 'external@example.com', '', created_at, NULL, 1 FROM account WHERE email = ?1",
+                [EMAIL],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let password_file = tempfile::NamedTempFile::new_in(&f._dir).unwrap();
+    std::fs::write(password_file.path(), NEW_PASSWORD).unwrap();
+    let reject = |email, path, mode, reason| {
+        let result = f.reset_admin_cli(email, path, mode);
+        assert!(!result.status.success());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(!stderr.contains(NEW_PASSWORD));
+    };
+    for email in [
+        "unknown@example.com",
+        "member@example.com",
+        "disabled@example.com",
+        "external@example.com",
+    ] {
+        reject(
+            email,
+            password_file.path(),
+            "self-hosted",
+            "active local platform administrator not found",
+        );
+    }
+    reject(EMAIL, password_file.path(), "hosted", "requires self-hosted mode");
+    let link = f._dir.path().join("linked-password");
+    std::os::unix::fs::symlink(password_file.path(), &link).unwrap();
+    reject(EMAIL, &link, "self-hosted", "cannot open private file");
+    std::fs::set_permissions(password_file.path(), std::fs::Permissions::from_mode(0o644)).unwrap();
+    reject(EMAIL, password_file.path(), "self-hosted", "file must be private");
+    f.login(PASSWORD).await;
 }
 
 #[tokio::test]

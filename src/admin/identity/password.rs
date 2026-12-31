@@ -27,7 +27,14 @@ fn argon2() -> Argon2<'static> {
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
-pub(super) fn from_file(path: &Path) -> Result<Secret> {
+pub(super) async fn from_file(path: &Path) -> Result<Secret> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || read_file(&path))
+        .await
+        .or_code("password file worker failed")?
+}
+
+fn read_file(path: &Path) -> Result<Secret> {
     let mut text = Zeroizing::new(String::new());
     crate::files::open_private(path, false)?
         .take((MAX_BYTES + 3) as u64)

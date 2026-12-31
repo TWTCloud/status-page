@@ -22,7 +22,7 @@ pub use web::{openapi, routes};
 use super::contract::{AdapterFuture, IdentityLookup, SessionIdentity};
 use super::{Locale, Zone};
 use crate::crypto::{Key, Secret};
-use crate::error::{invalid, Context, Result};
+use crate::error::{invalid, Context, Error, Result};
 use crate::http::admin::credential_digest;
 use crate::store::{OrgScope, Store};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
@@ -101,6 +101,21 @@ impl PreparedAdmin {
     }
 }
 
+/// Operator recovery of an active platform administrator with a local password.
+/// The caller must have local access to the self-hosted instance's database.
+pub async fn reset_admin_password_from_file(store: &Store, email: &str, path: &Path, now: i64) -> Result<()> {
+    let email = valid_email(email).ok_or_else(|| invalid("email"))?;
+    let password = password::from_file(path).await?;
+    let hash = password::hash(password).await?;
+    store.write(move |tx| {
+        let account = repository::account(tx, AccountBy::Email(&email))?
+            .filter(|account| account.platform_admin && password::usable(&account.password))
+            .ok_or(Error::Code("active local platform administrator not found"))?;
+        repository::update_password(tx, account.id, &hash, now)?;
+        LoginFailures::for_email(&email).clear(tx)
+    }).await
+}
+
 impl Identity {
     pub fn new(store: Store, key: Key, trusted_proxies: Vec<IpNet>) -> Self {
         Self { store, key, trusted_proxies, invitations: None, providers: Providers::default() }
@@ -120,10 +135,7 @@ impl Identity {
 
     /// Read a password from a private file, removing a final line ending.
     pub async fn bootstrap_admin_from_file(&self, email: &str, path: &Path, now: i64) -> Result<i64> {
-        let path = path.to_owned();
-        let password = tokio::task::spawn_blocking(move || password::from_file(&path))
-            .await
-            .or_code("password file worker failed")??;
+        let password = password::from_file(path).await?;
         self.bootstrap_admin(email, password, now).await
     }
 

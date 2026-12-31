@@ -205,6 +205,23 @@ and open the default organisation. Sensitive actions, such as creating a token o
 an organisation, ask for the account's password again; see
 [Sensitive actions](#sensitive-actions).
 
+For local password recovery on a self-hosted instance, run the command as the
+service user with the running server's settings and data directory. Supply the
+email of an active platform administrator who already has a local password.
+
+```bash
+twt-status reset-admin-password --email admin@example.com --password-file ./new-password --settings ./settings.json
+```
+
+In Docker, run `/usr/local/bin/twt-status` via `docker exec` in the server
+container and give it the path to the password file inside the container.
+Use a private regular file owned by the service user, with mode `0600`,
+and remove it after the reset. The command replaces the local password,
+revokes the account's existing sessions and invalidates pending password
+recovery and sign-in codes. Platform and organisation roles, enrolled TOTP and
+recovery codes are preserved. The administrator signs in with the new password
+and their existing second factor if enrolled.
+
 Configure and test SMTP from **Platform settings**, and add a Telegram
 notification channel from the organisation's notification settings. For
 file-based deployments, set `smtp` with `host`, `from`, and, for an authenticated
