@@ -16,6 +16,7 @@ use twt_status::backup::{self, RestoreSource, S3Storage};
 use twt_status::clock;
 use twt_status::crypto::Key;
 use twt_status::error::{Error, Result};
+use twt_status::http::admin::identity::reset_admin_password_from_file;
 use twt_status::http::admin::runtime::{identity_providers, instance_identity};
 use twt_status::http::{healthcheck, snapshot_gateway};
 use twt_status::import;
@@ -25,7 +26,13 @@ use twt_status::public_snapshot::SnapshotStorage;
 use twt_status::settings::{Mode, Settings, SettingsSource};
 use twt_status::store::Store;
 
-const USAGE: &str = "Usage: twt-status [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|import-kuma FILE [--organization SLUG]|export [--organization SLUG]|create-admin --email EMAIL --password-file PATH] [--settings PATH]\n       twt-status agent [--server-url URL] [--token-file PATH] --data-dir DIR [--listen ADDRESS]\n       twt-status pair --server-url URL --data-dir DIR\n       twt-status export-shell --api URL [--page SLUG] --out DIR\n       twt-status --version";
+const USAGE: &str = "Usage: twt-status [server|snapshot-gateway|healthcheck|check-settings|migrate|backup PATH|restore SOURCE [--sha256 HEX]|import FILE|import-kuma FILE [--organization SLUG]|export [--organization SLUG]] [--settings PATH]\n       twt-status (create-admin|reset-admin-password) --email EMAIL --password-file PATH [--settings PATH]\n       twt-status agent [--server-url URL] [--token-file PATH] --data-dir DIR [--listen ADDRESS]\n       twt-status pair --server-url URL --data-dir DIR\n       twt-status export-shell --api URL [--page SLUG] --out DIR\n       twt-status --version";
+
+#[derive(Clone, Copy)]
+enum AdminPasswordAction {
+    Create,
+    Reset,
+}
 
 enum Command {
     Server,
@@ -38,7 +45,8 @@ enum Command {
     Import(PathBuf),
     ImportKuma(PathBuf, String),
     Export(String),
-    CreateAdmin {
+    AdminPassword {
+        action: AdminPasswordAction,
         email: Option<String>,
         password_file: Option<PathBuf>,
     },
@@ -182,7 +190,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         "import" => Command::Import(args.next()?.into()),
         "import-kuma" => Command::ImportKuma(args.next()?.into(), "default".into()),
         "export" => Command::Export("default".into()),
-        "create-admin" => Command::CreateAdmin {
+        "create-admin" | "reset-admin-password" => Command::AdminPassword {
+            action: if first == "create-admin" {
+                AdminPasswordAction::Create
+            } else {
+                AdminPasswordAction::Reset
+            },
             email: None,
             password_file: None,
         },
@@ -200,10 +213,10 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
             ("--sha256", Command::Restore(..)) if sha256.is_none() => {
                 sha256 = Some(args.next()?.into_string().ok()?);
             }
-            ("--email", Command::CreateAdmin { email, .. }) if email.is_none() => {
+            ("--email", Command::AdminPassword { email, .. }) if email.is_none() => {
                 *email = Some(args.next()?.into_string().ok()?);
             }
-            ("--password-file", Command::CreateAdmin { password_file, .. }) if password_file.is_none() => {
+            ("--password-file", Command::AdminPassword { password_file, .. }) if password_file.is_none() => {
                 *password_file = Some(args.next()?.into());
             }
             _ => return None,
@@ -220,8 +233,8 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     }
     if matches!(
         command,
-        Command::CreateAdmin { email: None, .. }
-            | Command::CreateAdmin {
+        Command::AdminPassword { email: None, .. }
+            | Command::AdminPassword {
                 password_file: None,
                 ..
             }
@@ -344,8 +357,11 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
         }
         Command::Healthcheck => return healthcheck(settings.listen).await,
         Command::Restore(backup, checksum) => return restore_database(settings, backup, checksum).await,
-        Command::CreateAdmin { .. } if settings.mode != Mode::SelfHosted => {
-            return Err(Error::Code("create-admin requires self-hosted mode"));
+        Command::AdminPassword { action, .. } if settings.mode != Mode::SelfHosted => {
+            return Err(Error::Code(match action {
+                AdminPasswordAction::Create => "create-admin requires self-hosted mode",
+                AdminPasswordAction::Reset => "reset-admin-password requires self-hosted mode",
+            }));
         }
         _ => {}
     }
@@ -363,7 +379,17 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
     } else {
         None
     };
-    let store = Store::open(&settings.data_dir).await?;
+    let store = if matches!(
+        command,
+        Command::AdminPassword {
+            action: AdminPasswordAction::Reset,
+            ..
+        }
+    ) {
+        Store::open_existing(&settings.data_dir).await?
+    } else {
+        Store::open(&settings.data_dir).await?
+    };
     match command {
         Command::Server => {
             let signal = shutdown_signal()?;
@@ -391,7 +417,8 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
                 .map_err(|_| Error::Code("snapshot gateway failed"))
         }
         Command::Backup(path) => store.backup(&path).await,
-        Command::CreateAdmin {
+        Command::AdminPassword {
+            action: AdminPasswordAction::Create,
             email: Some(email),
             password_file: Some(path),
         } => {
@@ -401,7 +428,14 @@ async fn execute(command: Command, source: SettingsSource) -> Result<()> {
                 .await?;
             Ok(())
         }
-        Command::CreateAdmin { .. } => Err(Error::Code("create-admin requires email and a private password file")),
+        Command::AdminPassword {
+            action: AdminPasswordAction::Reset,
+            email: Some(email),
+            password_file: Some(path),
+        } => reset_admin_password_from_file(&store, &email, &path, clock::now()).await,
+        Command::AdminPassword { .. } => Err(Error::Code(
+            "administrator credentials require email and a private password file",
+        )),
         Command::Import(path) => {
             let key = Key::load(&settings.secret_key_file)?;
             let counts = import::import(&store, &key, &path).await?;
