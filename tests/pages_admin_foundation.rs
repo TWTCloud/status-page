@@ -277,6 +277,34 @@ fn browser_request(account: i64, path: &str) -> axum::http::request::Builder {
         .header(header::COOKIE, format!("{SESSION_COOKIE}={}", session(account)))
 }
 
+#[tokio::test]
+async fn incident_message_preview_renders_public_plain_text_and_requires_edit_permission() {
+    let f = Fixture::new().await;
+    let path = "/api/v1/incidents/preview";
+    let markdown = "# **Service rétabli**\n\nLisez [le bilan](https://example.invalid/bilan).";
+    let draft = json!({"body_markdown": markdown});
+    let response = api_request(&f.api, Method::POST, "default", path, draft.clone()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(response).await["preview"],
+        "Service rétabli\n\nLisez le bilan (https://example.invalid/bilan)."
+    );
+
+    let blank = api_request(&f.api, Method::POST, "default", path, json!({"body_markdown": "  "})).await;
+    assert_eq!(blank.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json_body(blank).await["errors"][0]["field"], "body_markdown");
+
+    let reader = browser_request(4, path)
+        .method(Method::POST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(CSRF_HEADER, csrf_token(&session(4)).expose())
+        .header(ORGANISATION_HEADER, "default")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(draft.to_string()))
+        .unwrap();
+    assert_eq!(send(&f.api, reader).await.status(), StatusCode::FORBIDDEN);
+}
+
 async fn form_request(
     app: &Router,
     account: i64,
@@ -693,6 +721,7 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/incidents/{id}", vec!["get", "patch"]),
                 ("/api/v1/incidents/{id}/updates", vec!["get", "post"]),
                 ("/api/v1/incidents/{id}/publish", vec!["post"]),
+                ("/api/v1/incidents/preview", vec!["post"]),
                 ("/api/v1/incidents/{id}/resolve", vec!["post"]),
                 ("/api/v1/incidents/{id}/take-over", vec!["post"]),
                 ("/api/v1/incidents/{id}/report", vec!["get", "put"]),
