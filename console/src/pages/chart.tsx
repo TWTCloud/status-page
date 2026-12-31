@@ -25,6 +25,15 @@ export interface Summary {
   peak: number | null;
 }
 
+export interface ShortHistory {
+  since_creation: boolean;
+  checks: number;
+}
+
+export const historyName = (history: ShortHistory): string => history.since_creation
+  ? t("Depuis la création", "Since creation")
+  : t("Mesures disponibles", "Available measurements");
+
 export const periodName = (period: Period): string =>
   ({ "24h": t("24 heures", "24 hours"), "7d": t("7 jours", "7 days"), "30d": t("30 jours", "30 days"), "1y": t("Un an", "One year") })[period];
 
@@ -180,7 +189,7 @@ export function ResponseChart({ buckets, period, average, peak }: { buckets: Buc
 const SHOWN = 50;
 
 /** The figures behind the chart, as tables. */
-export function Measures({ summaries, buckets, period }: { summaries: Summary[]; buckets: Bucket[]; period: Period }) {
+export function Measures({ summaries, buckets, period, shortHistory }: { summaries: Summary[]; buckets: Bucket[]; period: Period; shortHistory: ShortHistory | null }) {
   const [shown, setShown] = useState(SHOWN);
   const measured = buckets.filter((bucket) => bucket.up > 0 || bucket.down > 0).reverse();
   return (
@@ -190,13 +199,22 @@ export function Measures({ summaries, buckets, period }: { summaries: Summary[];
           <Table.Header variant="compact">
             <Table.Row>
               <Table.Head>{t("Période", "Period")}</Table.Head>
-              <Table.Head>{t("Réponse moyenne", "Average response")}</Table.Head>
-              <Table.Head>{t("Pic", "Peak")}</Table.Head>
-              <Table.Head>{t("Disponibilité", "Uptime")}</Table.Head>
+              {shortHistory ? <Table.Head>{t("Vérifications", "Checks")}</Table.Head> : (
+                <>
+                  <Table.Head>{t("Réponse moyenne", "Average response")}</Table.Head>
+                  <Table.Head>{t("Pic", "Peak")}</Table.Head>
+                  <Table.Head>{t("Disponibilité", "Uptime")}</Table.Head>
+                </>
+              )}
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {summaries.map((summary) => (
+            {shortHistory ? (
+              <Table.Row>
+                <Table.Cell>{historyName(shortHistory)}</Table.Cell>
+                <Table.Cell><span className="chiffres">{number(shortHistory.checks)}</span></Table.Cell>
+              </Table.Row>
+            ) : summaries.map((summary) => (
               <Table.Row key={summary.period}>
                 <Table.Cell>{periodName(summary.period)}</Table.Cell>
                 <Table.Cell><span className="chiffres">{latency(summary.average)}</span></Table.Cell>

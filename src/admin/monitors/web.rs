@@ -642,7 +642,7 @@ async fn detail(
     OriginalUri(uri): OriginalUri,
 ) -> Result<Response, ApiProblem> {
     let input: DetailQuery = query(&uri)?;
-    let period = StatsQuery { period: input.period }.period()?;
+    let period = StatsQuery { period: input.period, ..StatsQuery::default() }.period()?;
     let table = input.table.then_some(match (input.before, input.after) {
         (Some(cursor), _) => IntervalPage::Before(cursor),
         (_, Some(cursor)) => IntervalPage::After(cursor),

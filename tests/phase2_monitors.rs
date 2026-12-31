@@ -1080,15 +1080,43 @@ async fn detail_displays_only_periods_the_monitor_has_existed_for() {
         record_beat(&fixture.store, &monitor, NOW - 120, None).await;
         fixture.now.store(NOW, Ordering::Relaxed);
 
+        let stats_path = format!("{API}/{id}/stats?period=1y");
+        let raw = fixture.json(Method::GET, &stats_path, Value::Null).await;
+        assert_eq!(raw.status(), StatusCode::OK);
+        let raw = response_json(raw).await;
+        assert_eq!(raw["period"], "1y");
+        assert!(raw.get("available_periods").is_none());
+        assert!(raw.get("short_history").is_none());
+        let chart = fixture
+            .json(Method::GET, &format!("{stats_path}&chart=true"), Value::Null)
+            .await;
+        assert_eq!(chart.status(), StatusCode::OK);
+        let chart = response_json(chart).await;
+        assert_eq!(chart["period"], "24h");
+
         let page = body_text(fixture.page(&format!("{WEB}/{id}?period=1y")).await).await;
         let (_, tables) = page.split_once("Résumé des mesures par période").unwrap();
         let (summary, _) = tables.split_once("</table>").unwrap();
         assert!(!page.contains(">30 j<") && !page.contains(">1 an<"));
         if age == 600 {
+            assert_eq!(chart["available_periods"], json!([]));
+            assert_eq!(chart["short_history"], json!({"since_creation": true, "checks": 1}));
+            assert_eq!(chart["buckets"].as_array().unwrap().len(), 11);
             assert_eq!(summary.matches("scope=\"row\"").count(), 1);
             assert!(summary.contains(">Depuis la création</th><td>1</td>"));
             assert!(!page.contains(">24 h<") && !page.contains(">7 j<"));
         } else {
+            assert_eq!(chart["available_periods"], json!(["24h", "7d"]));
+            assert!(chart["short_history"].is_null());
+            let week = fixture
+                .json(
+                    Method::GET,
+                    &format!("{API}/{id}/stats?period=7d&chart=true"),
+                    Value::Null,
+                )
+                .await;
+            assert_eq!(week.status(), StatusCode::OK);
+            assert_eq!(response_json(week).await["period"], "7d");
             assert_eq!(summary.matches("scope=\"row\"").count(), 2);
             assert!(summary.contains(">24 h</th>") && summary.contains(">7 j</th>"));
             assert!(!summary.contains("Depuis la création"));
@@ -1119,6 +1147,19 @@ async fn detail_counts_retained_checks_when_the_creation_date_is_unknown() {
     let page = body_text(fixture.page(&format!("{WEB}/{id}")).await).await;
     assert!(page.contains(">Mesures disponibles</th><td>1</td>"));
     assert!(!page.contains("Depuis la création"));
+    let path = format!("{API}/{id}/stats?chart=true");
+    let chart = fixture.json(Method::GET, &path, Value::Null).await;
+    assert_eq!(chart.status(), StatusCode::OK);
+    let chart = response_json(chart).await;
+    assert_eq!(chart["available_periods"], json!([]));
+    assert_eq!(chart["short_history"], json!({"since_creation": false, "checks": 1}));
+
+    record_beat(&fixture.store, &monitor, NOW - 8 * 86_400, None).await;
+    let chart = fixture.json(Method::GET, &path, Value::Null).await;
+    assert_eq!(chart.status(), StatusCode::OK);
+    let chart = response_json(chart).await;
+    assert_eq!(chart["available_periods"], json!(["24h", "7d"]));
+    assert!(chart["short_history"].is_null());
 }
 
 #[tokio::test]
