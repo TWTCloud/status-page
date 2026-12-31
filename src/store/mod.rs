@@ -126,53 +126,64 @@ impl Store {
     pub const SCHEMA_VERSION: u32 = MIGRATION_STEPS.len() as u32;
 
     pub async fn open(data_dir: &Path) -> Result<Self> {
-        Self::open_with_migrations(data_dir, MIGRATION_STEPS, true).await
+        Self::open_with_migrations(data_dir, MIGRATION_STEPS).await
     }
 
     /// Open an existing database without creating one at an unused path.
     pub async fn open_existing(data_dir: &Path) -> Result<Self> {
-        Self::open_with_migrations(data_dir, MIGRATION_STEPS, false).await
+        let data_dir = data_dir.to_owned();
+        tokio::task::spawn_blocking(move || Self::open_blocking_with_mode(&data_dir, MIGRATION_STEPS, false))
+            .await
+            .or_code("database startup task failed")?
     }
 
     /// Create a Phase 1 database fixture at the boundary before administration.
     #[doc(hidden)]
     pub async fn open_phase_one_fixture(data_dir: &Path) -> Result<Self> {
-        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..2], true).await
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..2]).await
     }
 
     /// Create a fixture at the boundary before public status pages.
     #[doc(hidden)]
     pub async fn open_phase_two_fixture(data_dir: &Path) -> Result<Self> {
-        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..4], true).await
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..4]).await
     }
 
     /// Create a fixture at the boundary before collectors.
     #[doc(hidden)]
     pub async fn open_phase_three_fixture(data_dir: &Path) -> Result<Self> {
-        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..6], true).await
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..6]).await
     }
 
     /// Create a fixture at the schema shipped in 1.1.0.
     #[doc(hidden)]
     pub async fn open_phase_four_fixture(data_dir: &Path) -> Result<Self> {
-        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..10], true).await
+        Self::open_with_migrations(data_dir, &MIGRATION_STEPS[..10]).await
     }
 
-    async fn open_with_migrations(data_dir: &Path, steps: &'static [M<'static>], create: bool) -> Result<Self> {
+    async fn open_with_migrations(data_dir: &Path, steps: &'static [M<'static>]) -> Result<Self> {
         let data_dir = data_dir.to_owned();
-        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir, steps, create))
+        tokio::task::spawn_blocking(move || Self::open_blocking(&data_dir, steps))
             .await
             .or_code("database startup task failed")?
     }
 
-    fn open_blocking(data_dir: &Path, steps: &[M<'_>], create: bool) -> Result<Self> {
+    fn open_blocking(data_dir: &Path, steps: &[M<'_>]) -> Result<Self> {
+        Self::open_blocking_with_mode(data_dir, steps, true)
+    }
+
+    fn open_blocking_with_mode(data_dir: &Path, steps: &[M<'_>], create: bool) -> Result<Self> {
         files::private_dir(data_dir)?;
         let migration_lock = files::open_private(&data_dir.join(".migration-lock"), true)?;
         migration_lock.lock().or_code("cannot lock database for migration")?;
 
         let path = data_dir.join("status-page.sqlite3");
         files::open_private(&path, create)?;
-        let mut writer = Connection::open_with_flags(&path, OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE)?;
+        let mut writer = if create {
+            Connection::open(&path)?
+        } else {
+            Connection::open_with_flags(&path, OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE)?
+        };
         writer.busy_timeout(DB_WAIT)?;
         writer.pragma_update(None, "journal_mode", "WAL")?;
         writer.pragma_update(None, "foreign_keys", true)?;
