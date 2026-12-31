@@ -24,6 +24,7 @@ pub use automation::{
     Automation, AutomationSettings, AutomationView, ComponentRules, DefaultText, DefaultTexts, Hold, PageRule,
     ServiceRule,
 };
+pub(crate) use maintenance::ReviewedAnnouncement;
 pub use maintenance::{MaintenanceSource, MaintenanceStatus, MaintenanceTarget, PublishedMaintenance};
 pub use observer::{BeatStatus, DraftObserver, ImportantBeat, ImportantBeatSource};
 pub use plain_text::body as preview_text;

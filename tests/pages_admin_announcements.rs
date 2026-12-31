@@ -205,6 +205,21 @@ impl Fixture {
             .await
     }
 
+    async fn post_json(&self, account: i64, path: &str, value: &Value) -> Reply {
+        send(
+            &self.app,
+            request(path, Some(account))
+                .method(Method::POST)
+                .header(header::ORIGIN, ADMIN_ORIGIN)
+                .header(CSRF_HEADER, csrf_token(&session(account)).expose())
+                .header(ORGANISATION_HEADER, "default")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(value.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
     async fn post_with(
         &self,
         account: i64,
@@ -501,6 +516,87 @@ async fn compose_uses_scoped_published_targets_and_calendar_occurrences() {
         .expect(StatusCode::OK)
         .2;
     assert!(html.contains("No published status page has an eligible component for this window"));
+}
+
+#[tokio::test]
+async fn console_publishes_only_the_reviewed_upcoming_occurrence() {
+    let f = Fixture::new().await;
+    let rule = f.create_rule("default", &[f.direct_monitor], weekly(50)).await;
+    let preview = format!("/api/v1/maintenances/{rule}/announcements/preview");
+    let publish = format!("/api/v1/maintenances/{rule}/announcements/publish");
+    let starts = utc(START, "Europe/Paris");
+    let draft = json!({
+        "page_id": f.page, "occurrence": starts.to_string(), "name": "Planned update",
+        "body_markdown": BODY, "component_ids": [f.component],
+    });
+    let reviewed = f.post_json(3, &preview, &draft).await.expect(StatusCode::OK).json();
+    let text = reviewed["preview"].as_str().unwrap();
+    assert!(text.contains("Planned update.") && !text.contains("fixture-private-text"));
+    assert!(reviewed["review"].as_str().is_some_and(|token| !token.is_empty()));
+    assert_eq!(reviewed["starts_at"], starts);
+    assert_eq!(reviewed["ends_at"], starts + 50 * 60);
+    let publication = json!({"draft": draft, "review": reviewed["review"]});
+    let before = f.effects().await;
+
+    f.post_json(4, &publish, &publication)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let mut changed_draft = publication.clone();
+    changed_draft["draft"]["body_markdown"] = json!("A different public message");
+    f.post_json(3, &publish, &changed_draft)
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.effects().await, before);
+    f.replace_rule(rule, &[f.direct_monitor], weekly(65)).await;
+    let before_stale_publish = f.effects().await;
+    f.post_json(3, &publish, &publication)
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.effects().await, before_stale_publish);
+    assert_eq!(f.effects().await.0, before.0);
+
+    let reviewed = f.post_json(3, &preview, &draft).await.expect(StatusCode::OK).json();
+    assert_eq!(reviewed["ends_at"], starts + 65 * 60);
+    let publication = json!({"draft": draft, "review": reviewed["review"]});
+    let saved = f
+        .post_json(3, &publish, &publication)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert!(saved["id"].as_i64().is_some());
+    let after_publish = f.effects().await;
+    assert_eq!(after_publish.0, before.0 + 1);
+    let retry = f
+        .post_json(3, &publish, &publication)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(retry["id"], saved["id"]);
+    assert_eq!(f.effects().await, after_publish);
+
+    let mut edit = draft;
+    edit["announcement"] = saved["id"].clone();
+    edit["body_markdown"] = json!("Edited public message");
+    let reviewed = f.post_json(3, &preview, &edit).await.expect(StatusCode::OK).json();
+    api(
+        &f.app,
+        Method::DELETE,
+        "default",
+        &format!("/api/v1/maintenances/{rule}/announcements/{}", saved["id"]),
+        Value::Null,
+    )
+    .await;
+    let after_withdraw = f.effects().await;
+    f.post_json(3, &publish, &json!({"draft": edit, "review": reviewed["review"]}))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    assert_eq!(f.effects().await, after_withdraw);
+
+    f.now.store(starts, Ordering::Relaxed);
+    f.post_json(3, &publish, &publication)
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(f.effects().await, after_withdraw);
 }
 
 // Names and order from chrono-tz 0.10.4 TZ_VARIANTS.

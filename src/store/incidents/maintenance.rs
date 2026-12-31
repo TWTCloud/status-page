@@ -18,6 +18,11 @@ pub trait MaintenanceSource: Send + Sync {
     fn occurrence(&self, scope: &OrgScope, conn: &Connection, target: MaintenanceTarget<'_>) -> Result<Window>;
 }
 
+pub(crate) struct ReviewedAnnouncement {
+    pub window: Window,
+    pub announcement: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaintenanceStatus {
@@ -68,6 +73,7 @@ impl IncidentRepo {
         tx: &Transaction<'_>,
         rule: i64,
         input: AnnounceMaintenance,
+        review: Option<ReviewedAnnouncement>,
         now: i64,
     ) -> Result<Change> {
         self.require_published_page(scope, tx, input.page_id)?;
@@ -79,7 +85,27 @@ impl IncidentRepo {
         let text = plain_text::body(&input.body_markdown)?;
         let components =
             self.validate_components(scope, tx, input.page_id, input.component_ids.iter().copied(), true)?;
-        let window = self.occurrence(scope, tx, input.page_id, rule, &input.occurrence, &components)?;
+        let window = match self.occurrence(scope, tx, input.page_id, rule, &input.occurrence, &components) {
+            Err(Error::NotFound) if review.is_some() => return Err(invalid("occurrence")),
+            current => current?,
+        };
+        if let Some(review) = review {
+            if window != review.window || window.starts_at <= now {
+                return Err(invalid("occurrence"));
+            }
+            if let Some(id) = review.announcement {
+                let active = tx
+                    .prepare(
+                        "SELECT 1 FROM maintenance_announcement
+                     WHERE org_id = ?1 AND page_id = ?2 AND maintenance_id = ?3 AND occurrence = ?4
+                       AND id = ?5 AND withdrawn = 0",
+                    )?
+                    .exists(params![scope.org_id, input.page_id, rule, input.occurrence, id])?;
+                if !active {
+                    return Err(invalid("review"));
+                }
+            }
+        }
         if input.reminder_hours == Some(0) || input.reminder_hours.is_some() && input.notify_subscribers != Some(true) {
             return Err(invalid("reminder_hours"));
         }

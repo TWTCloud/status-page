@@ -1,12 +1,12 @@
 //! The announcement screen as JSON, through the composer of the HTML pages.
-//! Publication, reading and withdrawal are already part of the management API.
+//! The browser publishes a reviewed draft. Direct writes remain in the management API.
 
-use super::compose::{Composer, Form, Invalid, Selection};
-use super::{existing, query, resource_id, view, Ids, Result};
+use super::compose::{Composer, Form, Invalid, Review, Selection};
+use super::{existing, query, resource_id, resource_problem, view, Ids, Result};
 use crate::error::{Error, FieldError};
 use crate::http::admin::status_admin::{StatusActor, StatusSession};
 use crate::http::admin::{AdminState, ApiJson, ApiProblem, OpenApiOperation, PageSize, Permission};
-use crate::store::incidents::preview_text;
+use crate::store::incidents::{preview_text, ReviewedAnnouncement, Window};
 use axum::extract::{DefaultBodyLimit, OriginalUri, Path, State};
 use axum::http::Method;
 use axum::routing::{get, post};
@@ -17,6 +17,7 @@ use serde_json::json;
 const COMPOSER: &str = "/api/v1/maintenances/{id}/announcements/composer";
 const HISTORY: &str = "/api/v1/maintenances/{id}/announcements/history";
 const PREVIEW: &str = "/api/v1/maintenances/{id}/announcements/preview";
+const PUBLISH: &str = "/api/v1/maintenances/{id}/announcements/publish";
 const MESSAGE_KEY: &str = "maintenance_announcements.";
 
 pub(super) fn routes() -> Router<AdminState> {
@@ -24,6 +25,7 @@ pub(super) fn routes() -> Router<AdminState> {
         .route(COMPOSER, get(composer))
         .route(HISTORY, get(history))
         .route(PREVIEW, post(preview).layer(DefaultBodyLimit::max(64 * 1024)))
+        .route(PUBLISH, post(publish).layer(DefaultBodyLimit::max(64 * 1024)))
 }
 
 pub fn openapi() -> Vec<OpenApiOperation> {
@@ -31,6 +33,7 @@ pub fn openapi() -> Vec<OpenApiOperation> {
         (Method::GET, COMPOSER, "composeMaintenanceAnnouncement", "Read what an announcement can be made of"),
         (Method::GET, HISTORY, "listMaintenanceAnnouncements", "List the announcements of a maintenance rule"),
         (Method::POST, PREVIEW, "previewMaintenanceAnnouncement", "Check an announcement and read its public text"),
+        (Method::POST, PUBLISH, "publishReviewedMaintenanceAnnouncement", "Publish a reviewed announcement"),
     ]
     .into_iter()
     .map(|(method, path, operation_id, summary)| {
@@ -198,18 +201,64 @@ struct Draft {
 #[derive(Serialize)]
 struct Reviewed {
     preview: String,
+    review: String,
+    starts_at: i64,
+    ends_at: Option<i64>,
 }
 
-/// The review step of the HTML composer. The same input then goes to publication.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Publication {
+    draft: Draft,
+    review: String,
+}
+
+/// A preview pairs the public text with the validated draft and occurrence.
 async fn preview(
     State(state): State<AdminState>,
     StatusSession(actor): StatusSession,
-    Path(mut ids): Path<Ids>,
+    Path(ids): Path<Ids>,
     ApiJson(draft): ApiJson<Draft>,
 ) -> Result<Json<Reviewed>> {
+    let review = review_submission(&state, &actor, ids, draft).await?;
+    let token = review.seal(&state, &actor)?;
+    Ok(Json(Reviewed {
+        preview: review.text,
+        review: token,
+        starts_at: review.window.starts_at,
+        ends_at: review.window.ends_at,
+    }))
+}
+
+async fn publish(
+    State(state): State<AdminState>,
+    StatusSession(actor): StatusSession,
+    Path(ids): Path<Ids>,
+    ApiJson(publication): ApiJson<Publication>,
+) -> Result<Json<serde_json::Value>> {
+    let review = review_submission(&state, &actor, ids, publication.draft).await?;
+    let key = review
+        .confirmed_key(&state, &actor, Some(&publication.review))?
+        .ok_or_else(|| refused(Invalid::ReviewChanged))?;
+    let window = Window {
+        starts_at: review.window.starts_at,
+        ends_at: review.window.ends_at.ok_or_else(|| refused(Invalid::Occurrence))?,
+    };
+    let reviewed = ReviewedAnnouncement { window, announcement: review.announcement };
+    let clock = state.clone();
+    let result = state
+        .status_admin()?
+        .incidents
+        .execute_reviewed_announcement(&actor.scope(), &actor.incident_actor(), review.command, &key, reviewed, move || clock.now())
+        .await
+        .map_err(resource_problem)?;
+    Ok(Json(result))
+}
+
+async fn review_submission(state: &AdminState, actor: &StatusActor, mut ids: Ids, draft: Draft) -> Result<Review> {
     let rule = resource_id(&ids.id)?;
     ids.announcement = draft.announcement.map(|id| id.to_string());
-    let notice = existing(&state, &actor, &ids, rule).await?;
+    let notice = existing(state, actor, &ids, rule).await?;
     let form = Form {
         page_id: Some(draft.page_id),
         occurrence: draft.occurrence,
@@ -219,12 +268,9 @@ async fn preview(
         notify_subscribers: draft.notify_subscribers,
         reminder_hours: draft.reminder_hours,
     };
-    let composer = Composer::submitted(&state, &actor, rule, notice, form).await?;
+    let composer = Composer::submitted(state, actor, rule, notice, form).await?;
     actor.actor().require(Permission::ManageIncidents)?;
-    match composer.review(&state, &actor).await? {
-        Ok(review) => Ok(Json(Reviewed { preview: review.text })),
-        Err(invalid) => Err(refused(invalid)),
-    }
+    composer.review(state, actor).await?.map_err(refused)
 }
 
 fn refused(invalid: Invalid) -> ApiProblem {

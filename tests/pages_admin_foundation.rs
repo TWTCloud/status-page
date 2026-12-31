@@ -735,6 +735,7 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                 ("/api/v1/maintenances/{id}/announcements/composer", vec!["get"]),
                 ("/api/v1/maintenances/{id}/announcements/history", vec!["get"]),
                 ("/api/v1/maintenances/{id}/announcements/preview", vec!["post"]),
+                ("/api/v1/maintenances/{id}/announcements/publish", vec!["post"]),
             ])
         );
         assert!(!operations.keys().any(|path| path.starts_with("/app/")));
