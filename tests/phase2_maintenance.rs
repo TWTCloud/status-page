@@ -829,6 +829,13 @@ async fn calendar_marks_scheduled_and_active_per_rule_and_page() {
         .await;
     assert_eq!(foreign, missing);
     assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    for id in ["0", "-1", "9223372036854775808"] {
+        let invalid = format!("{API}/calendar?rule_id={id}");
+        assert_eq!(
+            fixture.api(Some(1), Method::GET, &invalid, None, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
     assert_eq!(
         fixture
             .api(Some(1), Method::GET, &format!("{path}&cursor={cursor}"), None, None)

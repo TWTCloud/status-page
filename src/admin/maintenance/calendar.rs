@@ -16,7 +16,7 @@ pub(super) struct CalendarQuery {
     pub limit: Option<u32>,
     pub cursor: Option<String>,
     pub week: Option<String>,
-    pub rule_id: Option<i64>,
+    pub rule_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -100,7 +100,8 @@ fn in_snapshot(
             return Err(ApiProblem::bad_request("invalid_query"));
         }
         PageSize::new(query.limit)?;
-        return project(vec![repo::get_in(conn, scope, id)?], week, zone, now).map_err(Into::into);
+        let rule = repo::get_in(conn, scope, super::rule_id(&id)?)?;
+        return project(vec![rule], week, zone, now).map_err(Into::into);
     }
     let bytes = week.to_string();
     let (size, before) = Pagination {
