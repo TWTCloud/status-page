@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.728",
+  "revision": "b92fcf8ec33b8cb7415c05179a76b609f3936018",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:cc391255388d14d18a516b4387f5fbabd376178c4fd23397f6b7e05c00c33d38",
+  "notes": "Merge pull request #248 from TWTCloud/fix/console-dernier-incident\n\nAfficher le dernier incident publié dans la console"
+}

@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.724",
-  "revision": "968b5768573244efb6c89c3865256ecb68095072",
+  "version": "1.6.0-test.728",
+  "revision": "b92fcf8ec33b8cb7415c05179a76b609f3936018",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:28dfe468763e4e64ba794baf980ba5c3626db03ec622e055be36b097eeb7d370",
-  "notes": "Merge pull request #249 from TWTCloud/docs/etat-console-et-extensions\n\nActualiser le suivi de la console et des extensions"
+  "digest": "sha256:cc391255388d14d18a516b4387f5fbabd376178c4fd23397f6b7e05c00c33d38",
+  "notes": "Merge pull request #248 from TWTCloud/fix/console-dernier-incident\n\nAfficher le dernier incident publié dans la console"
 }
