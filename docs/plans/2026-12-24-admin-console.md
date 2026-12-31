@@ -10,11 +10,9 @@ published. Screen texts are French first, English second.
   corners, one menu. No menu entry beyond the mockup's, except **Platform → Organisations**: the
   mockup is older than the limits, open sign-up and allowed targets, which the maintainer asked to
   add to the console on 2026-12-25.
-- It runs **beside** the server-rendered administration, at `/console/`, and only when the server
-  starts with `STATUS_PAGE_CONSOLE=1`. Nothing is removed, so no function can be lost by merging.
-  Moving `/app` to the console is a later decision, taken once the parity list below is complete.
-  Since 2026-12-27 the console is on by default: `/`, the first start and account emails lead to it.
-  `TWT_STATUS_CONSOLE=0` turns it off. `/app` keeps the previous administration.
+- The React console is on by default at `/console/`. The home URL `/`, the initial setup and account
+  emails lead to it. `/app` serves the server-rendered administration. With `TWT_STATUS_CONSOLE=0`,
+  `/` leads to `/app` and the initial setup uses `/setup`.
 - The image still ships no JavaScript runtime: the console is built by Node in the Docker build and
   CI, then embedded in the binary. This replaces "no JavaScript build chain" in
   `docs/design/all-in-one.md`.
@@ -27,7 +25,7 @@ published. Screen texts are French first, English second.
   ("TWT Status · Propulsé par TWT Cloud", without version, per page switch), coded with the page
   appearance; it is left as is.
 
-## Order
+## Delivery order
 
 1. Server: `GET /api/v1/me`, extra monitor fields, console serving, footer on the old screens.
 2. Console base: theme, shell, menu, session, confirmation window, API client, both languages.
@@ -37,17 +35,13 @@ published. Screen texts are French first, English second.
 4. Server routes still missing, then the screens that need them.
 5. Switch `/app` to the console, after the user's approval.
 
-`feat/console-admin` delivers steps 1 to 3; `feat/console-screens`, stacked on it, step 4.
-`feat/console-organisations` adds the screens of the hosted mode, stacked on `feat/politique-cibles`.
-`feat/console-groupes`, stacked on it, adds the user groups: the platform's, and those with access to an
-organisation.
-A last branch, stacked on it, adds two warnings: before an invitation when the server cannot send
-email, and before an organisation is deleted.
+Steps 1 to 3 were developed on `feat/console-admin`. The remaining screens, hosted mode,
+platform groups and the invitation and deletion warnings followed in the next branches.
 
 ## Parity list
 
-State on this branch: **console** = in the new console; **old screen** = the console links to the
-existing screen; the existing screen keeps working in every case.
+**Console** means the function is available in React. **Old screen** means the console links to the
+server-rendered screen.
 
 | Area | Functions of the current administration | State |
 | --- | --- | --- |
@@ -101,20 +95,15 @@ The legacy audit screen applies the same permissions. [Pull request 244](https:/
 
 ## Left to do
 
-Additions to existing routes:
-
-- Object names in audit entries.
-- A paused clone without credentials for the types that require them.
-
-Then: switching `/app`, removing the old templates, and the decision on the home page as first
-screen.
+- Decide whether audit entries show the current object name, subject to read permissions in the
+  active organisation, or the name recorded at the time of the event.
+- Define how a paused clone with missing credentials is resumed, exported and restored. The current
+  form asks for the missing credentials before saving.
+- Decide whether to carry open sign-up over to React before switching `/app` and removing the old
+  templates. Confirm the first screen of the console, Home or Monitors.
 
 ## Verification
 
-Deferred at the maintainer's request on 2026-12-24: code first, checks at the end. The pull
-request description lists what remains to be verified.
-
-- CI: format, clippy, Rust tests, console type check, unit tests and build, image build, visual
-  comparison of the old screens (every screen changes by the footer).
-- On the development Mac: the console against a real server with invented data, captures at
-  1440 and 390 px. No Docker there.
+- CI runs format, Clippy, Rust tests, console type checks, unit tests, the console and image builds,
+  and a visual comparison of server-rendered screens when the corresponding code changes.
+- Browser checks against a real instance use invented data and widths of 1440 and 390 pixels.
