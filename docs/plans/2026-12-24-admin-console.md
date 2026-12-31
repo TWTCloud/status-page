@@ -83,7 +83,8 @@ server-rendered screen.
 | Collector status page | server, last contact, assigned monitors, error | console; `/collector` keeps the previous page |
 
 The maintenance calendar returns day marks for each rule. The console reads
-rules in pages of 50, up to 200 rules.
+rules in pages of 50, up to 200 on the initial load. More rules can be loaded on
+demand for the same week.
 
 `GET /api/v1/incidents` lists incidents from the active organisation and accepts
 `phase=active`, `phase=drafts` or `phase=resolved`. The `page` filter remains
