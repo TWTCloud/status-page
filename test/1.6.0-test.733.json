@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.733",
+  "revision": "14f609c25faafa054a68f56c0315ebbae7664199",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:ef4986f6f2ce2762e7053a24e6394c9eb600eece445ad2062ff81e01aa98bf02",
+  "notes": "Merge pull request #256 from TWTCloud/fix/console-maintenance-announcement-review\n\nVérifier l’aperçu à la publication des annonces de maintenance"
+}

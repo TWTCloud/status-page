@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.731",
-  "revision": "58fdd496787ed1a4554d18ea5e794b443a18ac0f",
+  "version": "1.6.0-test.733",
+  "revision": "14f609c25faafa054a68f56c0315ebbae7664199",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:6e3e4ba9ba5f2c8cc8494d9b611ac98379521752238f31e4c1721af1e47957ea",
-  "notes": "Merge pull request #254 from TWTCloud/fix/console-apercu-incidents\n\nAfficher le texte public dans les aperçus d’incident de la console"
+  "digest": "sha256:ef4986f6f2ce2762e7053a24e6394c9eb600eece445ad2062ff81e01aa98bf02",
+  "notes": "Merge pull request #256 from TWTCloud/fix/console-maintenance-announcement-review\n\nVérifier l’aperçu à la publication des annonces de maintenance"
 }
