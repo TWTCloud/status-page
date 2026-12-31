@@ -130,6 +130,11 @@ On 2026-12-29, a server running `1.6.0-test.716` updated a paired Docker collect
 reauthentication. The replacement reached the server after 63.66 seconds and was healthy, still
 paired and using the same volume and mounts. The new image matched the server's published digest.
 
+On 2026-12-31, the same procedure ran on a Debian 13 ARM64 guest on a Mac mini. The server
+running `1.6.0-test.723` updated a paired Docker collector from `1.5.0-test.698`. The replacement
+was healthy and online after 40.22 seconds. It used the published ARM64 image and kept its
+pairing, volume and mounts.
+
 [Pull request 164](https://github.com/TWTCloud/twt-status/pull/164) fixed the promotion checks for
 earlier Test builds by using the scripts of the promoted revision.
 
