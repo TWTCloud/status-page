@@ -10,14 +10,14 @@ delivered.
 One pull request per item, stacked in this order, on top of the React console
 (#172) because every item but the import adds form fields to it.
 
-| Order | Item | Why here |
+| Order | Item | Merged pull request |
 | --- | --- | --- |
-| 1 | Gotify, Pushover, Matrix, Google Chat, Mattermost | Without its channel, nobody switches |
-| 2 | `import-kuma FILE` | Replaces an evening of retyping |
-| 3 | `docker` monitor | The most common Kuma type still missing |
-| 4 | `game-server` monitor | Replaces both `gamedig` and `steam` |
-| 5 | `tailscale-ping` monitor | Narrower audience |
-| 6 | `globalping` monitor | Recent in Kuma, depends on a public service |
+| 1 | Gotify, Pushover, Matrix, Google Chat, Mattermost | [#177](https://github.com/TWTCloud/twt-status/pull/177) |
+| 2 | `import-kuma FILE` | [#179](https://github.com/TWTCloud/twt-status/pull/179) |
+| 3 | `docker` monitor | [#180](https://github.com/TWTCloud/twt-status/pull/180) |
+| 4 | `game-server` monitor | [#181](https://github.com/TWTCloud/twt-status/pull/181) |
+| 5 | `tailscale-ping` monitor | [#182](https://github.com/TWTCloud/twt-status/pull/182) |
+| 6 | `globalping` monitor | [#183](https://github.com/TWTCloud/twt-status/pull/183) |
 
 ## Rules common to all
 
@@ -63,5 +63,14 @@ One pull request per item, stacked in this order, on top of the React console
 
 ## Proof
 
-Each item has tests against a synthetic local peer, run by the CI of its pull
-request. Trying each service for real is listed in the pull requests.
+The pull requests record automated tests and service checks.
+
+- Gotify, Matrix and Mattermost passed against real services. Pushover and Google Chat still need
+  test destinations. [Notification results](https://github.com/TWTCloud/twt-status/pull/177#issuecomment-8070272041)
+- Minecraft Java status passed against Cuberite. Source/A2S passed against fixtures. The official
+  dedicated server started on Hyper-V without a map, so the `Up` result against a running Source
+  session remains to be checked. [Minecraft results](https://github.com/TWTCloud/twt-status/pull/181#issuecomment-8069948974) · [Source results](https://github.com/TWTCloud/twt-status/pull/181#issuecomment-8070758723)
+- Tailscale ping passed against two `tailscaled` nodes on a private Headscale network.
+  [Tailscale results](https://github.com/TWTCloud/twt-status/pull/182#issuecomment-8070126425)
+- Globalping HTTP, ping and DNS passed against the public service without a token. The authenticated
+  case remains to be checked. [Globalping results](https://github.com/TWTCloud/twt-status/pull/183#issuecomment-8070344924)
