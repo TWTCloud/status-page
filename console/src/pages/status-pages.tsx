@@ -4,7 +4,7 @@ import {
   ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BroadcastIcon, CheckCircleIcon, DotsThreeIcon, EyeIcon, EyeSlashIcon, FolderPlusIcon, HandIcon, ImageIcon, PencilSimpleIcon, PlusIcon, TrashIcon, WarningIcon, XIcon,
 } from "@phosphor-icons/react";
 import { useRef, useState, type FormEvent } from "react";
-import { ApiError, get, getAll, post, put, remove, type Paginated } from "../api.ts";
+import { ApiError, get, getAll, post, put, remove } from "../api.ts";
 import { useCrumb } from "../crumbs.ts";
 import { useCombined, useResource, type Resource } from "../data.ts";
 import { fieldErrors } from "../errors.ts";
@@ -114,10 +114,10 @@ interface Content {
 
 interface LatestIncident {
   id: number;
+  page_id: number;
   name: string;
   status: IncidentStatus;
   created_at: number;
-  published_at: number | null;
 }
 
 /* ------------------------------------------------------------------------ Words */
@@ -204,18 +204,17 @@ async function savePage(id: number, changes: Partial<PageFields>): Promise<void>
 
 /* ------------------------------------------------------------------------- List */
 
-/** The newest published incident of a page; `undefined` when it cannot be read. */
-const latestIncident = (page: number): Promise<LatestIncident | null | undefined> =>
-  get<Paginated<LatestIncident>>(`/api/v1/incidents?page_id=${page}&limit=100`).then(
-    (answer) => answer.items.filter((incident) => incident.published_at !== null).sort((a, b) => b.created_at - a.created_at)[0] ?? null,
-    () => undefined,
-  );
-
 export function StatusPages() {
   const canManage = useCan("manage_pages");
   const pages = useCombined("status-pages", async () => {
     const list = await get<StatusPage[]>("/api/v1/pages");
-    return Promise.all(list.map(async (page) => ({ page, incident: await latestIncident(page.id) })));
+    if (list.length === 0) return [];
+    const limit = 100;
+    const latest = await getAll<LatestIncident>("/api/v1/incidents/latest-by-page", limit, Math.ceil(list.length / limit)).then(
+      (items) => new Map(items.map((incident) => [incident.page_id, incident])),
+      () => undefined,
+    );
+    return list.map((page) => ({ page, incident: latest && (latest.get(page.id) ?? null) }));
   });
   return (
     <Page>

@@ -689,6 +689,7 @@ async fn registered_features_keep_working_with_a_partial_status_bundle() {
                     vec!["delete", "get", "put"]
                 ),
                 ("/api/v1/incidents", vec!["get", "post"]),
+                ("/api/v1/incidents/latest-by-page", vec!["get"]),
                 ("/api/v1/incidents/scheduled", vec!["get"]),
                 ("/api/v1/incidents/{id}", vec!["get", "patch"]),
                 ("/api/v1/incidents/{id}/updates", vec!["get", "post"]),
@@ -796,6 +797,85 @@ async fn latest_published_uses_creation_order_and_stable_ties() {
             .unwrap_err(),
         ApiProblem::not_found()
     );
+}
+
+#[tokio::test]
+async fn latest_by_page_finds_published_incidents_behind_many_drafts() {
+    let f = Fixture::new().await;
+    let secondary = id(&create_incident(&f.api, "default", f.other_page, "Other page", true).await);
+    let page = f.page;
+    f.store
+        .write(move |tx| {
+            let mut insert = tx.prepare(
+                "INSERT INTO incident (org_id, page_id, name, impact, status, automatic, created_at, updated_at)
+                 VALUES (1, ?1, 'Newer draft', 'minor', 'investigating', 0, ?2, ?2)",
+            )?;
+            for _ in 0..100 {
+                insert.execute(params![page, NOW + 60])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let recent = api_request(
+        &f.api,
+        Method::GET,
+        "default",
+        &format!("/api/v1/incidents?page_id={page}&limit=100"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(recent.status(), StatusCode::OK);
+    let recent = json_body(recent).await;
+    let items = recent["items"].as_array().unwrap();
+    assert_eq!(items.len(), 100);
+    assert!(items.iter().all(|incident| incident["published_at"].is_null()));
+
+    let route = "/api/v1/incidents/latest-by-page?limit=1";
+    let response = send(
+        &f.api,
+        browser_request(4, route)
+            .header(ORGANISATION_HEADER, "default")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let first = json_body(response).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["items"][0]["page_id"], f.page);
+    assert_eq!(first["items"][0]["id"], f.active);
+    assert_eq!(first["items"][0]["published_at"], NOW);
+
+    let mut next = url::Url::parse(&format!("{ORIGIN}{route}")).unwrap();
+    next.query_pairs_mut()
+        .append_pair("cursor", first["next_cursor"].as_str().unwrap());
+    let response = send(
+        &f.api,
+        browser_request(4, next.as_str())
+            .header(ORGANISATION_HEADER, "default")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let last = json_body(response).await;
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["page_id"], f.other_page);
+    assert_eq!(last["items"][0]["id"], secondary);
+    assert!(last["next_cursor"].is_null());
+
+    let response = send(
+        &f.api,
+        Request::builder()
+            .uri(route)
+            .header(header::AUTHORIZATION, format!("Bearer {}", bearer()))
+            .header(ORGANISATION_HEADER, "default")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
