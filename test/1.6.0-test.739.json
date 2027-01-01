@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.739",
+  "revision": "5c3f1bae55030654c3f850194e70bfa3d7bc853e",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:c6f0e600df93936e98b43fe630d53e34d776cc2bf6054c471d60e020abcb561f",
+  "notes": "Corriger la version de ws utilisée par Miniflare (#264)\n\nCo-authored-by: William BOGLIETTI <williamboglietti@mac-mini.corp.boglietti.org>"
+}
