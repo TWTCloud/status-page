@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.737",
-  "revision": "09185af41d3aa4f9458322a6a35c76b697e14e69",
+  "version": "1.6.0-test.738",
+  "revision": "cb3022b467353c83dd1b274889617760c4591b64",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:eddecbe0937c2003e473e60f24521eaad1d966b602257e828301f23afd7a30eb",
-  "notes": "Masquer la saisie interactive du code d’appairage (#263)"
+  "digest": "sha256:d1723d787dc98c8814e6130959bdf8445ce7c7fdc78ab7b1604138abe9ab2125",
+  "notes": "Revérifier la session avant de supprimer une organisation (#262)\n\nCo-authored-by: William BOGLIETTI <williamboglietti@mac-mini.corp.boglietti.org>"
 }
