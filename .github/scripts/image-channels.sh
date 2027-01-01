@@ -107,6 +107,14 @@ platform_digest() {
   '
 }
 
+verify_test_platforms() {
+  local index="$1" architecture digest
+  for architecture in amd64 arm64; do
+    digest="$(platform_digest "$architecture" <<< "$index")" || return 1
+    valid_digest "$digest" || fail "Invalid linux/$architecture manifest digest."
+  done
+}
+
 runtime_config() {
   local arch="$1" reference="$2"
   # Docker's config includes fields such as Healthcheck that OCI decoding drops.

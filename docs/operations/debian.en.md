@@ -96,12 +96,13 @@ Create the collector on the server and open its pairing page, then on the
 collector machine:
 
 ```bash
-sudo TWT_STATUS_AGENT_PAIRING_CODE='displayed-code' \
-  twt-status-collector-pair 'https://status.example.com'
+sudo twt-status-collector-pair 'https://status.example.com'
 ```
 
-Without the variable, the command asks for the code. The service starts only
-once paired. Its local page listens on the machine itself only.
+Enter the pairing code when prompted. The terminal hides what you type.
+Automation can supply `TWT_STATUS_AGENT_PAIRING_CODE` in the environment.
+The service starts only once paired. Its local page listens on the machine
+itself only.
 
 With a private certificate authority, add
 `TWT_STATUS_AGENT_CA_FILE=/etc/twt-status/ca.pem` to

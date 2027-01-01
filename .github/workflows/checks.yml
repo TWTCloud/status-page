@@ -24,6 +24,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 .github/scripts/test_publish_env.py
+      - run: python3 .github/scripts/test_image_channels.py
       - id: filter
         shell: bash
         env:
