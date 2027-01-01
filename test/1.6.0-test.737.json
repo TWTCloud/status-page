@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.737",
+  "revision": "09185af41d3aa4f9458322a6a35c76b697e14e69",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:eddecbe0937c2003e473e60f24521eaad1d966b602257e828301f23afd7a30eb",
+  "notes": "Masquer la saisie interactive du code d’appairage (#263)"
+}
