@@ -2,7 +2,7 @@ use super::repo::{self, Maintenance};
 use super::schedule::{day_start, monday, resolve, Window};
 use super::{ApiResult, Pagination};
 use crate::error::{Error, Result};
-use crate::http::admin::{parse_civil_date, AdminState, ApiProblem, Zone, LAST_CIVIL_SECOND};
+use crate::http::admin::{parse_civil_date, AdminState, ApiProblem, PageSize, Zone, LAST_CIVIL_SECOND};
 use crate::store::OrgScope;
 use jiff::civil::Date;
 use jiff::ToSpan;
@@ -16,6 +16,7 @@ pub(super) struct CalendarQuery {
     pub limit: Option<u32>,
     pub cursor: Option<String>,
     pub week: Option<String>,
+    pub rule_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -94,6 +95,14 @@ fn in_snapshot(
         None => zone.local_at(now).map_or(Date::MAX, |(today, _)| today.date()),
     };
     let week = monday(selected).ok_or_else(|| ApiProblem::bad_request("invalid_week"))?;
+    if let Some(id) = query.rule_id {
+        if query.cursor.is_some() {
+            return Err(ApiProblem::bad_request("invalid_query"));
+        }
+        PageSize::new(query.limit)?;
+        let rule = repo::get_in(conn, scope, super::rule_id(&id)?)?;
+        return project(vec![rule], week, zone, now).map_err(Into::into);
+    }
     let bytes = week.to_string();
     let (size, before) = Pagination {
         limit: query.limit,

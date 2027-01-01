@@ -810,6 +810,39 @@ async fn calendar_marks_scheduled_and_active_per_rule_and_page() {
         assert_eq!(day["scheduled"], false);
     }
     assert_eq!(page["next_cursor"], Value::Null);
+
+    let path = format!("{API}/calendar?limit=1&rule_id={active}");
+    let (status, targeted) = fixture.api(Some(3), Method::GET, &path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(targeted["items"], json!([body["items"][1]]));
+    assert_eq!(targeted["days"], targeted["items"][0]["days"]);
+    assert_eq!(targeted["next_cursor"], Value::Null);
+    let foreign = fixture.api(Some(2), Method::GET, &path, None, None).await;
+    let missing = fixture
+        .api(
+            Some(2),
+            Method::GET,
+            &format!("{API}/calendar?rule_id=987654"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(foreign, missing);
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    for id in ["0", "-1", "9223372036854775808"] {
+        let invalid = format!("{API}/calendar?rule_id={id}");
+        assert_eq!(
+            fixture.api(Some(1), Method::GET, &invalid, None, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        fixture
+            .api(Some(1), Method::GET, &format!("{path}&cursor={cursor}"), None, None)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]

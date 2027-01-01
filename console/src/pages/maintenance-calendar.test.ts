@@ -18,6 +18,10 @@ test("the calendar reads 200 rules initially and keeps the remaining pages avail
     requests.push(path);
     if (path === "/api/v1/maintenances/201") return Response.json(rule(201).maintenance);
     const query = new URL(path, "http://console.invalid").searchParams;
+    if (query.get("rule_id") === "201") {
+      assert.equal(query.get("limit"), "1");
+      return Response.json({ week, time_zone, days: days(true, false), items: [{ ...rule(1), days: days(true, false) }], next_cursor: "1" });
+    }
     assert.equal(query.get("limit"), "50");
     const cursor = Number(query.get("cursor") ?? 0);
     const items = Array.from({ length: Math.min(50, 252 - cursor) }, (_, index) => {
@@ -52,7 +56,12 @@ test("the calendar reads 200 rules initially and keeps the remaining pages avail
   assert.equal(last.next, null);
 
   const details = await loadMaintenanceRule(201);
-  assert.deepEqual(requests.slice(6), [...requests.slice(0, 4), "/api/v1/maintenances/201"]);
+  assert.deepEqual(requests.slice(6), [
+    "/api/v1/maintenances/calendar?limit=1&rule_id=201",
+    `/api/v1/maintenances/calendar?limit=50&week=${week}`,
+    ...requests.slice(1, 4),
+    "/api/v1/maintenances/201",
+  ]);
   assert.equal(details.rule?.id, 201);
   assert.equal(details.entry, undefined);
 });
@@ -68,6 +77,23 @@ test("the creation form only reads one rule to find the organisation time zone",
   assert.deepEqual(requests, ["/api/v1/maintenances/calendar?limit=1"]);
   assert.equal(details.zone, "Europe/Paris");
   assert.equal(details.rule, undefined);
+});
+
+test("the detail reads the window of a running rule outside the first calendar page", async (t) => {
+  const requests: string[] = [];
+  const active = { starts_at: 1_786_000_000, ends_at: 1_786_000_600 };
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    requests.push(path);
+    if (path === "/api/v1/maintenances/201") return Response.json(rule(201).maintenance);
+    const query = new URL(path, "http://console.invalid").searchParams;
+    const item = query.get("rule_id") === "201" ? { ...rule(201), active, days: days(true, false) } : rule(1);
+    return Response.json({ week, time_zone, days: days(true, false), items: [item], next_cursor: null });
+  });
+
+  const details = await loadMaintenanceRule(201);
+  assert.equal(details.rule?.id, 201);
+  assert.deepEqual(details.entry?.active, active);
+  assert.deepEqual(requests, ["/api/v1/maintenances/calendar?limit=1&rule_id=201"]);
 });
 
 test("an older calendar retries with one rule per page to keep their marks separate", async (t) => {

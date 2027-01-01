@@ -69,7 +69,7 @@ export const emptyWeekText = (hasMore: boolean): string => hasMore
 
 export async function loadWeek(
   week: string | null,
-  { next = null, initialLimit = FIRST_BATCH_SIZE }: { next?: Week["next"]; initialLimit?: number } = {},
+  { next = null, initialLimit = FIRST_BATCH_SIZE, ruleId }: { next?: Week["next"]; initialLimit?: number; ruleId?: number } = {},
 ): Promise<Week> {
   const entries: Entry[] = [];
   let monday = week;
@@ -80,6 +80,7 @@ export async function loadWeek(
   const limit = next ? pageSize : initialLimit;
   while (entries.length < limit) {
     const query = new URLSearchParams({ limit: String(Math.min(pageSize, limit - entries.length)) });
+    if (ruleId !== undefined) query.set("rule_id", String(ruleId));
     if (monday) query.set("week", monday);
     if (cursor) query.set("cursor", cursor);
     const answer: CalendarAnswer = await get<CalendarAnswer>(`/api/v1/maintenances/calendar?${query.toString()}`);
@@ -101,8 +102,13 @@ export async function loadWeek(
 }
 
 export async function loadMaintenanceRule(id: number | undefined) {
-  const week = await loadWeek(null, { initialLimit: id === undefined ? 1 : FIRST_BATCH_SIZE });
-  const entry = week.entries.find(({ rule }) => rule.id === id);
+  const first = await loadWeek(null, { initialLimit: 1, ruleId: id });
+  let entry = first.entries.find(({ rule }) => rule.id === id);
+  // Older servers ignore the filter. Keep their previous detail behaviour.
+  if (id !== undefined && !entry && first.next) {
+    const week = await loadWeek(first.monday);
+    entry = week.entries.find(({ rule }) => rule.id === id);
+  }
   const rule = entry?.rule ?? (id === undefined ? undefined : await get<Maintenance>(`/api/v1/maintenances/${id}`));
-  return { zone: week.zone, entry, rule };
+  return { zone: first.zone, entry, rule };
 }

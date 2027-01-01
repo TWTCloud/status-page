@@ -30,6 +30,10 @@ pub fn openapi() -> Vec<OpenApiOperation> {
             parameters.push(query("limit", json!({"type": "integer", "minimum": 1, "maximum": 100})));
         }
         if path == CALENDAR {
+            parameters.push(query("rule_id", json!({
+                "type": "integer", "minimum": 1,
+                "description": "Project only this rule in the organisation. Cannot be combined with a cursor."
+            })));
             parameters.push(query("week", json!({
                 "type": "string", "format": "date",
                 "description": "A date in the requested week, Monday to Sunday in the organisation's zone. Defaults to the current week."
