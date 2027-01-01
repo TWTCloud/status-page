@@ -97,12 +97,13 @@ Créez le collecteur sur le serveur et ouvrez sa page d’appairage, puis, sur l
 machine du collecteur :
 
 ```bash
-sudo TWT_STATUS_AGENT_PAIRING_CODE='code-affiché' \
-  twt-status-collector-pair 'https://status.example.com'
+sudo twt-status-collector-pair 'https://status.example.com'
 ```
 
-Sans la variable, la commande demande le code. Le service ne démarre qu’une
-fois l’appairage fait. Sa page locale n’écoute que sur la machine elle-même.
+Saisissez le code d’appairage à l’invite. Le terminal masque la saisie.
+Pour une exécution automatisée, fournissez `TWT_STATUS_AGENT_PAIRING_CODE`
+dans l’environnement. Le service ne démarre qu’une fois l’appairage fait.
+Sa page locale n’écoute que sur la machine elle-même.
 
 Avec une autorité de certification privée, ajoutez
 `TWT_STATUS_AGENT_CA_FILE=/etc/twt-status/ca.pem` à

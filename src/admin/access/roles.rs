@@ -151,7 +151,7 @@ fn require_subset(requested: Permissions, current: Permissions) -> CommandResult
         .ok_or_else(ApiProblem::forbidden)
 }
 
-fn require_recent(tx: &Transaction<'_>, actor: &Actor, now: i64) -> CommandResult<()> {
+pub(super) fn require_recent(tx: &Transaction<'_>, actor: &Actor, now: i64) -> CommandResult<()> {
     let digest = actor.session_digest().ok_or_else(ApiProblem::forbidden)?;
     session_in(tx, digest, now)?
         .filter(|identity| {

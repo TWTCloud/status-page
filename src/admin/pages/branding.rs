@@ -12,9 +12,12 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use tokio::sync::Semaphore;
 
 const IMAGES: &str = "/api/v1/pages/{page}/branding";
 const IMAGE: &str = "/api/v1/pages/{page}/branding/{kind}";
+// Bound decoder memory and CPU across the form and API, including when a client disconnects.
+static IMAGE_VALIDATORS: Semaphore = Semaphore::const_new(2);
 
 pub(super) fn routes() -> Router<AdminState> {
     Router::new()
@@ -77,6 +80,7 @@ pub(super) fn openapi() -> Vec<OpenApiOperation> {
                 "required": true,
                 "content": {"image/png": image, "image/jpeg": image, "image/webp": image}
             });
+            operation["responses"]["503"] = json!({"description": "Image validation is busy. Retry the upload."});
         }
         OpenApiOperation { method, path, operation }
     })
@@ -110,7 +114,7 @@ async fn upload_branding(
         Ok(bytes) => bytes,
         Err(error) => return screen.form_error(Editor::existing(&page), error),
     };
-    let image = match validated(path.kind, bytes).await? {
+    let image = match validated(&IMAGE_VALIDATORS, path.kind, bytes).await? {
         Ok(image) => image,
         Err(error) => return screen.form_error(Editor::existing(&page), error),
     };
@@ -121,10 +125,18 @@ async fn upload_branding(
 }
 
 /// Decoding an image is CPU work: it runs off the request's thread.
-async fn validated(kind: BrandingKind, bytes: Vec<u8>) -> Result<Result<BrandingImage, Error>, ApiProblem> {
-    tokio::task::spawn_blocking(move || BrandingImage::validate(kind, bytes))
-        .await
-        .map_err(|_| ApiProblem::internal())
+async fn validated(
+    validators: &'static Semaphore,
+    kind: BrandingKind,
+    bytes: Vec<u8>,
+) -> Result<Result<BrandingImage, Error>, ApiProblem> {
+    let slot = validators.try_acquire().map_err(|_| ApiProblem::unavailable())?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        BrandingImage::validate(kind, bytes)
+    })
+    .await
+    .map_err(|_| ApiProblem::internal())
 }
 
 /// Where an administrator's browser finds the image a page shows, if it shows one.
@@ -161,7 +173,9 @@ async fn replace_branding(
     let page = scoped_page(repo, &actor, &path.page).await?;
     let audit = actor.page_audit_actor()?;
     let bytes = body.map_err(|_| resource_problem(path.kind.invalid("too_large")))?;
-    let image = validated(path.kind, bytes.into()).await?.map_err(resource_problem)?;
+    let image = validated(&IMAGE_VALIDATORS, path.kind, bytes.into())
+        .await?
+        .map_err(resource_problem)?;
     repo.set_branding(&actor.scope(), audit, page.id, path.kind, Some(image))
         .await
         .map_err(resource_problem)?;
@@ -241,4 +255,31 @@ async fn preview_branding(
 
 fn redirect(screen: &Screen<'_>, page: i64, notice: &str) -> Response {
     Redirect::to(&format!("{}?notice={notice}#page-appearance", screen.edit_path(page))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[tokio::test]
+    async fn validation_accepts_an_upload_again_when_capacity_returns() {
+        static VALIDATORS: Semaphore = Semaphore::const_new(2);
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(16, 16)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+
+        let first = VALIDATORS.try_acquire().unwrap();
+        let second = VALIDATORS.try_acquire().unwrap();
+        assert!(matches!(
+            validated(&VALIDATORS, BrandingKind::Logo, png.clone()).await,
+            Err(error) if error.status() == StatusCode::SERVICE_UNAVAILABLE
+        ));
+
+        drop(first);
+        assert!(validated(&VALIDATORS, BrandingKind::Logo, png).await.unwrap().is_ok());
+        drop(second);
+    }
 }
