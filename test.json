@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0-test.739",
-  "revision": "5c3f1bae55030654c3f850194e70bfa3d7bc853e",
+  "version": "1.6.0-test.740",
+  "revision": "eee21547146ec64bec6b8b01b51589dc0a311338",
   "image": "ghcr.io/twtcloud/status-page",
-  "digest": "sha256:c6f0e600df93936e98b43fe630d53e34d776cc2bf6054c471d60e020abcb561f",
-  "notes": "Corriger la version de ws utilisée par Miniflare (#264)\n\nCo-authored-by: William BOGLIETTI <williamboglietti@mac-mini.corp.boglietti.org>"
+  "digest": "sha256:2cee96f5fd139debda3db77d3e85322b9c2b11341fb4c5b3b9fe23c6cc09cd3c",
+  "notes": "Afficher l’état de maintenance quelle que soit sa page (#258)\n\n* Afficher l’état de maintenance quelle que soit sa page\n\n* Appliquer la validation des identifiants de maintenance au calendrier\n\n---------\n\nCo-authored-by: William BOGLIETTI <williamboglietti@mac-mini.corp.boglietti.org>"
 }
