@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.734",
+  "revision": "3b5eab6d6ba24f789c5bb81fac99827eca42e675",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:0157ce3af9c0629c24b3b7e1ece21e7c1dce43346dbdca9b494275f1126c92ca",
+  "notes": "Merge pull request #259 from TWTCloud/fix/verifier-architectures-images-test\n\nVérifier les architectures de l’index Test"
+}
