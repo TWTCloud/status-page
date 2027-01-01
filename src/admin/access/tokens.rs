@@ -5,6 +5,7 @@ use super::organisations::label;
 use super::{random_secret, CommandResult};
 use crate::crypto::Secret;
 use crate::error::{invalid, Error, Result};
+use crate::http::admin::identity::session_in;
 use crate::http::admin::{credential_digest, Actor, ApiProblem, Permission};
 use crate::store::{OrgScope, Store};
 use rusqlite::{params, Connection, Row, Transaction};
@@ -101,8 +102,12 @@ pub(super) fn issue(
     let scope = actor.scope();
     let kind = input.monitor_id.map(|id| monitor_kind(tx, scope, id)).transpose()?;
     require_current(tx, actor, Permission::IssueTokens, now)?;
-    actor.require_recent_reauthentication(now)?;
     let account_id = actor.session().ok_or_else(ApiProblem::forbidden)?.account_id;
+    let session_digest = actor.session_digest().ok_or_else(ApiProblem::forbidden)?;
+    session_in(tx, session_digest, now)?
+        .filter(|session| session.account_id == account_id)
+        .ok_or_else(ApiProblem::unauthorized)?
+        .require_recent_reauthentication(now)?;
     let name = label(input.name, "name")?;
     if input
         .expires_at

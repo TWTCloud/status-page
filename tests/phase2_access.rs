@@ -15,7 +15,7 @@ use twt_status::engine::Registry;
 use twt_status::error::Result;
 use twt_status::http::admin::access::{accept_invitation, Access};
 use twt_status::http::admin::contract::{
-    AccessLookup, AccountMail, AdapterFuture, IdentityLookup, MailKind, MailQueue, Role, SessionIdentity,
+    AccessLookup, AccountMail, AdapterFuture, Confirmation, IdentityLookup, MailKind, MailQueue, Role, SessionIdentity,
 };
 use twt_status::http::admin::{
     credential_digest, csrf_token, AdminState, ApiProblem, Locale, OrgRequest, Permission, Permissions, SESSION_COOKIE,
@@ -115,9 +115,9 @@ impl Fixture {
                     let digest = credential_digest(&session_cookie(id));
                     tx.execute(
                         "INSERT INTO account_session
-                           (account_id, token_hash, authenticated_at, created_at, last_seen_at)
-                         VALUES (?1, ?2, ?3, ?3, ?3)",
-                        params![id, digest.as_slice(), NOW],
+                           (account_id, token_hash, authenticated_at, created_at, last_seen_at, reauthenticated_at)
+                         VALUES (?1, ?2, ?3, ?3, ?3, ?4)",
+                        params![id, digest.as_slice(), NOW, (id != 5).then_some(NOW)],
                     )?;
                 }
                 tx.execute_batch(
@@ -907,6 +907,51 @@ async fn audit_retention_is_configurable() {
         f.session(1, "other", Method::GET, &next, Value::Null).await.status(),
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn token_issuance_checks_the_current_session_and_confirmation() {
+    let f = Fixture::new().await;
+    let issue = || {
+        f.session(
+            1,
+            "default",
+            Method::POST,
+            "/api/v1/tokens",
+            json!({"name": "Fixture key", "scope": "read"}),
+        )
+    };
+
+    // The test identity adapter still supplies the earlier confirmation.
+    f.store.write(|tx| Confirmation::Code.save(tx, 1, NOW)).await.unwrap();
+    let response = issue().await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(response).await["code"], "reauthentication_required");
+
+    f.store
+        .write(|tx| Confirmation::Nothing.save(tx, 1, NOW))
+        .await
+        .unwrap();
+    assert_eq!(issue().await.status(), StatusCode::CREATED);
+
+    let digest = credential_digest(&session_cookie(1));
+    f.store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE account_session SET revoked_at = ?2 WHERE token_hash = ?1",
+                params![digest, NOW],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(issue().await.status(), StatusCode::UNAUTHORIZED);
+    let count = f
+        .store
+        .read(|conn| Ok(conn.query_row("SELECT count(*) FROM api_token", [], |row| row.get::<_, i64>(0))?))
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
 }
 
 #[tokio::test]

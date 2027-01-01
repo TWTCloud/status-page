@@ -29,13 +29,14 @@ for image in "${images[@]}"; do
     docker buildx imagetools create --tag "$image:$TEST_VERSION" \
       --annotation "index:org.opencontainers.image.version=$TEST_VERSION" \
       --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" "${sources[@]}"
-    current="$(registry_manifest "$image:$TEST_VERSION")"
   fi
+  digest="$(registry_digest "$image:$TEST_VERSION")"
+  current="$(registry_manifest "$image@$digest")"
   jq -e --arg version "$TEST_VERSION" --arg revision "$GITHUB_SHA" '
     .annotations["org.opencontainers.image.version"] == $version and
     .annotations["org.opencontainers.image.revision"] == $revision
   ' <<< "$current" >/dev/null || fail "The immutable tag $image:$TEST_VERSION belongs to another build."
-  digest="$(registry_digest "$image:$TEST_VERSION")"
+  verify_test_platforms "$current"
   image_digests["$image"]="$digest"
   sha_tag="$image:sha-$GITHUB_SHA"
   if [[ "$(registry_manifest "$sha_tag")" == "{}" ]]; then
