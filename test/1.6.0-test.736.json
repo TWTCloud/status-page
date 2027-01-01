@@ -1,0 +1,7 @@
+{
+  "version": "1.6.0-test.736",
+  "revision": "58c6b683ab0df8146a76c6976c0cc4fab7258642",
+  "image": "ghcr.io/twtcloud/status-page",
+  "digest": "sha256:0ac588ecfc9d2639d700293ea7cdfed35923e3cca77844034e92433741351801",
+  "notes": "Merge pull request #261 from TWTCloud/fix/limiter-validation-images\n\nLimiter les validations simultanées des images de page"
+}
